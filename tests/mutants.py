@@ -90,6 +90,7 @@ GH_PUBLIC_GONE = 'test_public_repository_a_listing_leaves_out_is_gone'
 GH_PRIVACY = 'test_repository_whose_privacy_is_not_known_is_kept_when_a_listing_leaves_it_out'
 GH_KEPT = 'test_private_repository_any_listing_leaves_out_is_kept_unconfirmed_and_goes_stale'
 GH_SOURCE_LINE = 'test_github_source_line_names_what_the_export_does_not_read'
+GH_ARCHIVED = 'test_archived_flag_that_is_not_true_or_false_is_unknown'
 GH_PAGES = 'test_export_reads_every_page_of_a_list'
 GH_MANIFEST_TEXT = 'test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line'
 
@@ -1466,6 +1467,15 @@ MUTANTS = [
      '    "public": "private repositories of {login} (the token is not the account\'s own, so only public ones are listed)",',
      '    "public": "private repositories of {login} that the token cannot see (an organisation lists them only"\n'
      '              " to its members)",', [T(f"{GH_SOURCE_LINE}[public]", GH)]),
+    # Found by the local re-check at the merge of slice 3 on 2026-11-30.
+    ("a total_count that is not an int read as the count", GHC,
+     'need(isinstance(value, dict) and _int(value.get("total_count")) and isinstance(value.get(key), list)',
+     'need(isinstance(value, dict) and isinstance(value.get(key), list)', [T(GH_REFUSED, GH)]),
+    ("an empty login or name read", GHC, 'return isinstance(value, str) and value != ""',
+     "return isinstance(value, str)", [T(GH_REFUSED, GH)]),
+    ("an archived flag of another type kept", GHC,
+     '"archived": repo.get("archived") if isinstance(repo.get("archived"), bool) else None}',
+     '"archived": repo.get("archived")}', [T(GH_ARCHIVED, GH)]),
     ("one page of a secret list read as all of it", GHC, '            need(len(value[key]) == value["total_count"], "github",',
      '            need(True, "github",', [T(GH_REFUSED, GH)]),
     ("a repository listed twice read twice", GHC,

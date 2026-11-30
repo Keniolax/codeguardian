@@ -317,6 +317,18 @@ def test_check_setting_that_could_not_be_read_keeps_the_last_answer(tmp_path, pa
     assert store.entity(repo)["attrs"]["default_branch_checks"] == "not evaluated"
 
 
+def test_archived_flag_that_is_not_true_or_false_is_unknown(tmp_path):
+    def edit(data):
+        entry(data, "web-frontend")["repository"]["archived"] = "yes"
+        entry(data, "docs-site")["repository"]["archived"] = True
+
+    store, _ = built(tmp_path, edit)
+    # Text in place of a flag is unknown, so `ask` with archived eq true cannot misread it.
+    assert store.entity(WEB)["attrs"]["archived"] is None
+    # Control: a flag of the right type is kept as it is.
+    assert store.entity(DOCS)["attrs"]["archived"] is True and store.entity(PAY)["attrs"]["archived"] is False
+
+
 def test_repository_without_a_default_branch_is_not_evaluated(tmp_path):
     def edit(data):
         web = entry(data, "web-frontend")
@@ -432,6 +444,11 @@ def _bad_exports():
         "deploy-key-twice": edit(lambda d: entry(d, "web-frontend")["deploy_keys"].append(
             copy.deepcopy(entry(d, "web-frontend")["deploy_keys"][0]))),
         "default-branch-not-a-string": edit(lambda d: entry(d, "docs-site")["repository"].update(default_branch=7)),
+        # true == 1 in Python, so a count that is not an int could pass the length check.
+        "total-count-not-an-int": edit(lambda d: entry(d, "web-frontend")["secrets"].update(total_count=True)),
+        # An empty login with no repositories would sweep every GitHub fact the model holds.
+        "empty-login": edit(lambda d: (d["account"].update(login=""), d.update(repositories=[]))),
+        "empty-secret-name": edit(lambda d: entry(d, "web-frontend")["secrets"]["secrets"][0].update(name="")),
     }
 
 

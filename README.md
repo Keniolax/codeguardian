@@ -625,6 +625,16 @@ same kind of container:
   repositories left it out. Seventeen were controls with no test; each now has a test and a
   mutant. Two change nothing that a test can see.
 
+Measured on 2026-11-30 at the merge into `main`, after the owner's listing stopped counting as
+the whole list, on macOS (arm64, Python 3.13.7):
+
+- 465 tests pass (107 for v1, 358 for v2, of which 60 are for GitHub). The mutation run
+  removes 493 controls one at a time: 709 mutant-test pairs, all caught.
+- A second check wrote 12 mutations of the slice's code by hand and ran the whole suite on
+  each. Nine were caught. Three were controls with no test: a `total_count` that is not an
+  integer, an empty login or name, and an `archived` flag that is not true or false. Each
+  now has a test and a mutant.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
