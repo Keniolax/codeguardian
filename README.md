@@ -549,17 +549,18 @@ snapshot of another account replaces it.
   then names that part as not evaluated, and `POST-GH-005` opens. The model keeps the facts it
   last read for that part. So a write key that the export could not list again does not read
   as removed.
-- Only an account's own token lists its private repositories. With another token the export
-  lists the public ones, and the source line says so. For an organisation the source line says
-  that private repositories the token cannot see are not listed. A private repository that
-  such a listing leaves out stays in the model, unconfirmed. So does a repository whose list
-  entry does not say whether it is private.
-- The model takes the owner's own listing as the whole list, and deletes a repository it leaves
-  out. But the owner's token may not see every private repository. GitHub's documentation says
-  that a classic token without the `repo` scope sees only public repositories, and that a
-  fine-grained token can be limited to some repositories. With such a token, the model deletes
-  the private repositories that the token cannot see, and their findings read as resolved. The
-  fix waits for a design choice.
+- No listing is taken as the whole list of private repositories. With another account's token
+  the export lists only public repositories. An organisation lists only the private
+  repositories the token can see. Even the owner's own token may not list them all: GitHub's
+  documentation says that a classic token without the `repo` scope sees only public
+  repositories, and that a fine-grained token can be limited to some repositories. So a
+  private repository that a listing leaves out stays in the model, unconfirmed, with its keys,
+  secrets and findings. It goes stale once the refresh period of 24 hours passes. So does a
+  repository whose list entry does not say whether it is private. The source line says which
+  private repositories the listing may leave out. A public repository that a listing leaves
+  out is deleted, since every listing shows the public ones.
+- The cost: a private repository that was really deleted stays in the model, stale. Nothing in
+  this version removes it.
 - Secrets are names only; the API returns no value. The export does not keep the public key
   text of a deploy key.
 - `contains` now also joins an account to a repository and a repository to a workflow. An

@@ -36,8 +36,12 @@ from . import Delta, need, read_json
 
 SOURCE = "github.state"
 FORMAT = "codeguardian.github-export/v1"
+# Every listing can leave out private repositories, the owner's own included: a classic
+# token without the repo scope sees only public ones, and a fine-grained token can be
+# limited to selected repositories.
 LISTINGS = {
-    "owner": None,
+    "owner": "private repositories of {login} that the token cannot see (the account's own token lists only"
+             " those its scopes or its selected repositories reach)",
     "public": "private repositories of {login} (the token is not the account's own, so only public ones are listed)",
     "organization": "private repositories of {login} that the token cannot see (an organisation lists them only"
                     " to its members)",
@@ -130,8 +134,8 @@ def load(path):
     need(isinstance(acct, dict) and _str(acct.get("login")) and acct.get("type") in ACCOUNT_TYPES, "github",
          "the account needs a login and a type of User or Organization")
     need(data.get("listing") in LISTINGS, "github", f"listing must be one of {sorted(LISTINGS)}")
-    # Only a user's own token lists its private repositories; an organisation's are listed as
-    # far as the token can see them.
+    # Only a user's own token can list its private repositories; an organisation's are listed
+    # as far as the token can see them.
     need((data["listing"] == "organization") == (acct["type"] == "Organization"), "github",
          f"a listing of {data['listing']!r} does not fit an account of type {acct['type']!r}")
     need(isinstance(data.get("repositories"), list), "github", "repositories must be a list")
@@ -308,17 +312,16 @@ def apply(store, data, at):
                                       "state": w.get("state") if isinstance(w.get("state"), str) else None,
                                       "repository": full})
                 edge("contains", rid, wid)
-    if data["listing"] != "owner":
-        # This listing can leave out private repositories, so one the model holds and the
-        # listing does not name is not known to be gone: it stays, unconfirmed. So does one
-        # whose list entry did not say whether it is private.
-        for e in store.edges(aid, "contains"):
-            r = store.entity(e["dst"])
-            if r is not None and r["type"] == "repository" and r["id"] not in listed and r["attrs"].get("private") is not False:
-                seen_x.add(e["id"])
-                seen_e.add(r["id"])
-                for part in CHILDREN:
-                    keep(r["id"], part)
+    # Any listing can leave out private repositories, so one the model holds and the listing
+    # does not name is not known to be gone: it stays, unconfirmed, and goes stale. So does
+    # one whose list entry did not say whether it is private.
+    for e in store.edges(aid, "contains"):
+        r = store.entity(e["dst"])
+        if r is not None and r["type"] == "repository" and r["id"] not in listed and r["attrs"].get("private") is not False:
+            seen_x.add(e["id"])
+            seen_e.add(r["id"])
+            for part in CHILDREN:
+                keep(r["id"], part)
     store.set_setting(f"unread:{SOURCE}", json.dumps(unread(data)))
     gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)
     for eid, etype in gone_e:
@@ -330,8 +333,4 @@ def apply(store, data, at):
 
 def unread(data):
     """What the export did not read, for the source line."""
-    out = []
-    listed = LISTINGS[data["listing"]]
-    if listed:
-        out.append(listed.format(login=data["account"]["login"]))
-    return out + list(NEVER_READ)
+    return [LISTINGS[data["listing"]].format(login=data["account"]["login"])] + list(NEVER_READ)

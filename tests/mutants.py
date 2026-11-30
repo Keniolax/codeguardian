@@ -88,6 +88,8 @@ GH_ONE_SOURCE = 'test_a_check_that_one_source_requires_holds_when_the_other_coul
 GH_OWN_KIND = 'test_part_that_could_not_be_read_keeps_only_its_own_kind_of_child'
 GH_PUBLIC_GONE = 'test_public_repository_a_listing_leaves_out_is_gone'
 GH_PRIVACY = 'test_repository_whose_privacy_is_not_known_is_kept_when_a_listing_leaves_it_out'
+GH_KEPT = 'test_private_repository_any_listing_leaves_out_is_kept_unconfirmed_and_goes_stale'
+GH_SOURCE_LINE = 'test_github_source_line_names_what_the_export_does_not_read'
 GH_PAGES = 'test_export_reads_every_page_of_a_list'
 GH_MANIFEST_TEXT = 'test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line'
 
@@ -1441,20 +1443,29 @@ MUTANTS = [
      'None if _error(entry["branch_rules"])', [T(f"{GH_KEEP_CHECK}[branch_rules]", GH)]),
     ("failed branch protection forgets the last answer", GHC, 'last.get("protection_checks") if _error(entry["branch"])',
      'None if _error(entry["branch"])', [T(f"{GH_KEEP_CHECK}[branch]", GH)]),
-    ("a public listing deletes the private repositories it leaves out", GHC, '    if data["listing"] != "owner":',
-     "    if False:", [T("test_private_repository_a_public_listing_leaves_out_is_kept_not_deleted", GH)]),
-    ("the owner's own listing keeps a repository it leaves out", GHC, '    if data["listing"] != "owner":',
-     "    if True:", [T("test_private_repository_a_public_listing_leaves_out_is_kept_not_deleted", GH)]),
-    ("the source line leaves out the listing", GHC, "    if listed:\n        out.append(listed.format(",
-     "    if False:\n        out.append(listed.format(",
-     [T("test_github_source_line_names_what_the_export_does_not_read", GH),
-      T("test_private_repository_a_public_listing_leaves_out_is_kept_not_deleted", GH)]),
+    # Decided by the user on 2026-11-30: every listing can leave out private repositories.
+    ("a listing deletes the private repositories it leaves out", GHC, '    for e in store.edges(aid, "contains"):\n',
+     "    for e in []:\n", [T(f"{GH_KEPT}[owner]", GH), T(f"{GH_KEPT}[public]", GH)]),
+    ("the owner's own listing taken as the whole list", GHC, '    for e in store.edges(aid, "contains"):\n',
+     '    for e in (store.edges(aid, "contains") if data["listing"] != "owner" else []):\n',
+     [T(f"{GH_KEPT}[owner]", GH)]),
+    ("a kept repository confirmed as if listed", GHC, '            seen_e.add(r["id"])\n            for part in CHILDREN:',
+     '            seen_e.add(r["id"])\n            store.upsert_entity(r["id"], r["type"], r["attrs"], {}, SOURCE, at)\n'
+     '            for part in CHILDREN:', [T(f"{GH_KEPT}[owner]", GH), T(f"{GH_KEPT}[public]", GH)]),
+    ("the source line leaves out the listing", GHC,
+     '    return [LISTINGS[data["listing"]].format(login=data["account"]["login"])] + list(NEVER_READ)',
+     "    return list(NEVER_READ)", [T(f"{GH_SOURCE_LINE}[{k}]", GH) for k in ("organization", "owner", "public")]),
     ("the source line leaves out the bypass lists", GHC,
      'NEVER_READ = ("bypass lists of rulesets and branch protection (not in this export)",\n              ',
-     "NEVER_READ = (", [T("test_github_source_line_names_what_the_export_does_not_read", GH)]),
-    ("the owner's listing named as incomplete", GHC, '    "owner": None,',
-     '    "owner": "private repositories of {login} (not listed)",',
-     [T("test_github_source_line_names_what_the_export_does_not_read", GH)]),
+     "NEVER_READ = (", [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+    ("the owner's listing named as the whole list", GHC,
+     '    "owner": "private repositories of {login} that the token cannot see (the account\'s own token lists only"\n'
+     '             " those its scopes or its selected repositories reach)",',
+     '    "owner": "",', [T(f"{GH_SOURCE_LINE}[owner]", GH)]),
+    ("a user's public listing given the organisation's note", GHC,
+     '    "public": "private repositories of {login} (the token is not the account\'s own, so only public ones are listed)",',
+     '    "public": "private repositories of {login} that the token cannot see (an organisation lists them only"\n'
+     '              " to its members)",', [T(f"{GH_SOURCE_LINE}[public]", GH)]),
     ("one page of a secret list read as all of it", GHC, '            need(len(value[key]) == value["total_count"], "github",',
      '            need(True, "github",', [T(GH_REFUSED, GH)]),
     ("a repository listed twice read twice", GHC,

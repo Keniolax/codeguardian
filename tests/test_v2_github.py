@@ -334,21 +334,24 @@ def _as_user(data, listing):
     data["listing"] = listing
 
 
-def test_private_repository_a_public_listing_leaves_out_is_kept_not_deleted(tmp_path):
+@pytest.mark.parametrize("listing", ["owner", "public"])
+def test_private_repository_any_listing_leaves_out_is_kept_unconfirmed_and_goes_stale(tmp_path, listing):
     store, pipe = built(tmp_path, lambda d: _as_user(d, "owner"))
     assert store.entity(PAY)["attrs"]["private"] is True
     data = fx()
-    _as_user(data, "public")
-    data["repositories"] = [e for e in data["repositories"] if not e["repository"]["private"]]
+    _as_user(data, listing)
+    _without(data, "payments-api", "web-frontend")
     snap(tmp_path, pipe, data, at=LATER)
-    # The token could list only public repositories, so payments-api is not known to be gone.
+    # Any token, the owner's own included, can be too narrow to list a private repository, so
+    # payments-api is not known to be gone: it and its key stay.
     assert store.entity(PAY) is not None and store.entity(READ_KEY) is not None
-    line = next(x for x in render.sources(store, NOW) if "github.state" in x)
-    assert "private repositories of example\\-org (the token is not the account" in line.replace("\\(", "(")
-    # Control: the owner's own listing without it means it is gone.
-    data["listing"] = "owner"
-    snap(tmp_path, pipe, data, at="2026-11-14T10:05:00Z")
-    assert store.entity(PAY) is None and store.entity(READ_KEY) is None
+    # Control: every listing shows a public repository, so web-frontend left out is gone.
+    assert store.entity(WEB) is None and store.entity(WRITE_KEY) is None
+    # The kept repository was not confirmed at 10:00, so a day after 09:55 it is stale.
+    a_day_later = "2026-11-15T09:56:00Z"
+    assert store.is_stale(store.entity(PAY), a_day_later)
+    # Control: docs-site, which the same listing named, is not stale at that time.
+    assert not store.is_stale(store.entity(DOCS), a_day_later)
 
 
 def _without(data, *names):
@@ -381,16 +384,23 @@ def test_repository_whose_privacy_is_not_known_is_kept_when_a_listing_leaves_it_
     assert store.entity(WEB) is None
 
 
-def test_github_source_line_names_what_the_export_does_not_read(tmp_path):
-    store, _ = built(tmp_path)
-    line = next(x for x in render.sources(store, NOW) if "github.state" in x)
-    for text in ("private repositories of example\\-org that the token cannot see",
-                 "bypass lists of rulesets and branch protection", "organisation and environment secrets"):
+LISTING_NOTES = {
+    "organization": "private repositories of example\\-org that the token cannot see (an organisation lists",
+    "owner": "private repositories of example\\-org that the token cannot see (the account",
+    "public": "private repositories of example\\-org (the token is not the account",
+}
+
+
+@pytest.mark.parametrize("listing", sorted(LISTING_NOTES))
+def test_github_source_line_names_what_the_export_does_not_read(tmp_path, listing):
+    store, _ = built(tmp_path, None if listing == "organization" else (lambda d: _as_user(d, listing)))
+    line = next(x for x in render.sources(store, NOW) if "github.state" in x).replace("\\(", "(")
+    # Every listing, the owner's own included, can leave out private repositories.
+    for text in (LISTING_NOTES[listing], "bypass lists of rulesets and branch protection",
+                 "organisation and environment secrets"):
         assert text in line
-    # Control: the owner's own listing names no private repositories.
-    store, _ = built(tmp_path, lambda d: _as_user(d, "owner"))
-    line = next(x for x in render.sources(store, NOW) if "github.state" in x)
-    assert "private repositories" not in line and "bypass lists" in line
+    # Control: the line gives the note of this listing, not that of another.
+    assert not any(note in line for other, note in LISTING_NOTES.items() if other != listing)
 
 
 # --- the collector refuses an export that is partial or mixed ---------------------------------
