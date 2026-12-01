@@ -54,6 +54,14 @@ REPEAT_FIRST = "test_noted_repeat_exits_2_before_a_refusal_in_the_same_ingest"
 REPEAT_EVERY = "test_repeat_names_every_source_and_every_reason_that_is_not_current"
 REPEAT_FAILED = "test_noted_repeat_is_named_when_another_collector_fails_in_the_same_ingest"
 INGEST_CODES = "test_ingest_help_names_every_code_ingest_exits_with"
+APPLIED_FAILED = "test_snapshot_applied_after_a_newer_failed_export_notes_it_and_exits_2"
+APPLIED_STALE = "test_snapshot_applied_past_its_refresh_period_notes_it_and_exits_2"
+APPLIED_AWS = "test_aws_snapshot_two_days_older_than_now_is_applied_with_the_stale_note"
+APPLIED_ONLY = "test_one_ingest_notes_only_the_applied_source_that_is_not_current"
+APPLIED_FIRST = "test_noted_applied_snapshot_exits_2_before_a_refusal_in_the_same_ingest"
+APPLIED_CONFLICT = "test_conflict_at_or_after_an_applied_snapshot_is_noted_on_it"
+APPLIED_FORGE = "test_applied_snapshot_note_on_a_failed_source_cannot_forge_a_line"
+APPLIED_FAILS = "test_noted_applied_snapshot_is_named_when_another_collector_fails_in_the_same_ingest"
 RESTS_ON = "test_an_answer_rests_on_the_find_type_each_edge_and_each_step_end"
 TYPE_SRC = "test_type_sources_name_the_collector_of_every_entity_and_edge_in_the_models"
 ASK_IRSA = "test_ask_filter_on_irsa_status_rests_on_the_aws_collector_too"
@@ -135,6 +143,11 @@ UNK_ENTRIES = (
 
 def T(name, file=CHAIN):
     return f"{file}::{name}"
+
+
+# Slice 2h: every test of an applied snapshot whose source is not current.
+APPLIED_TESTS = [T(t, SOURCES) for t in (APPLIED_FAILED, APPLIED_STALE, APPLIED_AWS, APPLIED_ONLY, APPLIED_FIRST,
+                                         APPLIED_CONFLICT, APPLIED_FORGE, APPLIED_FAILS)]
 
 
 DENY_TEST = "test_default_deny_removes_the_path_and_removing_it_brings_back_the_same_finding"
@@ -1107,7 +1120,7 @@ MUTANTS = [
     ("reach usage printed on stdout, the answer channel (O7)", CLI, "        parser.print_usage(sys.stderr)",
      "        parser.print_usage(sys.stdout)", [T("test_reach_usage_errors_exit_3_not_2", SHADOW)]),
     ("a failed source's error printed unescaped (O8)", V2 + "render.py", "{safe(s['error'] or '')}",
-     "{s['error'] or ''}", [T(FORGE, SHADOW), T(ASK_FORGE, SOURCES)]),
+     "{s['error'] or ''}", [T(FORGE, SHADOW), T(ASK_FORGE, SOURCES), T(APPLIED_FORGE, SOURCES)]),
     ("reach prints pod names unescaped (O9)", CLI, 'print(f"{answer}: {term(a.src)} -> {term(a.dst)}',
      'print(f"{answer}: {a.src} -> {a.dst}', [T("test_reach_escapes_the_pod_names_it_prints", SHADOW)]),
     ("a snapshot exactly one refresh period old read as stale (O12)", V2 + "render.py",
@@ -1366,12 +1379,13 @@ MUTANTS = [
     ("a repeat's note not printed", CLI, '                print(f"note: {term(line)}")', "                pass",
      [T(f"{REPEAT_NOTED}[{c}]", SOURCES) for c in NOT_CURRENT_CASES] + [T(REPEAT_FIRST, SOURCES)]),
     ("a repeat's note does not say the snapshot sent again shows nothing", CLI,
-     '                print(f"note: sending this snapshot again', '                pass  # print(f"note: sending this snapshot again',
+     'print(f"note: sending this snapshot again does not show that the facts of {name} still hold" if repeat\n',
+     'print("" if repeat\n',
      [T(f"{REPEAT_NOTED}[{c}]", SOURCES) for c in NOT_CURRENT_CASES] + [T(REPEAT_FIRST, SOURCES)]),
     ("a noted repeat exits 0", CLI, "    return 2 if noted else 3 if refused else 0", "    return 3 if refused else 0",
      [T(f"{REPEAT_NOTED}[{c}]", SOURCES) for c in NOT_CURRENT_CASES] + [T(REPEAT_FIRST, SOURCES)]),
     ("a refusal's exit 3 comes before a noted repeat's 2", CLI, "    return 2 if noted else 3 if refused else 0",
-     "    return 3 if refused else 2 if noted else 0", [T(REPEAT_FIRST, SOURCES)]),
+     "    return 3 if refused else 2 if noted else 0", [T(REPEAT_FIRST, SOURCES), T(APPLIED_FIRST, SOURCES)]),
     # The review of slice 2f: every source and every reason, a failure in the same ingest, exit 1.
     ("a repeat notes only the first reason its source is not current", CLI,
      '            for line in held:\n                print(f"note: {term(line)}")\n',
@@ -1384,7 +1398,7 @@ MUTANTS = [
      '            held = not_current(store, name, clock.now()) if name != "ai.inventory" else []',
      [T(REPEAT_EVERY, SOURCES)]),
     ("a repeat's last note dropped when another collector failed", CLI, "            if held:\n                print(",
-     "            if held and not errors:\n                print(", [T(REPEAT_FAILED, SOURCES)]),
+     "            if held and not errors:\n                print(", [T(REPEAT_FAILED, SOURCES), T(APPLIED_FAILS, SOURCES)]),
     ("ingest's help does not name exit 1", CLI,
      'in the model, 1 the options were refused"\n                " and the model is unchanged, 2 a',
      'in the model,"\n                " 2 a', [T(INGEST_CODES, SOURCES)]),
@@ -1721,6 +1735,36 @@ MUTANTS = [
     ("an attr not in the table read as not known", SCHEMA,
      "    if (etype, attr) not in UNKNOWN_ATTRS:\n        return False\n",
      "    if (etype, attr) not in UNKNOWN_ATTRS:\n        return True\n", [T(UNK_KNOWN_NONE, UNK)]),
+    # Slice 2h: an applied snapshot of a source that is not current is noted.
+    ("an applied snapshot not checked", CLI,
+     '        for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"] or n in changes["applied"]]:',
+     '        for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"]]:',
+     [*APPLIED_TESTS, T(GH_MANIFEST, GH)]),
+    ("the pipeline reports no source as applied", PL, '        admitted = changes["applied"]\n',
+     '        admitted = []\n', [T(APPLIED_FAILED, SOURCES), T(APPLIED_STALE, SOURCES), T(APPLIED_FAILS, SOURCES)]),
+    ("only the first source applied in one snapshot is checked", CLI, ' or n in changes["applied"]]:',
+     ' or n in changes["applied"][:1]]:', [T(APPLIED_AWS, SOURCES)]),
+    ("an applied snapshot's last note left empty", CLI,
+     '                      else f"note: {name} was applied, but its facts may not hold now")',
+     '                      else "")', [T(APPLIED_FAILED, SOURCES), T(APPLIED_STALE, SOURCES), T(APPLIED_CONFLICT, SOURCES)]),
+    ("an applied snapshot's last note names k8s.state whatever was applied", CLI,
+     'else f"note: {name} was applied, but', 'else f"note: k8s.state was applied, but',
+     [T(APPLIED_AWS, SOURCES), T(APPLIED_ONLY, SOURCES), T(GH_MANIFEST, GH)]),
+    ("a noted applied snapshot exits 0", CLI, "                noted.append(name)\n",
+     "                noted.append(name) if repeat else None\n",
+     [t for t in APPLIED_TESTS if APPLIED_FAILS not in t] + [T(GH_MANIFEST, GH)]),
+    ("an applied snapshot checked for staleness only", CLI, "            held = not_current(store, name, clock.now())",
+     '            held = [x for x in not_current(store, name, clock.now()) if repeat or "STALE" in x]',
+     [T(APPLIED_FAILED, SOURCES), T(APPLIED_FIRST, SOURCES), T(APPLIED_CONFLICT, SOURCES), T(APPLIED_FORGE, SOURCES),
+      T(APPLIED_FAILS, SOURCES)]),
+    ("an applied snapshot checked for a failure only", CLI, "            held = not_current(store, name, clock.now())",
+     '            held = [x for x in not_current(store, name, clock.now()) if repeat or "FAILED" in x]',
+     [T(APPLIED_STALE, SOURCES), T(APPLIED_AWS, SOURCES), T(APPLIED_ONLY, SOURCES), T(APPLIED_CONFLICT, SOURCES)]),
+    ("an applied snapshot judged at its own time, not now", CLI, "            held = not_current(store, name, clock.now())",
+     '            held = not_current(store, name, clock.now() if repeat else (job["at"] or clock.now()))',
+     [T(APPLIED_STALE, SOURCES), T(APPLIED_AWS, SOURCES), T(APPLIED_ONLY, SOURCES)]),
+    ("ingest's help leaves out an applied snapshot", CLI, "2 a collector failed, a snapshot applied or sent again is of a",
+     "2 a collector failed, a snapshot sent again is of a", [T(INGEST_CODES, SOURCES)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
