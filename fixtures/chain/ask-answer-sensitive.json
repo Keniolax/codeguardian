@@ -1,0 +1,1 @@
+{"query": {"find": "s3_bucket", "where": [{"attr": "sensitive", "op": "eq", "value": true}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: buckets whose sensitive attr is true."}

@@ -1,0 +1,19 @@
+{
+  "example-agent-kb": {
+    "TagSet": [
+      {
+        "Key": "data-classification",
+        "Value": "internal"
+      }
+    ]
+  },
+  "example-finance-records": {
+    "Error": {
+      "Code": "AccessDenied",
+      "Message": "Access Denied"
+    }
+  },
+  "example-web-assets": {
+    "TagSet": []
+  }
+}
