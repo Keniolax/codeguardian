@@ -349,11 +349,48 @@ that attr from the IAM roles. With no AWS export, a query for "trust verified" a
 "no rows" with exit 0. After a failed AWS export it answered from the old roles with no
 note. A model call that failed, or a saved answer that could not be read, exited 1 with a
 Python traceback. It now prints "no answer" and the reason, escaped, and exits 2. One gap
-is open. A filter on an attr whose value the model does not know leaves that entity out:
-with the tags of one bucket unreadable, `findings` opens `POST-S3-001` for it, but a query
-for sensitive buckets answers "no rows" with exit 0. After the fixes, 391 tests pass (107
-for v1, 284 for v2), and the mutation run removes 363 controls: 534 mutant-test pairs,
-all caught.
+was left open. A filter on an attr whose value the model does not know left that entity
+out: with the tags of one bucket unreadable, `findings` opened `POST-S3-001` for it, but a
+query for sensitive buckets answered "no rows" with exit 0. The next paragraph says how
+`ask` handles it now. After the fixes, 391 tests pass (107 for v1, 284 for v2), and the
+mutation run removes 363 controls: 534 mutant-test pairs, all caught.
+
+For most attrs, a collector that cannot read a value writes `null`. A repository's
+`default_branch_checks` is "not evaluated" when neither of its two check answers could be read. `UNKNOWN_ATTRS` in
+`schema.py` lists the 17 attrs where such a value means "not read". A role's or a user's
+`admin_wildcard` is in the list too: it is not known when it is not true and a policy
+document was not read or a part of a policy was not evaluated. A permissions boundary is
+such a part, so `false` under a boundary is marked, although it is known. An attr whose
+`null` has a meaning of its own, such as `irsa_status` (no IRSA annotation), is not in the
+list. A filter on a listed attr whose value is not known neither matches nor drops the
+entity. `ask` lists the entity's rows with `(not evaluated: <attr>)` at the end, prints a
+note after the rows with the number of such entities, and exits 2. A condition on a known
+attr that fails still drops the entity. Rows that match still print. Marked rows count
+toward the limit. To see it, ingest the chain with the finance bucket's tags unreadable,
+and ask for sensitive buckets:
+
+```
+F=fixtures/chain
+.venv/bin/python -m codeguardian ingest --db unknown.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags-denied.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian ask --db unknown.db --now 2026-11-14T10:30:00Z --question "Which buckets hold sensitive data?" \
+  --provider recorded --answer $F/ask-answer-sensitive.json
+```
+
+Measured on 2026-12-01 at commit `a896be0` on the `v2/ask-unknown` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. The saved answer in
+`ask-answer-sensitive.json` is written by hand.
+
+- On `main` at `813100e`, the `ask` above printed "- no rows" and exited 0. On this branch
+  it lists `example-finance-records` with `(not evaluated: sensitive)`, then the note "1
+  s3_bucket entity could not be evaluated for sensitive, so the answer counts as not
+  evaluated", and exits 2. `findings` lists `POST-S3-001` for the same bucket.
+- On the GitHub fixture with a 403 for the rules and the branch of every repository, a
+  query for `default_branch_checks eq none` lists all three repositories, marked. On the
+  fixture as exported, it lists only `web-frontend`, which has no required check.
+- 497 tests pass (107 for v1, 390 for v2, of which 32 are for this change). The
+  mutation run removes 530 controls one at a time: 766 mutant-test pairs, all caught.
 
 The NetworkPolicy layout of a cluster used in the course, written by hand from the
 reference: namespace `shop` has a default-deny policy and an allow from namespaces
