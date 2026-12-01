@@ -464,6 +464,23 @@ CASES = {
 }
 
 
+def test_an_attr_whose_none_has_a_meaning_of_its_own_is_known(tmp_path):
+    # irsa_status None: the service account has no IRSA annotation. tags_error None: the
+    # tags were read. Neither is in the table, so neither is "not known".
+    store = _aws_model()(tmp_path)
+    for etype, attr, eid in (("service_account", "irsa_status", "k8s:service_account:lab/agents/default"),
+                             ("s3_bucket", "tags_error", KB)):
+        assert store.entity(eid)["attrs"][attr] is None and not not_known(etype, attr, store.entity(eid)["attrs"])
+    result = run(store, query("service_account", cond("irsa_status", "empty")))
+    assert {r["id"] for r in result["rows"]} == {f"k8s:service_account:lab/{n}" for n in
+                                                ("agents/default", "monitoring/node-exporter", "web/default")}
+    assert all(r["not_evaluated"] == [] for r in result["rows"]) and result["not_evaluated"] is None
+    # Control: a None the collector writes for a value it could not read is not known.
+    (tmp_path / "denied").mkdir()
+    store = _aws_model(edit_tags=_tags(None))(tmp_path / "denied")
+    assert not_known("s3_bucket", "sensitive", store.entity(FINANCE)["attrs"])
+
+
 def test_the_table_names_typed_attrs_and_each_entry_has_a_case():
     assert all(a in ENTITY_TYPES[t][2] for t, a in UNKNOWN_ATTRS)
     assert set(CASES) == set(UNKNOWN_ATTRS)

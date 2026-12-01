@@ -110,6 +110,7 @@ UNK_HELP = "test_ask_help_names_a_row_not_evaluated_under_exit_2"
 UNK_TABLE = "test_the_table_names_typed_attrs_and_each_entry_has_a_case"
 UNK_CASE = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
 UNK_COND_ADMIN = "test_role_whose_grant_of_everything_has_a_condition_is_listed_for_admin_wildcard"
+UNK_KNOWN_NONE = "test_an_attr_whose_none_has_a_meaning_of_its_own_is_known"
 # Each entry of UNKNOWN_ATTRS, as its line in schema.py, and the case that needs it.
 UNK_ENTRIES = (
     ('("s3_bucket", "sensitive"): None,', "s3_bucket.sensitive"),
@@ -1717,6 +1718,9 @@ MUTANTS = [
     ("a grant of everything without a Condition marked not evaluated", V2 + "policy.py",
      '                if conditional:\n                    markers.add(f"{where}: Condition on a grant',
      '                if True:\n                    markers.add(f"{where}: Condition on a grant', [T(UNK_COND_ADMIN, UNK)]),
+    ("an attr not in the table read as not known", SCHEMA,
+     "    if (etype, attr) not in UNKNOWN_ATTRS:\n        return False\n",
+     "    if (etype, attr) not in UNKNOWN_ATTRS:\n        return True\n", [T(UNK_KNOWN_NONE, UNK)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
