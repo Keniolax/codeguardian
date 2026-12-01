@@ -481,12 +481,13 @@ own data, not by when it arrives.
   nothing, and `ingest` exits 0. But if that collector is not current (its last export
   failed, its last good snapshot is past the refresh period, or a snapshot of it was
   refused as a conflict), `ingest` adds a note in the words of `findings` and exits 2: a
-  snapshot sent again does not show that the facts still hold. In one `ingest`, that exit
-  2 comes before a refusal's 3. A different snapshot with the same time as one already
-  taken is refused and listed as not evaluated, because which of the two held is not
-  known. A broken export older than the last good one does not mark its collector failed.
-  A good snapshot older than a broken export, or taken at the same time, does not clear
-  the failure.
+  snapshot sent again does not show that the facts still hold. After `ingest` applies a
+  snapshot, it makes the same check: if the collector is still not current, `ingest` adds
+  the note and exits 2. In one `ingest`, that exit 2 comes before a refusal's 3. A
+  different snapshot with the same time as one already taken is refused and listed as not
+  evaluated, because which of the two held is not known. A broken export older than the
+  last good one does not mark its collector failed. A good snapshot older than a broken
+  export, or taken at the same time, does not clear the failure.
 - An IAM change record for a role the model does not hold yet waits. When a snapshot
   brings the role, the record applies unless it is older than that snapshot. A record
   with the same time as a snapshot counts after it, whichever of the two arrives first.
@@ -513,14 +514,54 @@ recorded fixtures. The notes held for each one: three collectors not current in 
 and a pod name with a newline, escape codes and markup in the error text. Five checks
 behind the notes had no test; each has one now. The review fixed one fault: `ingest
 --help` named the exit codes 0, 2 and 3, but `ingest` exits 1 when it refuses its options
-and 2 when it cannot parse the command line. The help now names both. One gap is open.
-`ingest` applies a new snapshot that is older than a failed export, or already past its
-refresh period, and exits 0 with no note, while `findings` then says FAILED or STALE.
-After the fixes, 393 tests pass (107 for v1, 286 for v2), and the mutation run removes
-362 controls: 549 mutant-test pairs, all caught.
+and 2 when it cannot parse the command line. The help now names both. After the fixes,
+393 tests pass (107 for v1, 286 for v2), and the mutation run removes 362 controls: 549
+mutant-test pairs, all caught. One gap was left open. `ingest` applied a new snapshot that
+was older than a failed export, or already past its refresh period, and exited 0 with no
+note, while `findings` then said FAILED or STALE. The next paragraph says how `ingest`
+handles it now.
 
-After the commands above, print the history, then give `ingest` an AWS export older than
-the one it holds:
+A snapshot that `ingest` applies does not always make its collector current. A snapshot
+older than a failed export, but newer than the last good one, is applied, and the failure
+still stands. A snapshot already past its refresh period when it arrives is stale at once.
+In such a case `ingest` prints the reason in the words of `findings`, then the line
+`note: <source> was applied, but its facts may not hold now`, and exits 2. This is also
+true for a deliberate backfill of old data, so a script that backfills must read the note.
+A snapshot of a collector that is current exits 0 with no note, whether `ingest` applies it
+or it was sent again. The help of `ingest` now gives exit 2 to "a snapshot applied or sent
+again" of a source that is not current. To see it, apply the course layout 65 minutes after
+it was taken:
+
+```
+.venv/bin/python -m codeguardian ingest --db late.db --now 2026-11-14T11:00:00Z --at 2026-11-14T09:55:00Z \
+  --cluster course --k8s $N/shop.json; echo "exit $?"
+```
+
+Measured on 2026-12-01 at commit `ce27b00` on the `v2/ingest-current` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on the recorded fixtures:
+
+- On `v2/ask-unknown` at `0c68895`, the command above printed "opened 1, resolved 0
+  findings" and exited 0. The same snapshot sent again printed the STALE note and exited
+  2. On this branch the first send also prints the STALE note and exits 2. With `--now
+  2026-11-14T10:30:00Z` it exits 0 with no note.
+- The course layout at 09:50, a broken export at 10:10, then the layout without its
+  policies at 09:55: at `0c68895`, the last `ingest` printed "opened 1, resolved 1
+  findings" and exited 0, while `findings` said FAILED. Now it prints the FAILED note first
+  and exits 2. In both, the model holds the 09:55 layout.
+- The chain's AWS export, applied two days after it was taken, exited 0 at `0c68895`. Now
+  it prints the STALE note and exits 2. Applied one hour after it was taken, it exits 0
+  with no note.
+- Through `ingest`, a conflict is recorded only at a time for which the journal already
+  holds a snapshot. A snapshot applied later is newer than the conflict, so the conflict is
+  history and gives no note. A search of 7,380 orders of one to four k8s snapshots (two
+  contents and a broken file, at three times) gave 10,300 applied snapshots and no conflict
+  note on any of them. One test writes such a journal entry by hand, to show that the check
+  covers a conflict too.
+- 507 tests pass (107 for v1, 400 for v2, of which 8 are new for this change). The mutation
+  run removes 543 controls one at a time: 812 mutant-test pairs, all caught.
+
+After the chain commands above, print the history, then give `ingest` an AWS export older
+than the one it holds:
 
 ```
 .venv/bin/python -m codeguardian findings --db demo.db --now 2026-11-14T10:30:00Z --history
