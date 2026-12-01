@@ -246,10 +246,17 @@ def explanation(result):
 def answer(result):
     out = [f"Query (written by {safe(result.get('served_by') or 'no model')}, checked and run read-only):",
            safe(json.dumps(result["query"], sort_keys=True), 2000), f"Note: {safe(result.get('note', ''), 500)}", ""]
+    # The attr names of a mark come from UNKNOWN_ATTRS in schema.py, never from the data.
     out += [f"- {safe(r['id'], 300)}" + (f" (from {safe(r['from'], 300)})" if r["from"] != r["id"] else "")
+            + (f" (not evaluated: {', '.join(r['not_evaluated'])})" if r.get("not_evaluated") else "")
             for r in result["rows"]] or ([] if result.get("cannot_match") else ["- no rows"])
     if result["truncated"]:
         out.append("(stopped at the limit)")
+    unknown = result.get("not_evaluated")
+    if unknown:
+        n = unknown["entities"]
+        out.append(f"note: {n} {result['query']['find']} {'entity' if n == 1 else 'entities'} could not be evaluated"
+                   f" for {', '.join(unknown['attrs'])}, so the answer counts as not evaluated")
     gap = result.get("cannot_match")
     if gap:
         joins = gap["joins"]

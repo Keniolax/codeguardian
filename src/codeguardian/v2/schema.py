@@ -149,6 +149,47 @@ ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
 }
 
+# (entity type, attr) -> when the value its collector wrote means "not read", so a filter
+# on it can neither match nor drop the entity. Most are None: the tags of a bucket, a
+# policy document, a NetworkPolicy's egress rules or a GitHub answer could not be read. A
+# repository's default_branch_checks is the text "not evaluated". admin_wildcard is True
+# only when a policy the collector read grants every action on every resource, so any other
+# value is not known while the entity has a policy document it could not read or a part
+# it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
+# though False is known under it. An attr whose None has a meaning of its own, such as
+# irsa_status (no IRSA annotation), is not here.
+NOT_EVALUATED = "not evaluated"
+UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")
+UNKNOWN_ATTRS = {
+    ("s3_bucket", "sensitive"): None,
+    ("iam_policy", "document"): None,
+    ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
+    ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
+    ("network_policy", "egress_rules"): None,
+    ("repository", "private"): None,
+    ("repository", "archived"): None,
+    ("repository", "default_branch"): None,
+    ("repository", "ruleset_checks"): None,
+    ("repository", "protection_checks"): None,
+    ("repository", "default_branch_checks"): NOT_EVALUATED,
+    ("repository", "default_workflow_permissions"): None,
+    ("repository", "actions_can_approve_pull_requests"): None,
+    ("workflow", "state"): None,
+    ("ruleset", "source_type"): None,
+    ("ruleset", "target"): None,
+    ("ruleset", "enforcement"): None,
+}
+
+
+def not_known(etype, attr, attrs):
+    """Whether an entity of etype, with these attrs, holds no known value of attr."""
+    if (etype, attr) not in UNKNOWN_ATTRS:
+        return False
+    when, value = UNKNOWN_ATTRS[(etype, attr)], attrs.get(attr)
+    if when == UNREAD_POLICIES:
+        return value is not True and any(attrs.get(k) for k in UNREAD_POLICIES)
+    return value is None if when is None else value == when
+
 EVENT_SOURCES = {
     "aws.cloudtrail": "cloud",
     "k8s.audit": "kubernetes",

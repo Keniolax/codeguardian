@@ -17,14 +17,16 @@ The language tells the model what each edge type means and which entity types it
 An empty answer from a walk step that no edge in the model can take says nothing about
 the data, so the answer names that step instead of reading as "none". An answer also rests
 on the collectors that write the types and edges the query names; `sources` lists them, so
-the command can say when one of them is not current.
+the command can say when one of them is not current. A filter on an attr whose value the
+collector could not read (UNKNOWN_ATTRS in schema.py) neither matches nor drops an entity:
+its rows are listed, marked with that attr, so the answer counts as not evaluated.
 """
 
 import json
 
 from . import rules as R
 from .schema import (ATTR_SOURCES, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES, TYPE_SOURCES,
-                     edge_sources)
+                     UNKNOWN_ATTRS, edge_sources, not_known)
 
 MAX_LIMIT = 100
 KEYS = {"find", "where", "related", "limit"}
@@ -109,21 +111,51 @@ def check_query(q):
     return {"find": q["find"], "where": where, "related": related, "limit": limit}
 
 
+def unknown(q, attrs):
+    """The attrs, named as UNKNOWN_ATTRS names them, that the "where" of a checked query
+    filters on and whose value on this entity is not known; None when a condition on a known
+    attr does not hold. A condition on an attr that is not known neither matches nor drops."""
+    named = {c["attr"] for c in q["where"]}
+    out = [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in named and not_known(t, a, attrs)]
+    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):
+        return out
+    return None
+
+
+def held(q, rows):
+    """How many "find" entities gave rows that carry attrs not known, and those attrs in
+    the order UNKNOWN_ATTRS lists them for the "find" type; None when every row was
+    evaluated."""
+    marked = [r for r in rows if r["not_evaluated"]]
+    if not marked:
+        return None
+    names = {a for r in marked for a in r["not_evaluated"]}
+    return {"entities": len({r["from"] for r in marked}),
+            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names]}
+
+
 def run(store, q):
-    """Run a checked query. It only reads: entities by type, and edges by node."""
+    """Run a checked query. It only reads: entities by type, and edges by node. An entity
+    whose filtered attr is not known gives its rows marked with that attr, so a filter on
+    a value the collector could not read does not read as "no such entity"."""
     q = check_query(q)
-    matches = [e for e in store.entities(q["find"]) if all(R.check(c, e["attrs"]) for c in q["where"])]
-    rows = []
-    for e in matches:
+    rows, truncated = [], False
+    for e in store.entities(q["find"]):
+        marks = unknown(q, e["attrs"])
+        if marks is None:
+            continue
         reached = R.walk(store, {e["id"]}, q["related"]) if q["related"] else {e["id"]}
         for rid in sorted(reached):
-            rows.append({"from": e["id"], "id": rid})
+            rows.append({"from": e["id"], "id": rid, "not_evaluated": marks})
             if len(rows) >= q["limit"]:
-                return {"query": q, "rows": rows, "truncated": True, "cannot_match": None}
+                truncated = True
+                break
+        if truncated:
+            break
     gap = None
     if not rows and q["related"]:
         gap = cannot_match(store, q)
-    return {"query": q, "rows": rows, "truncated": False, "cannot_match": gap}
+    return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows)}
 
 
 def cannot_match(store, q):
