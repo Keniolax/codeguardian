@@ -356,8 +356,9 @@ query for sensitive buckets answered "no rows" with exit 0. The next paragraph s
 mutation run removes 363 controls: 534 mutant-test pairs, all caught.
 
 For most attrs, a collector that cannot read a value writes `null`. A repository's
-`default_branch_checks` is "not evaluated" when neither of its two check answers could be read. `UNKNOWN_ATTRS` in
-`schema.py` lists the 17 attrs where such a value means "not read". A role's or a user's
+`default_branch_checks` is "not evaluated" when one of its two check answers could not be
+read and the other requires no check. `UNKNOWN_ATTRS` in `schema.py` lists the 17 attrs
+where such a value means "not read". A role's or a user's
 `admin_wildcard` is in the list too: it is not known when it is not true and a policy
 document was not read or a part of a policy was not evaluated. A permissions boundary is
 such a part, so `false` under a boundary is marked, although it is known. An attr whose
