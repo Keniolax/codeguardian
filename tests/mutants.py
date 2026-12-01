@@ -109,6 +109,7 @@ UNK_HOSTILE = "test_hostile_bucket_name_in_a_row_not_evaluated_cannot_forge_a_li
 UNK_HELP = "test_ask_help_names_a_row_not_evaluated_under_exit_2"
 UNK_TABLE = "test_the_table_names_typed_attrs_and_each_entry_has_a_case"
 UNK_CASE = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
+UNK_COND_ADMIN = "test_role_whose_grant_of_everything_has_a_condition_is_listed_for_admin_wildcard"
 # Each entry of UNKNOWN_ATTRS, as its line in schema.py, and the case that needs it.
 UNK_ENTRIES = (
     ('("s3_bucket", "sensitive"): None,', "s3_bucket.sensitive"),
@@ -1709,6 +1710,13 @@ MUTANTS = [
      '    ("ruleset", "enforcement"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
     *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
       for line, case in UNK_ENTRIES),
+    # Review of 2g: a Condition on a grant of every action on every resource is not evaluated.
+    ("a Condition on a grant of everything leaves no marker", V2 + "policy.py",
+     '                    markers.add(f"{where}: Condition on a grant of every action on every resource not evaluated")\n',
+     "                    pass\n", [T(UNK_COND_ADMIN, UNK)]),
+    ("a grant of everything without a Condition marked not evaluated", V2 + "policy.py",
+     '                if conditional:\n                    markers.add(f"{where}: Condition on a grant',
+     '                if True:\n                    markers.add(f"{where}: Condition on a grant', [T(UNK_COND_ADMIN, UNK)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

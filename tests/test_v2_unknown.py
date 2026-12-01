@@ -238,6 +238,43 @@ def test_role_with_a_policy_not_read_or_not_evaluated_is_listed_for_admin_wildca
     assert code == 0 and [line for line in out.splitlines() if line.startswith("- ")] == [row(FINANCE_REPORTS), row(ROLE)]
 
 
+def _grant_of_everything(condition):
+    """Give sentinel-agent an inline grant of every action on every resource, with or
+    without a Condition."""
+    def edit(data):
+        statement = {"Effect": "Allow", "Action": "*", "Resource": "*"}
+        if condition:
+            statement["Condition"] = {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+        role_entry(data, "sentinel-agent")["RolePolicyList"].append({"PolicyName": "example-admin", "PolicyDocument": {
+            "Version": "2012-10-17", "Statement": [statement]}})
+    return edit
+
+
+def test_role_whose_grant_of_everything_has_a_condition_is_listed_for_admin_wildcard(tmp_path, capsys):
+    # The resolver does not evaluate a Condition, so it cannot tell whether the grant holds.
+    # Before the fix, admin_wildcard read false with no marker: ask dropped the role for
+    # admin_wildcard eq true with exit 0, and no finding named it.
+    q = query("iam_role", cond("admin_wildcard", "eq", True))
+    db = _db(tmp_path, capsys, _aws(tmp_path, edit_iam=_grant_of_everything(True)))
+    attrs = Store(db).entity(ROLE)["attrs"]
+    assert attrs["admin_wildcard"] is False and attrs["not_evaluated"] == [
+        "inline:example-admin statement 0: Condition on a grant of every action on every resource not evaluated"]
+    assert ROLE in [f["primary_entity"] for f in Store(db).findings(status="open", rule_id="POST-IAM-003")]
+    code, out = _ask(tmp_path, capsys, db, q)
+    assert code == 2
+    assert [line for line in out.splitlines() if line.startswith("- ")] == [row(DEPLOYER), row(ROLE, "admin_wildcard")]
+    assert out.splitlines()[-1] == note(1, "iam_role", "admin_wildcard")
+    # Control: without the Condition the grant is read, so the role is known to be admin: a
+    # plain row, no marker, no note and exit 0.
+    db = _db(tmp_path, capsys, _aws(tmp_path, edit_iam=_grant_of_everything(False)), name="no-condition.db")
+    attrs = Store(db).entity(ROLE)["attrs"]
+    assert attrs["admin_wildcard"] is True and attrs["not_evaluated"] == []
+    assert ROLE not in [f["primary_entity"] for f in Store(db).findings(status="open", rule_id="POST-IAM-003")]
+    code, out = _ask(tmp_path, capsys, db, q)
+    assert code == 0 and "note:" not in out
+    assert [line for line in out.splitlines() if line.startswith("- ")] == [row(DEPLOYER), row(ROLE)]
+
+
 def test_a_known_condition_that_fails_drops_an_entity_whose_other_attr_is_not_known(tmp_path, capsys):
     db = _db(tmp_path, capsys, _aws(tmp_path, edit_tags=_tags(None)))
     code, out = _ask(tmp_path, capsys, db, query("s3_bucket", cond("sensitive", "eq", True),

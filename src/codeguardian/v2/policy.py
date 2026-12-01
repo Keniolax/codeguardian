@@ -7,6 +7,8 @@ object ARNs.
 
 What it does not handle, and how each shows up instead of a silent allow or deny:
 - Condition blocks: the grant is kept, and the edge says "Condition ... not evaluated".
+  A Condition on a grant of every action on every resource: admin_wildcard stays false,
+  and the role carries a marker.
 - Deny statements: nothing is subtracted; every edge of the role says a Deny was not
   evaluated.
 - NotAction, NotResource: the statement is skipped and the role carries a marker.
@@ -93,8 +95,13 @@ def resolve(policies, buckets, has_boundary=False):
                 continue
             actions, resources = _list(st.get("Action")), _list(st.get("Resource"))
             conditional = "Condition" in st
-            if "*" in actions and "*" in resources and not conditional:
-                admin = True
+            if "*" in actions and "*" in resources:
+                # A Condition may or may not hold, so the grant of everything is not known:
+                # admin_wildcard stays false and the role says why, as for NotAction.
+                if conditional:
+                    markers.add(f"{where}: Condition on a grant of every action on every resource not evaluated")
+                else:
+                    admin = True
             s3_actions = [a for a in actions if _could_be_s3(a)]
             if not s3_actions:
                 continue
