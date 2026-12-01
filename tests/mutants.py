@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source or GitHub files, has no mutant, or any test in the ask file after the three
-named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user, source and GitHub files
-every parametrized case must also have a mutant of its own.
+IAM user, source, GitHub or unknown-attr files, has no mutant, or any test in the ask file
+after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user, source,
+GitHub and unknown-attr files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -93,6 +93,42 @@ GH_SOURCE_LINE = 'test_github_source_line_names_what_the_export_does_not_read'
 GH_ARCHIVED = 'test_archived_flag_that_is_not_true_or_false_is_unknown'
 GH_PAGES = 'test_export_reads_every_page_of_a_list'
 GH_MANIFEST_TEXT = 'test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line'
+UNK = "tests/test_v2_unknown.py"
+SCHEMA = V2 + "schema.py"
+REN = V2 + "render.py"
+UNK_BUCKET = "test_bucket_whose_tags_could_not_be_read_is_listed_not_evaluated_and_exits_2"
+UNK_BUCKET_OPS = ("empty", "eq", "ne")
+UNK_CHECKS = "test_repositories_whose_checks_could_not_be_read_are_listed_for_checks_eq_none"
+UNK_WP = "test_workflow_permissions_that_could_not_be_read_are_listed_for_write"
+UNK_EVERY_ATTR = "test_a_row_and_the_note_name_every_filtered_attr_that_is_not_known"
+UNK_ROLE = "test_role_with_a_policy_not_read_or_not_evaluated_is_listed_for_admin_wildcard"
+UNK_DROP = "test_a_known_condition_that_fails_drops_an_entity_whose_other_attr_is_not_known"
+UNK_WALK = "test_a_walk_from_a_bucket_not_evaluated_marks_every_row_it_reaches"
+UNK_LIMIT = "test_rows_not_evaluated_count_toward_the_limit"
+UNK_HOSTILE = "test_hostile_bucket_name_in_a_row_not_evaluated_cannot_forge_a_line"
+UNK_HELP = "test_ask_help_names_a_row_not_evaluated_under_exit_2"
+UNK_TABLE = "test_the_table_names_typed_attrs_and_each_entry_has_a_case"
+UNK_CASE = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
+# Each entry of UNKNOWN_ATTRS, as its line in schema.py, and the case that needs it.
+UNK_ENTRIES = (
+    ('("s3_bucket", "sensitive"): None,', "s3_bucket.sensitive"),
+    ('("iam_policy", "document"): None,', "iam_policy.document"),
+    ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
+    ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
+    ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
+    ('("repository", "private"): None,', "repository.private"),
+    ('("repository", "archived"): None,', "repository.archived"),
+    ('("repository", "default_branch"): None,', "repository.default_branch"),
+    ('("repository", "ruleset_checks"): None,', "repository.ruleset_checks"),
+    ('("repository", "protection_checks"): None,', "repository.protection_checks"),
+    ('("repository", "default_branch_checks"): NOT_EVALUATED,', "repository.default_branch_checks"),
+    ('("repository", "default_workflow_permissions"): None,', "repository.default_workflow_permissions"),
+    ('("repository", "actions_can_approve_pull_requests"): None,', "repository.actions_can_approve_pull_requests"),
+    ('("workflow", "state"): None,', "workflow.state"),
+    ('("ruleset", "source_type"): None,', "ruleset.source_type"),
+    ('("ruleset", "target"): None,', "ruleset.target"),
+    ('("ruleset", "enforcement"): None,', "ruleset.enforcement"),
+)
 
 
 def T(name, file=CHAIN):
@@ -1266,8 +1302,8 @@ MUTANTS = [
     ("ask checks every collector, not those the answer rests on", CLI,
      'for name in sources(result["query"]) for line', 'for name in ("aws.state", "k8s.state", "ai.inventory") for line',
      [T(f"{ASK_NOT_CURRENT}[{c}]", SOURCES) for c in NOT_CURRENT_CASES]),
-    ("ask notes a source but exits 0", CLI, '        return 2 if held or result["cannot_match"] else 0',
-     '        return 2 if result["cannot_match"] else 0',
+    ("ask notes a source but exits 0", CLI, '        return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0',
+     '        return 2 if result["cannot_match"] or result["not_evaluated"] else 0',
      [T(ASK_NEVER_RAN, SOURCES)] + [T(f"{ASK_NOT_CURRENT}[{c}]", SOURCES) for c in NOT_CURRENT_CASES] + [T(ASK_FORGE, SOURCES), T(ASK_REFUSED, SOURCES)]),
     ("ask exits 2 with no note", CLI, '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
      "        for line in held:\n            pass\n        if held:",
@@ -1275,9 +1311,9 @@ MUTANTS = [
     ("ask notes a source without saying the answer is not evaluated", CLI,
      '            print("note: the answer below rests on facts that may not hold now, so it counts as not evaluated")',
      "            pass", [T(ASK_NEVER_RAN, SOURCES)] + [T(f"{ASK_NOT_CURRENT}[{c}]", SOURCES) for c in NOT_CURRENT_CASES] + [T(ASK_FORGE, SOURCES)]),
-    ("a query that cannot match exits 0", CLI, '        return 2 if held or result["cannot_match"] else 0',
-     "        return 2 if held else 0", [T(ASK_NO_MATCH, SOURCES)]),
-    ("an answer from current sources exits 2", CLI, '        return 2 if held or result["cannot_match"] else 0',
+    ("a query that cannot match exits 0", CLI, '        return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0',
+     '        return 2 if held or result["not_evaluated"] else 0', [T(ASK_NO_MATCH, SOURCES)]),
+    ("an answer from current sources exits 2", CLI, '        return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0',
      "        return 2", [T(ASK_NO_MATCH, SOURCES), T(ASK_NEVER_RAN, SOURCES)]
      + [T(f"{ASK_NOT_CURRENT}[{c}]", SOURCES) for c in NOT_CURRENT_CASES]),
     ("a refused query exits 0", CLI, '            print(f"query refused: {term(exc)}", file=sys.stderr)\n            return 2',
@@ -1618,6 +1654,61 @@ MUTANTS = [
      [T('test_a_detection_step_rests_on_the_collector_of_the_pair_it_walks_either_way', GH)]),
     ("a list longer than its total_count passed on", EXPORT, '    if len(items) != total:\n        raise ExportError(f"{what}: listed {len(items)} of {total}")\n',
      '    if len(items) < total:\n        raise ExportError(f"{what}: listed {len(items)} of {total}")\n', [T('test_list_longer_than_its_total_count_is_that_part_not_evaluated', GH)]),
+    # Slice 2g: a filter on an attr whose value the model does not know.
+    ("a filter on an attr not known drops the entity", ASKS,
+     '    out = [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in named and not_known(t, a, attrs)]',
+     '    out = []', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK), T(UNK_WP, UNK),
+                     T(UNK_WALK, UNK), T(UNK_LIMIT, UNK)]),
+    ("an entity whose filtered attr is not known matched plainly", ASKS,
+     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):\n        return out\n',
+     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):\n        return []\n',
+     [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_HOSTILE, UNK)]),
+    ("a known condition that fails ignored when another attr is not known", ASKS,
+     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):',
+     '    if out or all(R.check(c, attrs) for c in q["where"]):', [T(UNK_DROP, UNK)]),
+    ("a row marks only the first attr not known", ASKS, '        return out\n    return None\n',
+     '        return out[:1]\n    return None\n', [T(UNK_EVERY_ATTR, UNK)]),
+    ("the note names only the first attr not known", ASKS,
+     '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names]}',
+     '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names][:1]}', [T(UNK_EVERY_ATTR, UNK)]),
+    ("the note names an attr once for each type that has it", ASKS,
+     '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names]}',
+     '            "attrs": [a for t, a in UNKNOWN_ATTRS if a in names]}',
+     [T(f"{UNK_ROLE}[{why}]", UNK) for why in ("boundary", "not-evaluated-statement", "unknown-document")]),
+    ("the note counts rows, not entities", ASKS, '    return {"entities": len({r["from"] for r in marked}),',
+     '    return {"entities": len(marked),', [T(UNK_WALK, UNK)]),
+    ("rows not evaluated do not count toward the limit", ASKS, '            if len(rows) >= q["limit"]:\n',
+     '            if len([r for r in rows if not r["not_evaluated"]]) >= q["limit"]:\n', [T(UNK_LIMIT, UNK)]),
+    ("a row not evaluated printed without its mark", REN,
+     "            + (f\" (not evaluated: {', '.join(r['not_evaluated'])})\" if r.get(\"not_evaluated\") else \"\")\n", "",
+     [T(f"{UNK_BUCKET}[eq]", UNK), T(UNK_CHECKS, UNK), T(UNK_HOSTILE, UNK)]),
+    ("no note after rows not evaluated", REN, '    if unknown:\n        n = unknown["entities"]',
+     '    if False:\n        n = unknown["entities"]', [T(f"{UNK_BUCKET}[ne]", UNK), T(UNK_WP, UNK)]),
+    ("the note says entities for one", REN, "{'entity' if n == 1 else 'entities'}", "entities",
+     [T(f"{UNK_BUCKET}[empty]", UNK)]),
+    ("a row id in an answer printed raw", REN, "    out += [f\"- {safe(r['id'], 300)}\" + (",
+     "    out += [f\"- {r['id']}\" + (", [T(UNK_HOSTILE, UNK)]),
+    ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
+     ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
+    ("ask help leaves out a row not evaluated", CLI,
+     '" not be evaluated for an attr the query filters on)"))', '" not be evaluated)"))', [T(UNK_HELP, UNK)]),
+    ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
+     '    return value is None', [T(UNK_CHECKS, UNK), T(f"{UNK_CASE}[repository.default_branch_checks]", UNK)]),
+    ("a value that is falsy read as not known", SCHEMA, '    return value is None if when is None else value == when',
+     '    return not value if when is None else value == when', [T(f"{UNK_BUCKET}[eq]", UNK)]),
+    ("an admin grant that was read marked when a document was not", SCHEMA,
+     '        return value is not True and any(attrs.get(k) for k in UNREAD_POLICIES)',
+     '        return any(attrs.get(k) for k in UNREAD_POLICIES)', [T(f"{UNK_ROLE}[unknown-document]", UNK)]),
+    ("a policy document not read leaves admin_wildcard known", SCHEMA,
+     'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("not_evaluated",)',
+     [T(f"{UNK_ROLE}[unknown-document]", UNK), T(f"{UNK_CASE}[iam_user.admin_wildcard]", UNK)]),
+    ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
+     'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
+     [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
+    ("the table names an attr its type does not have", SCHEMA, '    ("ruleset", "enforcement"): None,\n}',
+     '    ("ruleset", "enforcement"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
+    *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
+      for line, case in UNK_ENTRIES),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
@@ -1635,12 +1726,12 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source and GitHub test, and every ask test since slice 2c."""
+    order, IAM user, source, GitHub and unknown-attr test, and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
-                       (SOURCES, lambda n: True), (GH, lambda n: True)):
+                       (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -1666,13 +1757,13 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH], cwd=ROOT, env=env, capture_output=True,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK], cwd=ROOT, env=env, capture_output=True,
                                text=True).stdout.split()
-    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH))
+    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK))
              and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
-    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH)) for n in loose):
+    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK)) for n in loose):
         return 1
     nodes = sorted(named)
     baseline = [n for n in nodes if pytest(n) != 0]
@@ -1701,7 +1792,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source and GitHub tests, all covered")
+          " order, ask, IAM user, source, GitHub and unknown-attr tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1
