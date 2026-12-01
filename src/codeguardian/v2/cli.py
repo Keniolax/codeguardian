@@ -43,8 +43,8 @@ def add_subcommands(sub):
     p.add_argument("--github-export", help="directory written by `python -m codeguardian.export github`;"
                                            " its manifest gives the time")
     p.epilog = ("exit status: 0 every snapshot applied or already in the model, 1 the options were refused"
-                " and the model is unchanged, 2 a collector failed, a snapshot sent again is of a source"
-                " that is not current (a note says why), or the command line was not understood, 3 a"
+                " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
+                " source that is not current (a note says why), or the command line was not understood, 3 a"
                 " snapshot was refused")
 
     p = common(sub.add_parser("watch", help="process events one by one as they arrive"))
@@ -203,6 +203,7 @@ def _ingest(a, store, pipe, clock):
     import ipaddress
 
     from .collectors import CollectorError, manifest
+    from .pipeline import SNAPSHOT_ORDER
     from .render import not_current, term
 
     if a.outside_source:
@@ -262,18 +263,23 @@ def _ingest(a, store, pipe, clock):
         except CollectorError as exc:
             errors.append(str(exc))
             stale = stale or getattr(exc, "marked_stale", True)
-            changes = getattr(exc, "changes", None) or {"opened": [], "resolved": [], "refused": [], "unchanged": []}
+            changes = getattr(exc, "changes", None) or {"opened": [], "resolved": [], "refused": [], "unchanged": [],
+                                                        "applied": []}
         opened, resolved = opened + len(changes["opened"]), resolved + len(changes["resolved"])
         refused += changes["refused"]
-        for name in changes["unchanged"]:
-            print(f"{name}: this snapshot is already in the model; nothing changed")
-            # A repeat proves nothing new: when the source failed, is stale or holds a
-            # conflict, the model's facts may not hold now, as findings says.
+        for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"] or n in changes["applied"]]:
+            repeat = name in changes["unchanged"]
+            if repeat:
+                print(f"{name}: this snapshot is already in the model; nothing changed")
+            # A repeat proves nothing new, and an applied snapshot does not make its source
+            # current: when the source failed, is stale or holds a conflict, the model's facts
+            # may not hold now, as findings says. A backfill past its refresh period counts.
             held = not_current(store, name, clock.now())
             for line in held:
                 print(f"note: {term(line)}")
             if held:
-                print(f"note: sending this snapshot again does not show that the facts of {name} still hold")
+                print(f"note: sending this snapshot again does not show that the facts of {name} still hold" if repeat
+                      else f"note: {name} was applied, but its facts may not hold now")
                 noted.append(name)
     store.commit()
     for name, verdict, reason in refused:

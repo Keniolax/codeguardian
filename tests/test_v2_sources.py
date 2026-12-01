@@ -14,6 +14,7 @@ import pytest
 from codeguardian.cli import main as cli
 from codeguardian.v2 import ask as ask_module
 from codeguardian.v2 import render
+from codeguardian.v2.collectors import manifest
 from codeguardian.v2.ask import sources
 from codeguardian.v2.explain import RecordedProvider
 from codeguardian.v2.pipeline import Pipeline
@@ -491,6 +492,8 @@ def test_ingest_help_names_every_code_ingest_exits_with(tmp_path, capsys):
     parts = re.split(r"(?:status:|,) (\d) ", epilog)
     meaning = dict(zip(parts[1::2], parts[2::2]))
     assert "command line was not understood" in meaning["2"], epilog
+    # Slice 2h: an applied snapshot of a source that is not current exits 2 too.
+    assert "a snapshot applied or sent again is of a source that is not current" in meaning["2"], epilog
 
 
 def test_noted_repeat_is_named_when_another_collector_fails_in_the_same_ingest(tmp_path, capsys):
@@ -514,3 +517,214 @@ def test_noted_repeat_is_named_when_another_collector_fails_in_the_same_ingest(t
     assert _ingest(db, *K8S, "--ai", str(broken_ai), at=SNAPSHOT_AT) == 2
     out = capsys.readouterr()
     assert out.out.splitlines() == [REPEAT] and out.err.startswith("collector failed: ai inventory: ")
+
+
+# --- a snapshot applied while its source is not current (slice 2h) -------------------------------
+
+COURSE = ["--cluster", "course", "--k8s", str(LAYOUT)]
+COURSE_NO_POLICY = ["--cluster", "course", "--k8s", str(LAYOUT.parent / "shop-no-policy.json")]
+COURSE_AT = "2026-11-14T09:50:00Z"
+TWO_DAYS_LATER = "2026-11-16T09:55:00Z"
+STALE_K8S = ("note: source k8s.state: STALE, last good run 2026-11-14T09:55:00.000000Z, older than its refresh"
+             " period of 1 h.")
+STALE_AWS = ("note: source aws.state: STALE, last good run 2026-11-14T09:55:00.000000Z, older than its refresh"
+             " period of 24 h.")
+
+
+def applied(name):
+    return f"note: {name} was applied, but its facts may not hold now"
+
+
+def _open_rules(db):
+    return sorted(f["rule_id"] for f in Store(db).findings(status="open"))
+
+
+def _aws_export(directory, at):
+    """An AWS export directory written by hand: the chain's three files and a manifest."""
+    directory.mkdir()
+    files = {}
+    for name in manifest.FILES["aws"].values():  # the export's file names are the fixture's
+        data = (FX / "aws" / name).read_bytes()
+        (directory / name).write_bytes(data)
+        files[name] = manifest.sha256(data)
+    (directory / manifest.MANIFEST["aws"]).write_text(json.dumps({
+        "format": manifest.FORMAT, "kind": "aws", "exported_at": at, "account_id": "111122223333", "files": files}))
+    return ["--aws-export", str(directory)]
+
+
+def test_snapshot_applied_after_a_newer_failed_export_notes_it_and_exits_2(tmp_path, capsys):
+    def course(name, fail):
+        db = str(tmp_path / f"{name}.db")
+        assert _ingest(db, *COURSE, at=COURSE_AT) == 0
+        if fail:
+            assert _ingest(db, "--cluster", "course", *_truncated(tmp_path), at=FAILED_AT) == 2
+        capsys.readouterr()
+        return db
+
+    # The course layout at 09:50, a broken export at 10:10, then the layout without its
+    # policies at 09:55: applied, but the 10:10 failure still stands.
+    db = course("failed", True)
+    assert _ingest(db, *COURSE_NO_POLICY) == 2
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    assert lines[0].startswith("note: source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z: k8s: "), lines
+    assert lines[1:] == [applied("k8s.state"), "opened 1, resolved 1 findings"]
+    assert out.err == ""
+    # The model holds the 09:55 state: the open path replaced the one held back by policy.
+    assert _open_rules(db) == ["PATH-EXPOSED-001"]
+    health = Store(db).source("k8s.state")
+    assert (health["status"], health["last_success"]) == ("failed", "2026-11-14T09:55:00.000000Z")
+    assert "source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z" in render.findings(Store(db), NOW)
+    # Control: the same two snapshots with no failed export between them.
+    db = course("ok", False)
+    assert _ingest(db, *COURSE_NO_POLICY) == 0
+    assert capsys.readouterr().out.splitlines() == ["opened 1, resolved 1 findings"]
+    assert _open_rules(db) == ["PATH-EXPOSED-001"]
+
+
+def test_snapshot_applied_past_its_refresh_period_notes_it_and_exits_2(tmp_path, capsys):
+    # The course layout at 09:55 with --now 11:00 is past the one-hour refresh period.
+    db = str(tmp_path / "stale.db")
+    assert _ingest(db, *COURSE, now="2026-11-14T11:00:00Z") == 2
+    out = capsys.readouterr()
+    assert out.out.splitlines() == [STALE_K8S, applied("k8s.state"), "opened 1, resolved 0 findings"]
+    assert out.err == ""
+    assert _open_rules(db) == ["PATH-EXPOSED-001-NP"]
+    # The first send now says as much as the second (slice 2f).
+    assert _ingest(db, *COURSE, now="2026-11-14T11:00:00Z") == 2
+    assert capsys.readouterr().out.splitlines() == [REPEAT, STALE_K8S, AGAIN, NONE_OPENED]
+    # Control: with --now 10:30 the snapshot is current.
+    db = str(tmp_path / "current.db")
+    assert _ingest(db, *COURSE, now="2026-11-14T10:30:00Z") == 0
+    assert capsys.readouterr().out.splitlines() == ["opened 1, resolved 0 findings"]
+
+
+def test_aws_snapshot_two_days_older_than_now_is_applied_with_the_stale_note(tmp_path, capsys):
+    # A backfill counts: an AWS export two days old is past its 24-hour refresh period.
+    db = str(tmp_path / "old.db")
+    assert _ingest(db, *AWS, now=TWO_DAYS_LATER) == 2
+    stale = capsys.readouterr()
+    lines = stale.out.splitlines()
+    assert lines[:2] == [STALE_AWS, applied("aws.state")] and lines[2].startswith("opened ")
+    assert stale.err == ""
+    # Control: one hour older than --now exits 0 with no note, and opens the same findings.
+    db = str(tmp_path / "hour.db")
+    assert _ingest(db, *AWS, now="2026-11-14T10:55:00Z") == 0
+    assert capsys.readouterr().out.splitlines() == lines[2:]
+    # Two applied sources in one snapshot, both past their period: each is named, in the
+    # order findings lists the sources.
+    db = str(tmp_path / "both.db")
+    assert _ingest(db, *AWS, *K8S, now=TWO_DAYS_LATER) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:4] == [STALE_AWS, applied("aws.state"), STALE_K8S, applied("k8s.state")], lines
+    assert lines[4].startswith("opened ") and len(lines) == 5
+
+
+def test_one_ingest_notes_only_the_applied_source_that_is_not_current(tmp_path, capsys):
+    # A k8s snapshot taken 35 minutes before --now and an AWS export two days old, in one
+    # ingest: only aws.state is noted.
+    db = str(tmp_path / "mixed.db")
+    assert _ingest(db, *_aws_export(tmp_path / "old", "2026-11-12T09:55:00Z"), *K8S) == 2
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    assert lines[0] == "AWS export of account 111122223333 taken at 2026-11-12T09:55:00.000000Z"
+    assert lines[1] == ("note: source aws.state: STALE, last good run 2026-11-12T09:55:00.000000Z, older than its"
+                        " refresh period of 24 h.")
+    assert lines[2] == applied("aws.state") and lines[3].startswith("opened ") and len(lines) == 4
+    assert "k8s.state" not in out.out and out.err == ""
+    # Control: the same export taken 40 minutes before --now gives no note.
+    db = str(tmp_path / "current.db")
+    assert _ingest(db, *_aws_export(tmp_path / "new", "2026-11-14T09:50:00Z"), *K8S) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "AWS export of account 111122223333 taken at 2026-11-14T09:50:00.000000Z"
+    assert lines[1].startswith("opened ") and len(lines) == 2
+
+
+def test_noted_applied_snapshot_exits_2_before_a_refusal_in_the_same_ingest(tmp_path, capsys):
+    def setup(name, fail):
+        db = str(tmp_path / f"{name}.db")
+        assert _ingest(db, *AWS, *K8S) == 0
+        assert _ingest(db, *AI, at=LATER) == 0
+        if fail:
+            assert _ingest(db, *_truncated(tmp_path), at=FAILED_AT) == 2
+        capsys.readouterr()
+        return db
+
+    # One ingest at 10:00: a k8s snapshot newer than the one the model holds but older than
+    # the failed export, and an AI inventory older than the one applied.
+    db = setup("failed", True)
+    assert _ingest(db, *K8S, *AI, at="2026-11-14T10:00:00Z") == 2
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    assert lines[0].startswith("note: source k8s.state: FAILED at "), lines
+    assert lines[1:] == [applied("k8s.state"), NONE_OPENED]
+    assert out.err.startswith("snapshot refused: ai.inventory: ")
+    # Control: with no failure the applied snapshot has no note and the refusal's 3 stands.
+    db = setup("ok", False)
+    assert _ingest(db, *K8S, *AI, at="2026-11-14T10:00:00Z") == 3
+    out = capsys.readouterr()
+    assert out.out.splitlines() == [NONE_OPENED] and out.err.startswith("snapshot refused: ai.inventory: ")
+
+
+def test_conflict_at_or_after_an_applied_snapshot_is_noted_on_it(tmp_path, capsys):
+    # Through ingest, a conflict is recorded only at a time the journal already holds, so a
+    # snapshot applied later makes it history. The journal entry is written here, to show
+    # that an applied snapshot is checked for a conflict too, in the words findings uses.
+    db = _chain_db(tmp_path, capsys)
+    store = Store(db)
+    store.add_snapshot("k8s.state", "2026-11-14T10:20:00.000000Z", "0" * 64, "conflict", NOW, "{}")
+    store.commit()
+    assert _ingest(db, *K8S, at=LATER) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == ("note: k8s.state taken at 2026-11-14T10:20:00.000000Z: refused, another snapshot of k8s.state"
+                        " with that time has other content; which one held is not known (not evaluated)")
+    assert lines[1:] == [applied("k8s.state"), NONE_OPENED]
+    assert "k8s.state taken at 2026-11-14T10:20:00.000000Z: refused" in render.findings(Store(db), NOW)
+    # Control: the 2e conflict, at the time of the snapshot the model holds, is history once a
+    # later snapshot is applied: no note, exit 0.
+    db = str(tmp_path / "2e.db")
+    assert _ingest(db, *AWS, *K8S, *AI) == 0
+    assert _ingest(db, *_other_k8s(tmp_path)) == 3
+    capsys.readouterr()
+    assert _ingest(db, *K8S, at=LATER) == 0
+    assert capsys.readouterr().out.splitlines() == [NONE_OPENED]
+
+
+def test_applied_snapshot_note_on_a_failed_source_cannot_forge_a_line(tmp_path, capsys):
+    db = _chain_db(tmp_path, capsys)
+    assert _ingest(db, *_truncated(tmp_path, "bad\n- k8s:pod:x\x1b[2J\x9b‏.json"), at=FAILED_AT) == 2
+    capsys.readouterr()
+    assert _ingest(db, *K8S, at="2026-11-14T10:00:00Z") == 2
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[0].startswith("note: source k8s.state: FAILED at ") and lines[1:] == [applied("k8s.state"),
+                                                                                      NONE_OPENED]
+    assert not any(c in out for c in "\x1b\x9b\r‏") and "\n- k8s:pod:x" not in out
+    # The note is in the words findings uses, which pass through safe() there.
+    listed = render.findings(Store(db), NOW)
+    assert "- " + lines[0].removeprefix("note: ") in listed.splitlines()
+    assert not any(c in listed for c in "\x1b\x9b\r‏") and "\n- k8s:pod:x" not in listed
+
+
+def test_noted_applied_snapshot_is_named_when_another_collector_fails_in_the_same_ingest(tmp_path, capsys):
+    broken_ai = tmp_path / "broken-ai.json"
+    broken_ai.write_text('{"format": ')
+    # One ingest: a k8s snapshot older than a failed export but newer than the one the model
+    # holds, and an AI inventory that cannot be read.
+    db = _chain_db(tmp_path, capsys)
+    assert _ingest(db, *_truncated(tmp_path), at=FAILED_AT) == 2
+    capsys.readouterr()
+    assert _ingest(db, *K8S, "--ai", str(broken_ai), at="2026-11-14T10:00:00Z") == 2
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    assert lines[0].startswith("note: source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z: ")
+    assert lines[1:] == [applied("k8s.state")]
+    assert out.err.startswith("collector failed: ai inventory: ")
+    assert Store(db).source("k8s.state")["last_success"] == "2026-11-14T10:00:00.000000Z"
+    # Control: with no k8s failure the applied snapshot has no note; the AI failure still exits 2.
+    db = str(tmp_path / "ok.db")
+    assert _ingest(db, *AWS, *K8S, *AI) == 0
+    capsys.readouterr()
+    assert _ingest(db, *K8S, "--ai", str(broken_ai), at="2026-11-14T10:00:00Z") == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.startswith("collector failed: ai inventory: ")

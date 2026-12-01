@@ -75,7 +75,7 @@ class Pipeline:
         A collector that fails is recorded as failed, so its facts read as stale, and the
         others still run. The errors are raised together at the end, with the changes on
         the exception. Returns opened and resolved finding IDs, and the sources whose
-        snapshot was refused (with the reason) or was already applied.
+        snapshot was refused (with the reason), was already applied, or was applied now.
         """
         at = ts(at) if at else self.clock.now()
         loaded, errors = {}, []
@@ -151,8 +151,8 @@ class Pipeline:
 
     def apply_snapshot(self, contents, at, reevaluate=False):
         """Apply snapshot contents (source -> snapshot_content) taken at one time."""
-        changes = {"opened": [], "resolved": [], "refused": [], "unchanged": []}
-        admitted = []
+        changes = {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": []}
+        admitted = changes["applied"]
         for name in SNAPSHOT_ORDER:
             if name not in contents:
                 continue

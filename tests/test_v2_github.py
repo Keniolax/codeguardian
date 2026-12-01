@@ -691,9 +691,16 @@ def test_github_manifest_without_an_owner_or_a_readable_not_evaluated_map_is_ref
         assert cli(["ingest", "--db", db, "--now", NOW, "--github-export", str(out)]) == 2
         assert "collector failed" in capsys.readouterr().err
         assert Store(db).source("github.state")["status"] == "failed"
-    # Control: the manifest as written is read.
+    # Control: the manifest as written is read. Here its export is older than the failed reads,
+    # which are recorded at --now, so the failure stands and ingest notes it (slice 2h); in a
+    # new model it exits 0.
     manifest.write_text(json.dumps(good))
-    assert cli(["ingest", "--db", db, "--now", NOW, "--github-export", str(out)]) == 0
+    capsys.readouterr()
+    assert cli(["ingest", "--db", db, "--now", NOW, "--github-export", str(out)]) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-3].startswith("note: source github.state: FAILED at 2026-11-14T10:30:00.000000Z: github export in ")
+    assert lines[-2:] == ["note: github.state was applied, but its facts may not hold now", "opened 5, resolved 0 findings"]
+    assert cli(["ingest", "--db", str(tmp_path / "new.db"), "--now", NOW, "--github-export", str(out)]) == 0
 
 
 def test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line(tmp_path, fake_gh, capsys):
