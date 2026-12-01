@@ -356,19 +356,20 @@ query for sensitive buckets answered "no rows" with exit 0. The next paragraph s
 mutation run removes 363 controls: 534 mutant-test pairs, all caught.
 
 For most attrs, a collector that cannot read a value writes `null`. A repository's
-`default_branch_checks` is "not evaluated" when one of its two check answers could not be
-read and the other requires no check. `UNKNOWN_ATTRS` in `schema.py` lists the 17 attrs
-where such a value means "not read". A role's or a user's
-`admin_wildcard` is in the list too: it is not known when it is not true and a policy
-document was not read or a part of a policy was not evaluated. A permissions boundary is
-such a part, so `false` under a boundary is marked, although it is known. An attr whose
-`null` has a meaning of its own, such as `irsa_status` (no IRSA annotation), is not in the
-list. A filter on a listed attr whose value is not known neither matches nor drops the
-entity. `ask` lists the entity's rows with `(not evaluated: <attr>)` at the end, prints a
-note after the rows with the number of such entities, and exits 2. A condition on a known
-attr that fails still drops the entity. Rows that match still print. Marked rows count
-toward the limit. To see it, ingest the chain with the finance bucket's tags unreadable,
-and ask for sensitive buckets:
+`default_branch_checks` is "not evaluated" when one or both of its check answers could not
+be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
+the 17 attrs where such a value means "not read". A role's or a user's `admin_wildcard` is
+in the list too: it is not known when it is not true and a policy document was not read or
+a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
+under a boundary is marked, although it is known. So is a Condition on a grant of every
+action on every resource: the resolver does not evaluate it, so the role names that
+statement and `POST-IAM-003` opens. An attr whose `null` has a meaning of its own, such as
+`irsa_status` (no IRSA annotation), is not in the list. A filter on a listed attr whose
+value is not known neither matches nor drops the entity. `ask` lists the entity's rows
+with `(not evaluated: <attr>)` at the end, prints a note after the rows with the number of
+such entities, and exits 2. A condition on a known attr that fails still drops the entity.
+Rows that match still print. Marked rows count toward the limit. To see it, ingest the
+chain with the finance bucket's tags unreadable, and ask for sensitive buckets:
 
 ```
 F=fixtures/chain
@@ -392,6 +393,12 @@ container (x86_64 Linux, Python 3.12.3), on recorded fixtures. The saved answer 
   fixture as exported, it lists only `web-frontend`, which has no required check.
 - 497 tests pass (107 for v1, 390 for v2, of which 32 are for this change). The
   mutation run removes 530 controls one at a time: 766 mutant-test pairs, all caught.
+- A review of the branch found that a role whose grant of every action on every resource
+  has a Condition read as `admin_wildcard` false with no marker. `ask` for `admin_wildcard
+  eq true` left the role out and exited 0, and no finding named it. Now the role names the
+  statement, `POST-IAM-003` opens, and `ask` lists the role marked and exits 2. After the
+  review, 499 tests pass (107 for v1, 392 for v2, of which 34 are for this change). The
+  mutation run removes 533 controls: 769 mutant-test pairs, all caught.
 
 The NetworkPolicy layout of a cluster used in the course, written by hand from the
 reference: namespace `shop` has a default-deny policy and an allow from namespaces
