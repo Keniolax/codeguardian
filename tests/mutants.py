@@ -8,9 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub or unknown-attr files, has no mutant, or any test in the ask file
-after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user, source,
-GitHub and unknown-attr files every parametrized case must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr or trust files, has no mutant, or any test in the ask
+file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
+source, GitHub, unknown-attr and trust files every parametrized case must also have a mutant
+of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -127,6 +128,8 @@ UNK_ENTRIES = (
     ('("iam_policy", "document"): None,', "iam_policy.document"),
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
+    ('("iam_role", "trust_subjects"): None,', "iam_role.trust_subjects"),
+    ('("service_account", "irsa_status"): NOT_EVALUATED,', "service_account.irsa_status"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
     ('("repository", "private"): None,', "repository.private"),
     ('("repository", "archived"): None,', "repository.archived"),
@@ -152,6 +155,23 @@ LOOP_2H = '        for name in [n for n in SNAPSHOT_ORDER if n in changes["uncha
 # Slice 2h: every test of an applied snapshot whose source is not current.
 APPLIED_TESTS = [T(t, SOURCES) for t in (APPLIED_FAILED, APPLIED_STALE, APPLIED_AWS, APPLIED_ONLY, APPLIED_FIRST,
                                          APPLIED_CONFLICT, APPLIED_FORGE, APPLIED_FAILS)]
+
+# Slice 2i: a role's trust policy that cannot be read.
+TR = "tests/test_v2_trust.py"
+POL = V2 + "policy.py"
+TR_UNREAD = "test_trust_policy_that_cannot_be_read_keeps_the_path_open_noted_and_opens_post_iam_007"
+TR_READ = "test_readable_trust_policy_opens_the_path_with_no_note_and_no_post_iam_007"
+TR_OTHER = "test_readable_trust_policy_that_does_not_name_the_service_account_writes_no_edge"
+TR_UNNAMED = "test_role_whose_trust_cannot_be_read_and_that_no_annotation_names_opens_post_iam_007_only"
+TR_ASK = "test_ask_for_trust_verified_lists_the_service_account_marked_and_exits_2"
+TR_HOSTILE = "test_hostile_role_name_in_the_note_cannot_forge_a_line"
+TR_TURN = "test_trust_that_turns_unreadable_and_back_moves_the_note_and_post_iam_007"
+TR_EDGE_NOTE = ('            pairs += [(r, {"via": "irsa", "not_evaluated": [f"trust policy of {r[' + "'attrs'" + '][' + "'arn'"
+                + ']} could not be read"]})\n')
+
+
+def TT(name, case=None):
+    return f"{TR}::{name}" + (f"[{case}]" if case else "")
 
 
 DENY_TEST = "test_default_deny_removes_the_path_and_removing_it_brings_back_the_same_finding"
@@ -238,9 +258,9 @@ MUTANTS = [
      '            linked = trusting',
      [T("test_a_each_edge_on_the_path_is_needed[assumes]")]),
     ("IRSA edge made without the role trust policy", V2 + "pipeline.py",
-     '            trusting = [r for r in roles\n                        if trusts_service_account(r["attrs"].get("trust_subjects", []), a["namespace"], a["name"])]',
+     '            trusting = [r for r in roles\n                        if trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
      '            trusting = roles',
-     [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account")]),
+     [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account"), TT(TR_OTHER, "other-service-account")]),
     ("sensitive-bucket predicate removed from the path rule", V2 + "rules/paths.toml",
      'where = [{ attr = "sensitive", op = "eq", value = true }]\n', "",
      [T("test_a_each_edge_on_the_path_is_needed[has_permission]"), T("test_a_bucket_must_be_sensitive"),
@@ -1551,7 +1571,7 @@ MUTANTS = [
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
     ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
-     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH)]),
+     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), TT(TR_HOSTILE)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
      [T(GH_HOSTILE, GH)]),
     ("a description not kept as data", GHC, '{"repository": {"description": str(repo.get("description") or "")}}',
@@ -1782,6 +1802,88 @@ MUTANTS = [
      "            held = not_current(store, name, clock.now())\n",
      "            held = not_current(store, name, clock.now())[:None if repeat else 1]\n", [T(APPLIED_CONFLICT, SOURCES)]),
 ]
+# Slice 2i: a trust policy that cannot be read keeps the path open, noted.
+MUTANTS += [
+    ("a trust document that is not an object read as trusting no one", POL,
+     '        return None, "the document could not be read as a JSON object"', "        return [], None",
+     [TT(TR_UNREAD, "undecodable")]),
+    ("a trust policy with no Statement read as trusting no one", POL, '    st_list = trust_doc.get("Statement")\n',
+     '    st_list = trust_doc.get("Statement", [])\n', [TT(TR_UNREAD, "no-statement")]),
+    ("a Statement that is not an object or a list read as trusting no one", POL,
+     '        return None, "it has no Statement that is an object or a list"', "        return [], None",
+     [TT(TR_UNREAD, "statement-not-a-list"), TT(TR_UNREAD, "no-statement")]),
+    ("a trust statement that is not an object skipped", POL, '            return None, f"statement {n} is not an object"',
+     "            continue", [TT(TR_UNREAD, "statement-not-object")]),
+    ("an Action of another shape read as no action", POL,
+     '            return None, f"statement {n} has no Action that is a string or a list of strings"', "            continue",
+     [TT(TR_UNREAD, "action-not-strings"), TT(TR_UNREAD, "not-action")]),
+    ("a list that holds a value that is not a string read as strings", POL,
+     "    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))",
+     "    return isinstance(value, str) or isinstance(value, list)", [TT(TR_UNREAD, "action-not-strings")]),
+    ("a Condition that is not an object read as no condition", POL,
+     '            return None, f"statement {n}: Condition is not an object"', "            condition = {}",
+     [TT(TR_UNREAD, "condition-not-object")]),
+    ("an operator block that is not an object skipped", POL,
+     '                return None, f"statement {n}: {op} is not an object"', "                continue",
+     [TT(TR_UNREAD, "operator-not-object")]),
+    ("a :sub value of another shape skipped", POL,
+     '                        return None, f"statement {n}: a :sub value is not a string or a list of strings"',
+     "                        continue", [TT(TR_UNREAD, "sub-not-strings"), TT(TR_UNREAD, "sub-null")]),
+    ("a missing Action or a null :sub value read as nothing", POL,
+     "    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))",
+     "    return value is None or isinstance(value, str) or (isinstance(value, list)"
+     " and all(isinstance(v, str) for v in value))", [TT(TR_UNREAD, "not-action"), TT(TR_UNREAD, "sub-null")]),
+    ("a readable trust policy read as not read", POL, "    return sorted(set(subjects)), None",
+     '    return None, "not read"', [TT(TR_READ), TT(TR_OTHER, "other-service-account"),
+                                    TT(TR_OTHER, "no-service-account")]),
+    ("the collector keeps no trust_error", AWS, '            "trust_subjects": subjects, "trust_error": trust_error,',
+     '            "trust_subjects": subjects, "trust_error": None,',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_UNREAD, "statement-not-object"), TT(TR_UNNAMED), TT(TR_TURN)]),
+    ("an unread trust policy written as an empty list", AWS,
+     '            "trust_subjects": subjects, "trust_error": trust_error,',
+     '            "trust_subjects": subjects or [], "trust_error": trust_error,',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_ASK, "unread"), TT(TR_TURN)]),
+    ("trust subjects of None walked as a list", PL,
+     'trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
+     'trusts_service_account(r["attrs"].get("trust_subjects"), a["namespace"], a["name"])]',
+     [TT(TR_UNREAD, "undecodable")]),
+    ("an unread trust gives the status of a trust that does not name the service account", PL,
+     "            elif unread:\n                status = NOT_EVALUATED\n", "",
+     [TT(TR_UNREAD, "undecodable"), TT(TR_ASK, "unread"), TT(TR_TURN)]),
+    ("an unread trust writes no edge", PL, "                      for r in unread]", "                      for r in unread if False]",
+     [TT(TR_UNREAD, "undecodable"), TT(TR_UNREAD, "statement-not-object"), TT(TR_TURN)]),
+    ("the edge of an unread trust carries no note", PL, TR_EDGE_NOTE, '            pairs += [(r, {"via": "irsa"})\n',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_HOSTILE)]),
+    ("a readable trust that does not name the service account read as unread", PL,
+     'r["attrs"].get("trust_subjects") is None]',
+     'not trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
+     [TT(TR_OTHER, "other-service-account"), TT(TR_OTHER, "no-service-account")]),
+    ("a readable trust that names no one read as unread", PL, 'r["attrs"].get("trust_subjects") is None]',
+     'not r["attrs"].get("trust_subjects")]', [TT(TR_OTHER, "no-service-account")]),
+    ("an unread role paired with a service account that names another role", PL,
+     '            unread = [r for r in roles if r["attrs"]["arn"] == arn and ',
+     '            unread = [r for r in roles if ', [TT(TR_UNNAMED)]),
+    ("the edge keeps its note after the trust is read again", PL,
+     '                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], attrs, "link", at)',
+     '                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], {**next((e["attrs"]'
+     ' for e in self.store.edges(sa["id"], "assumes", "out") if e["dst"] == role["id"]), {}), **attrs}, "link", at)',
+     [TT(TR_TURN)]),
+    ("a role finding does not say why its trust policy could not be read", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):\n'
+     "        notes.append(f\"trust policy could not be read: {ent['attrs']['trust_error']}\")\n", "",
+     [TT(TR_UNREAD, "undecodable")]),
+    ("every role finding says its trust policy could not be read", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):', '    if ent["type"] == "iam_role":',
+     [TT(TR_READ)]),
+    ("POST-IAM-007 below medium", V2 + "rules/posture.toml",
+     'id = "POST-IAM-007"\nversion = 1\nkind = "posture"\nseverity = "medium"',
+     'id = "POST-IAM-007"\nversion = 1\nkind = "posture"\nseverity = "low"', [TT(TR_UNREAD, "undecodable")]),
+    ("POST-IAM-007 on roles whose trust policy was read", V2 + "rules/posture.toml",
+     'where = [{ attr = "trust_error", op = "nonempty" }]', 'where = [{ attr = "trust_error", op = "empty" }]',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_READ)]),
+    ("irsa_status not evaluated read as known", SCHEMA, '    ("service_account", "irsa_status"): NOT_EVALUATED,\n',
+     '    ("service_account", "irsa_status"): None,\n', [TT(TR_ASK, "readable"), TT(TR_ASK, "unread")]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -1798,12 +1900,13 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub and unknown-attr test, and every ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr and trust test, and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
-                       (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True)):
+                       (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
+                       (TR, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -1829,13 +1932,13 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK], cwd=ROOT, env=env, capture_output=True,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR], cwd=ROOT, env=env, capture_output=True,
                                text=True).stdout.split()
-    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK))
+    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR))
              and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
-    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK)) for n in loose):
+    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR)) for n in loose):
         return 1
     nodes = sorted(named)
     baseline = [n for n in nodes if pytest(n) != 0]
@@ -1864,7 +1967,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub and unknown-attr tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr and trust tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1
