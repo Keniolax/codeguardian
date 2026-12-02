@@ -62,6 +62,8 @@ APPLIED_FIRST = "test_noted_applied_snapshot_exits_2_before_a_refusal_in_the_sam
 APPLIED_CONFLICT = "test_conflict_at_or_after_an_applied_snapshot_is_noted_on_it"
 APPLIED_FORGE = "test_applied_snapshot_note_on_a_failed_source_cannot_forge_a_line"
 APPLIED_FAILS = "test_noted_applied_snapshot_is_named_when_another_collector_fails_in_the_same_ingest"
+APPLIED_EVERY = "test_applied_snapshots_of_every_source_are_noted_in_the_order_findings_lists_them"
+APPLIED_MIXED = "test_one_snapshot_applied_and_one_sent_again_in_one_ingest_are_each_noted_in_their_own_words"
 RESTS_ON = "test_an_answer_rests_on_the_find_type_each_edge_and_each_step_end"
 TYPE_SRC = "test_type_sources_name_the_collector_of_every_entity_and_edge_in_the_models"
 ASK_IRSA = "test_ask_filter_on_irsa_status_rests_on_the_aws_collector_too"
@@ -145,6 +147,8 @@ def T(name, file=CHAIN):
     return f"{file}::{name}"
 
 
+# The loop over the sources an ingest job applied or sent again (slice 2h).
+LOOP_2H = '        for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"] or n in changes["applied"]]:'
 # Slice 2h: every test of an applied snapshot whose source is not current.
 APPLIED_TESTS = [T(t, SOURCES) for t in (APPLIED_FAILED, APPLIED_STALE, APPLIED_AWS, APPLIED_ONLY, APPLIED_FIRST,
                                          APPLIED_CONFLICT, APPLIED_FORGE, APPLIED_FAILS)]
@@ -1765,6 +1769,18 @@ MUTANTS = [
      [T(APPLIED_STALE, SOURCES), T(APPLIED_AWS, SOURCES), T(APPLIED_ONLY, SOURCES)]),
     ("ingest's help leaves out an applied snapshot", CLI, "2 a collector failed, a snapshot applied or sent again is of a",
      "2 a collector failed, a snapshot sent again is of a", [T(INGEST_CODES, SOURCES)]),
+    # The review of slice 2h: every source, and a repeat and an applied snapshot in one job.
+    ("an applied AI inventory is not checked", CLI, LOOP_2H,
+     '        for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"]'
+     ' or n in changes["applied"] and n != "ai.inventory"]:', [T(APPLIED_EVERY, SOURCES)]),
+    ("repeats are noted before applied snapshots, not in the order findings lists the sources", CLI, LOOP_2H,
+     '        for name in [*changes["unchanged"], *changes["applied"]]:', [T(APPLIED_MIXED, SOURCES)]),
+    ("a repeat in a job gives every source of that job the repeat's words", CLI,
+     '            repeat = name in changes["unchanged"]\n', '            repeat = bool(changes["unchanged"])\n',
+     [T(APPLIED_MIXED, SOURCES)]),
+    ("an applied snapshot notes only the first reason its source is not current", CLI,
+     "            held = not_current(store, name, clock.now())\n",
+     "            held = not_current(store, name, clock.now())[:None if repeat else 1]\n", [T(APPLIED_CONFLICT, SOURCES)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

@@ -688,6 +688,20 @@ def test_conflict_at_or_after_an_applied_snapshot_is_noted_on_it(tmp_path, capsy
     capsys.readouterr()
     assert _ingest(db, *K8S, at=LATER) == 0
     assert capsys.readouterr().out.splitlines() == [NONE_OPENED]
+    # Two reasons: the same journal entry, with the snapshot applied 75 minutes before now.
+    # Each reason gets its line, in the order findings lists them.
+    db = str(tmp_path / "two.db")
+    assert _ingest(db, *AWS, *K8S, *AI) == 0
+    store = Store(db)
+    store.add_snapshot("k8s.state", "2026-11-14T10:20:00.000000Z", "0" * 64, "conflict", NOW, "{}")
+    store.commit()
+    capsys.readouterr()
+    assert _ingest(db, *K8S, at=LATER, now="2026-11-14T11:30:00Z") == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == ("note: source k8s.state: STALE, last good run 2026-11-14T10:15:00.000000Z, older than its"
+                        " refresh period of 1 h.")
+    assert lines[1].startswith("note: k8s.state taken at 2026-11-14T10:20:00.000000Z: refused, another snapshot")
+    assert lines[2:] == [applied("k8s.state"), NONE_OPENED]
 
 
 def test_applied_snapshot_note_on_a_failed_source_cannot_forge_a_line(tmp_path, capsys):
@@ -728,3 +742,46 @@ def test_noted_applied_snapshot_is_named_when_another_collector_fails_in_the_sam
     assert _ingest(db, *K8S, "--ai", str(broken_ai), at="2026-11-14T10:00:00Z") == 2
     out = capsys.readouterr()
     assert out.out == "" and out.err.startswith("collector failed: ai inventory: ")
+
+
+def test_applied_snapshots_of_every_source_are_noted_in_the_order_findings_lists_them(tmp_path, capsys):
+    # One typed ingest of all four collectors, two days after the snapshot was taken: each
+    # is past its refresh period, and each is named, in the order findings lists the sources.
+    every = [*AWS, *K8S, *AI, "--github", str(GITHUB)]
+    db = str(tmp_path / "late.db")
+    assert _ingest(db, *every, now=TWO_DAYS_LATER) == 2
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    expected = []
+    for name, hours in (("aws.state", 24), ("k8s.state", 1), ("ai.inventory", 24), ("github.state", 24)):
+        expected += [f"note: source {name}: STALE, last good run 2026-11-14T09:55:00.000000Z, older than its refresh"
+                     f" period of {hours} h.", applied(name)]
+    assert lines[:-1] == expected, lines
+    assert lines[-1].startswith("opened ") and out.err == ""
+    # Control: the same snapshot 35 minutes after it was taken gives no note and exits 0.
+    db = str(tmp_path / "current.db")
+    assert _ingest(db, *every) == 0
+    assert capsys.readouterr().out.splitlines() == lines[-1:]
+
+
+def test_one_snapshot_applied_and_one_sent_again_in_one_ingest_are_each_noted_in_their_own_words(tmp_path, capsys):
+    # The model holds k8s at 09:55 and AWS at 09:50. One ingest at 09:55 applies the AWS
+    # snapshot and sends the k8s snapshot again. Two days later both are past their
+    # refresh period: AWS gets the applied note, k8s the repeat's, in the order findings
+    # lists the sources.
+    def setup(name):
+        db = str(tmp_path / f"{name}.db")
+        assert _ingest(db, *K8S) == 0
+        assert _ingest(db, *AWS, at="2026-11-14T09:50:00Z") == 0
+        capsys.readouterr()
+        return db
+
+    db = setup("late")
+    assert _ingest(db, *AWS, *K8S, now=TWO_DAYS_LATER) == 2
+    out = capsys.readouterr()
+    assert out.out.splitlines() == [STALE_AWS, applied("aws.state"), REPEAT, STALE_K8S, AGAIN, NONE_OPENED]
+    assert out.err == ""
+    # Control: the same ingest 35 minutes after the snapshot: the repeat line only, exit 0.
+    db = setup("current")
+    assert _ingest(db, *AWS, *K8S) == 0
+    assert capsys.readouterr().out.splitlines() == [REPEAT, NONE_OPENED]
