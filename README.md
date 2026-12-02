@@ -358,13 +358,15 @@ mutation run removes 363 controls: 534 mutant-test pairs, all caught.
 For most attrs, a collector that cannot read a value writes `null`. A repository's
 `default_branch_checks` is "not evaluated" when one or both of its check answers could not
 be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
-the 17 attrs where such a value means "not read". A role's or a user's `admin_wildcard` is
+the attrs where such a value means "not read": 17 at first, 19 since the trust policy change
+below. A role's or a user's `admin_wildcard` is
 in the list too: it is not known when it is not true and a policy document was not read or
 a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
 under a boundary is marked, although it is known. So is a Condition on a grant of every
 action on every resource: the resolver does not evaluate it, so the role names that
-statement and `POST-IAM-003` opens. An attr whose `null` has a meaning of its own, such as
-`irsa_status` (no IRSA annotation), is not in the list. A filter on a listed attr whose
+statement and `POST-IAM-003` opens. A `null` with a meaning of its own is known: an
+`irsa_status` of `null` means the service account has no IRSA annotation, and the list marks
+only its value "not evaluated". A filter on a listed attr whose
 value is not known neither matches nor drops the entity. `ask` lists the entity's rows
 with `(not evaluated: <attr>)` at the end, prints a note after the rows with the number of
 such entities, and exits 2. A condition on a known attr that fails still drops the entity.
@@ -569,6 +571,52 @@ container (x86_64 Linux, Python 3.12.3), on the recorded fixtures:
   orders gave the same counts. After the review, 509 tests pass (107 for v1, 402 for v2,
   of which 10 are for this change). The mutation run removes 547 controls: 816 mutant-test
   pairs, all caught.
+
+A role's trust policy that the collector cannot read now keeps the path open. Before this
+change, such a policy read as "trusts no one". The service account's `irsa_status` said
+the policy did not name it, the model held no `assumes` edge, and `PATH-AI-001` did not
+open. Nothing said that the policy was not read. Now the role's `trust_subjects` is `null`,
+and its `trust_error` says why. The collector cannot read a document that is not a JSON
+object, a missing `Statement`, or a statement that is not an object. In an Allow statement
+for a Federated principal, it also cannot read a missing `Action` (such a statement uses
+`NotAction`), or an `Action`, `Condition`, operator block or `:sub` value of another shape.
+Such a role opens `POST-IAM-007` (medium), whether a service account names it or not. A
+service account whose IRSA annotation names the role keeps its `assumes` edge, with the note
+"trust policy of <role ARN> could not be read". So `PATH-AI-001` opens with that note, and
+the service account's `irsa_status` is "not evaluated". An `ask` filter on either attr lists
+the role or the service account marked, as for any attr whose value is not known. A trust
+policy that was read and names another service account still gives no edge. To see it,
+ingest the chain with the agent role's trust policy unreadable:
+
+```
+.venv/bin/python -m codeguardian ingest --db trust.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam-trust-unread.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian findings --db trust.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db trust.db --now 2026-11-14T10:30:00Z \
+  --question "Which service accounts take a role that trusts them?" --provider recorded \
+  --answer $F/ask-answer-trust.json; echo "exit $?"
+```
+
+Measured on 2026-12-02 at commit `7ecd02b` on the `v2/trust-unread` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. `iam-trust-unread.json` is
+`iam-wide.json` with the trust policy of `sentinel-agent` replaced by the text `%7Bnot json`.
+The saved answer in `ask-answer-trust.json` is written by hand.
+
+- On `v2/ingest-current` at `e65adf5`, the `ingest` above opened 4 findings and no
+  `PATH-AI-001`, and the `ask` printed "- no rows" and exited 0. On this branch the `ingest`
+  opens 6 findings. `PATH-AI-001` has the note, and `POST-IAM-007` on `sentinel-agent` has the
+  note "trust policy could not be read: the document could not be read as a JSON object".
+  The `ask` lists the agent's service account with `(not evaluated: irsa_status)`, prints
+  the note after the rows, and exits 2. With `iam-wide.json`, both commits open 5 findings,
+  and the `ask` lists the service account with no mark and exits 0.
+- 529 tests pass (107 for v1, 422 for v2, of which 20 are new for this change). The mutation
+  run removes 575 controls one at a time: 865 mutant-test pairs, all caught.
+- Not handled yet, and still read as "trusts no one" with no note: a `:sub` condition under
+  an operator other than `StringEquals` and `StringLike` (such as `StringEqualsIgnoreCase` or
+  `ForAnyValue:StringLike`), and an Allow statement for a Federated principal with no
+  condition on `:sub`, which admits every service account of the cluster whose issuer it
+  names. These policies can be read; how to treat them is an open design choice.
 
 After the chain commands above, print the history, then give `ingest` an AWS export older
 than the one it holds:
