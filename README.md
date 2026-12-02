@@ -559,6 +559,16 @@ container (x86_64 Linux, Python 3.12.3), on the recorded fixtures:
   covers a conflict too.
 - 507 tests pass (107 for v1, 400 for v2, of which 8 are new for this change). The mutation
   run removes 543 controls one at a time: 812 mutant-test pairs, all caught.
+- A review of the branch on 2026-12-02 found no fault in the code. It changed the new code
+  by hand in 12 ways and ran the whole suite on each. Four changes left every test green:
+  the AI inventory left out of the check; the notes of a snapshot sent again printed before
+  those of an applied one; the words of a snapshot sent again given to an applied snapshot
+  in the same `ingest`; and only the first reason printed for an applied snapshot. Each has
+  a test now. Through `ingest`, an applied snapshot has one reason at most, so the last
+  test uses the journal entry written by hand. The review's own search of the same 7,380
+  orders gave the same counts. After the review, 509 tests pass (107 for v1, 402 for v2,
+  of which 10 are for this change). The mutation run removes 547 controls: 816 mutant-test
+  pairs, all caught.
 
 After the chain commands above, print the history, then give `ingest` an AWS export older
 than the one it holds:
