@@ -8,9 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub or unknown-attr files, has no mutant, or any test in the ask file
-after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user, source,
-GitHub and unknown-attr files every parametrized case must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr or OIDC files, has no mutant, or any test in the ask
+file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
+source, GitHub, unknown-attr and OIDC files every parametrized case must also have a mutant
+of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -121,12 +122,46 @@ UNK_TABLE = "test_the_table_names_typed_attrs_and_each_entry_has_a_case"
 UNK_CASE = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
 UNK_COND_ADMIN = "test_role_whose_grant_of_everything_has_a_condition_is_listed_for_admin_wildcard"
 UNK_KNOWN_NONE = "test_an_attr_whose_none_has_a_meaning_of_its_own_is_known"
+# Slice 4: GitHub OIDC.
+OD = "tests/test_v2_oidc.py"
+ODM = V2 + "oidc.py"
+OD_DEFAULT = "test_trust_pinned_to_the_default_branch_opens_only_while_no_status_check_is_required_on_it"
+OD_PR = "test_trust_that_admits_pull_requests_opens_even_while_the_default_branch_requires_a_check"
+OD_WILD = "test_wildcard_that_admits_any_branch_or_other_repositories_is_recorded_on_the_edge"
+OD_EQ = "test_string_equals_reads_a_wildcard_as_itself"
+OD_NOT_READ = "test_branch_tag_or_environment_whose_protection_is_not_read_keeps_the_path_open"
+OD_ENV = "test_trust_pinned_to_an_environment_named_in_full_is_closed_and_says_its_protection_was_not_read"
+OD_FORM = "test_condition_form_that_is_not_handled_is_not_evaluated_never_a_deny"
+OD_NARROW = "test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_and_the_path_stays"
+OD_PROVIDER = "test_only_an_allow_of_assume_role_with_web_identity_to_the_github_provider_is_read"
+OD_PARTS = "test_trust_policy_parts_that_are_not_objects_are_noted_and_do_not_stop_the_collector"
+OD_CASE = "test_repository_named_in_another_letter_case_is_not_evaluated"
+OD_GROUPS = "test_two_conditions_on_sub_must_each_admit_the_repository"
+OD_OUTSIDE = "test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy_001"
+OD_ASK = "test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to"
+OD_002 = "test_unknown_sensitivity_opens_path_deploy_002_not_001"
+OD_ORDER = "test_edges_follow_both_sources_in_either_order_and_go_when_the_trust_stops_admitting"
+OD_PAIR = "test_edges_of_the_oidc_model_join_their_declared_pair_and_rest_on_both_collectors"
+OD_LOADER = "test_loader_refuses_a_gate_test_that_could_read_not_evaluated_as_closed"
+OD_HOSTILE = "test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_change_a_finding"
+OD_OUTSIDE_UNK = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated[iam_role.github_trust_outside]"
+# Lines of oidc.py that hold a quote of each kind, as mutant anchors.
+OD_WILD_LINE = '                        wild.update(f"{g[' + "'wildcard'" + ']} of {full} ({subject.text})" for g in got if g["wildcard"])\n'
+OD_ANY_OWNER = ('            out.add(f"repositories of any owner (trust statement {st[' + "'statement'" + ']} reads no condition'
+                ' on the"\n                    " sub claim)")\n            continue')
+
+
+def OT(name, case=None):
+    return f"{OD}::{name}" + (f"[{case}]" if case else "")
+
+
 # Each entry of UNKNOWN_ATTRS, as its line in schema.py, and the case that needs it.
 UNK_ENTRIES = (
     ('("s3_bucket", "sensitive"): None,', "s3_bucket.sensitive"),
     ('("iam_policy", "document"): None,', "iam_policy.document"),
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
+    ('("iam_role", "github_trust_outside"): None,', "iam_role.github_trust_outside"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
     ('("repository", "private"): None,', "repository.private"),
     ('("repository", "archived"): None,', "repository.archived"),
@@ -242,7 +277,8 @@ MUTANTS = [
      '            trusting = roles',
      [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account")]),
     ("sensitive-bucket predicate removed from the path rule", V2 + "rules/paths.toml",
-     'where = [{ attr = "sensitive", op = "eq", value = true }]\n', "",
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "sensitive", op = "eq", value = true }]\n',
+     'edge_allows = ["s3:GetObject"]\n',
      [T("test_a_each_edge_on_the_path_is_needed[has_permission]"), T("test_a_bucket_must_be_sensitive"),
       T("test_a_path_rule_crosses_domains_and_yields_one_finding")]),
     ("agent left out of the path finding's entities", V2 + "paths.py",
@@ -747,8 +783,8 @@ MUTANTS = [
      '        entry = data["tags"][name] if "TagSet" in data["tags"][name] else {"TagSet": []}\n',
      [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
     ("path rule for unknown sensitivity matches every bucket", V2 + "rules/paths.toml",
-     'where = [{ attr = "tags_error", op = "nonempty" }]\n', "",
-     [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }]\n',
+     'edge_allows = ["s3:GetObject"]\n', [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
     ("ingest ignores the manifest's time", V2 + "cli.py",
      '            jobs.append({"aws": (paths["iam"], paths["buckets"], paths["tags"]), "at": m["exported_at"]})',
      '            jobs.append({"aws": (paths["iam"], paths["buckets"], paths["tags"]), "at": None})',
@@ -1551,7 +1587,7 @@ MUTANTS = [
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
     ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
-     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH)]),
+     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), T(OD_HOSTILE, OD)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
      [T(GH_HOSTILE, GH)]),
     ("a description not kept as data", GHC, '{"repository": {"description": str(repo.get("description") or "")}}',
@@ -1781,6 +1817,196 @@ MUTANTS = [
     ("an applied snapshot notes only the first reason its source is not current", CLI,
      "            held = not_current(store, name, clock.now())\n",
      "            held = not_current(store, name, clock.now())[:None if repeat else 1]\n", [T(APPLIED_CONFLICT, SOURCES)]),
+    # Slice 4: GitHub OIDC trust, the deploys_to edge and its gate, and the deploy rules.
+    ("a default branch with no required check read as closed", ODM,
+     '    if checks == "required":\n        return CLOSED', '    if checks in ("required", "none"):\n        return CLOSED',
+     [OT(OD_DEFAULT)]),
+    ("a required check read as not known", ODM,
+     '    if checks == "required":\n        return CLOSED', '    if checks == "required!":\n        return CLOSED',
+     [OT(OD_DEFAULT), OT(OD_FORM, "operator")]),
+    ("a default branch whose checks were not read read as closed", ODM,
+     '    return NOT_EVALUATED, "whether a status check is required on it was not read"',
+     '    return CLOSED, "whether a status check is required on it was not read"', [OT(OD_NOT_READ, "checks-not-read")]),
+    ("the aud condition noted as not evaluated", ODM, "                if k in auds:\n",
+     "                if k in auds and False:\n", [OT(OD_DEFAULT)]),
+    ("an edge's reasons left out of the path finding", V2 + "paths.py",
+     '            notes.update(e["attrs"].get("reasons", []))\n', "", [OT(OD_DEFAULT), OT(OD_PR)]),
+    ("pull requests not read", ODM, '    if subject.accepts(subject.read(states, "pull_request")):', "    if False:",
+     [OT(OD_PR)]),
+    ("the gate is the widest trigger's, not the narrowest", ODM,
+     '    gate = min((h["gate"] for h in found), key=GATE_ORDER.index)',
+     '    gate = max((h["gate"] for h in found), key=GATE_ORDER.index)', [OT(OD_PR)]),
+    ("any branch read as branches other than the default", ODM, "    if subject.universal(heads):", "    if False:",
+     [OT(OD_WILD, "any-branch")]),
+    ("a wildcard in the owner read as one in the name", ODM,
+     '    if len(head) <= len("repo:") or "/" not in head[len("repo:"):]:\n        return [f"repositories of other owners',
+     '    if False:\n        return [f"repositories of other owners', [OT(OD_WILD, "any-owner")]),
+    ("every workflow read trigger by trigger", ODM, "    if subject.universal(states):", "    if False:",
+     [OT(OD_WILD, "every-workflow")]),
+    ("a wildcard in the repository name not recorded", ODM,
+     '        return [f"other repositories of {owner} ({subject.text})"]', "        return []",
+     [OT(OD_WILD, "any-branch")]),
+    ("the wildcard of a trigger not recorded", ODM, OD_WILD_LINE, "",
+     [OT(OD_WILD, "any-branch"), OT(OD_WILD, "every-workflow")]),
+    ("a name that needs a colon read as a name", ODM, '        rests = {r for r in rests if r and ":" not in r}',
+     "        rests = {r for r in rests if r}", [OT(OD_WILD, "any-branch")]),
+    ("the deploy path ignores the bucket's sensitivity", V2 + "rules/paths.toml",
+     'matters as much as one that reads.\nwhere = [{ attr = "sensitive", op = "eq", value = true }]\n',
+     "matters as much as one that reads.\n", [OT(OD_WILD, "any-branch"), OT(OD_002)]),
+    ("PATH-DEPLOY-002 reads a known sensitivity as unknown", V2 + "rules/paths.toml",
+     '# Unknown sensitivity must not read as "not sensitive".\nwhere = [{ attr = "tags_error", op = "nonempty" }]',
+     '# Unknown sensitivity must not read as "not sensitive".\nwhere = [{ attr = "tags_error", op = "empty" }]',
+     [OT(OD_002)]),
+    ("StringEquals reads wildcards", ODM,
+     '        self.literal = op == "StringEquals" or not any(c in value for c in WILDCARDS)',
+     "        self.literal = not any(c in value for c in WILDCARDS)", [OT(OD_EQ)]),
+    ("a literal * read as every continuation", ODM,
+     '        return not self.literal and any(i < len(self.value) and set(self.value[i:]) == {"*"} for i in states)',
+     '        return any(i < len(self.value) and set(self.value[i:]) == {"*"} for i in states)', [OT(OD_EQ)]),
+    ("a name git refuses read as a branch", ODM,
+     "return None if rests is None else {r for r in rests if r.isprintable() and not set(r) & NOT_IN_REFS}",
+     "return rests", [OT(OD_EQ)]),
+    ("a branch name with a control character read as a branch", ODM,
+     "{r for r in rests if r.isprintable() and not set(r) & NOT_IN_REFS}", "{r for r in rests if not set(r) & NOT_IN_REFS}",
+     [OT(OD_EQ)]),
+    ("another branch named in full not read", ODM,
+     "            for name in sorted(n for n in names or () if n != branch):\n", "            for name in []:\n",
+     [OT(OD_NOT_READ, "other-branch")]),
+    ("branches a wildcard names not read", ODM,
+     '            if names is None:\n                add("branch", None, NOT_EVALUATED, f"{by} admits branches of',
+     '            if False:\n                add("branch", None, NOT_EVALUATED, f"{by} admits branches of',
+     [OT(OD_NOT_READ, "branch-pattern")]),
+    ("a tag named in full not read", ODM, '    for name in sorted(names or set()):\n        add("tag", name,',
+     '    for name in []:\n        add("tag", name,', [OT(OD_NOT_READ, "tag")]),
+    ("environments a wildcard names read as protected", ODM, '        add("environment", None, NOT_EVALUATED,',
+     '        add("environment", None, CLOSED,', [OT(OD_NOT_READ, "environment-pattern")]),
+    ("a branch of a repository whose default branch is not known read as closed", ODM,
+     '            add("branch", None, NOT_EVALUATED, f"{by} admits a branch of {full}, whose default branch is not known")',
+     '            add("branch", None, CLOSED, f"{by} admits a branch of {full}, whose default branch is not known")',
+     [OT(OD_NOT_READ, "default-branch-not-known")]),
+    ("a trigger not evaluated leaves no note", ODM,
+     '                    "caveat": gate == NOT_EVALUATED if caveat is None else caveat})',
+     '                    "caveat": False if caveat is None else caveat})', [OT(OD_NOT_READ, "other-branch")]),
+    ("an environment named in full read as open", ODM, '        add("environment", name, CLOSED,',
+     '        add("environment", name, OPEN,', [OT(OD_ENV)]),
+    ("an environment's protection not noted on the edge", ODM,
+     '            " its protection rules are not in the GitHub export", caveat=True)',
+     '            " its protection rules are not in the GitHub export", caveat=False)', [OT(OD_ENV)]),
+    ("the source line leaves out what an OIDC trust rests on", GHC,
+     '"environments and their protection rules, the protection', '"environments, the protection', [OT(OD_ENV)]),
+    ("StringNotLike read as StringLike", ODM, 'HANDLED = ("StringEquals", "StringLike")',
+     'HANDLED = ("StringEquals", "StringLike", "StringNotLike")', [OT(OD_FORM, "operator")]),
+    ("a set operator read as handled", ODM, 'HANDLED = ("StringEquals", "StringLike")',
+     'HANDLED = ("StringEquals", "StringLike", "ForAnyValue:StringLike")', [OT(OD_FORM, "set-operator")]),
+    ("another condition key skipped without a note", ODM, "                if k in auds:\n",
+     "                if k in auds or k not in subs:\n", [OT(OD_FORM, "other-key")]),
+    ("a value that is not a string read as one", ODM,
+     "                values = _list(value) if isinstance(value, (str, list)) else None",
+     "                values = _list(value) if isinstance(value, (str, list)) else [str(value)]",
+     [OT(OD_FORM, "not-a-string")]),
+    ("the IRSA reader iterates a scalar value", V2 + "policy.py",
+     '                    subjects += [f"{op}:{v}" for v in (value if isinstance(value, list) else [value])\n'
+     "                                 if isinstance(v, str)]",
+     '                    subjects += [f"{op}:{v}" for v in _list(value)]', [OT(OD_FORM, "not-a-string")]),
+    ("a subject in another template form admits nothing", ODM, "                    if not got and custom_form(subject):",
+     "                    if False:", [OT(OD_FORM, "custom-template")]),
+    ("a form after the repository admits nothing", ODM,
+     '    if not out and subject.literal and not rest.startswith(("ref:refs/heads/", "ref:refs/tags/")):', "    if False:",
+     [OT(OD_FORM, "form-after-repository")]),
+    ("a condition not evaluated leaves an open gate open", ODM, '            if narrowed and h["gate"] == OPEN:',
+     "            if False:", [OT(OD_NARROW)]),
+    ("a Deny statement does not narrow other statements", ODM,
+     '    denied = [n for s in trust if s["effect"] != "Allow" for n in s["not_evaluated"]]', "    denied = []",
+     [OT(OD_NARROW)]),
+    ("a Deny statement dropped", ODM, '        if effect != "Allow":\n            out.append(',
+     '        if effect != "Allow":\n            continue\n            out.append(', [OT(OD_NARROW)]),
+    ("a Deny statement read as trusting any repository", ODM,
+     '    for st in trust:\n        if st["effect"] != "Allow":\n            continue\n        if st["groups"] is None:\n'
+     "            out.add(",
+     '    for st in trust:\n        if st["groups"] is None:\n            out.add(', [OT(OD_NARROW)]),
+    ("a provider whose name starts with GitHub's read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None',
+     "    return path if path.startswith(ISSUER) else None", [OT(OD_PROVIDER)]),
+    ("any OIDC provider read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None', "    return path",
+     [OT(OD_PROVIDER)]),
+    ("an enterprise issuer not read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None',
+     "    return path if path == ISSUER else None", [OT(OD_PROVIDER)]),
+    ("any action read as AssumeRoleWithWebIdentity", ODM,
+     '        elif not any(isinstance(a, str) and action_matches(a, "sts:AssumeRoleWithWebIdentity")',
+     "        elif not any(isinstance(a, str)", [OT(OD_PROVIDER)]),
+    ("NotAction read as no action", ODM, '        if "NotAction" in st:\n            notes.append',
+     "        if False:\n            notes.append", [OT(OD_PROVIDER)]),
+    ("a statement that is not an object stops the GitHub reader", ODM,
+     "        if not isinstance(st, dict):\n            continue\n        principal", "        principal", [OT(OD_PARTS)]),
+    ("a statement that is not an object stops the IRSA reader", V2 + "policy.py",
+     '        if not isinstance(st, dict) or st.get("Effect") != "Allow":', '        if st.get("Effect") != "Allow":',
+     [OT(OD_PARTS)]),
+    ("a Condition that is not an object stops the IRSA reader", V2 + "policy.py",
+     '        condition = st.get("Condition") if isinstance(st.get("Condition"), dict) else {}',
+     '        condition = st.get("Condition") or {}', [OT(OD_PARTS)]),
+    ("an operator block that is not an object stops the IRSA reader", V2 + "policy.py",
+     "            for key, value in (block.items() if isinstance(block, dict) else ()):",
+     "            for key, value in (block or {}).items():", [OT(OD_PARTS)]),
+    ("a Condition that is not an object leaves no note", ODM,
+     '            notes.append(f"{where}: a Condition that is not an object was not evaluated")\n', "", [OT(OD_PARTS)]),
+    ("an operator block that is not an object leaves no note", ODM,
+     '                notes.append(f"{where}: condition {str(op)[:60]} is not an object; not evaluated")\n', "",
+     [OT(OD_PARTS)]),
+    ("a name in another letter case not matched", ODM,
+     "        states = subject.read(subject.start(), prefix, fold=True)\n", "        states = frozenset()\n", [OT(OD_CASE)]),
+    ("a name in another letter case read as open", ODM,
+     "        gate = NOT_EVALUATED if folded and gate == OPEN else gate\n", "        gate = gate\n", [OT(OD_CASE)]),
+    ("a condition on sub that admits nothing ignored", ODM,
+     "                if not group:\n                    hits = None\n                    break",
+     "                if not group:\n                    continue", [OT(OD_GROUPS)]),
+    ("two conditions on sub read one at a time without a note", ODM, '            if len(st["groups"]) > 1:',
+     "            if False:", [OT(OD_GROUPS)]),
+    ("a repository the model does not hold not named", ODM, "                if colon:\n                    out.add(",
+     "                if False:\n                    out.add(", [OT(OD_OUTSIDE)]),
+    ("an account the model does not hold not named", ODM,
+     "                elif not colon and owner.lower() not in accounts:", "                elif False:", [OT(OD_OUTSIDE)]),
+    ("every repository of an account the model holds named", ODM,
+     "                elif not colon and owner.lower() not in accounts:", "                elif not colon:",
+     [OT(OD_OUTSIDE)]),
+    ("other owners read as an account", ODM,
+     '                if len(head) <= len("repo:") or not slash:\n                    out.add(f"repositories of other owners',
+     '                if False:\n                    out.add(f"repositories of other owners', [OT(OD_OUTSIDE)]),
+    ("a statement with no condition on sub not named", ODM, OD_ANY_OWNER, "            continue", [OT(OD_OUTSIDE)]),
+    ("a subject in another template form read as an owner", ODM,
+     '                if custom_form(subject):\n                    out.add(f"subjects in a form',
+     '                if False:\n                    out.add(f"subjects in a form', [OT(OD_OUTSIDE)]),
+    ("a name the model holds cut at its first colon", ODM,
+     '                if any(head.lower().startswith(f"repo:{r}:") for r in repos):\n                    continue\n', "",
+     [OT(OD_HOSTILE), OT(OD_OUTSIDE)]),
+    ("what a trust admits outside the model read as known with no GitHub state", PL,
+     "            outside = oidc.outside(trust, names, accounts) if accounts or not trust else None",
+     "            outside = oidc.outside(trust, names, accounts)", [OT(OD_OUTSIDE), f"{UNK}::{OD_OUTSIDE_UNK}"]),
+    ("a posture finding does not name the items of the attr it tests", V2 + "posture.py",
+     '            notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]', "            pass",
+     [OT(OD_OUTSIDE)]),
+    ("a filter on what a trust admits outside the model does not rest on GitHub", SCHEMA,
+     '    ("iam_role", "github_trust_outside"): ("github.state",),\n}', "}", [OT(OD_ASK)]),
+    ("deploys_to rests on the AWS collector only", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
+     '    "deploys_to": ("aws.state",),', [OT(OD_ASK), OT(OD_PAIR)]),
+    ("deploys_to declared the other way round", SCHEMA, '                   (("repository", "iam_role"),)),',
+     '                   (("iam_role", "repository"),)),',
+     [OT(OD_PAIR), T("test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_join", ASK)]),
+    ("deploys_to linked only after an AWS snapshot", PL,
+     "        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     "        if aws_collector.SOURCE in admitted:\n            self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     [OT(OD_ORDER)]),
+    ("deploys_to dated by the AWS and k8s snapshots", PL, "        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     "        self.link_deploys(self._link_time(at))", [OT(OD_ORDER)]),
+    ("a deploys_to edge the trust no longer admits kept", PL,
+     '            if e["source"] == "link" and e["id"] not in keep and self.store.delete_edge(e["id"], at):\n'
+     '                delta.edge("deploys_to")',
+     '            if False:\n                delta.edge("deploys_to")', [OT(OD_ORDER)]),
+    ("the loader takes any test of the deploy gate", RULES, '                if c["attr"] == DEPLOY_GATE["attr"]:',
+     "                if False:", [OT(OD_LOADER)]),
+    ("the loader takes eq on the deploy gate", RULES, "                    _need(c == DEPLOY_GATE, rule,",
+     '                    _need(c == DEPLOY_GATE or c["op"] == "eq", rule,', [OT(OD_LOADER)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
@@ -1798,12 +2024,13 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub and unknown-attr test, and every ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr and OIDC test, and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
-                       (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True)):
+                       (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
+                       (OD, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -1829,13 +2056,13 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK], cwd=ROOT, env=env, capture_output=True,
-                               text=True).stdout.split()
-    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK))
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD], cwd=ROOT, env=env,
+                               capture_output=True, text=True).stdout.split()
+    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD))
              and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
-    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK)) for n in loose):
+    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD)) for n in loose):
         return 1
     nodes = sorted(named)
     baseline = [n for n in nodes if pytest(n) != 0]
@@ -1864,7 +2091,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub and unknown-attr tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr and OIDC tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

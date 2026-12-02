@@ -172,9 +172,12 @@ def test_wildcard_that_admits_any_branch_or_other_repositories_is_recorded_on_th
 def test_string_equals_reads_a_wildcard_as_itself(tmp_path):
     star = f"repo:{ORG}/web-frontend:ref:refs/heads/*"
     store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", star))
-    # Git refuses * in a branch name, so no workflow's sub claim equals the subject.
+    # Git refuses * in a branch name, so no workflow's sub claim equals the subject. Nor one
+    # with a newline.
     assert ("web-frontend", "web-deploy") not in deploys(store)
     assert [p for p in paths(store) if p[1] == "web-deploy"] == []
+    store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", f"repo:{ORG}/web-frontend:ref:refs/heads/ma\nin"))
+    assert ("web-frontend", "web-deploy") not in deploys(store)
     # Control: StringLike reads it as a wildcard that admits any branch.
     store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", star, "StringLike"))
     assert deploys(store)[("web-frontend", "web-deploy")]["triggers"] == [{"trigger": "branch", "ref": None, "gate": "open"}]
@@ -287,6 +290,9 @@ def test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_an
         # Either could only narrow what the trust admits, so "open" is not known; the path stays.
         assert edge["gate"] == "not evaluated" and edge["reasons"] == [] and words in edge["not_evaluated"]
         assert words in notes(store, "web-frontend", "web-deploy")
+        # The trust names only repositories the model holds; a Deny names none.
+        assert [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")] == [
+            rid("infra-deploy")]
     # Control: the trust as recorded is open, with nothing not evaluated.
     store, _ = oidc_model(tmp_path)
     assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
@@ -516,18 +522,16 @@ def test_edges_of_the_oidc_model_join_their_declared_pair_and_rest_on_both_colle
 
 # --- the rule loader ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("form", ["eq-open", "in-open", "ne-not-evaluated", "nonempty"])
-def test_loader_refuses_a_gate_test_that_could_read_not_evaluated_as_closed(form):
-    bad = {"eq-open": {"op": "eq", "value": "open"}, "in-open": {"op": "in", "value": ["open"]},
-           "ne-not-evaluated": {"op": "ne", "value": "not evaluated"}, "nonempty": {"op": "nonempty"}}[form]
-
+def test_loader_refuses_a_gate_test_that_could_read_not_evaluated_as_closed():
     def rule(cond):
         return {"id": "T-2", "version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": [],
                 "start": "repository", "hops": [{"edge": "deploys_to", "dir": "out", "to": "iam_role",
                                                  "edge_where": [cond]}]}
 
-    with pytest.raises(RuleError, match="gate may be tested only as ne closed"):
-        validate(rule({"attr": "gate", **bad}))
+    for bad in ({"op": "eq", "value": "open"}, {"op": "in", "value": ["open"]}, {"op": "ne", "value": "not evaluated"},
+                {"op": "nonempty"}):
+        with pytest.raises(RuleError, match="gate may be tested only as ne closed"):
+            validate(rule({"attr": "gate", **bad}))
     # Control: the one form that keeps "not evaluated" open.
     validate(rule({"attr": "gate", "op": "ne", "value": "closed"}))
 

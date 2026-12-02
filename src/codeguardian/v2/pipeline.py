@@ -285,8 +285,7 @@ class Pipeline:
                 keep.add(xid)
                 if changed:
                     delta.edge("deploys_to")
-            allows = any(s["effect"] == "Allow" for s in trust)
-            outside = oidc.outside(trust, names, accounts) if accounts or not allows else None
+            outside = oidc.outside(trust, names, accounts) if accounts or not trust else None
             if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside}):
                 delta.entity(role["id"], "iam_role")
         for e in self.store.edges(etype="deploys_to"):
