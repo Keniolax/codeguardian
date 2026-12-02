@@ -750,8 +750,8 @@ Each edge has a gate:
   read. This covers a branch other than the default branch, a tag, environments that a
   wildcard names, a default branch whose checks could not be read, and a subject in another
   form. A condition that the model does not read (another operator, another key, a Deny
-  statement, `NotAction`) can only narrow the trust, so it also makes an open gate not
-  evaluated.
+  statement for the provider or for every principal, `NotAction`) can only narrow the
+  trust, so it also makes an open gate not evaluated.
 - Closed: the trust admits only the default branch while a status check is required on it,
   or an environment named in full. The GitHub export does not read environments or their
   protection rules. The edge says so, and the source line names them.
@@ -765,7 +765,11 @@ Each edge has a gate:
 - A path finding's notes say why its gate is open, or what was not read.
 - A condition that the model does not read is "not evaluated", never a deny. A subject in
   another form, such as one from a customized subject template, may admit any repository.
-  So every repository gets an edge, marked not evaluated.
+  So every repository gets an edge, marked not evaluated. A customized template can also
+  add claims after a colon. GitHub's OIDC reference gives
+  `repo:ORG/REPO:environment:NAME:job_workflow_ref:PATH` for the claim keys `repo`, `context`
+  and `job_workflow_ref`. A subject that names a repository and goes on past the default
+  forms gives that repository an edge, marked not evaluated.
 - `StringEquals` reads `*` as itself. A branch or tag name that git refuses, such as one
   with `*`, `:` or a newline, matches no workflow.
 - A subject that names a repository in another letter case is not evaluated. The model
@@ -782,7 +786,11 @@ Each edge has a gate:
 
 The GitHub export does not read the subject template of each repository, the environments
 and their protection rules, the protection of branches other than the default branch, or
-who may push tags. A trust policy that cannot be decoded reads as no GitHub trust, as it
+who may push tags. GitHub's OIDC reference, read on 2026-12-02, says that repositories
+created after July 15, 2026 use a subject with owner and repository IDs, such as
+`repo:octo-org@123456/octo-repo@456789:ref:refs/heads/main`. The model does not read that
+form yet. For a trust in that form, `POST-DEPLOY-001` names the subject as a repository that
+the model does not hold, and no path finding opens. A trust policy that cannot be decoded reads as no GitHub trust, as it
 reads as no IRSA trust. That is an open design question.
 
 `fixtures/oidc/iam.json` holds six roles, written by hand for the documentation account
@@ -815,6 +823,16 @@ container (x86_64 Linux, Python 3.12.3), on this recorded fixture:
   finding line and a colon) showed a fault before the first commit. The edge matched the
   name whole, but the list of what a trust admits outside the model cut it at the colon,
   and `POST-DEPLOY-001` opened for a repository the model held. Both now use one match.
+- A review of the branch on 2026-12-02 found two faults. First, a subject that named a
+  repository and went on past the default forms admitted nothing, with no edge and no note.
+  A customized subject template gives such claims, and a wildcard such as
+  `repo:OWNER/NAME:ref:refs/heads/main:*` can match them. Second, the reader skipped a Deny
+  statement for every principal (`"*"`, `{"AWS": "*"}` or `NotPrincipal`), so an open gate
+  stayed open with no note. The review fixed both. It also changed the new code by hand in
+  13 ways and ran the whole suite on each. Eleven changes left every test green, and each
+  has a test now. After the review, 547 tests pass (107 for v1, 440 for v2, of which 38 are
+  for this change). The mutation run removes 639 controls: 930 mutant-test pairs, all
+  caught.
 
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
