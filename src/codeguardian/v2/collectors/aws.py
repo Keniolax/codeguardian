@@ -199,12 +199,14 @@ def apply(store, data, at):
     for r in data["iam"]["RoleDetailList"]:
         rid = entity_id("iam_role", r["Arn"])
         inline = {str(p.get("PolicyName")): decode_document(p.get("PolicyDocument")) for p in r["RolePolicyList"]}
+        # A trust policy that cannot be read gives None, not an empty list, and says why.
+        subjects, trust_error = policy.read_irsa_trust(decode_document(r.get("AssumeRolePolicyDocument")))
         attrs = {
             "name": r["RoleName"], "arn": r["Arn"],
             "inline_policies": inline,
             "attached_policies": sorted(str(p.get("PolicyArn")) for p in r["AttachedManagedPolicies"]),
             "permissions_boundary": (r.get("PermissionsBoundary") or {}).get("PermissionsBoundaryArn"),
-            "trust_subjects": policy.trust_subjects(decode_document(r.get("AssumeRolePolicyDocument"))),
+            "trust_subjects": subjects, "trust_error": trust_error,
         }
         old = store.entity(rid)
         # Changes from CloudTrail newer than this snapshot are not in it yet: re-apply them

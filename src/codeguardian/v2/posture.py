@@ -20,6 +20,8 @@ def evaluate(store, rule, ent, now):
     unknown = ent["attrs"].get("unknown_policy_documents") if ent["type"] in PRINCIPALS else None
     if unknown:
         notes.append("policy documents not in the model: " + ", ".join(unknown))
+    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):
+        notes.append(f"trust policy could not be read: {ent['attrs']['trust_error']}")
     return {
         "finding_id": finding_id(rule["id"], ent["id"], []), "kind": "posture", "rule_id": rule["id"],
         "rule_version": rule["version"], "severity": rule["severity"], "title": rule["title"],

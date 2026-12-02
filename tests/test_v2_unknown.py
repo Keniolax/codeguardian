@@ -22,7 +22,7 @@ from codeguardian.v2.store import Store
 from test_v2_github import DOCS, ORG, PAY, WEB, built, entry, error
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
-from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SNAPSHOT_AT, build, role_entry
+from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, role_entry
 
 WEB_ASSETS = "aws:s3_bucket:arn:aws:s3:::example-web-assets"
 FINANCE_REPORTS = f"aws:iam_role:arn:aws:iam::{ACCT}:role/finance-reports"
@@ -420,6 +420,10 @@ def _workflow_state(data):
     del entry(data, "payments-api")["workflows"]["workflows"][0]["state"]
 
 
+def _trust_unread(data):
+    role_entry(data, "sentinel-agent")["AssumeRolePolicyDocument"] = "%7Bnot json"
+
+
 DEVS = with_iam([user("dev", groups=["devs"])], [group("devs")])
 GHOSTS = with_iam([user("dev", groups=["example-not-in-export"])], [])
 POLICY = f"aws:iam_policy:arn:aws:iam::{ACCT}:policy/finance-export"
@@ -437,6 +441,10 @@ CASES = {
                                      cond("admin_wildcard", "eq", False)),
     ("iam_user", "admin_wildcard"): (_aws_model(edit_iam=DEVS), _aws_model(edit_iam=GHOSTS), uid("dev"),
                                      cond("admin_wildcard", "eq", False)),
+    ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
+                                     cond("trust_subjects", "nonempty")),
+    ("service_account", "irsa_status"): (_aws_model(), _aws_model(edit_iam=_trust_unread), SA,
+                                         cond("irsa_status", "eq", "trust verified")),
     ("network_policy", "egress_rules"): (_layout(), _layout(_egress), EGRESS, cond("egress_rules", "eq", 0)),
     ("repository", "private"): (_gh(None), _gh(_pay("repository", "private", value=KeyError)), PAY,
                                 cond("private", "eq", True)),
@@ -465,8 +473,9 @@ CASES = {
 
 
 def test_an_attr_whose_none_has_a_meaning_of_its_own_is_known(tmp_path):
-    # irsa_status None: the service account has no IRSA annotation. tags_error None: the
-    # tags were read. Neither is in the table, so neither is "not known".
+    # irsa_status None: the service account has no IRSA annotation (the table marks only
+    # "not evaluated"). tags_error None: the tags were read, and it is not in the table. So
+    # neither is "not known".
     store = _aws_model()(tmp_path)
     for etype, attr, eid in (("service_account", "irsa_status", "k8s:service_account:lab/agents/default"),
                              ("s3_bucket", "tags_error", KB)):

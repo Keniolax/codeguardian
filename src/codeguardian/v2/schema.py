@@ -16,7 +16,8 @@ ENTITY_TYPES = {
     "s3_bucket": ("aws", "cloud", ("name", "sensitive", "tags_error")),
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
-                                     "trust_subjects", "permissions_boundary", "policy_changes", "change_markers")),
+                                     "trust_subjects", "trust_error", "permissions_boundary", "policy_changes",
+                                     "change_markers")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
@@ -156,8 +157,11 @@ ATTR_SOURCES = {
 # only when a policy the collector read grants every action on every resource, so any other
 # value is not known while the entity has a policy document it could not read or a part
 # it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
-# though False is known under it. An attr whose None has a meaning of its own, such as
-# irsa_status (no IRSA annotation), is not here.
+# though False is known under it. A role's trust_subjects is None when its trust policy
+# could not be read (trust_error says why), and then a service account whose IRSA
+# annotation names that role has irsa_status "not evaluated". An attr whose None has a
+# meaning of its own, such as irsa_status None (no IRSA annotation), is not known only for
+# the value listed here.
 NOT_EVALUATED = "not evaluated"
 UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")
 UNKNOWN_ATTRS = {
@@ -165,6 +169,8 @@ UNKNOWN_ATTRS = {
     ("iam_policy", "document"): None,
     ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
+    ("iam_role", "trust_subjects"): None,
+    ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,
     ("repository", "archived"): None,

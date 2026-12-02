@@ -129,26 +129,57 @@ def resolve(policies, buckets, has_boundary=False):
     return out, sorted(markers), admin, sorted(unknown)
 
 
-def trust_subjects(trust_doc):
-    """Kubernetes service accounts a role's trust policy lets assume it through IRSA.
+def _strings(value):
+    """A policy field that holds a string or a list of strings."""
+    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))
+
+
+def read_irsa_trust(trust_doc):
+    """(subjects, None): the Kubernetes service accounts a role's trust policy lets assume
+    it through IRSA. (None, reason): the trust policy could not be read, so who can take
+    the role is not known. An empty list is a policy that was read and names no one; it
+    must not stand for one that was not read.
 
     Only Allow statements for sts:AssumeRoleWithWebIdentity with a Federated principal and
     a StringEquals or StringLike condition on an issuer's ":sub" key count. Anything else
-    in the trust policy is not evaluated here.
+    in a statement it can read is not evaluated here. It cannot read a document that is not
+    an object, a missing Statement or one that is not an object or a list, a statement that
+    is not an object, or, in an Allow statement for a Federated principal, a missing Action
+    (such a statement uses NotAction, which is not evaluated), or an Action, a Condition,
+    an operator block or a ":sub" value of a shape the policy grammar does not give. An
+    empty Statement list is read: it trusts no one.
     """
+    if not isinstance(trust_doc, dict):
+        return None, "the document could not be read as a JSON object"
+    # IAM keeps no trust policy without a Statement, so one missing was not read either.
+    st_list = trust_doc.get("Statement")
+    if not isinstance(st_list, (dict, list)):
+        return None, "it has no Statement that is an object or a list"
     subjects = []
-    for st in statements(trust_doc or {}):
+    for n, st in enumerate([st_list] if isinstance(st_list, dict) else st_list):
+        if not isinstance(st, dict):
+            return None, f"statement {n} is not an object"
         if st.get("Effect") != "Allow":
-            continue
-        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):
             continue
         if not isinstance(st.get("Principal"), dict) or "Federated" not in st["Principal"]:
             continue
+        if not _strings(st.get("Action")):
+            return None, f"statement {n} has no Action that is a string or a list of strings"
+        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):
+            continue
+        condition = st.get("Condition", {})
+        if not isinstance(condition, dict):
+            return None, f"statement {n}: Condition is not an object"
         for op in ("StringEquals", "StringLike"):
-            for key, value in (st.get("Condition", {}).get(op) or {}).items():
+            block = condition.get(op, {})
+            if not isinstance(block, dict):
+                return None, f"statement {n}: {op} is not an object"
+            for key, value in block.items():
                 if key.endswith(":sub"):
+                    if not _strings(value):
+                        return None, f"statement {n}: a :sub value is not a string or a list of strings"
                     subjects += [f"{op}:{v}" for v in _list(value)]
-    return sorted(set(subjects))
+    return sorted(set(subjects)), None
 
 
 def trusts_service_account(subjects, namespace, name):
