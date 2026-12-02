@@ -318,7 +318,9 @@ def test_loader_gives_each_gated_path_rule_one_twin_after_it():
     # Control: a path rule that does not test NetworkPolicy, and a posture rule, get none.
     assert shadow(validate(_gated(None))) is None
     assert not [r for r in rules if r["kind"] != "path" and r["id"].endswith("-NP")]
-    assert len([i for i in ids if i.endswith("-NP")]) == len([r for r in rules if r["kind"] == "path"]) // 2
+    # The path rules that cross no exposes edge, such as the deploy rules, get none either.
+    assert [i for i in ids if i.endswith("-NP")] == [_np(b) for b in ("PATH-AI-001", "PATH-AI-002", "PATH-EXPOSED-001")]
+    assert {"PATH-DEPLOY-001", "PATH-DEPLOY-002"} <= set(ids)
 
 
 @pytest.mark.parametrize("form", ["eq-allowed", "in-allowed", "ne-not-evaluated", "nonempty"])

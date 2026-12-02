@@ -68,6 +68,8 @@ def evaluate(store, rule, now):
         notes = set(rule.get("notes", []))
         for e in edges:
             notes.update(e["attrs"].get("not_evaluated", []))
+            # Why an edge is open, where its collector or linker says (a deploys_to gate).
+            notes.update(e["attrs"].get("reasons", []))
             if e["type"] == "has_permission":
                 notes.add(NOT_IN_DATA)
             if store.is_stale(e, now):

@@ -132,3 +132,17 @@ title = "Parts of a repository's GitHub settings could not be read, so its findi
 frameworks = []
 entity = "repository"
 where = [{ attr = "not_evaluated", op = "nonempty" }]
+
+# GitHub OIDC (slice 4). A role whose trust admits GitHub Actions of a repository the GitHub
+# model does not hold, of an account it does not hold, of other owners, or in a subject form
+# the collector does not read: who can take it is not known. The finding names each.
+
+[[rule]]
+id = "POST-DEPLOY-001"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "An IAM role trusts GitHub Actions workflows that the GitHub model does not hold, so who can take it is not known"
+frameworks = []
+entity = "iam_role"
+where = [{ attr = "github_trust_outside", op = "nonempty" }]

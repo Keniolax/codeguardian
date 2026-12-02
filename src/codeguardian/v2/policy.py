@@ -138,16 +138,22 @@ def trust_subjects(trust_doc):
     """
     subjects = []
     for st in statements(trust_doc or {}):
-        if st.get("Effect") != "Allow":
+        # A statement, a Condition or an operator block that is not an object, or a value
+        # that is not a string, reads as nothing here; it must not stop the collector.
+        if not isinstance(st, dict) or st.get("Effect") != "Allow":
             continue
-        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):
+        if not any(isinstance(a, str) and action_matches(a, "sts:AssumeRoleWithWebIdentity")
+                   for a in _list(st.get("Action"))):
             continue
         if not isinstance(st.get("Principal"), dict) or "Federated" not in st["Principal"]:
             continue
+        condition = st.get("Condition") if isinstance(st.get("Condition"), dict) else {}
         for op in ("StringEquals", "StringLike"):
-            for key, value in (st.get("Condition", {}).get(op) or {}).items():
-                if key.endswith(":sub"):
-                    subjects += [f"{op}:{v}" for v in _list(value)]
+            block = condition.get(op)
+            for key, value in (block.items() if isinstance(block, dict) else ()):
+                if str(key).endswith(":sub"):
+                    subjects += [f"{op}:{v}" for v in (value if isinstance(value, list) else [value])
+                                 if isinstance(v, str)]
     return sorted(set(subjects))
 
 

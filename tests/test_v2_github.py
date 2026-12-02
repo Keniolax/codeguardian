@@ -557,7 +557,9 @@ def test_edges_of_the_github_model_join_their_declared_pairs_and_each_pair_occur
         assert x["source"] in edge_sources(x["type"], [pair]), x["id"]
         seen.add((x["type"], *pair))
     saas = {t for t, v in ENTITY_TYPES.items() if v[1] == "saas"}
-    declared = {(t, *p) for t, (_, pairs) in EDGE_MEANINGS.items() for p in pairs or () if set(p) & saas}
+    # A pair with one end outside GitHub, such as deploys_to from a repository to an IAM role,
+    # needs the AWS model too, so tests/test_v2_oidc.py checks it.
+    declared = {(t, *p) for t, (_, pairs) in EDGE_MEANINGS.items() for p in pairs or () if set(p) <= saas}
     assert seen == declared
     assert {e["type"] for e in store.entities()} == saas
 

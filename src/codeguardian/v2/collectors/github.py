@@ -59,7 +59,10 @@ PARTS = {
 }
 ENFORCED = ("non_admins", "everyone")
 NEVER_READ = ("bypass lists of rulesets and branch protection (not in this export)",
-              "organisation and environment secrets (not in this export)")
+              "organisation and environment secrets (not in this export)",
+              # What a GitHub OIDC trust rests on (slice 4).
+              "environments and their protection rules, the protection of branches other than the default"
+              " branch, who may push tags, and each repository's OIDC subject template (not in this export)")
 
 
 def _str(value):

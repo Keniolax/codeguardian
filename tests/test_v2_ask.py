@@ -73,7 +73,7 @@ def test_ask_limit_stops_the_answer(tmp_path):
     assert len(result["rows"]) == 2 and result["truncated"] is True
 
 
-def test_ask_says_when_a_query_cannot_match_so_an_empty_answer_does_not_read_as_none(tmp_path):
+def test_ask_says_when_a_query_cannot_match_so_an_empty_answer_does_not_read_as_none(tmp_path, monkeypatch):
     store, _ = build(tmp_path)
     result = ask(store, QUESTION, QueryModel(LIVE["query"], LIVE["note"]))
     assert result["rows"] == []
@@ -84,10 +84,16 @@ def test_ask_says_when_a_query_cannot_match_so_an_empty_answer_does_not_read_as_
     assert "no rows" not in text
     assert (WARNING + "reads edge from iam\\_role to s3\\_bucket (reads joins tool to s3\\_bucket), so this query"
             " cannot find anything. An empty answer here does not mean none.") in text
-    # An edge no collector writes yet says so.
-    unwritten = ask(store, "x", QueryModel({"find": "iam_role", "where": [], "related": [
-        {"edge": "deploys_to", "dir": "out"}], "limit": 10}))
-    assert "edge from iam\\_role to any type (no collector writes this edge yet)" in render.answer(unwritten)
+    # An edge whose pairs the model cannot hold names the pairs its collectors write: the chain
+    # holds no GitHub state, so no deploys_to edge.
+    unwritten = {"find": "iam_role", "where": [], "related": [{"edge": "deploys_to", "dir": "out"}], "limit": 10}
+    assert ("edge from iam\\_role to any type (deploys\\_to joins repository to iam\\_role)"
+            in render.answer(ask(store, "x", QueryModel(unwritten))))
+    # An edge no collector writes yet says so. Since slice 4 every shipped edge type has a
+    # collector, so the test takes one away.
+    monkeypatch.setitem(EDGE_MEANINGS, "deploys_to", ("no collector writes this edge yet", None))
+    assert ("edge from iam\\_role to any type (no collector writes this edge yet)"
+            in render.answer(ask(store, "x", QueryModel(unwritten))))
     # Control: the right query answers with rows and no warning.
     right = ask(store, QUESTION, QueryModel(RIGHT["query"]))
     assert ROLE in {r["id"] for r in right["rows"]} and right["cannot_match"] is None
@@ -125,7 +131,7 @@ def test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_j
     assert list(edges) == list(EDGE_TYPES)
     assert edges["reads"] == {"means": EDGE_MEANINGS["reads"][0], "from": "tool", "to": "s3_bucket"}
     assert edges["has_permission"]["from"] == "iam_role or iam_user" and "IAM policies" in edges["has_permission"]["means"]
-    assert edges["deploys_to"] == {"means": "no collector writes this edge yet"}
+    assert edges["deploys_to"] == {"means": EDGE_MEANINGS["deploys_to"][0], "from": "repository", "to": "iam_role"}
     # Every edge in the chain model joins the types its meaning names, and every edge type
     # with ends in the table occurs in the model, so the table cannot drift from the collectors.
     store, _ = build(tmp_path)

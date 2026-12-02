@@ -16,7 +16,8 @@ ENTITY_TYPES = {
     "s3_bucket": ("aws", "cloud", ("name", "sensitive", "tags_error")),
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
-                                     "trust_subjects", "permissions_boundary", "policy_changes", "change_markers")),
+                                     "trust_subjects", "permissions_boundary", "policy_changes", "change_markers",
+                                     "github_trust", "github_trust_outside")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
@@ -67,7 +68,10 @@ EDGE_MEANINGS = {
               " IAM permission and not a read seen in logs", (("tool", "s3_bucket"),)),
     "holds": ("a GitHub repository holds an Actions secret (its name only, never a value) or a deploy key",
               (("repository", "actions_secret"), ("repository", "deploy_key"))),
-    "deploys_to": ("no collector writes this edge yet", None),
+    "deploys_to": ("GitHub Actions workflows of a repository can take an IAM role through GitHub's OIDC provider,"
+                   " as the role's trust policy admits them; the edge says which workflows (branch, tag,"
+                   " environment, pull request) and whether a required status check holds them back",
+                   (("repository", "iam_role"),)),
     "protects": ("a GitHub ruleset is configured for a repository, at the repository or the organisation level;"
                  " whether its rules require a status check on the default branch is on the repository",
                  (("ruleset", "repository"),)),
@@ -77,6 +81,9 @@ EDGE_MEANINGS = {
 # NetworkPolicy answer for a connection from outside the cluster (see netpol.py).
 EDGE_ATTRS = {
     "exposes": ("ingress_from_outside",),
+    # deploys_to carries the gate of a GitHub OIDC trust (see oidc.py): open, not evaluated
+    # or closed.
+    "deploys_to": ("gate", "wildcards"),
 }
 
 # edge type -> the collectors whose snapshots write it. A detection that walks an edge
@@ -90,6 +97,7 @@ EDGE_SOURCES = {
     "exposes": ("k8s.state",),
     "reachable_from": ("k8s.state",),
     "assumes": ("aws.state", "k8s.state"),
+    "deploys_to": ("aws.state", "github.state"),
     "has_permission": ("aws.state",),
     "holds": ("github.state",),
     "protects": ("github.state",),
@@ -144,9 +152,12 @@ TYPE_SOURCES = {
 
 # (entity type, attr) -> the other collectors whose facts the pipeline computes the attr
 # from. irsa_status says whether the IAM role a service account names exists and trusts
-# it, so a filter on it rests on the AWS collector as well as on the k8s one.
+# it, so a filter on it rests on the AWS collector as well as on the k8s one. A role's
+# github_trust_outside lists what its GitHub trust admits that the GitHub model does not
+# hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
+    ("iam_role", "github_trust_outside"): ("github.state",),
 }
 
 # (entity type, attr) -> when the value its collector wrote means "not read", so a filter
@@ -156,8 +167,9 @@ ATTR_SOURCES = {
 # only when a policy the collector read grants every action on every resource, so any other
 # value is not known while the entity has a policy document it could not read or a part
 # it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
-# though False is known under it. An attr whose None has a meaning of its own, such as
-# irsa_status (no IRSA annotation), is not here.
+# though False is known under it. A role's github_trust_outside is None while its trust
+# admits GitHub Actions and the model holds no GitHub account. An attr whose None has a
+# meaning of its own, such as irsa_status (no IRSA annotation), is not here.
 NOT_EVALUATED = "not evaluated"
 UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")
 UNKNOWN_ATTRS = {
@@ -165,6 +177,7 @@ UNKNOWN_ATTRS = {
     ("iam_policy", "document"): None,
     ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
+    ("iam_role", "github_trust_outside"): None,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,
     ("repository", "archived"): None,
@@ -178,6 +191,13 @@ UNKNOWN_ATTRS = {
     ("ruleset", "source_type"): None,
     ("ruleset", "target"): None,
     ("ruleset", "enforcement"): None,
+}
+
+
+# (entity type, attr) -> the words before each item of a list attr that a posture finding
+# names when its rule tests that attr.
+NOTE_ATTRS = {
+    ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
 }
 
 

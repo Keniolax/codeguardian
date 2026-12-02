@@ -1,7 +1,7 @@
 """Posture rules: conditions on one entity's typed attrs."""
 
 from . import rules as R
-from .schema import finding_id
+from .schema import NOTE_ATTRS, finding_id
 
 PRINCIPALS = ("iam_role", "iam_user")
 # Types whose finding names what the collector could not read about the entity.
@@ -20,6 +20,11 @@ def evaluate(store, rule, ent, now):
     unknown = ent["attrs"].get("unknown_policy_documents") if ent["type"] in PRINCIPALS else None
     if unknown:
         notes.append("policy documents not in the model: " + ", ".join(unknown))
+    # A list attr the rule tests whose items say what the finding is about.
+    for c in rule["where"]:
+        prefix = NOTE_ATTRS.get((ent["type"], c["attr"]))
+        if prefix:
+            notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]
     return {
         "finding_id": finding_id(rule["id"], ent["id"], []), "kind": "posture", "rule_id": rule["id"],
         "rule_version": rule["version"], "severity": rule["severity"], "title": rule["title"],

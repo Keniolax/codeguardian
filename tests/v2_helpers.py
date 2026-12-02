@@ -12,6 +12,7 @@ from codeguardian.v2.store import Store
 
 FX = Path(__file__).resolve().parents[1] / "fixtures" / "chain"
 GITHUB = FX.parent / "github" / "export.json"
+OIDC = FX.parent / "oidc" / "iam.json"
 SNAPSHOT_AT = "2026-11-14T09:55:00Z"
 NOW = "2026-11-14T10:30:00Z"
 ACCT = "111122223333"
@@ -70,6 +71,24 @@ def build(tmp_path, iam="aws/iam-wide.json", edit_iam=None, edit_k8s=None, edit_
     pipe = Pipeline(store, load_rules(), clock, **pipeline_args)
     pipe.snapshot(aws=(files["iam"], FX / "aws" / "s3-buckets.json", files["tags"]), k8s=files["k8s"],
                   ai=files["ai"], at=SNAPSHOT_AT)
+    return store, pipe
+
+
+def oidc_model(tmp_path, edit_iam=None, edit_github=None, edit_tags=None, github=True, at=SNAPSHOT_AT):
+    """A pipeline whose model holds the GitHub OIDC roles of fixtures/oidc/iam.json, the
+    chain's buckets and the GitHub fixture (unless github is False), after optional edits."""
+    files = {}
+    for key, path, edit in (("iam", OIDC, edit_iam), ("github", GITHUB, edit_github),
+                            ("tags", FX / "aws" / "s3-tags.json", edit_tags)):
+        data = json.loads(path.read_text())
+        if edit:
+            edit(data)
+        files[key] = tmp_path / f"oidc-{key}.json"
+        files[key].write_text(json.dumps(data))
+    store = Store()
+    pipe = Pipeline(store, load_rules(), FixedClock(NOW))
+    pipe.snapshot(aws=(files["iam"], FX / "aws" / "s3-buckets.json", files["tags"]),
+                  github=files["github"] if github else None, at=at)
     return store, pipe
 
 

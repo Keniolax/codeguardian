@@ -26,6 +26,9 @@ KINDS = ("posture", "path", "detection")
 
 
 GATE = {"attr": "ingress_from_outside", "op": "ne", "value": "denied"}
+# The gate of a GitHub OIDC trust on a deploys_to edge (oidc.py). Only "closed" closes it:
+# any other form could read "not evaluated" as closed.
+DEPLOY_GATE = {"attr": "gate", "op": "ne", "value": "closed"}
 HELD_BACK = {"attr": "ingress_from_outside", "op": "eq", "value": "denied"}
 SHADOW_SUFFIX = "-NP"
 SHADOW_SEVERITY = "low"
@@ -114,6 +117,9 @@ def validate(rule):
                 if c["attr"] == GATE["attr"]:
                     _need(c in (GATE, HELD_BACK), rule, f"{GATE['attr']} may be tested only as ne denied"
                           " or eq denied; another form could read not evaluated as closed")
+                if c["attr"] == DEPLOY_GATE["attr"]:
+                    _need(c == DEPLOY_GATE, rule, "gate may be tested only as ne closed; another form could read"
+                          " not evaluated as closed")
             if "edge_allows" in h:
                 _need(h["edge"] == "has_permission", rule, "edge_allows applies only to has_permission")
                 _need(isinstance(h["edge_allows"], list) and h["edge_allows"], rule, "edge_allows must be a list")
