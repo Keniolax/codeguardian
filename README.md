@@ -358,7 +358,7 @@ mutation run removes 363 controls: 534 mutant-test pairs, all caught.
 For most attrs, a collector that cannot read a value writes `null`. A repository's
 `default_branch_checks` is "not evaluated" when one or both of its check answers could not
 be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
-the 17 attrs where such a value means "not read". A role's or a user's `admin_wildcard` is
+the 18 attrs where such a value means "not read". A role's or a user's `admin_wildcard` is
 in the list too: it is not known when it is not true and a policy document was not read or
 a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
 under a boundary is marked, although it is known. So is a Condition on a grant of every
@@ -731,6 +731,91 @@ the whole list, on macOS (arm64, Python 3.13.7):
   integer, an empty login or name, and an `archived` flag that is not true or false. Each
   now has a test and a mutant.
 
+A role's trust policy can let GitHub Actions take the role through GitHub's OpenID Connect
+(OIDC) provider. When the model holds an AWS export and a GitHub export, it joins the two.
+It reads each Allow statement that names the provider `token.actions.githubusercontent.com`
+as a Federated principal and allows `sts:AssumeRoleWithWebIdentity`. It reads the
+`StringEquals` and `StringLike` conditions on the provider's `sub` key, with the wildcards
+`*` and `?`. With GitHub's default subject template, `sub` names the repository and what ran
+the job: a branch, a tag, an environment or a pull request. When a subject admits a workflow
+of a repository, the model writes a `deploys_to` edge from the repository to the role. The
+edge lists the subjects, the triggers they admit, and each wildcard that lets in any branch,
+every workflow, other repositories or other owners.
+
+Each edge has a gate:
+
+- Open: the trust admits pull requests, any branch, or the default branch while no ruleset
+  or branch protection requires a status check on it.
+- Not evaluated: what the trust admits rests on a fact that the GitHub export does not
+  read. This covers a branch other than the default branch, a tag, environments that a
+  wildcard names, a default branch whose checks could not be read, and a subject in another
+  form. A condition that the model does not read (another operator, another key, a Deny
+  statement, `NotAction`) can only narrow the trust, so it also makes an open gate not
+  evaluated.
+- Closed: the trust admits only the default branch while a status check is required on it,
+  or an environment named in full. The GitHub export does not read environments or their
+  protection rules. The edge says so, and the source line names them.
+
+| Rule | Opens when |
+|---|---|
+| `PATH-DEPLOY-001` (critical) | a repository's `deploys_to` gate is not closed, and the role has S3 permissions on a sensitive bucket |
+| `PATH-DEPLOY-002` (high) | the same, to a bucket whose tags could not be read |
+| `POST-DEPLOY-001` (medium) | a role's trust admits workflows that the GitHub model does not hold: a repository the export did not list, an account it does not hold, other owners, or a subject in another form |
+
+- A path finding's notes say why its gate is open, or what was not read.
+- A condition that the model does not read is "not evaluated", never a deny. A subject in
+  another form, such as one from a customized subject template, may admit any repository.
+  So every repository gets an edge, marked not evaluated.
+- `StringEquals` reads `*` as itself. A branch or tag name that git refuses, such as one
+  with `*`, `:` or a newline, matches no workflow.
+- A subject that names a repository in another letter case is not evaluated. The model
+  does not know whether GitHub's `sub` claim matches it.
+- The rule loader accepts only `ne closed` as a test of the gate. So no rule can read "not
+  evaluated" as closed.
+- With no GitHub export, the model writes no edge, and `findings` says that the GitHub
+  source never ran. A role's list of what its trust admits outside the model is then not
+  known. `ask` marks that list as not evaluated, and an answer that filters on it or walks
+  `deploys_to` names the GitHub source.
+- Before this change, a trust statement or a condition that was not an object, or a
+  condition value that was a number, stopped the AWS collector. `ingest` exited 1 with a
+  Python traceback. The reader of trust policies for IRSA now reads past them.
+
+The GitHub export does not read the subject template of each repository, the environments
+and their protection rules, the protection of branches other than the default branch, or
+who may push tags. A trust policy that cannot be decoded reads as no GitHub trust, as it
+reads as no IRSA trust. That is an open design question.
+
+`fixtures/oidc/iam.json` holds six roles, written by hand for the documentation account
+`111122223333`. With the chain's buckets and the GitHub fixture:
+
+```
+.venv/bin/python -m codeguardian ingest --db oidc.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/oidc/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db oidc.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-02 at commit `3f34870` on the `v2/oidc-deploy` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on this recorded fixture:
+
+- `ingest` opens 8 findings and exits 0. `PATH-DEPLOY-001` opens twice. `web-frontend` can
+  deploy with `web-deploy`, whose trust admits `main` while no check is required on it.
+  `docs-site` can deploy with `docs-preview`, whose trust admits pull requests, although
+  classic protection requires a check on `main`. `POST-DEPLOY-001` opens on `infra-deploy`,
+  whose trust names `example-org/agent-infra`, which the GitHub export did not list. The
+  other five are the `POST-GH-*` findings of the GitHub fixture.
+- The model holds 25 entities and 30 edges, 7 of them `deploys_to`. Two gates are closed:
+  `payments-deploy` admits `main` of `payments-api`, where two checks are required, and
+  `payments-release` admits its environment `production`. `org-assets` admits any branch of
+  every repository of `example-org`, so its three gates are open, but it has S3 permissions
+  only on a bucket that is not sensitive, and no path opens.
+- 541 tests pass (107 for v1, 434 for v2, of which 32 are for this change). The mutation run
+  removes 619 controls one at a time: 897 mutant-test pairs, all caught.
+- A test with a hostile repository name (an escape code, U+009B, markup, a newline, a forged
+  finding line and a colon) showed a fault before the first commit. The edge matched the
+  name whole, but the list of what a trust admits outside the model cut it at the colon,
+  and `POST-DEPLOY-001` opened for a repository the model held. Both now use one match.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
@@ -904,3 +989,7 @@ What was learned:
 - A refusal must leave the settings as well as the model. `ingest` stored a snapshot's
   cluster name before the model refused it, so a refused export of another cluster
   changed the pods that `reach` looked for.
+- Two readers of one name must split it the same way. The deploy edge matched a repository
+  name whole, and the list of what a trust admits outside the model cut it at a colon. So a
+  path finding and a finding that the model did not hold the repository opened for the same
+  repository. Only a test with a hostile name showed it.
