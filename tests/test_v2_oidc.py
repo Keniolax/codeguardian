@@ -148,6 +148,10 @@ WILD = {
                   None, ["repositories of other owners ({s})"]),
     "every-workflow": (f"repo:{ORG}/payments-api:*", {"payments-api": "open"},
                        [{"trigger": "any", "ref": None, "gate": "open"}], ["every workflow of {full} ({s})"]),
+    # The first wildcard, here a ?, is where the subject stops naming one repository.
+    "question-mark": (f"repo:{ORG}/web-?rontend:ref:refs/heads/*", {"web-frontend": "open"},
+                      [{"trigger": "branch", "ref": None, "gate": "open"}],
+                      ["any branch of {full} ({s})", "other repositories of example-org ({s})"]),
 }
 
 
@@ -178,6 +182,11 @@ def test_string_equals_reads_a_wildcard_as_itself(tmp_path):
     assert [p for p in paths(store) if p[1] == "web-deploy"] == []
     store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", f"repo:{ORG}/web-frontend:ref:refs/heads/ma\nin"))
     assert ("web-frontend", "web-deploy") not in deploys(store)
+    # Nor one with ? or * in the repository name, read as themselves, nor an empty branch name.
+    for value in (f"repo:{ORG}/web-fronten?:ref:refs/heads/main", f"repo:{ORG}/web-*frontend:ref:refs/heads/main",
+                  f"repo:{ORG}/web-frontend:ref:refs/heads/"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value))
+        assert ("web-frontend", "web-deploy") not in deploys(store), value
     # Control: StringLike reads it as a wildcard that admits any branch.
     store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", star, "StringLike"))
     assert deploys(store)[("web-frontend", "web-deploy")]["triggers"] == [{"trigger": "branch", "ref": None, "gate": "open"}]
@@ -233,6 +242,11 @@ def test_trust_pinned_to_an_environment_named_in_full_is_closed_and_says_its_pro
     # The source line names what the GitHub export does not read.
     line = next(x for x in render.sources(store, NOW) if "github.state" in x)
     assert "environments and their protection rules" in line and "OIDC subject template" in line
+    # Only branches and tags are refs: a name with a space, which git refuses in a ref, is
+    # still the name of an environment.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", PAY_DEPLOY + "environment:Production EU"))
+    assert deploys(store)[("payments-api", "payments-release")]["triggers"] == [
+        {"trigger": "environment", "ref": "Production EU", "gate": "closed"}]
     # Control: the same trust that also admits pull requests opens the path.
     store, _ = oidc_model(tmp_path, edit_iam=subject(
         "payments-release", [PAY_DEPLOY + "environment:production", PAY_DEPLOY + "pull_request"], "StringLike"))
@@ -273,6 +287,76 @@ def test_condition_form_that_is_not_handled_is_not_evaluated_never_a_deny(tmp_pa
         "payments-api": "closed"}
 
 
+JWR = f"job_workflow_ref:{ORG}/payments-api/.github/workflows/deploy.yml@refs/heads/main"
+# Subjects of a customized subject template, which adds claims after a colon: no claim of
+# the default template matches them, but they name one repository.
+MORE_CLAIMS = {
+    "branch-then-claims": ("StringEquals", PAY_DEPLOY + "ref:refs/heads/main:" + JWR),
+    "tag-then-claims": ("StringEquals", PAY_DEPLOY + "ref:refs/tags/v1.0:" + JWR),
+    "wildcard-after-branch": ("StringLike", PAY_DEPLOY + "ref:refs/heads/main:*"),
+    "wildcard-after-repository": ("StringLike", PAY_DEPLOY + "job_workflow_ref:*"),
+}
+
+
+@pytest.mark.parametrize("case", list(MORE_CLAIMS))
+def test_subject_that_goes_on_past_the_default_forms_of_a_repository_is_not_evaluated(tmp_path, case):
+    op, value = MORE_CLAIMS[case]
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, op))
+    edges = {r: a for (r, role), a in deploys(store).items() if role == "payments-deploy"}
+    # It names payments-api only: that edge, not evaluated, and the path stays open.
+    assert sorted(edges) == ["payments-api"]
+    assert edges["payments-api"]["gate"] == "not evaluated"
+    assert edges["payments-api"]["triggers"] == [{"trigger": "other", "ref": None, "gate": "not evaluated"}]
+    words = f"the trust subject {op}:{value} names {ORG}/payments-api in a form the collector does not read"
+    assert edges["payments-api"]["not_evaluated"] == [words]
+    assert ("payments-api", "payments-deploy", "example-finance-records") in paths(store)
+    assert words in notes(store, "payments-api", "payments-deploy")
+    # Control: a wildcard across the colon after the repository name admits no claim of
+    # web-frontend or docs-site; it admits main of payments-api, closed as recorded.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"repo:{ORG}/*-api:ref:refs/heads/main",
+                                                     "StringLike"))
+    assert {r: a["gate"] for (r, role), a in deploys(store).items() if role == "payments-deploy"} == {
+        "payments-api": "closed"}
+    # Control: a branch git refuses, with nothing after it, matches no claim of any template.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", PAY_DEPLOY + "ref:refs/heads/ma in"))
+    assert [k for k in deploys(store) if k[1] == "payments-deploy"] == []
+
+
+def test_a_deny_for_every_principal_makes_an_open_gate_not_evaluated(tmp_path):
+    def deny(principal):
+        def edit(data):
+            role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"].append(
+                {"Effect": "Deny", **principal, "Action": "sts:AssumeRoleWithWebIdentity",
+                 "Condition": {"StringNotEquals": {SUB: f"repo:{ORG}/web-frontend:ref:refs/heads/release"}}})
+        return edit
+
+    words = ("trust statement 1: a Deny statement for every principal, the GitHub provider included, was not"
+             " evaluated; nothing was subtracted")
+    # Each could deny main of web-frontend, so "open" is not known; the path stays.
+    for principal in ({"Principal": "*"}, {"Principal": {"AWS": ["*"]}},
+                      {"NotPrincipal": {"AWS": f"arn:aws:iam::{ACCT}:root"}}):
+        store, _ = oidc_model(tmp_path, edit_iam=deny(principal))
+        edge = deploys(store)[("web-frontend", "web-deploy")]
+        assert edge["gate"] == "not evaluated" and edge["reasons"] == [] and words in edge["not_evaluated"], principal
+        assert words in notes(store, "web-frontend", "web-deploy")
+    # Control: a Deny for one named principal does not apply to GitHub's tokens.
+    store, _ = oidc_model(tmp_path, edit_iam=deny({"Principal": {"AWS": f"arn:aws:iam::{ACCT}:root"}}))
+    edge = deploys(store)[("web-frontend", "web-deploy")]
+    assert edge["gate"] == "open" and edge["not_evaluated"] == []
+
+    # Control: a trust with no statement for the GitHub provider is no GitHub trust, a Deny
+    # for every principal or not.
+    def eks(data):
+        st = statement(data, "web-deploy")
+        st["Principal"] = {"Federated": f"arn:aws:iam::{ACCT}:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"}
+        st["Condition"] = {}
+        deny({"Principal": "*"})(data)
+
+    store, _ = oidc_model(tmp_path, edit_iam=eks)
+    assert store.entity(rid("web-deploy"))["attrs"]["github_trust"] == []
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
+
+
 def test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_and_the_path_stays(tmp_path):
     def deny(data):
         role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"].append(
@@ -282,13 +366,21 @@ def test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_an
     def narrow(data):
         statement(data, "web-deploy")["Condition"]["StringNotEquals"] = {SUB: f"repo:{ORG}/web-frontend:pull_request"}
 
+    def other_effect(data):
+        # An Effect that is not Allow allows nothing; it is read as a Deny is.
+        deny(data)
+        role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"][1]["Effect"] = "allow"
+
     for edit, words in ((deny, "trust statement 1: a Deny statement for the GitHub provider was not evaluated;"
                                " nothing was subtracted"),
-                        (narrow, f"trust statement 0: condition StringNotEquals on {SUB} not evaluated")):
+                        (narrow, f"trust statement 0: condition StringNotEquals on {SUB} not evaluated"),
+                        (other_effect, "trust statement 1: a allow statement for the GitHub provider was not evaluated;"
+                                       " nothing was subtracted")):
         store, _ = oidc_model(tmp_path, edit_iam=edit)
         edge = deploys(store)[("web-frontend", "web-deploy")]
         # Either could only narrow what the trust admits, so "open" is not known; the path stays.
         assert edge["gate"] == "not evaluated" and edge["reasons"] == [] and words in edge["not_evaluated"]
+        assert edge["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "not evaluated"}]
         assert words in notes(store, "web-frontend", "web-deploy")
         # The trust names only repositories the model holds; a Deny names none.
         assert [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")] == [
@@ -330,6 +422,15 @@ def test_only_an_allow_of_assume_role_with_web_identity_to_the_github_provider_i
     assert gate(action(["sts:*"])) == "open"
     # NotAction may or may not leave the action allowed: not evaluated, never a deny.
     assert gate(action(["sts:TagSession"], "NotAction")) == "not evaluated"
+
+    # A condition key in another letter case is the same key.
+    def keys(data):
+        statement(data, "web-deploy")["Condition"] = {"StringEquals": {
+            "Token.Actions.GitHubUserContent.com:AUD": "sts.amazonaws.com", "Token.Actions.GitHubUserContent.com:Sub": web}}
+
+    store, _ = oidc_model(tmp_path, edit_iam=keys)
+    assert {k: (a["gate"], a["not_evaluated"]) for k, a in deploys(store).items() if k[1] == "web-deploy"} == {
+        ("web-frontend", "web-deploy"): ("open", [])}
     # Control: as recorded.
     assert gate(None) == "open"
 
@@ -369,6 +470,12 @@ def test_repository_named_in_another_letter_case_is_not_evaluated(tmp_path):
         f" of {ORG}/web-frontend, and no ruleset or branch protection requires a status check on it; it names"
         f" {ORG}/web-frontend in another letter case, and whether GitHub's sub claim matches it was not evaluated"]
     assert ("web-frontend", "web-deploy", "example-finance-records") in paths(store)
+    # REPO: in capitals is the same question about the repository it names, not a form that
+    # admits every repository.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", "REPO:Example-Org/Web-Frontend:ref:refs/heads/main"))
+    assert {r: a["gate"] for (r, role), a in deploys(store).items() if role == "web-deploy"} == {
+        "web-frontend": "not evaluated"}
+    assert rid("web-deploy") not in [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")]
     # Control: the same name in its own case is open.
     store, _ = oidc_model(tmp_path)
     assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
@@ -415,16 +522,30 @@ def test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy
     store, _ = oidc_model(tmp_path, edit_iam=no_sub)
     assert opened(store)["payments-deploy"] == ["its trust admits GitHub Actions of repositories of any owner (trust"
                                                 " statement 0 reads no condition on the sub claim)"]
+    # Each edge of such a trust records it too.
+    wild = [a["wildcards"] for (r, role), a in deploys(store).items() if role == "payments-deploy"]
+    assert len(wild) == 3 and all("repositories of any owner (trust statement 0)" in w for w in wild), wild
     # Controls: every repository of an account the model holds (private ones it cannot see are
-    # named on the source line), and a repository it holds.
-    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"repo:{ORG}/*:ref:refs/heads/main", "StringLike"))
-    assert "payments-deploy" not in opened(store)
-    assert store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"] == []
+    # named on the source line), in its own letter case or another, and a repository it holds.
+    for owner in (ORG, "Example-Org"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"repo:{owner}/*:ref:refs/heads/main",
+                                                         "StringLike"))
+        assert "payments-deploy" not in opened(store), owner
+        assert store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"] == []
     # With no GitHub state the list is not known, and no finding opens on that.
     store, _ = oidc_model(tmp_path, github=False)
     assert opened(store) == {} and store.entity(rid("infra-deploy"))["attrs"]["github_trust_outside"] is None
     assert store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"] is None
     assert deploys(store) == {}
+
+    # Control: a role whose trust names no GitHub provider admits no GitHub Actions, which is
+    # known with no GitHub state too.
+    def eks(data):
+        statement(data, "web-deploy")["Principal"] = {
+            "Federated": f"arn:aws:iam::{ACCT}:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"}
+
+    store, _ = oidc_model(tmp_path, edit_iam=eks, github=False)
+    assert store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"] == []
 
 
 def test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to(tmp_path, capsys):

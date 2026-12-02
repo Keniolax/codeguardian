@@ -26,11 +26,14 @@ status check holds it back. That answer is the edge's gate:
   its protection rules are not in the GitHub export, and the edge says so.
 
 What it does not read, and how each shows instead of a silent deny:
-- Another operator on the sub key, another condition key, a Deny statement, NotAction:
-  each can only narrow what the trust admits, so the edge keeps what the conditions read
-  admit and says what was not evaluated, and an open gate becomes not evaluated.
+- Another operator on the sub key, another condition key, a Deny statement (for the GitHub
+  provider or for every principal), NotAction: each can only narrow what the trust admits,
+  so the edge keeps what the conditions read admit and says what was not evaluated, and an
+  open gate becomes not evaluated.
 - A subject in another form (a customized subject template): the trust may admit any
-  repository, so every repository gets an edge marked not evaluated.
+  repository, so every repository gets an edge marked not evaluated. A subject that names
+  one repository and goes on past the default forms (more claims after a colon) marks that
+  repository's edge.
 - A trust policy that cannot be decoded reads as no GitHub trust (an open design choice
   in the plan, shared with IRSA).
 """
@@ -60,17 +63,23 @@ def read_trust(doc):
     linker reads. Each is {"statement", "effect", "groups", "not_evaluated"}: groups is a
     list of [operator, values] on the sub key, all of which must hold (each holds when one
     of its values matches); None when no condition on sub was read, so any subject holds."""
-    out = []
+    out, anyone = [], []
     for n, st in enumerate(statements(doc or {})):
         if not isinstance(st, dict):
             continue
         principal = st.get("Principal")
         federated = principal.get("Federated") if isinstance(principal, dict) else None
         providers = [p for p in (_provider(a) for a in _list(federated) if isinstance(a, str)) if p]
-        if not providers:
-            continue
         where = f"trust statement {n}"
         effect = st.get("Effect")
+        if not providers:
+            # A Deny for every principal applies to GitHub's tokens too.
+            if effect != "Allow" and _every_principal(st):
+                anyone.append({"statement": n, "effect": str(effect)[:20], "groups": None,
+                               "not_evaluated": [f"{where}: a {str(effect)[:20]} statement for every principal,"
+                                                 " the GitHub provider included, was not evaluated; nothing was"
+                                                 " subtracted"]})
+            continue
         if effect != "Allow":
             out.append({"statement": n, "effect": str(effect)[:20], "groups": None,
                         "not_evaluated": [f"{where}: a {str(effect)[:20]} statement for the GitHub provider was not"
@@ -104,7 +113,17 @@ def read_trust(doc):
                 else:
                     notes.append(f"{where}: condition {str(op)[:60]} on {str(key)[:120]} not evaluated")
         out.append({"statement": n, "effect": "Allow", "groups": groups or None, "not_evaluated": sorted(notes)})
-    return out
+    # Only a trust that names the GitHub provider is a GitHub trust.
+    return sorted(out + anyone, key=lambda s: s["statement"]) if out else []
+
+
+def _every_principal(st):
+    """Whether a statement names every principal: "*", {"AWS": "*"} and the like, or NotPrincipal."""
+    principal = st.get("Principal")
+    if "NotPrincipal" in st or principal == "*":
+        return True
+    return isinstance(principal, dict) and any(v == "*" or (isinstance(v, list) and "*" in v)
+                                               for v in principal.values())
 
 
 # --- matching one subject pattern -------------------------------------------------------------
@@ -265,10 +284,29 @@ def admitted(subject, repo):
     for name in sorted(names or set()):
         add("environment", name, CLOSED, f"{by} admits the environment {name[:200]} of {full}, taken as protected;"
             " its protection rules are not in the GitHub export", caveat=True)
-    rest = subject.value[len(prefix):]
-    if not out and subject.literal and not rest.startswith(("ref:refs/heads/", "ref:refs/tags/")):
+    if not out and _more_claims(subject, states):
         add("other", None, NOT_EVALUATED, f"{by} names {full} in a form the collector does not read")
     return out
+
+
+REFS = ("ref:refs/heads/", "ref:refs/tags/")
+
+
+def _more_claims(subject, states):
+    """Whether a subject that names a repository, but none of the default template's four
+    forms of it, may match a claim of a customized subject template, which adds claims after
+    a colon (such as repo:O/N:ref:refs/heads/main:job_workflow_ref:...). It may once the
+    pattern itself has read the colon after the repository name, not a wildcard across it,
+    unless what follows is a branch or a tag with no colon after it: git refuses that name,
+    so no template gives it."""
+    for i in states:
+        if subject.value[i - 1:i] != ":":
+            continue
+        rest = subject.value[i:]
+        ref = next((r for r in REFS if rest.startswith(r)), None)
+        if ref is None or ":" in rest[len(ref):]:
+            return True
+    return False
 
 
 def wildcards(subject, owner):
