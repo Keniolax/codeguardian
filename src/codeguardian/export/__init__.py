@@ -267,7 +267,7 @@ GH_PARTS = ("rulesets", "branch_rules", "branch", "workflow_permissions", "deplo
 # What the export keeps of the OIDC subject answer and of each environment. An environment's
 # reviewers and the ids and links of each item are not needed, so they are not kept.
 OIDC_KEYS = ("use_default", "use_immutable_subject", "sub_claim_prefix", "include_claim_keys")
-BRANCH_POLICY_KEYS = ("protected_branches", "custom_branch_policies")
+ENVIRONMENT_KEYS = ("name", "deployment_branch_policy", "protection_rules")
 GH_FORMAT = "codeguardian.github-export/v1"
 
 
@@ -337,15 +337,9 @@ def _environment(env, what):
     answer leaves out stays out, so the collector can tell it from a null."""
     if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:
         raise ExportError(f"{what}: an environment without a name")
-    out = {"name": env["name"]}
-    if "deployment_branch_policy" in env:
-        policy = env["deployment_branch_policy"]
-        out["deployment_branch_policy"] = {k: policy[k] for k in BRANCH_POLICY_KEYS if k in policy} \
-            if isinstance(policy, dict) else policy
-    if "protection_rules" in env:
-        rules = env["protection_rules"]
-        out["protection_rules"] = [{"type": r.get("type")} if isinstance(r, dict) else r for r in rules] \
-            if isinstance(rules, list) else rules
+    out = {k: env[k] for k in ENVIRONMENT_KEYS if k in env}
+    if isinstance(out.get("protection_rules"), list):
+        out["protection_rules"] = [{"type": r.get("type")} if isinstance(r, dict) else r for r in out["protection_rules"]]
     return out
 
 

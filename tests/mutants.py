@@ -104,6 +104,47 @@ GH_SOURCE_LINE = 'test_github_source_line_names_what_the_export_does_not_read'
 GH_ARCHIVED = 'test_archived_flag_that_is_not_true_or_false_is_unknown'
 GH_PAGES = 'test_export_reads_every_page_of_a_list'
 GH_MANIFEST_TEXT = 'test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line'
+# Slice 3b: each repository's OIDC subject settings and environments; values kept from an earlier read.
+GH_READ = "test_subject_form_and_environments_are_read_from_the_export"
+GH_CASE = "test_subject_prefix_in_another_letter_case_is_kept_as_given"
+GH_FORM = "test_subject_prefix_that_does_not_fit_its_form_leaves_the_form_not_known"
+GH_DEFAULT = "test_default_template_flag_that_is_not_true_or_false_is_not_known"
+GH_ENV = "test_environment_value_of_another_form_is_not_evaluated"
+GH_OIDC_KEPT = "test_failed_oidc_subject_keeps_the_last_values_and_is_not_evaluated"
+GH_ENV_KEPT = "test_failed_environments_keep_the_last_environments_marked"
+GH_UNREAD = "test_unread_parts_name_every_part_that_answered_an_error"
+GH_NO_LIST = "test_environment_without_a_list_of_unread_parts_is_not_known_for_a_kept_attr"
+GH_HOSTILE_3B = "test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line"
+GH_ENV_FIELDS = "test_export_keeps_a_field_an_environment_answer_leaves_out_out"
+GH_ENV_SHORT = "test_environment_answer_one_page_short_is_that_part_not_evaluated"
+FORM_CASES = ("another-owner", "another-repository", "form-flag-missing", "form-flag-not-a-flag",
+              "id-not-a-number", "id-prefix-for-the-name-form", "more-after-the-prefix", "name-form-without-prefix",
+              "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string")
+UNK_KEPT = "test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write"
+UNK_KEPT_EVERY = "test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated"
+# Each entry of PART_ATTRS, as its line in schema.py, and the cases that need it.
+PART_ENTRIES = (
+    ('    ("repository", "ruleset_checks"): ("branch_rules",),\n', ["repository.ruleset_checks.branch_rules"]),
+    ('    ("repository", "protection_checks"): ("branch",),\n', ["repository.protection_checks.branch"]),
+    ('    ("repository", "default_branch_checks"): ("branch_rules", "branch"),\n',
+     ["repository.default_branch_checks.branch_rules", "repository.default_branch_checks.branch"]),
+    ('    ("repository", "default_workflow_permissions"): ("workflow_permissions",),\n',
+     ["repository.default_workflow_permissions.workflow_permissions"]),
+    ('    ("repository", "actions_can_approve_pull_requests"): ("workflow_permissions",),\n',
+     ["repository.actions_can_approve_pull_requests.workflow_permissions"]),
+    ('    ("repository", "oidc_subject_prefix"): ("oidc_subject",),\n', ["repository.oidc_subject_prefix.oidc_subject"]),
+    ('    ("repository", "oidc_immutable_subject"): ("oidc_subject",),\n',
+     ["repository.oidc_immutable_subject.oidc_subject"]),
+    ('    ("repository", "oidc_default_template"): ("oidc_subject",),\n', ["repository.oidc_default_template.oidc_subject"]),
+    ('    ("environment", "protected_branches_only"): ("environments",),\n',
+     ["environment.protected_branches_only.environments"]),
+    ('    ("environment", "custom_branch_policies"): ("environments",),\n',
+     ["environment.custom_branch_policies.environments"]),
+    ('    ("environment", "protection_rule_types"): ("environments",),\n', ["environment.protection_rule_types.environments"]),
+)
+KEPT_REPO_CASES = [c for _, cases in PART_ENTRIES for c in cases if c.startswith("repository.")]
+KEPT_ENV_CASES = [c for _, cases in PART_ENTRIES for c in cases if c.startswith("environment.")]
+EXPORT_3B = "src/codeguardian/export/__init__.py"
 UNK = "tests/test_v2_unknown.py"
 SCHEMA = V2 + "schema.py"
 REN = V2 + "render.py"
@@ -143,6 +184,12 @@ UNK_ENTRIES = (
     ('("ruleset", "source_type"): None,', "ruleset.source_type"),
     ('("ruleset", "target"): None,', "ruleset.target"),
     ('("ruleset", "enforcement"): None,', "ruleset.enforcement"),
+    ('("repository", "oidc_subject_prefix"): None,', "repository.oidc_subject_prefix"),
+    ('("repository", "oidc_immutable_subject"): None,', "repository.oidc_immutable_subject"),
+    ('("repository", "oidc_default_template"): None,', "repository.oidc_default_template"),
+    ('("environment", "protected_branches_only"): None,', "environment.protected_branches_only"),
+    ('("environment", "custom_branch_policies"): None,', "environment.custom_branch_policies"),
+    ('("environment", "protection_rule_types"): None,', "environment.protection_rule_types"),
 )
 
 
@@ -1511,7 +1558,8 @@ MUTANTS = [
 ] + [
     (f"a failed {part} is not noted", GHC, "        if _error(entry[part]):\n            _note(notes, part,",
      f"        if _error(entry[part]) and part != {part!r}:\n            _note(notes, part,", [T(f"{GH_SHOWS}[{part}]", GH)])
-    for part in ("branch", "branch_rules", "deploy_keys", "rulesets", "secrets", "workflow_permissions", "workflows")
+    for part in ("branch", "branch_rules", "deploy_keys", "rulesets", "secrets", "workflow_permissions", "workflows",
+                 "oidc_subject", "environments")
 ] + [
     ("a repository finding drops what was not read", V2 + "posture.py", 'NOTED = PRINCIPALS + ("repository",)',
      "NOTED = PRINCIPALS", [T(f"{GH_SHOWS}[{p}]", GH) for p in ("rulesets", "secrets")]),
@@ -1748,7 +1796,9 @@ MUTANTS = [
     ("ask help leaves out a row not evaluated", CLI,
      '" not be evaluated for an attr the query filters on)"))', '" not be evaluated)"))', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
-     '    return value is None', [T(UNK_CHECKS, UNK), T(f"{UNK_CASE}[repository.default_branch_checks]", UNK)]),
+     # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
+     # only the case whose parts were all read shows the value "not evaluated" on its own.
+     '    return value is None', [T(f"{UNK_CASE}[repository.default_branch_checks]", UNK)]),
     ("a value that is falsy read as not known", SCHEMA, '    return value is None if when is None else value == when',
      '    return not value if when is None else value == when', [T(f"{UNK_BUCKET}[eq]", UNK)]),
     ("an admin grant that was read marked when a document was not", SCHEMA,
@@ -2018,6 +2068,172 @@ MUTANTS += [
      [TT(TR_PERM_READ, "fixture"), TT(TR_ADMIN, "readable")]),
     ("a marked statement read on", POL, "            if bad:\n                continue\n", "",
      [TT(TR_PERM, "action-number"), TT(TR_PERM, "resource-number")]),
+    # Slice 3b: each repository's OIDC subject settings and environments; values kept from an
+    # earlier read are not known.
+    ("a kept value read as current", SCHEMA,
+     "        if not isinstance(unread, list) or any(part in unread for part in PART_ATTRS[(etype, attr)]):\n"
+     "            return True", "        if False:\n            return True",
+     [T(UNK_KEPT, UNK), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_REPO_CASES + KEPT_ENV_CASES),
+      T(GH_OIDC_KEPT, GH), T(GH_ENV_KEPT, GH), T(GH_NO_LIST, GH)]),
+    ("a model with no list of unread parts read as current", SCHEMA,
+     "        if not isinstance(unread, list) or any(", "        if isinstance(unread, list) and any(", [T(GH_NO_LIST, GH)]),
+    ("only the first part of an attr read", SCHEMA, "any(part in unread for part in PART_ATTRS[(etype, attr)])",
+     "any(part in unread for part in PART_ATTRS[(etype, attr)][:1])",
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch]", UNK)]),
+    ("the default branch's checks marked only for the ruleset rules", SCHEMA,
+     '    ("repository", "default_branch_checks"): ("branch_rules", "branch"),',
+     '    ("repository", "default_branch_checks"): ("branch_rules",),',
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch]", UNK)]),
+    ("the default branch's checks marked only for classic protection", SCHEMA,
+     '    ("repository", "default_branch_checks"): ("branch_rules", "branch"),',
+     '    ("repository", "default_branch_checks"): ("branch",),',
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch_rules]", UNK)]),
+    *((f"{line.strip()[:60]} left out of PART_ATTRS", SCHEMA, line, "",
+       [T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in cases]) for line, cases in PART_ENTRIES),
+    ("unread parts never named", GHC, '    attrs["unread_parts"] = sorted(p for p in PARTS if _error(entry[p]))',
+     '    attrs["unread_parts"] = []',
+     [T(GH_READ, GH), T(GH_OIDC_KEPT, GH), T(f"{GH_UNREAD}[new-parts]", GH), T(f"{GH_UNREAD}[old-parts]", GH),
+      T(UNK_KEPT, UNK), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_REPO_CASES), T(GH_ENV_SHORT, GH)]),
+    ("only the first unread part named", GHC, "sorted(p for p in PARTS if _error(entry[p]))",
+     "sorted(p for p in PARTS if _error(entry[p]))[:1]", [T(f"{GH_UNREAD}[new-parts]", GH), T(f"{GH_UNREAD}[old-parts]", GH)]),
+    ("a failed OIDC subject answer forgets the last values", GHC,
+     '        oidc = (old.get("oidc_subject_prefix"), old.get("oidc_immutable_subject"), old.get("oidc_default_template"))',
+     "        oidc = (None, None, None)",
+     [T(GH_OIDC_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[repository.{a}.oidc_subject]", UNK)
+                             for a in ("oidc_subject_prefix", "oidc_immutable_subject", "oidc_default_template"))]),
+    ("a failed environment list deletes the environments", GHC,
+     '"environments": ("contains", "environment", False),\n            "workflows"', '"workflows"',
+     [T(GH_ENV_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_ENV_CASES)]),
+    ("kept environments not marked", GHC, "        if envs is None:\n            mark_kept(rid)\n", "",
+     [T(GH_ENV_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_ENV_CASES)]),
+    ("every child of a repository marked as an environment", GHC,
+     '            if env is not None and env["type"] == "environment":', "            if env is not None:",
+     [T(GH_ENV_KEPT, GH)]),
+    ("an environment read leaves no list of unread parts", GHC,
+     '{**env, "repository": full, "unread_parts": []}', '{**env, "repository": full}', [T(GH_READ, GH), T(GH_ENV_KEPT, GH)]),
+    ("environments read are not written", GHC, "        for env in envs or ():", "        for env in ():",
+     [T(GH_READ, GH), T(f"{GH_ENV}[policy-missing]", GH), T(GH_ENV_FIELDS, GH), T(GH_PAIRS, GH)]),
+    ("an environment is not joined to its repository", GHC,
+     '            ent(vid, "environment", {**env, "repository": full, "unread_parts": []})\n            edge("contains", rid, vid)',
+     '            ent(vid, "environment", {**env, "repository": full, "unread_parts": []})', [T(GH_READ, GH), T(GH_PAIRS, GH)]),
+    # The subject form.
+    ("the ID-form prefix not checked", GHC,
+     '        known = m is not None and f"{m.group(1)}/{m.group(3)}".lower() == full.lower()', "        known = True",
+     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-repository", "id-not-a-number", "more-after-the-prefix",
+                                         "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string")]),
+    ("the name-form prefix not checked", GHC,
+     '        known = immutable is False and isinstance(prefix, str) and prefix.lower() == f"repo:{full}".lower()',
+     "        known = immutable is False",
+     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-owner", "id-prefix-for-the-name-form", "name-form-without-prefix")]),
+    ("a form flag that is not a flag read as the ID form", GHC, "    if immutable is True:\n        m = ID_FORM",
+     "    if immutable is not False:\n        m = ID_FORM", [T(f"{GH_FORM}[{c}]", GH) for c in ("form-flag-missing", "form-flag-not-a-flag")]),
+    ("the ID form's repository not compared", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'm.group(1).lower() == full.split("/")[0].lower()', [T(f"{GH_FORM}[another-repository]", GH)]),
+    ("an ID-form prefix compared in its letter case", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'f"{m.group(1)}/{m.group(3)}" == full', [T(GH_CASE, GH)]),
+    ("a name-form prefix compared in its letter case", GHC, 'prefix.lower() == f"repo:{full}".lower()',
+     'prefix == f"repo:{full}"', [T(GH_CASE, GH)]),
+    ("an ID that is not a number read", GHC, 'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9]+)")',
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([^@/]+)/([^@/]+)@([0-9]+)")', [T(f"{GH_FORM}[id-not-a-number]", GH)]),
+    ("a prefix matched only at its start", GHC, "        m = ID_FORM.fullmatch(prefix)", "        m = ID_FORM.match(prefix)",
+     [T(f"{GH_FORM}[more-after-the-prefix]", GH)]),
+    ("a form not known keeps the prefix and the flag", GHC,
+     "        return None, None, default\n    return prefix, immutable, default",
+     "        return prefix, immutable, default\n    return prefix, immutable, default",
+     [T(f"{GH_FORM}[{c}]", GH) for c in FORM_CASES]),
+    ("a form not known is not noted", GHC,
+     '        notes.append(f"OIDC subject settings: use_immutable_subject {_shown(immutable, 20)} and sub_claim_prefix"\n'
+     '                     f" {_shown(prefix, 160)} do not give a subject form the collector reads, so the form is not known")\n',
+     "", [T(f"{GH_FORM}[prefix-missing]", GH), T(f"{GH_FORM}[another-owner]", GH), T(GH_HOSTILE_3B, GH)]),
+    ("a default-template flag that is not a flag kept", GHC, "        default = None\n    immutable, prefix",
+     "        pass\n    immutable, prefix", [T(f"{GH_DEFAULT}[not-a-flag]", GH)]),
+    ("a missing default-template flag read as true", GHC, '    default = answer.get("use_default")',
+     '    default = answer.get("use_default", True)', [T(f"{GH_DEFAULT}[missing]", GH)]),
+    ("a default-template flag of another form not noted", GHC,
+     '        notes.append(f"OIDC subject settings: use_default {_shown(default, 20)} is not a value the collector reads")\n',
+     "", [T(f"{GH_DEFAULT}[not-a-flag]", GH), T(f"{GH_DEFAULT}[missing]", GH)]),
+    # An environment's values.
+    ("a null branch policy read as not known", GHC, "    if policy is None:  # the reference: null lets every branch deploy\n"
+     "        protected = custom = False", "    if policy is None:  # the reference: null lets every branch deploy\n"
+     "        protected = custom = None", [T(GH_READ, GH), T(f"{GH_ENV}[rules-missing]", GH)]),
+    ("a branch policy whose two flags agree read", GHC,
+     '            and policy["protected_branches"] != policy["custom_branch_policies"]:', "            and True:",
+     [T(f"{GH_ENV}[policy-both-true]", GH), T(f"{GH_ENV}[policy-both-false]", GH)]),
+    ("a branch policy of numbers read", GHC, "all(isinstance(policy.get(k), bool) for k in BRANCH_POLICY)",
+     "all(policy.get(k) in (True, False) for k in BRANCH_POLICY)", [T(f"{GH_ENV}[policy-numbers]", GH)]),
+    ("a missing branch policy read as null", GHC, '    policy = env.get("deployment_branch_policy", KeyError)',
+     '    policy = env.get("deployment_branch_policy")', [T(f"{GH_ENV}[policy-missing]", GH), T(GH_ENV_FIELDS, GH)]),
+    ("a branch policy of another form read as every branch", GHC, "        protected = custom = None\n    rules",
+     "        protected = custom = False\n    rules", [T(f"{GH_ENV}[policy-text]", GH), T(f"{GH_ENV}[policy-missing]", GH)]),
+    ("a branch policy of another form called missing", GHC, '("not in the answer" if policy is KeyError',
+     '("not in the answer" if True', [T(f"{GH_ENV}[policy-text]", GH)]),
+    ("protection rules of another form read as none", GHC, "        types = None\n    return",
+     "        types = []\n    return", [T(f"{GH_ENV}[{c}]", GH) for c in ("rules-missing", "rule-without-type", "rules-not-a-list")]),
+    ("a protection rule without a type read", GHC,
+     "    if isinstance(rules, list) and all(isinstance(r, dict) and _str(r.get(\"type\")) for r in rules):\n"
+     "        types = sorted({r[\"type\"] for r in rules})",
+     "    if isinstance(rules, list):\n        types = sorted({str(r.get(\"type\")) for r in rules if isinstance(r, dict)})",
+     [T(f"{GH_ENV}[rule-without-type]", GH)]),
+    ("protection rules that are not a list read", GHC, "    if isinstance(rules, list) and all(",
+     "    if all(", [T(f"{GH_ENV}[rules-not-a-list]", GH)]),
+    ("protection rules of another form called missing", GHC, '("not in the answer" if rules is None',
+     '("not in the answer" if True', [T(f"{GH_ENV}[rule-without-type]", GH)]),
+    # The checks of the collector on the file.
+    ("an OIDC subject answer that is not an object read", GHC,
+     '        elif part in ("branch", "workflow_permissions", "oidc_subject"):\n            need(isinstance(value, dict),',
+     '        elif part in ("branch", "workflow_permissions", "oidc_subject"):\n'
+     '            need(isinstance(value, dict) or part == "oidc_subject",', [T(GH_REFUSED, GH)]),
+    ("one page of a longer environment list read", GHC,
+     '            need(len(value[key]) == value["total_count"], "github",',
+     '            need(len(value[key]) == value["total_count"] or part == "environments", "github",', [T(GH_REFUSED, GH)]),
+    ("an environment named twice read", GHC, "            _unique(value[key], field, what)",
+     '            _unique(value[key], field, what) if part != "environments" else None', [T(GH_REFUSED, GH)]),
+    # Text from GitHub in a note.
+    ("an environment name put raw in a note", GHC, "    what = f\"environment {_shown(env['name'])}\"",
+     "    what = f\"environment {env['name']}\"", [T(GH_HOSTILE_3B, GH)]),
+    ("a subject prefix put raw in a note", GHC, 'f" {_shown(prefix, 160)} do not give', 'f" {prefix} do not give',
+     [T(GH_HOSTILE_3B, GH)]),
+    ("a value cut after it is quoted", GHC,
+     "    return json.dumps(value[:limit] if isinstance(value, str) else value)[:limit + 20]",
+     "    return json.dumps(value)[:limit]", [T(GH_HOSTILE_3B, GH)]),
+    # The export.
+    ("the OIDC subject path not on the read list", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",\n',
+     "", [T(GH_RUN, GH), T(GH_ROUNDTRIP, GH)]),
+    ("the environments path not on the read list", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",\n', "",
+     [T(GH_RUN, GH), T(GH_ROUNDTRIP, GH)]),
+    ("the environments path takes any query", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",',
+     '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}.*",', [T(GH_RUN, GH)]),
+    ("the OIDC subject path takes a query", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",',
+     '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub(\\?.*)?",', [T(GH_RUN, GH)]),
+    ("the manifest leaves out the environments", EXPORT_3B, '            "oidc_subject", "environments")\n',
+     '            "oidc_subject")\n', [T(GH_ENV_SHORT, GH), T(GH_ONE_REPO, GH)]),
+    ("the whole OIDC subject answer kept", EXPORT_3B, "    return {k: answer[k] for k in OIDC_KEYS if k in answer}",
+     "    return answer", [T(GH_ROUNDTRIP, GH)]),
+    ("an OIDC subject answer that is not an object kept", EXPORT_3B,
+     '    entry["oidc_subject"] = _part(lambda: _oidc_subject(_object(base + "actions/oidc/customization/sub",\n'
+     '                                                                f"{what} OIDC subject settings")))',
+     '    entry["oidc_subject"] = _part(lambda: _gh(base + "actions/oidc/customization/sub", what))',
+     [T(GH_ONE_REPO, GH)]),
+    ("the whole environment kept", EXPORT_3B, "    out = {k: env[k] for k in ENVIRONMENT_KEYS if k in env}",
+     "    out = dict(env)", [T(GH_ROUNDTRIP, GH)]),
+    ("a field an environment answer leaves out written as null", EXPORT_3B,
+     "    out = {k: env[k] for k in ENVIRONMENT_KEYS if k in env}", "    out = {k: env.get(k) for k in ENVIRONMENT_KEYS}",
+     [T(GH_ENV_FIELDS, GH)]),
+    ("a protection rule's reviewers kept", EXPORT_3B,
+     '[{"type": r.get("type")} if isinstance(r, dict) else r for r in out["protection_rules"]]',
+     'list(out["protection_rules"])', [T(GH_ROUNDTRIP, GH)]),
+    ("an environment without a name exported", EXPORT_3B,
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:\n        raise',
+     "    if False:\n        raise", [T(GH_ONE_REPO, GH)]),
+    ("one page of environments exported", EXPORT_3B,
+     '"environments": [_environment(e, f"{what} environments") for e in data["environments"]]}',
+     '"environments": [_environment(e, f"{what} environments") for e in data["environments"][:100]]}', [T(GH_PAGES, GH)]),
+    ("the source line leaves out the OIDC subject template", GHC,
+     '              "the organisation\'s OIDC subject template, which a repository whose use_default is false may use"\n'
+     '              " (not in this export)",\n', "", [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+    ("the source line leaves out the custom branch policies", GHC,
+     '              "the branch name patterns of custom deployment branch policies and the reviewers of environments"\n'
+     '              " (not in this export)")', '              )', [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

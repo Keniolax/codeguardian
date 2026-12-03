@@ -1,0 +1,1 @@
+{"query": {"find": "repository", "where": [{"attr": "default_workflow_permissions", "op": "eq", "value": "write"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: repositories whose workflows get write permissions by default."}

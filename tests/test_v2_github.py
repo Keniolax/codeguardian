@@ -1022,11 +1022,16 @@ def test_subject_form_and_environments_are_read_from_the_export(tmp_path):
 
 
 def test_subject_prefix_in_another_letter_case_is_kept_as_given(tmp_path):
-    prefix = f"repo:Example-Org@9001/Payments-API@7001"
-    store, _ = built(tmp_path, lambda d: entry(d, "payments-api")["oidc_subject"].update(sub_claim_prefix=prefix))
+    prefix, name_prefix = "repo:Example-Org@9001/Payments-API@7001", "repo:EXAMPLE-ORG/Web-Frontend"
+
+    def edit(data):
+        entry(data, "payments-api")["oidc_subject"]["sub_claim_prefix"] = prefix
+        entry(data, "web-frontend")["oidc_subject"]["sub_claim_prefix"] = name_prefix
+
+    store, _ = built(tmp_path, edit)
     # GitHub names do not depend on case; the prefix is the claim GitHub sends, so it is kept as given.
-    assert oidc(store, PAY) == (prefix, True, True)
-    assert PAY not in opened(store, "POST-GH-005")
+    assert oidc(store, PAY) == (prefix, True, True) and oidc(store, WEB) == (name_prefix, False, True)
+    assert opened(store, "POST-GH-005") == [DOCS]
 
 
 PREFIX_CASES = {  # case -> the OIDC subject answer of payments-api
@@ -1095,7 +1100,7 @@ ENV_CASES = {  # case -> (edit of payments-api's production environment, attrs, 
     "rules-missing": (lambda e: e.pop("protection_rules"), (True, False, None), "protection rules not in the answer"),
     "rule-without-type": (lambda e: e["protection_rules"].append({"id": 1}), (True, False, None),
                           "protection rules have a form the collector does not read"),
-    "rules-not-a-list": (lambda e: e.update(protection_rules={"type": "required_reviewers"}), (True, False, None),
+    "rules-not-a-list": (lambda e: e.update(protection_rules={}), (True, False, None),
                          "protection rules have a form the collector does not read"),
 }
 
@@ -1222,6 +1227,27 @@ def test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line(tmp_path
     # Control: the same answer on the fixture as exported gives the plain environment rows.
     store, _ = built(tmp_path)
     assert opened(store, "POST-GH-005") == [DOCS]
+
+
+def test_export_keeps_a_field_an_environment_answer_leaves_out_out(tmp_path, fake_gh):
+    plan = gh_plan(fx())
+    key = f"gh api repos/{ORG}/payments-api/" + PATHS["environments"]
+    answer = json.loads(plan[key]["stdout"])
+    del answer["environments"][0]["deployment_branch_policy"], answer["environments"][1]["protection_rules"]
+    plan[key] = {"stdout": json.dumps(answer)}
+    fake_gh(plan)
+    out = tmp_path / "out"
+    assert run_export(out) == 0
+    envs = entry(json.loads((out / "github.json").read_text()), "payments-api")["environments"]["environments"]
+    assert envs == [{"name": "production", "protection_rules": [{"type": "required_reviewers"}, {"type": "wait_timer"}]},
+                    {"name": "staging", "deployment_branch_policy": None}]
+    store, pipe = model()
+    pipe.snapshot(github=out / "github.json", at=SNAPSHOT_AT)
+    # A field left out is not known; a null policy is read as the reference gives it.
+    assert env_attrs(store, PROD) == (None, None, ["required_reviewers", "wait_timer"])
+    assert env_attrs(store, STAGING) == (False, False, None)
+    assert notes(store, "POST-GH-005", PAY) == ['environment "production": deployment branch policy not in the answer',
+                                                'environment "staging": protection rules not in the answer']
 
 
 def test_environment_answer_one_page_short_is_that_part_not_evaluated(tmp_path, fake_gh):

@@ -511,6 +511,10 @@ CI = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
 RULESET = f"github:ruleset:{ORG}/payments-api/101"
 
 
+def _docs_protection_unread(data):
+    entry(data, "docs-site")["branch"]["protection"]["required_status_checks"]["enforcement_level"] = "sometimes"
+
+
 def _production(key, value=KeyError):
     def edit(data):
         _set((key,), value)(entry(data, "payments-api")["environments"]["environments"][0])
@@ -542,7 +546,9 @@ CASES = {
                                        cond("ruleset_checks", "eq", ["ci/lint", "ci/test"])),
     ("repository", "protection_checks"): (_gh(None), _gh(_pay("branch", value=error())), PAY,
                                           cond("protection_checks", "eq", [])),
-    ("repository", "default_branch_checks"): (_gh(None), _gh(_no_checks), PAY,
+    # A classic protection the collector does not read, and rules that require no check: every
+    # part was read, so only the value says "not evaluated" (slice 3b marks unread parts too).
+    ("repository", "default_branch_checks"): (_gh(None), _gh(_docs_protection_unread), DOCS,
                                               cond("default_branch_checks", "eq", "required")),
     ("repository", "default_workflow_permissions"): (_gh(None), _gh(_pay("workflow_permissions", value=error())), PAY,
                                                      cond("default_workflow_permissions", "eq", "read")),
