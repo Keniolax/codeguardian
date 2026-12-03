@@ -612,11 +612,51 @@ The saved answer in `ask-answer-trust.json` is written by hand.
   and the `ask` lists the service account with no mark and exits 0.
 - 529 tests pass (107 for v1, 422 for v2, of which 20 are new for this change). The mutation
   run removes 575 controls one at a time: 865 mutant-test pairs, all caught.
-- Not handled yet, and still read as "trusts no one" with no note: a `:sub` condition under
-  an operator other than `StringEquals` and `StringLike` (such as `StringEqualsIgnoreCase` or
-  `ForAnyValue:StringLike`), and an Allow statement for a Federated principal with no
-  condition on `:sub`, which admits every service account of the cluster whose issuer it
-  names. These policies can be read; how to treat them is an open design choice.
+
+A trust policy that the collector can read but does not handle now counts as not read too.
+This covers a statement that allows `sts:AssumeRoleWithWebIdentity` with a `:sub` condition
+under an operator other than `StringEquals` or `StringLike` (such as `StringEqualsIgnoreCase`
+or `ForAnyValue:StringLike`), or with no `:sub` condition at all. Such a statement may admit
+the service account, and the collector cannot tell. It also covers such a statement with an
+`Effect` other than `Allow` or `Deny`, and one whose principal is a wildcard (`"*"`, or `"*"`
+as the `AWS` principal). The AWS reference on the `Principal` element, read on 2026-12-03,
+says a wildcard names all principals, but not whether that takes in a web identity. In each
+case `trust_error` names the statement and the reason, and the role and the service account
+show as above.
+
+A permission policy that the resolver cannot read no longer stops `ingest`. Before, a
+statement that was not an object, a `Statement` of `null`, or an `Action` or `Resource` that
+was not a string or a list of strings stopped `ingest` with a traceback and exit 1. Now the
+resolver skips that statement, or the whole policy when its `Statement` is not an object or
+a list. The role or user carries a marker that names the policy and the statement, such as
+"statement 1 of inline:kb-read: not an object, not evaluated". So `POST-IAM-003` (role) or
+`POST-IAM-006` (user) opens, and `admin_wildcard` is not known. A missing `Statement`,
+`Action` or `Resource` counts the same way, because IAM keeps no policy without one. The
+rest of the snapshot loads.
+
+Measured on 2026-12-03 at commit `8a49c74` on the `v2/trust-unread` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. Each case below is
+`iam-wide.json` with one change, ingested with the other chain files as above.
+
+- `"Allow"` appended to the `Statement` list of the `sentinel-agent` policy `kb-read`: on
+  `ef4b8a4`, `ingest` stopped with an `AttributeError` and exit 1. On this commit it exits 0
+  and opens 6 findings. `POST-IAM-003` has the note above, and `PATH-AI-001` still opens,
+  through the role's other policy.
+- The `:sub` condition of `sentinel-agent` moved under `ForAnyValue:StringLike`: on
+  `ef4b8a4`, `ingest` opened 4 findings and no `PATH-AI-001`, with no note. On this commit
+  it opens 6. `PATH-AI-001` has the trust note, and `POST-IAM-007` has the note "trust
+  policy could not be read: statement 0: a :sub condition under ForAnyValue:StringLike is
+  not evaluated".
+- A review of the branch on 2026-12-03 changed the code of this change by hand in 12 ways
+  and ran the whole suite on each. Ten changes left every test green: a `null` operator
+  block read as empty; a `null` statement skipped; a `Statement` that is one object, not a
+  list, read as trusting no one; an empty `Statement` list read as not read; a wildcard
+  trust `Action` such as `sts:*` read as another action; the Federated principal check
+  removed; `StringLike` not read; only the first value of a `:sub` list read; a trust
+  policy sent URL-encoded or as JSON text not decoded; and the trust note left off every
+  role finding but `POST-IAM-007`. Each has a test now.
+- 575 tests pass (107 for v1, 468 for v2, of which 66 are for this change). The mutation
+  run removes 609 controls one at a time: 924 mutant-test pairs, all caught.
 
 After the chain commands above, print the history, then give `ingest` an AWS export older
 than the one it holds:
@@ -952,3 +992,7 @@ What was learned:
 - A refusal must leave the settings as well as the model. `ingest` stored a snapshot's
   cluster name before the model refused it, so a refused export of another cluster
   changed the pods that `reach` looked for.
+- A reader that skips what it does not handle can skip the case that matters. The trust
+  reader read only Federated principals, so a wildcard principal, which names all
+  principals, read as "trusts no one". A trust statement that the reader can parse but
+  does not handle now counts as not read, and opens a finding.
