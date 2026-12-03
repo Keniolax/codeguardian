@@ -1934,6 +1934,9 @@ MUTANTS += [
      '        if wildcard:\n            return None, "wildcard"\n'
      '        if not isinstance(principal, dict) or "Federated" not in principal:\n            continue\n',
      [TT(TR_FORMS, "wildcard-assume-role")]),
+    ("a statement for any principal read as a web identity statement", POL,
+     '        if not wildcard and (not isinstance(principal, dict) or "Federated" not in principal):\n            continue\n',
+     "", [TT(TR_FORMS, "account-principal-sts-star")]),
     ('a Principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',
      '    return aws == "*" or ', [TT(TR_UNREAD, "wildcard-principal")]),
     ('an AWS principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',

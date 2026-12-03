@@ -326,6 +326,9 @@ READABLE_FORMS = {
                                             "Condition": {"StringEquals": {"aws:PrincipalOrgID": "o-example"}}}),
     "effect-unknown-other-principal": _add_statement({"Effect": "allow", "Principal": {"Service": "ec2.amazonaws.com"},
                                                       "Action": "sts:AssumeRole"}),
+    # sts:* covers AssumeRoleWithWebIdentity, but an account principal is not a web identity.
+    "account-principal-sts-star": _add_statement({"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{ACCT}:root"},
+                                                  "Action": "sts:*"}),
 }
 
 
