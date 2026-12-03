@@ -17,9 +17,9 @@ from codeguardian.v2.ask import ask
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.render import answer, safe
 from codeguardian.v2.rules import load_rules
-from codeguardian.v2.schema import ENTITY_TYPES, UNKNOWN_ATTRS, FixedClock, not_known
+from codeguardian.v2.schema import ENTITY_TYPES, PART_ATTRS, UNKNOWN_ATTRS, FixedClock, not_known
 from codeguardian.v2.store import Store
-from test_v2_github import DOCS, ORG, PAY, WEB, built, entry, error
+from test_v2_github import DOCS, LATER, ORG, PAY, PROD, WEB, built, entry, error, fx, snap
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
 from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, role_entry
@@ -172,6 +172,85 @@ def test_workflow_permissions_that_could_not_be_read_are_listed_for_write(tmp_pa
     db = _db(tmp_path, capsys, _github(tmp_path), name="as-exported.db")
     code, out = _ask(tmp_path, capsys, db, q)
     assert code == 0 and [line for line in out.splitlines() if line.startswith("- ")] == [row(WEB)]
+
+
+def test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write(tmp_path, capsys):
+    # The case of the design entry of 2026-12-01: three days after the first export, the same
+    # export with the workflow permissions a 403 for every repository. The model keeps the
+    # values of three days before, and they are not current.
+    db = _db(tmp_path, capsys, _github(tmp_path))
+    later = _github(tmp_path, _no_workflow_permissions)
+    assert cli(["ingest", "--db", db, "--now", "2026-11-17T10:00:00Z", "--at", "2026-11-17T09:30:00Z", *later]) == 0
+    capsys.readouterr()
+    assert Store(db).entity(WEB)["attrs"]["default_workflow_permissions"] == "write"  # kept
+    q = query("repository", cond("default_workflow_permissions", "eq", "write"))
+    path = _write(tmp_path, "answer.json", {"query": q, "note": "written by the test"})
+    ask_args = ["ask", "--db", db, "--now", "2026-11-17T10:00:00Z", "--question", "q", "--provider", "recorded",
+                "--answer", path]
+    assert cli(ask_args) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert [x for x in lines if x.startswith("- ")] == [row(r, "default_workflow_permissions") for r in sorted((PAY, WEB, DOCS))]
+    assert lines[-1] == note(3, "repository", "default_workflow_permissions")
+    # Control: the second export with no 403 lists web-frontend plain and exits 0.
+    db = _db(tmp_path, capsys, _github(tmp_path), name="read-again.db")
+    assert cli(["ingest", "--db", db, "--now", "2026-11-17T10:00:00Z", "--at", "2026-11-17T09:30:00Z",
+                *_github(tmp_path)]) == 0
+    capsys.readouterr()
+    ask_args[2] = db
+    assert cli(ask_args) == 0
+    assert [x for x in capsys.readouterr().out.splitlines() if x.startswith("- ")] == [row(WEB)]
+
+
+# (entity type, attr, part) of each entry of PART_ATTRS -> the entity, its repository, and a
+# condition the value read first matches
+KEPT_CASES = {
+    ("repository", "ruleset_checks", "branch_rules"): (PAY, "payments-api", cond("ruleset_checks", "eq", ["ci/lint", "ci/test"])),
+    ("repository", "protection_checks", "branch"): (DOCS, "docs-site", cond("protection_checks", "eq", ["build"])),
+    ("repository", "default_branch_checks", "branch_rules"): (PAY, "payments-api",
+                                                              cond("default_branch_checks", "eq", "required")),
+    # payments-api's ruleset, read again, still requires its checks; the classic protection was
+    # not read, and the value is marked whatever it is.
+    ("repository", "default_branch_checks", "branch"): (PAY, "payments-api", cond("default_branch_checks", "eq", "required")),
+    ("repository", "default_workflow_permissions", "workflow_permissions"): (
+        WEB, "web-frontend", cond("default_workflow_permissions", "eq", "write")),
+    ("repository", "actions_can_approve_pull_requests", "workflow_permissions"): (
+        WEB, "web-frontend", cond("actions_can_approve_pull_requests", "eq", True)),
+    ("repository", "oidc_subject_prefix", "oidc_subject"): (PAY, "payments-api",
+                                                            cond("oidc_subject_prefix", "prefix", f"repo:{ORG}@9001/")),
+    ("repository", "oidc_immutable_subject", "oidc_subject"): (PAY, "payments-api", cond("oidc_immutable_subject", "eq", True)),
+    ("repository", "oidc_default_template", "oidc_subject"): (PAY, "payments-api", cond("oidc_default_template", "eq", True)),
+    ("environment", "protected_branches_only", "environments"): (PROD, "payments-api",
+                                                                 cond("protected_branches_only", "eq", True)),
+    ("environment", "custom_branch_policies", "environments"): (PROD, "payments-api",
+                                                                cond("custom_branch_policies", "eq", False)),
+    ("environment", "protection_rule_types", "environments"): (
+        PROD, "payments-api", cond("protection_rule_types", "eq", ["required_reviewers", "wait_timer"])),
+}
+
+
+def rows(result):
+    return {r["id"]: r["not_evaluated"] for r in result["rows"]}
+
+
+@pytest.mark.parametrize("key", sorted(KEPT_CASES), ids=[f"{t}.{a}.{p}" for t, a, p in sorted(KEPT_CASES)])
+def test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated(tmp_path, key):
+    etype, attr, part = key
+    eid, repo, c = KEPT_CASES[key]
+    store, pipe = built(tmp_path)
+    value = store.entity(eid)["attrs"][attr]
+    assert rows(run(store, query(etype, c)))[eid] == []
+    data = fx()
+    entry(data, repo)[part] = error()
+    snap(tmp_path, pipe, data, at=LATER)
+    # The value read first is kept, and the part it comes from was not read again.
+    assert store.entity(eid)["attrs"][attr] == value
+    result = run(store, query(etype, c))
+    assert rows(result)[eid] == [attr] and result["not_evaluated"]["attrs"] == [attr]
+    assert row(eid, attr) in answer(result).splitlines()
+    # Control: read again, the same value is current, and the row is plain.
+    snap(tmp_path, pipe, fx(), at="2026-11-14T10:05:00Z")
+    result = run(store, query(etype, c))
+    assert rows(result)[eid] == [] and result["not_evaluated"] is None
 
 
 def test_a_row_and_the_note_name_every_filtered_attr_that_is_not_known(tmp_path, capsys):
@@ -430,6 +509,13 @@ POLICY = f"aws:iam_policy:arn:aws:iam::{ACCT}:policy/finance-export"
 EGRESS = "k8s:network_policy:course/shop/default-deny-ingress"
 CI = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
 RULESET = f"github:ruleset:{ORG}/payments-api/101"
+
+
+def _production(key, value=KeyError):
+    def edit(data):
+        _set((key,), value)(entry(data, "payments-api")["environments"]["environments"][0])
+    return edit
+
 # (type, attr) -> (the model as recorded, the model with that attr not read, the entity,
 # a condition the recorded entity matches)
 CASES = {
@@ -463,6 +549,18 @@ CASES = {
     ("repository", "actions_can_approve_pull_requests"): (
         _gh(None), _gh(_pay("workflow_permissions", "can_approve_pull_request_reviews", value=KeyError)), PAY,
         cond("actions_can_approve_pull_requests", "eq", False)),
+    ("repository", "oidc_subject_prefix"): (_gh(None), _gh(_pay("oidc_subject", "sub_claim_prefix", value=KeyError)), PAY,
+                                            cond("oidc_subject_prefix", "prefix", f"repo:{ORG}@9001/")),
+    ("repository", "oidc_immutable_subject"): (_gh(None), _gh(_pay("oidc_subject", "use_immutable_subject", value=KeyError)),
+                                               PAY, cond("oidc_immutable_subject", "eq", True)),
+    ("repository", "oidc_default_template"): (_gh(None), _gh(_pay("oidc_subject", "use_default", value="yes")), PAY,
+                                              cond("oidc_default_template", "eq", True)),
+    ("environment", "protected_branches_only"): (_gh(None), _gh(_production("deployment_branch_policy")), PROD,
+                                                 cond("protected_branches_only", "eq", True)),
+    ("environment", "custom_branch_policies"): (_gh(None), _gh(_production("deployment_branch_policy", "all")), PROD,
+                                                cond("custom_branch_policies", "eq", False)),
+    ("environment", "protection_rule_types"): (_gh(None), _gh(_production("protection_rules")), PROD,
+                                               cond("protection_rule_types", "nonempty")),
     ("workflow", "state"): (_gh(None), _gh(_workflow_state), CI, cond("state", "eq", "active")),
     ("ruleset", "source_type"): (_gh(None), _gh(_ruleset_without("source_type")), RULESET,
                                  cond("source_type", "eq", "Repository")),
@@ -493,6 +591,11 @@ def test_an_attr_whose_none_has_a_meaning_of_its_own_is_known(tmp_path):
 def test_the_table_names_typed_attrs_and_each_entry_has_a_case():
     assert all(a in ENTITY_TYPES[t][2] for t, a in UNKNOWN_ATTRS)
     assert set(CASES) == set(UNKNOWN_ATTRS)
+    # Slice 3b: an attr kept from an earlier read is one not_known can mark, on a type that
+    # names its unread parts, and each of its parts has a case.
+    assert set(PART_ATTRS) <= set(UNKNOWN_ATTRS)
+    assert all("unread_parts" in ENTITY_TYPES[t][2] for t, _ in PART_ATTRS)
+    assert set(KEPT_CASES) == {(t, a, p) for (t, a), parts in PART_ATTRS.items() for p in parts}
 
 
 @pytest.mark.parametrize("key", sorted(CASES), ids=[f"{t}.{a}" for t, a in sorted(CASES)])

@@ -24,7 +24,7 @@ from codeguardian.v2.collectors import github as gh_collector
 from codeguardian.v2.detect import step_sources
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
-from codeguardian.v2.schema import EDGE_MEANINGS, ENTITY_TYPES, FixedClock, edge_sources
+from codeguardian.v2.schema import EDGE_MEANINGS, ENTITY_TYPES, FixedClock, edge_sources, not_known
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import FX, GITHUB, NOW, SNAPSHOT_AT, decisions
@@ -218,6 +218,8 @@ PART_NOTES = {
     "deploy_keys": "deploy keys: not read (HTTP 403)",
     "secrets": "Actions secrets: not read (HTTP 403)",
     "workflows": "workflows: not read (HTTP 403)",
+    "oidc_subject": "OIDC subject settings: not read (HTTP 403)",
+    "environments": "environments: not read (HTTP 403)",
 }
 
 
@@ -409,7 +411,9 @@ def test_github_source_line_names_what_the_export_does_not_read(tmp_path, listin
     line = next(x for x in render.sources(store, NOW) if "github.state" in x).replace("\\(", "(")
     # Every listing, the owner's own included, can leave out private repositories.
     for text in (LISTING_NOTES[listing], "bypass lists of rulesets and branch protection",
-                 "organisation and environment secrets"):
+                 "organisation and environment secrets", "the organisation's OIDC subject template, which a"
+                 " repository whose use\\_default is false may use", "the branch name patterns of custom deployment"
+                 " branch policies and the reviewers of environments"):
         assert text in line
     # Control: the line gives the note of this listing, not that of another.
     assert not any(note in line for other, note in LISTING_NOTES.items() if other != listing)
@@ -449,6 +453,13 @@ def _bad_exports():
         # An empty login with no repositories would sweep every GitHub fact the model holds.
         "empty-login": edit(lambda d: (d["account"].update(login=""), d.update(repositories=[]))),
         "empty-secret-name": edit(lambda d: entry(d, "web-frontend")["secrets"]["secrets"][0].update(name="")),
+        # Slice 3b: one page of a longer environment list, a name twice or none, an answer of another shape.
+        "environments-one-page": edit(lambda d: entry(d, "payments-api")["environments"].update(total_count=120)),
+        "environment-twice": edit(lambda d: entry(d, "payments-api")["environments"].update(
+            environments=[entry(d, "payments-api")["environments"]["environments"][0]] * 2)),
+        "environment-without-name": edit(lambda d: entry(d, "docs-site")["environments"]["environments"][0].pop("name")),
+        "environments-not-an-object": edit(lambda d: entry(d, "docs-site").update(environments=[])),
+        "oidc-subject-not-an-object": edit(lambda d: entry(d, "docs-site").update(oidc_subject=[])),
     }
 
 
@@ -613,7 +624,29 @@ PATHS = {
     "deploy_keys": "keys?" + PAGE,
     "secrets": "actions/secrets?" + PAGE,
     "workflows": "actions/workflows?" + PAGE,
+    "oidc_subject": "actions/oidc/customization/sub",
+    "environments": "environments?" + PAGE,
 }
+REVIEWER = "example-reviewer"
+
+
+def _served_environment(env, n):
+    """An environment as the API gives it, with the fields the export does not keep."""
+    out = {"id": 7100 + n, "node_id": f"EN_example{7100 + n}", "name": env["name"],
+           "url": f"https://api.github.com/repos/example-org/x/environments/{env['name']}",
+           "html_url": "https://github.com/example-org/x/deployments", "created_at": "2026-09-02T10:00:00Z",
+           "updated_at": "2026-09-02T10:00:00Z"}
+    for key in ("deployment_branch_policy", "protection_rules"):
+        if key in env:
+            out[key] = env[key]
+    if isinstance(out.get("protection_rules"), list):
+        out["protection_rules"] = [
+            {"id": 7200 + i, "node_id": f"GA_example{7200 + i}", **r,
+             **({"prevent_self_review": False, "reviewers": [{"type": "User", "reviewer": {"login": REVIEWER, "id": 9002}}]}
+                if r.get("type") == "required_reviewers" else {}),
+             **({"wait_timer": 30} if r.get("type") == "wait_timer" else {})}
+            for i, r in enumerate(out["protection_rules"])]
+    return out
 
 
 def gh_plan(data, me=None):
@@ -634,6 +667,11 @@ def gh_plan(data, me=None):
                 plan[key] = {"code": 1, "stdout": json.dumps({"message": "x"}), "stderr": value["Error"]["Message"] + "\n"}
             elif part == "deploy_keys":
                 plan[key] = {"stdout": json.dumps([{**k, "key": "example-public-key-text"} for k in value])}
+            elif part == "environments":
+                plan[key] = {"stdout": json.dumps({"total_count": value["total_count"], "environments": [
+                    _served_environment(env, n) for n, env in enumerate(value["environments"])]})}
+            elif part == "oidc_subject":
+                plan[key] = {"stdout": json.dumps({**value, "example_unread_field": "not kept"})}
             else:
                 plan[key] = {"stdout": json.dumps(value)}
     return plan
@@ -656,10 +694,13 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_key_text(tmp_path, fa
     out = tmp_path / "out"
     assert run_export(out) == 0
     _only_gets(fake_gh.log())
-    assert len(fake_gh.log()) == 2 + 3 * 7  # account, repository list, seven calls per repository
+    assert len(fake_gh.log()) == 2 + 3 * 9  # account, repository list, nine calls per repository
     written = json.loads((out / "github.json").read_text())
     assert written == fx()
-    assert "example-public-key-text" not in (out / "github.json").read_text()
+    text = (out / "github.json").read_text()
+    # Not kept: a deploy key's text, an environment's reviewers, ids and links, other OIDC fields.
+    for dropped in ("example-public-key-text", REVIEWER, "EN_example", "example_unread_field"):
+        assert dropped not in text, dropped
     m = json.loads((out / "github-manifest.json").read_text())
     assert m["not_evaluated"] == {f"{ORG}/docs-site": {"deploy_keys": "HTTP 403"}} and m["listing"] == "organization"
     for p in out.iterdir():
@@ -780,6 +821,8 @@ def test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on(t
     plan[base + PATHS["workflows"]] = {"stdout": '{"total_count": 2, "workflows": [{"path": ".github'}
     plan[base + PATHS["rulesets"]] = {"code": 1, "stderr": "gh: HTTP 502\n"}
     plan[base + PATHS["workflow_permissions"]] = {"stdout": "[]"}
+    plan[base + PATHS["oidc_subject"]] = {"stdout": '"use_default"'}
+    plan[base + PATHS["environments"]] = {"stdout": json.dumps({"total_count": 1, "environments": [{"id": 7100}]})}
     one_page = json.loads(plan[f"gh api repos/{ORG}/web-frontend/" + PATHS["secrets"]]["stdout"])
     plan[f"gh api repos/{ORG}/web-frontend/" + PATHS["secrets"]] = {"stdout": json.dumps({**one_page, "total_count": 2})}
     fake_gh(plan)
@@ -788,12 +831,13 @@ def test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on(t
     m = json.loads((out / "github-manifest.json").read_text())
     assert m["not_evaluated"][f"{ORG}/payments-api"] == {"deploy_keys": "HTTP 404", "secrets": "Timeout",
                                                         "workflows": "BadOutput", "rulesets": "HTTP 502",
-                                                        "workflow_permissions": "BadOutput"}
+                                                        "workflow_permissions": "BadOutput",
+                                                        "oidc_subject": "BadOutput", "environments": "BadOutput"}
     assert m["not_evaluated"][f"{ORG}/web-frontend"] == {"secrets": "BadOutput"}
     assert "payments-api: deploy_keys not read: HTTP 404" in capsys.readouterr().err
     store, pipe = model()
     pipe.snapshot(github=out / "github.json", at=SNAPSHOT_AT)
-    assert len(notes(store, "POST-GH-005", PAY)) == 5 and WEB in opened(store, "POST-GH-005")
+    assert len(notes(store, "POST-GH-005", PAY)) == 7 and WEB in opened(store, "POST-GH-005")
     # Control: payments-api's other parts were read.
     assert store.entity(PAY)["attrs"]["default_branch_checks"] == "required"
 
@@ -812,6 +856,10 @@ def test_export_reads_every_page_of_a_list(tmp_path, fake_gh):
     keys = [{"id": 6000 + n, "title": f"k{n}", "read_only": True, "key": "example-public-key-text"} for n in range(101)]
     plan[base + PATHS["deploy_keys"]] = {"stdout": json.dumps(keys[:100])}
     plan[base + PATHS["deploy_keys"].replace(PAGE, page2)] = {"stdout": json.dumps(keys[100:])}
+    envs = [{"name": f"e{n}", "deployment_branch_policy": None, "protection_rules": []} for n in range(101)]
+    plan[base + PATHS["environments"]] = {"stdout": json.dumps({"total_count": 101, "environments": envs[:100]})}
+    plan[base + PATHS["environments"].replace(PAGE, page2)] = {"stdout": json.dumps({"total_count": 101,
+                                                                                         "environments": envs[100:]})}
     secrets = [{"name": f"S{n}"} for n in range(101)]
     plan[base + PATHS["secrets"]] = {"stdout": json.dumps({"total_count": 101, "secrets": secrets[:100]})}
     plan[base + PATHS["secrets"].replace(PAGE, page2)] = {"stdout": json.dumps({"total_count": 101,
@@ -825,6 +873,7 @@ def test_export_reads_every_page_of_a_list(tmp_path, fake_gh):
     web = entry(written, "web-frontend")
     assert [k["id"] for k in web["deploy_keys"]] == [k["id"] for k in keys]
     assert web["secrets"] == {"total_count": 101, "secrets": secrets}
+    assert web["environments"] == {"total_count": 101, "environments": envs}
     # Control: a list shorter than one page takes one call.
     assert ["gh", "api", f"repos/{ORG}/docs-site/actions/secrets?{page2}"] not in fake_gh.log()
 
@@ -908,6 +957,14 @@ def test_run_refuses_a_gh_call_that_is_not_a_listed_get(fake_gh):
         ["gh", "api", f"repos/{ORG}/web-frontend/branches/main/protection"],
         ["gh", "api", "user/keys"],
         ["gh", "api", f"repos/{ORG}/web-frontend"],
+        # Slice 3b: only the two GETs as listed.
+        ["gh", "api", f"repos/{ORG}/web-frontend/environments"],
+        ["gh", "api", f"repos/{ORG}/web-frontend/environments/production"],
+        ["gh", "api", f"repos/{ORG}/web-frontend/environments?{PAGE}&x=1"],
+        ["gh", "api", f"repos/{ORG}/web-frontend/actions/oidc/customization/sub?x=1"],
+        ["gh", "api", f"repos/{ORG}/web-frontend/actions/oidc/customization/sub", "-f", "use_default=false"],
+        ["gh", "api", f"repos/{ORG}/{{repo}}/actions/oidc/customization/sub"],
+        ["gh", "api", f"orgs/{ORG}/actions/oidc/customization/sub"],
         ["gh", "api"],
         ["gh"],
     ]
@@ -919,3 +976,265 @@ def test_run_refuses_a_gh_call_that_is_not_a_listed_get(fake_gh):
     fake_gh({f"gh api users/{ORG}": {"stdout": "{}"}})
     assert export.run(["gh", "api", f"users/{ORG}"]) == "{}"
     assert fake_gh.log() == [["gh", "api", f"users/{ORG}"]]
+    new = [["gh", "api", f"repos/{ORG}/web-frontend/{PATHS[p]}"] for p in ("oidc_subject", "environments")]
+    fake_gh({" ".join(argv): {"stdout": "{}"} for argv in new})
+    for argv in new:
+        assert export.run(argv) == "{}"
+    assert fake_gh.log()[1:] == new
+
+
+# --- slice 3b: each repository's OIDC subject settings and environments -------------------------
+
+PROD, STAGING, PAGES = (f"github:environment:{ORG}/{n}" for n in ("payments-api/production", "payments-api/staging",
+                                                                  "docs-site/github-pages"))
+CI_WORKFLOW = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
+OIDC = ("oidc_subject_prefix", "oidc_immutable_subject", "oidc_default_template")
+
+
+def oidc(store, repo):
+    return tuple(store.entity(repo)["attrs"][a] for a in OIDC)
+
+
+def env_attrs(store, eid):
+    a = store.entity(eid)["attrs"]
+    return a["protected_branches_only"], a["custom_branch_policies"], a["protection_rule_types"]
+
+
+def test_subject_form_and_environments_are_read_from_the_export(tmp_path):
+    store, _ = built(tmp_path)
+    # payments-api uses the ID form and the default template; web-frontend the name form;
+    # docs-site the ID form with a template of its own.
+    assert oidc(store, PAY) == (f"repo:{ORG}@9001/payments-api@7001", True, True)
+    assert oidc(store, WEB) == (f"repo:{ORG}/web-frontend", False, True)
+    assert oidc(store, DOCS) == (f"repo:{ORG}@9001/docs-site@7003", True, False)
+    assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
+    assert env_attrs(store, STAGING) == (False, False, [])  # a null policy lets every branch deploy
+    assert env_attrs(store, PAGES) == (False, True, ["branch_policy"])
+    assert {k: store.entity(PROD)["attrs"][k] for k in ("name", "repository", "unread_parts")} == {
+        "name": "production", "repository": f"{ORG}/payments-api", "unread_parts": []}
+    children = {x["dst"] for x in store.edges(PAY, "contains")}
+    assert {PROD, STAGING} <= children and PAGES not in children
+    assert not [x for x in store.edges(WEB, "contains") if x["dst"].startswith("github:environment:")]
+    # Only docs-site's deploy keys answered an error, so only they are unread.
+    assert [store.entity(r)["attrs"]["unread_parts"] for r in (PAY, WEB, DOCS)] == [[], [], ["deploy_keys"]]
+    # Control: answers of the forms the reference gives open nothing new.
+    assert opened(store, "POST-GH-005") == [DOCS]
+
+
+def test_subject_prefix_in_another_letter_case_is_kept_as_given(tmp_path):
+    prefix = f"repo:Example-Org@9001/Payments-API@7001"
+    store, _ = built(tmp_path, lambda d: entry(d, "payments-api")["oidc_subject"].update(sub_claim_prefix=prefix))
+    # GitHub names do not depend on case; the prefix is the claim GitHub sends, so it is kept as given.
+    assert oidc(store, PAY) == (prefix, True, True)
+    assert PAY not in opened(store, "POST-GH-005")
+
+
+PREFIX_CASES = {  # case -> the OIDC subject answer of payments-api
+    "prefix-missing": {"use_default": True, "use_immutable_subject": True},
+    "name-form-without-prefix": {"use_default": True, "use_immutable_subject": False},
+    "form-flag-missing": {"use_default": True, "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@7001"},
+    "form-flag-not-a-flag": {"use_default": True, "use_immutable_subject": "true",
+                             "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@7001"},
+    "name-prefix-for-the-id-form": {"use_default": True, "use_immutable_subject": True,
+                                    "sub_claim_prefix": f"repo:{ORG}/payments-api"},
+    "id-prefix-for-the-name-form": {"use_default": True, "use_immutable_subject": False,
+                                    "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@7001"},
+    "another-repository": {"use_default": True, "use_immutable_subject": True,
+                           "sub_claim_prefix": f"repo:{ORG}@9001/web-frontend@7002"},
+    "another-owner": {"use_default": True, "use_immutable_subject": False, "sub_claim_prefix": "repo:other-org/payments-api"},
+    "id-not-a-number": {"use_default": True, "use_immutable_subject": True,
+                        "sub_claim_prefix": f"repo:{ORG}@x/payments-api@7001"},
+    "prefix-not-a-string": {"use_default": True, "use_immutable_subject": True, "sub_claim_prefix": 7001},
+    "more-after-the-prefix": {"use_default": True, "use_immutable_subject": True,
+                              "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@7001:ref:refs/heads/main"},
+}
+
+
+@pytest.mark.parametrize("case", sorted(PREFIX_CASES))
+def test_subject_prefix_that_does_not_fit_its_form_leaves_the_form_not_known(tmp_path, case):
+    store, _ = built(tmp_path, lambda d: entry(d, "payments-api").update(oidc_subject=PREFIX_CASES[case]))
+    # The form and the prefix are not known; whether the default template is used still is.
+    assert oidc(store, PAY) == (None, None, True)
+    (note,) = notes(store, "POST-GH-005", PAY)
+    assert note.startswith("OIDC subject settings: use_immutable_subject ") and note.endswith(
+        "do not give a subject form the collector reads, so the form is not known")
+    # Control: the fixture's answer gives the form.
+    store, _ = built(tmp_path)
+    assert oidc(store, PAY)[1] is True and PAY not in opened(store, "POST-GH-005")
+
+
+@pytest.mark.parametrize("value", ["yes", KeyError], ids=["not-a-flag", "missing"])
+def test_default_template_flag_that_is_not_true_or_false_is_not_known(tmp_path, value):
+    def edit(data):
+        answer = entry(data, "docs-site")["oidc_subject"]
+        answer.pop("use_default") if value is KeyError else answer.update(use_default=value)
+
+    store, _ = built(tmp_path, edit)
+    assert oidc(store, DOCS) == (f"repo:{ORG}@9001/docs-site@7003", True, None)
+    assert any(n.startswith("OIDC subject settings: use_default ") for n in notes(store, "POST-GH-005", DOCS))
+    # Control: false is read as false.
+    store, _ = built(tmp_path)
+    assert oidc(store, DOCS)[2] is False
+
+
+ENV_CASES = {  # case -> (edit of payments-api's production environment, attrs, note)
+    "policy-missing": (lambda e: e.pop("deployment_branch_policy"), (None, None, ["required_reviewers", "wait_timer"]),
+                       "deployment branch policy not in the answer"),
+    "policy-both-true": (lambda e: e.update(deployment_branch_policy={"protected_branches": True, "custom_branch_policies": True}),
+                         (None, None, ["required_reviewers", "wait_timer"]),
+                         "deployment branch policy has a form the collector does not read"),
+    "policy-both-false": (lambda e: e.update(deployment_branch_policy={"protected_branches": False,
+                                                                       "custom_branch_policies": False}),
+                          (None, None, ["required_reviewers", "wait_timer"]),
+                          "deployment branch policy has a form the collector does not read"),
+    "policy-numbers": (lambda e: e.update(deployment_branch_policy={"protected_branches": 1, "custom_branch_policies": 0}),
+                       (None, None, ["required_reviewers", "wait_timer"]),
+                       "deployment branch policy has a form the collector does not read"),
+    "policy-text": (lambda e: e.update(deployment_branch_policy="protected"), (None, None, ["required_reviewers", "wait_timer"]),
+                    "deployment branch policy has a form the collector does not read"),
+    "rules-missing": (lambda e: e.pop("protection_rules"), (True, False, None), "protection rules not in the answer"),
+    "rule-without-type": (lambda e: e["protection_rules"].append({"id": 1}), (True, False, None),
+                          "protection rules have a form the collector does not read"),
+    "rules-not-a-list": (lambda e: e.update(protection_rules={"type": "required_reviewers"}), (True, False, None),
+                         "protection rules have a form the collector does not read"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ENV_CASES))
+def test_environment_value_of_another_form_is_not_evaluated(tmp_path, case):
+    edit, attrs, words = ENV_CASES[case]
+    store, _ = built(tmp_path, lambda d: edit(entry(d, "payments-api")["environments"]["environments"][0]))
+    assert env_attrs(store, PROD) == attrs
+    assert notes(store, "POST-GH-005", PAY) == [f'environment "production": {words}']
+    # Control: the environment as exported is read, and staging is read either way.
+    assert env_attrs(store, STAGING) == (False, False, [])
+    store, _ = built(tmp_path)
+    assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
+
+
+def test_failed_oidc_subject_keeps_the_last_values_and_is_not_evaluated(tmp_path):
+    store, pipe = built(tmp_path)
+    before = oidc(store, PAY)
+    data = fx()
+    entry(data, "payments-api")["oidc_subject"] = error()
+    snap(tmp_path, pipe, data, at=LATER)
+    attrs = store.entity(PAY)["attrs"]
+    assert oidc(store, PAY) == before and attrs["unread_parts"] == ["oidc_subject"]
+    assert notes(store, "POST-GH-005", PAY) == ["OIDC subject settings: not read (HTTP 403); the model keeps what it"
+                                                " last read, if anything"]
+    assert all(not_known("repository", a, attrs) for a in OIDC)
+    # Control: read again, the values are current and known.
+    snap(tmp_path, pipe, fx(), at="2026-11-14T10:05:00Z")
+    attrs = store.entity(PAY)["attrs"]
+    assert attrs["unread_parts"] == [] and not any(not_known("repository", a, attrs) for a in OIDC)
+    # Control: with nothing read before, the same failure leaves the values not known.
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert oidc(store, PAY) == (None, None, None)
+
+
+def test_failed_environments_keep_the_last_environments_marked(tmp_path):
+    store, pipe = built(tmp_path)
+    workflow_before = store.entity(CI_WORKFLOW)["attrs"]
+    data = fx()
+    entry(data, "payments-api")["environments"] = error()
+    snap(tmp_path, pipe, data, at=LATER)
+    # Not read is not removed: both environments stay, unconfirmed, and say why their values are not current.
+    for eid in (PROD, STAGING):
+        attrs = store.entity(eid)["attrs"]
+        assert attrs["unread_parts"] == ["environments"], eid
+        assert all(not_known("environment", a, attrs) for a in ("protected_branches_only", "custom_branch_policies",
+                                                                "protection_rule_types"))
+        assert store.entity(eid)["last_seen"] == store.entity(eid)["first_seen"], eid
+    assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
+    assert store.entity(PAY)["attrs"]["unread_parts"] == ["environments"] and PAY in opened(store, "POST-GH-005")
+    # Control: only environments are marked, not the repository's other children, and not
+    # the environments of another repository.
+    assert store.entity(CI_WORKFLOW)["attrs"] == workflow_before
+    assert store.entity(PAGES)["attrs"]["unread_parts"] == []
+    # Control: a later answer without staging removes it and clears the mark on production.
+    data = fx()
+    del entry(data, "payments-api")["environments"]["environments"][1]
+    entry(data, "payments-api")["environments"]["total_count"] = 1
+    snap(tmp_path, pipe, data, at="2026-11-14T10:05:00Z")
+    assert store.entity(STAGING) is None and store.entity(PROD)["attrs"]["unread_parts"] == []
+
+
+@pytest.mark.parametrize("parts", [("environments", "oidc_subject"), ("branch", "workflow_permissions")],
+                         ids=["new-parts", "old-parts"])
+def test_unread_parts_name_every_part_that_answered_an_error(tmp_path, parts):
+    def edit(data):
+        for part in parts:
+            entry(data, "web-frontend")[part] = error()
+
+    store, _ = built(tmp_path, edit)
+    assert store.entity(WEB)["attrs"]["unread_parts"] == sorted(parts)
+    # Control: a repository whose parts were all read names none.
+    assert store.entity(PAY)["attrs"]["unread_parts"] == []
+
+
+def test_environment_without_a_list_of_unread_parts_is_not_known_for_a_kept_attr():
+    # A model written before slice 3b holds no list of unread parts, so a value may be one kept
+    # from an earlier read.
+    for etype, attr in (("repository", "default_workflow_permissions"), ("environment", "protected_branches_only")):
+        assert not_known(etype, attr, {attr: "write" if etype == "repository" else True})
+        # Control: with the list, and the part not in it, the value is known.
+        assert not not_known(etype, attr, {attr: "write" if etype == "repository" else True, "unread_parts": []})
+
+
+def test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line(tmp_path, capsys):
+    def edit(data):
+        envs = entry(data, "payments-api")["environments"]["environments"]
+        envs[1]["name"] = HOSTILE
+        del envs[1]["deployment_branch_policy"]
+        entry(data, "web-frontend")["oidc_subject"]["sub_claim_prefix"] = HOSTILE
+
+    data = fx()
+    edit(data)
+    path = tmp_path / "hostile.json"
+    path.write_text(json.dumps(data))
+    db = str(tmp_path / "h.db")
+    assert cli(["ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, "--github", str(path)]) == 0
+    store = Store(db)
+    hostile_env = f"github:environment:{ORG}/payments-api/{HOSTILE}"
+    assert store.entity(hostile_env)["attrs"]["name"] == HOSTILE  # kept as data
+    capsys.readouterr()
+    assert cli(["findings", "--db", db, "--now", NOW]) == 0
+    out = capsys.readouterr().out
+    _clean(out)
+    lines = out.splitlines()
+    # A name is cut at 100 characters before it is quoted; the prefix (at most 160) is whole.
+    pay_note = f"environment {json.dumps(HOSTILE[:100])}: deployment branch policy not in the answer"
+    web_note = (f"OIDC subject settings: use_immutable_subject false and sub_claim_prefix {json.dumps(HOSTILE)} do not"
+                " give a subject form the collector reads, so the form is not known")
+    assert notes(store, "POST-GH-005", PAY) == [pay_note] and notes(store, "POST-GH-005", WEB) == [web_note]
+    pay_line, web_line = f"  note: {render.safe(pay_note, 400)}", f"  note: {render.safe(web_note, 400)}"
+    # Each finding on a repository carries its notes: one on payments-api, four on web-frontend.
+    forged = [x for x in lines if "forged" in x]
+    assert forged.count(pay_line) == 1 and forged.count(web_line) == 4 and len(forged) == 5
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps({"query": {"find": "environment", "where": [], "limit": 20, "related": []},
+                                  "note": "n"}))
+    assert cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer", str(answer)]) == 0
+    out = capsys.readouterr().out
+    _clean(out)
+    assert f"- {render.safe(hostile_env, 300)}" in out.splitlines()
+    # Control: the same answer on the fixture as exported gives the plain environment rows.
+    store, _ = built(tmp_path)
+    assert opened(store, "POST-GH-005") == [DOCS]
+
+
+def test_environment_answer_one_page_short_is_that_part_not_evaluated(tmp_path, fake_gh):
+    plan = gh_plan(fx())
+    key = f"gh api repos/{ORG}/payments-api/" + PATHS["environments"]
+    plan[key] = {"stdout": json.dumps({**json.loads(plan[key]["stdout"]), "total_count": 3})}
+    fake_gh(plan)
+    out = tmp_path / "out"
+    assert run_export(out) == 0
+    assert json.loads((out / "github-manifest.json").read_text())["not_evaluated"][f"{ORG}/payments-api"] == {
+        "environments": "BadOutput"}
+    store, pipe = model()
+    pipe.snapshot(github=out / "github.json", at=SNAPSHOT_AT)
+    assert store.entity(PAY)["attrs"]["unread_parts"] == ["environments"] and store.entity(PROD) is None
+    # Control: docs-site's full answer is read.
+    assert env_attrs(store, PAGES) == (False, True, ["branch_policy"])

@@ -89,6 +89,8 @@ GH_READS = tuple(re.compile(p) for p in (
     rf"repos/{_LOGIN}/{_REPO}/keys\?{_PAGE}",
     rf"repos/{_LOGIN}/{_REPO}/actions/secrets\?{_PAGE}",
     rf"repos/{_LOGIN}/{_REPO}/actions/workflows\?{_PAGE}",
+    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",
+    rf"repos/{_LOGIN}/{_REPO}/environments\?{_PAGE}",
 ))
 LOGIN = re.compile(_LOGIN)
 REPO_NAME = re.compile(r"(?!\.\.?$)[A-Za-z0-9._-]{1,100}")
@@ -260,7 +262,12 @@ def export_k8s(out, clock, cluster_name=None):
 
 # --- GitHub --------------------------------------------------------------------------------
 
-GH_PARTS = ("rulesets", "branch_rules", "branch", "workflow_permissions", "deploy_keys", "secrets", "workflows")
+GH_PARTS = ("rulesets", "branch_rules", "branch", "workflow_permissions", "deploy_keys", "secrets", "workflows",
+            "oidc_subject", "environments")
+# What the export keeps of the OIDC subject answer and of each environment. An environment's
+# reviewers and the ids and links of each item are not needed, so they are not kept.
+OIDC_KEYS = ("use_default", "use_immutable_subject", "sub_claim_prefix", "include_claim_keys")
+BRANCH_POLICY_KEYS = ("protected_branches", "custom_branch_policies")
 GH_FORMAT = "codeguardian.github-export/v1"
 
 
@@ -321,6 +328,33 @@ def _branch_ok(branch):
     return isinstance(branch, str) and 0 < len(branch) <= 255 and branch not in (".", "..") and branch.isprintable()
 
 
+def _oidc_subject(answer):
+    return {k: answer[k] for k in OIDC_KEYS if k in answer}
+
+
+def _environment(env, what):
+    """Name, deployment branch policy and the type of each protection rule. A field the
+    answer leaves out stays out, so the collector can tell it from a null."""
+    if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:
+        raise ExportError(f"{what}: an environment without a name")
+    out = {"name": env["name"]}
+    if "deployment_branch_policy" in env:
+        policy = env["deployment_branch_policy"]
+        out["deployment_branch_policy"] = {k: policy[k] for k in BRANCH_POLICY_KEYS if k in policy} \
+            if isinstance(policy, dict) else policy
+    if "protection_rules" in env:
+        rules = env["protection_rules"]
+        out["protection_rules"] = [{"type": r.get("type")} if isinstance(r, dict) else r for r in rules] \
+            if isinstance(rules, list) else rules
+    return out
+
+
+def _environments(base, what):
+    data = _pages(base + "environments?", f"{what} environments", "environments")
+    return {"total_count": data["total_count"],
+            "environments": [_environment(e, f"{what} environments") for e in data["environments"]]}
+
+
 def _drop_key(key):
     # A deploy key's public key is not needed, so the export does not keep it.
     return {k: v for k, v in key.items() if k != "key"} if isinstance(key, dict) else key
@@ -346,6 +380,9 @@ def _repository(repo):
     entry["deploy_keys"] = _part(lambda: [_drop_key(k) for k in _pages(base + "keys?", f"{what} deploy keys")])
     entry["secrets"] = _part(lambda: _pages(base + "actions/secrets?", f"{what} secrets", "secrets"))
     entry["workflows"] = _part(lambda: _pages(base + "actions/workflows?", f"{what} workflows", "workflows"))
+    entry["oidc_subject"] = _part(lambda: _oidc_subject(_object(base + "actions/oidc/customization/sub",
+                                                                f"{what} OIDC subject settings")))
+    entry["environments"] = _part(lambda: _environments(base, what))
     return entry
 
 

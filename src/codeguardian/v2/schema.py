@@ -34,15 +34,21 @@ ENTITY_TYPES = {
     "model_endpoint": ("ai", "ai", ("endpoint",)),
     "tool": ("ai", "ai", ("name", "agent")),
     # GitHub (slice 3). A repository's checks and Actions settings are None when the export
-    # could not read them; not_evaluated says which parts and why.
+    # could not read them; not_evaluated says which parts and why. unread_parts names the
+    # parts that answered an error in the last snapshot, whose values the model kept from an
+    # earlier read (slice 3b).
     "github_account": ("github", "saas", ("name", "account_type", "repositories_listed")),
     "repository": ("github", "saas", ("name", "default_branch", "private", "archived", "ruleset_checks",
                                       "protection_checks", "default_branch_checks", "default_workflow_permissions",
-                                      "actions_can_approve_pull_requests", "not_evaluated")),
+                                      "actions_can_approve_pull_requests", "oidc_subject_prefix",
+                                      "oidc_immutable_subject", "oidc_default_template", "unread_parts",
+                                      "not_evaluated")),
     "ruleset": ("github", "saas", ("name", "ruleset_id", "source", "source_type", "target", "enforcement")),
     "workflow": ("github", "saas", ("name", "path", "state", "repository")),
     "deploy_key": ("github", "saas", ("name", "key_id", "read_only", "repository")),
     "actions_secret": ("github", "saas", ("name", "repository")),
+    "environment": ("github", "saas", ("name", "repository", "protected_branches_only", "custom_branch_policies",
+                                       "protection_rule_types", "unread_parts")),
 }
 
 EDGE_TYPES = ("contains", "runs_as", "assumes", "has_permission", "exposes", "reachable_from",
@@ -53,8 +59,9 @@ EDGE_TYPES = ("contains", "runs_as", "assumes", "has_permission", "exposes", "re
 # query can name the edge that answers the question, not one whose name only sounds right.
 EDGE_MEANINGS = {
     "contains": ("a pod runs an AI agent, from the AI inventory; a GitHub account owns a repository, or a"
-                 " repository holds a workflow file, from the GitHub export",
-                 (("pod", "agent"), ("github_account", "repository"), ("repository", "workflow"))),
+                 " repository holds a workflow file or a deployment environment, from the GitHub export",
+                 (("pod", "agent"), ("github_account", "repository"), ("repository", "workflow"),
+                  ("repository", "environment"))),
     "runs_as": ("a pod runs as a Kubernetes service account", (("pod", "service_account"),)),
     "assumes": ("a service account can take an IAM role through IRSA", (("service_account", "iam_role"),)),
     "has_permission": ("the IAM policies of a role, or of a user and its groups, allow S3 actions on the"
@@ -103,6 +110,7 @@ PAIR_SOURCES = {
     ("contains", "pod", "agent"): ("ai.inventory",),
     ("contains", "github_account", "repository"): ("github.state",),
     ("contains", "repository", "workflow"): ("github.state",),
+    ("contains", "repository", "environment"): ("github.state",),
 }
 
 
@@ -141,6 +149,7 @@ TYPE_SOURCES = {
     "workflow": ("github.state",),
     "deploy_key": ("github.state",),
     "actions_secret": ("github.state",),
+    "environment": ("github.state",),
 }
 
 # (entity type, attr) -> the other collectors whose facts the pipeline computes the attr
@@ -161,7 +170,9 @@ ATTR_SOURCES = {
 # could not be read (trust_error says why), and then a service account whose IRSA
 # annotation names that role has irsa_status "not evaluated". An attr whose None has a
 # meaning of its own, such as irsa_status None (no IRSA annotation), is not known only for
-# the value listed here.
+# the value listed here. A repository attr that the GitHub collector keeps from an earlier
+# read, when the part it comes from could not be read again, is not known whatever its value
+# (PART_ATTRS).
 NOT_EVALUATED = "not evaluated"
 UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")
 UNKNOWN_ATTRS = {
@@ -180,6 +191,12 @@ UNKNOWN_ATTRS = {
     ("repository", "default_branch_checks"): NOT_EVALUATED,
     ("repository", "default_workflow_permissions"): None,
     ("repository", "actions_can_approve_pull_requests"): None,
+    ("repository", "oidc_subject_prefix"): None,
+    ("repository", "oidc_immutable_subject"): None,
+    ("repository", "oidc_default_template"): None,
+    ("environment", "protected_branches_only"): None,
+    ("environment", "custom_branch_policies"): None,
+    ("environment", "protection_rule_types"): None,
     ("workflow", "state"): None,
     ("ruleset", "source_type"): None,
     ("ruleset", "target"): None,
@@ -187,10 +204,35 @@ UNKNOWN_ATTRS = {
 }
 
 
+# (entity type, attr) -> the parts of a GitHub export the attr comes from. When the last
+# snapshot could not read one of them, the collector keeps the value it read before, and the
+# entity's unread_parts names the part: the repository's own, and each environment the model
+# kept when the repository's environments could not be read. Such a value is not current, so
+# it is not known.
+PART_ATTRS = {
+    ("repository", "ruleset_checks"): ("branch_rules",),
+    ("repository", "protection_checks"): ("branch",),
+    ("repository", "default_branch_checks"): ("branch_rules", "branch"),
+    ("repository", "default_workflow_permissions"): ("workflow_permissions",),
+    ("repository", "actions_can_approve_pull_requests"): ("workflow_permissions",),
+    ("repository", "oidc_subject_prefix"): ("oidc_subject",),
+    ("repository", "oidc_immutable_subject"): ("oidc_subject",),
+    ("repository", "oidc_default_template"): ("oidc_subject",),
+    ("environment", "protected_branches_only"): ("environments",),
+    ("environment", "custom_branch_policies"): ("environments",),
+    ("environment", "protection_rule_types"): ("environments",),
+}
+
+
 def not_known(etype, attr, attrs):
     """Whether an entity of etype, with these attrs, holds no known value of attr."""
     if (etype, attr) not in UNKNOWN_ATTRS:
         return False
+    if (etype, attr) in PART_ATTRS:
+        # An entity with no list of unread parts (written before slice 3b) may hold kept values.
+        unread = attrs.get("unread_parts")
+        if not isinstance(unread, list) or any(part in unread for part in PART_ATTRS[(etype, attr)]):
+            return True
     when, value = UNKNOWN_ATTRS[(etype, attr)], attrs.get(attr)
     if when == UNREAD_POLICIES:
         return value is not True and any(attrs.get(k) for k in UNREAD_POLICIES)
