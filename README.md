@@ -883,7 +883,7 @@ answer are written by hand.
 - 627 tests pass (107 for v1, 520 for v2, of which 52 are new for this change). The
   mutation run removes 685 controls one at a time: 1074 mutant-test pairs, all caught.
 
-Measured on 2026-12-03 after the review, at commit `3929759` on the same branch, in the same
+Measured on 2026-12-03 after the review, at commit `3b5d05c` on the same branch, in the same
 kind of container:
 
 - The review changed the code of this change by hand in 11 ways and ran the whole suite on
