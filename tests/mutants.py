@@ -117,9 +117,15 @@ GH_NO_LIST = "test_environment_without_a_list_of_unread_parts_is_not_known_for_a
 GH_HOSTILE_3B = "test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line"
 GH_ENV_FIELDS = "test_export_keeps_a_field_an_environment_answer_leaves_out_out"
 GH_ENV_SHORT = "test_environment_answer_one_page_short_is_that_part_not_evaluated"
+# The review of slice 3b.
+GH_LONG = "test_long_github_text_in_a_note_is_cut_whole_and_keeps_its_closing_quote"
+GH_PRIVATE_ENV = "test_environments_of_a_private_repository_a_listing_leaves_out_are_kept"
+GH_RULE_TYPES = "test_protection_rule_types_are_sorted_and_named_once"
+GH_ENV_EMPTY = "test_environment_with_an_empty_name_is_that_part_not_evaluated"
 FORM_CASES = ("another-owner", "another-repository", "form-flag-missing", "form-flag-not-a-flag",
               "id-not-a-number", "id-prefix-for-the-name-form", "more-after-the-prefix", "name-form-without-prefix",
-              "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string")
+              "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string", "more-after-the-name-prefix",
+              "repository-id-not-a-number", "another-owner-in-the-id-form")
 UNK_KEPT = "test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write"
 UNK_KEPT_EVERY = "test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated"
 # Each entry of PART_ATTRS, as its line in schema.py, and the cases that need it.
@@ -2120,11 +2126,13 @@ MUTANTS += [
     ("the ID-form prefix not checked", GHC,
      '        known = m is not None and f"{m.group(1)}/{m.group(3)}".lower() == full.lower()', "        known = True",
      [T(f"{GH_FORM}[{c}]", GH) for c in ("another-repository", "id-not-a-number", "more-after-the-prefix",
-                                         "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string")]),
+                                         "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string",
+                                         "repository-id-not-a-number", "another-owner-in-the-id-form")]),
     ("the name-form prefix not checked", GHC,
      '        known = immutable is False and isinstance(prefix, str) and prefix.lower() == f"repo:{full}".lower()',
      "        known = immutable is False",
-     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-owner", "id-prefix-for-the-name-form", "name-form-without-prefix")]),
+     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-owner", "id-prefix-for-the-name-form", "name-form-without-prefix",
+                                         "more-after-the-name-prefix")]),
     ("a form flag that is not a flag read as the ID form", GHC, "    if immutable is True:\n        m = ID_FORM",
      "    if immutable is not False:\n        m = ID_FORM", [T(f"{GH_FORM}[{c}]", GH) for c in ("form-flag-missing", "form-flag-not-a-flag")]),
     ("the ID form's repository not compared", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
@@ -2186,16 +2194,17 @@ MUTANTS += [
     ("one page of a longer environment list read", GHC,
      '            need(len(value[key]) == value["total_count"], "github",',
      '            need(len(value[key]) == value["total_count"] or part == "environments", "github",', [T(GH_REFUSED, GH)]),
-    ("an environment named twice read", GHC, "            _unique(value[key], field, what)",
-     '            _unique(value[key], field, what) if part != "environments" else None', [T(GH_REFUSED, GH)]),
+    ("an environment named twice read", GHC, '            _unique(value[key], field, what, fold=part == "environments")',
+     '            _unique(value[key], field, what, fold=part == "environments") if part != "environments" else None',
+     [T(GH_REFUSED, GH)]),
     # Text from GitHub in a note.
     ("an environment name put raw in a note", GHC, "    what = f\"environment {_shown(env['name'])}\"",
      "    what = f\"environment {env['name']}\"", [T(GH_HOSTILE_3B, GH)]),
     ("a subject prefix put raw in a note", GHC, 'f" {_shown(prefix, 160)} do not give', 'f" {prefix} do not give',
      [T(GH_HOSTILE_3B, GH)]),
     ("a value cut after it is quoted", GHC,
-     "    return json.dumps(value[:limit] if isinstance(value, str) else value)[:limit + 20]",
-     "    return json.dumps(value)[:limit]", [T(GH_HOSTILE_3B, GH)]),
+     "    value = value[:limit]\n    while len(json.dumps(value)) > limit + 20:\n        value = value[:-1]\n"
+     "    return json.dumps(value)", "    return json.dumps(value)[:limit]", [T(GH_HOSTILE_3B, GH), T(GH_LONG, GH)]),
     # The export.
     ("the OIDC subject path not on the read list", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",\n',
      "", [T(GH_RUN, GH), T(GH_ROUNDTRIP, GH)]),
@@ -2228,6 +2237,40 @@ MUTANTS += [
     ("one page of environments exported", EXPORT_3B,
      '"environments": [_environment(e, f"{what} environments") for e in data["environments"]]}',
      '"environments": [_environment(e, f"{what} environments") for e in data["environments"][:100]]}', [T(GH_PAGES, GH)]),
+    # The review of slice 3b: each control it found untested, and its two fixes.
+    ("environment names compared in their letter case", GHC, 'fold=part == "environments")', "fold=False)",
+     [T(GH_REFUSED, GH)]),
+    ("a long text cut after it is quoted, as the build did", GHC,
+     "    if not isinstance(value, str):\n        value = json.dumps(value)\n        if len(value) <= limit + 20:\n"
+     "            return value\n    value = value[:limit]\n    while len(json.dumps(value)) > limit + 20:\n"
+     "        value = value[:-1]\n    return json.dumps(value)",
+     "    return json.dumps(value[:limit] if isinstance(value, str) else value)[:limit + 20]", [T(GH_LONG, GH)]),
+    ("a text cut only before it is quoted", GHC, "    while len(json.dumps(value)) > limit + 20:\n        value = value[:-1]\n",
+     "", [T(GH_LONG, GH)]),
+    ("a long value of another type shown whole", GHC, "        if len(value) <= limit + 20:\n            return value\n",
+     "        return value\n", [T(GH_LONG, GH)]),
+    ("a short value of another type quoted", GHC, "        if len(value) <= limit + 20:\n            return value\n",
+     "        pass\n", [T(GH_LONG, GH), T(GH_HOSTILE_3B, GH)]),
+    ("the environments of a private repository left out deleted", GHC,
+     '            for part in CHILDREN:\n                keep(r["id"], part)',
+     '            for part in CHILDREN:\n                if part != "environments":\n                    keep(r["id"], part)',
+     [T(GH_PRIVATE_ENV, GH)]),
+    ("protection rule types neither sorted nor named once", GHC, '        types = sorted({r["type"] for r in rules})',
+     '        types = [r["type"] for r in rules]', [T(GH_RULE_TYPES, GH)]),
+    ("a name-form prefix matched only at its start", GHC, 'prefix.lower() == f"repo:{full}".lower()',
+     'prefix.lower().startswith(f"repo:{full}".lower())', [T(f"{GH_FORM}[more-after-the-name-prefix]", GH)]),
+    ("a repository ID that is not a number read", GHC,
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9]+)")',
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9a-z]+)")',
+     [T(f"{GH_FORM}[repository-id-not-a-number]", GH)]),
+    ("the ID form's owner not compared", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'm.group(3).lower() == full.split("/")[1].lower()', [T(f"{GH_FORM}[another-owner-in-the-id-form]", GH)]),
+    ("a branch policy with one of its two fields read", GHC,
+     'BRANCH_POLICY = ("protected_branches", "custom_branch_policies")', 'BRANCH_POLICY = ("protected_branches",)',
+     [T(f"{GH_ENV}[policy-one-field]", GH)]),
+    ("an environment with an empty name exported", EXPORT_3B,
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:',
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str):', [T(GH_ENV_EMPTY, GH)]),
     ("the source line leaves out the OIDC subject template", GHC,
      '              "the organisation\'s OIDC subject template, which a repository whose use_default is false may use"\n'
      '              " (not in this export)",\n', "", [T(f"{GH_SOURCE_LINE}[organization]", GH)]),

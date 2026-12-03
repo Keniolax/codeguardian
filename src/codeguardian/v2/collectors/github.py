@@ -94,9 +94,18 @@ def _int(value):
 
 
 def _shown(value, limit=100):
-    """A value from GitHub for a note: JSON, so it stays on one line, and a text cut before it
-    is quoted, so the quotes still show where it ends."""
-    return json.dumps(value[:limit] if isinstance(value, str) else value)[:limit + 20]
+    """A value from GitHub for a note: JSON, so it stays on one line, of at most limit + 20
+    characters. A text is cut a whole character at a time before it is quoted, so the closing
+    quote still shows where it ends and no escape is cut in half. A value of another type whose
+    JSON is longer is shown as that JSON, cut and quoted the same way."""
+    if not isinstance(value, str):
+        value = json.dumps(value)
+        if len(value) <= limit + 20:
+            return value
+    value = value[:limit]
+    while len(json.dumps(value)) > limit + 20:
+        value = value[:-1]
+    return json.dumps(value)
 
 
 def _error(part):
@@ -104,11 +113,14 @@ def _error(part):
         and isinstance(part["Error"].get("Code"), str)
 
 
-def _unique(items, key, what):
+def _unique(items, key, what, fold=False):
+    """Refuse a list that names one item twice. With fold, names that differ only in letter
+    case are one item."""
     seen = set()
     for i in items:
-        need(i[key] not in seen, "github", f"{what} lists {i[key]!r} twice")
-        seen.add(i[key])
+        name = i[key].lower() if fold else i[key]
+        need(name not in seen, "github", f"{what} lists {i[key]!r} twice")
+        seen.add(name)
 
 
 def _check_repo(entry, login, names):
@@ -154,7 +166,9 @@ def _check_repo(entry, login, names):
             # One page of a longer list would read as the whole list.
             need(len(value[key]) == value["total_count"], "github",
                  f"{what} lists {len(value[key])} of {value['total_count']}; export every page")
-            _unique(value[key], field, what)
+            # GitHub's docs: "Environment names are not case sensitive", so two names that differ
+            # only in letter case are one environment listed twice.
+            _unique(value[key], field, what, fold=part == "environments")
 
 
 def load(path):

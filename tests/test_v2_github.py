@@ -457,6 +457,9 @@ def _bad_exports():
         "environments-one-page": edit(lambda d: entry(d, "payments-api")["environments"].update(total_count=120)),
         "environment-twice": edit(lambda d: entry(d, "payments-api")["environments"].update(
             environments=[entry(d, "payments-api")["environments"]["environments"][0]] * 2)),
+        # GitHub's docs: "Environment names are not case sensitive", so these are one environment.
+        "environment-twice-in-another-case": edit(lambda d: entry(d, "payments-api")["environments"]["environments"][1].update(
+            name="Production")),
         "environment-without-name": edit(lambda d: entry(d, "docs-site")["environments"]["environments"][0].pop("name")),
         "environments-not-an-object": edit(lambda d: entry(d, "docs-site").update(environments=[])),
         "oidc-subject-not-an-object": edit(lambda d: entry(d, "docs-site").update(oidc_subject=[])),
@@ -1052,6 +1055,12 @@ PREFIX_CASES = {  # case -> the OIDC subject answer of payments-api
     "prefix-not-a-string": {"use_default": True, "use_immutable_subject": True, "sub_claim_prefix": 7001},
     "more-after-the-prefix": {"use_default": True, "use_immutable_subject": True,
                               "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@7001:ref:refs/heads/main"},
+    "more-after-the-name-prefix": {"use_default": True, "use_immutable_subject": False,
+                                   "sub_claim_prefix": f"repo:{ORG}/payments-api:ref:refs/heads/main"},
+    "repository-id-not-a-number": {"use_default": True, "use_immutable_subject": True,
+                                   "sub_claim_prefix": f"repo:{ORG}@9001/payments-api@x"},
+    "another-owner-in-the-id-form": {"use_default": True, "use_immutable_subject": True,
+                                     "sub_claim_prefix": "repo:other-org@9001/payments-api@7001"},
 }
 
 
@@ -1097,6 +1106,9 @@ ENV_CASES = {  # case -> (edit of payments-api's production environment, attrs, 
                        "deployment branch policy has a form the collector does not read"),
     "policy-text": (lambda e: e.update(deployment_branch_policy="protected"), (None, None, ["required_reviewers", "wait_timer"]),
                     "deployment branch policy has a form the collector does not read"),
+    "policy-one-field": (lambda e: e.update(deployment_branch_policy={"protected_branches": True}),
+                         (None, None, ["required_reviewers", "wait_timer"]),
+                         "deployment branch policy has a form the collector does not read"),
     "rules-missing": (lambda e: e.pop("protection_rules"), (True, False, None), "protection rules not in the answer"),
     "rule-without-type": (lambda e: e["protection_rules"].append({"id": 1}), (True, False, None),
                           "protection rules have a form the collector does not read"),
@@ -1113,6 +1125,20 @@ def test_environment_value_of_another_form_is_not_evaluated(tmp_path, case):
     assert notes(store, "POST-GH-005", PAY) == [f'environment "production": {words}']
     # Control: the environment as exported is read, and staging is read either way.
     assert env_attrs(store, STAGING) == (False, False, [])
+    store, _ = built(tmp_path)
+    assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
+
+
+def test_protection_rule_types_are_sorted_and_named_once(tmp_path):
+    def edit(data):
+        rules = entry(data, "payments-api")["environments"]["environments"][0]["protection_rules"]
+        rules.reverse()
+        rules.append({"type": "wait_timer"})
+
+    store, _ = built(tmp_path, edit)
+    # The types in another order, and one named twice, give the same list.
+    assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
+    # Control: the answer as exported.
     store, _ = built(tmp_path)
     assert env_attrs(store, PROD) == (True, False, ["required_reviewers", "wait_timer"])
 
@@ -1229,6 +1255,58 @@ def test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line(tmp_path
     assert opened(store, "POST-GH-005") == [DOCS]
 
 
+def test_long_github_text_in_a_note_is_cut_whole_and_keeps_its_closing_quote(tmp_path, capsys):
+    # JSON writes a letter outside ASCII, or a control character, as six characters. A long
+    # name of them is cut a whole character at a time, so no escape is cut in half and the
+    # closing quote still shows where the name ends.
+    for name, escape in (("é" * 100, "\\u00e9"), ("\x1b" * 100, "\\u001b"), ("prodé", "prod\\u00e9")):
+        data = fx()
+        env = entry(data, "payments-api")["environments"]["environments"][1]
+        env["name"] = name
+        del env["deployment_branch_policy"]
+        path = tmp_path / "long.json"
+        path.write_text(json.dumps(data))
+        db = str(tmp_path / f"long-{len(name)}-{ord(name[0])}.db")
+        assert cli(["ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, "--github", str(path)]) == 0
+        # 19 escapes and two quotes fit in 120 characters; the short name (control) is whole.
+        shown = escape * 19 if len(name) == 100 else escape
+        note = f'environment "{shown}": deployment branch policy not in the answer'
+        assert notes(Store(db), "POST-GH-005", PAY) == [note]
+        capsys.readouterr()
+        assert cli(["findings", "--db", db, "--now", NOW]) == 0
+        out = capsys.readouterr().out
+        _clean(out)
+        assert f"  note: {render.safe(note, 400)}" in out.splitlines()
+
+    # A flag that is text, and a value that is not text whose JSON is long, are cut the same way.
+    def edit(data):
+        entry(data, "payments-api")["oidc_subject"].update(use_immutable_subject="é" * 40, use_default={"k" * 50: 1})
+
+    store, _ = built(tmp_path, edit)
+    assert notes(store, "POST-GH-005", PAY) == [
+        'OIDC subject settings: use_default "{\\"' + "k" * 18 + '" is not a value the collector reads',
+        'OIDC subject settings: use_immutable_subject "' + "\\u00e9" * 6 + f'" and sub_claim_prefix'
+        f' "repo:{ORG}@9001/payments-api@7001" do not give a subject form the collector reads, so the form is not known']
+    # Control: a short value that is not text is shown as its JSON, not quoted.
+    store, _ = built(tmp_path, lambda d: entry(d, "payments-api")["oidc_subject"].update(use_default=[1]))
+    assert notes(store, "POST-GH-005", PAY) == ["OIDC subject settings: use_default [1] is not a value the collector reads"]
+
+
+def test_environments_of_a_private_repository_a_listing_leaves_out_are_kept(tmp_path):
+    store, pipe = built(tmp_path)
+    before = {eid: store.entity(eid)["attrs"] for eid in (PROD, STAGING)}
+    data = fx()
+    _without(data, "payments-api", "docs-site")
+    snap(tmp_path, pipe, data, at=LATER)
+    # payments-api is private, so it is not known to be gone: its environments stay with it,
+    # unconfirmed, as its other children do.
+    assert {eid: store.entity(eid)["attrs"] for eid in (PROD, STAGING)} == before
+    assert {PROD, STAGING} <= {x["dst"] for x in store.edges(PAY, "contains")}
+    assert all(store.entity(eid)["last_seen"] == store.entity(eid)["first_seen"] for eid in (PROD, STAGING))
+    # Control: docs-site is public, so left out it is gone, and so is its environment.
+    assert store.entity(DOCS) is None and store.entity(PAGES) is None
+
+
 def test_export_keeps_a_field_an_environment_answer_leaves_out_out(tmp_path, fake_gh):
     plan = gh_plan(fx())
     key = f"gh api repos/{ORG}/payments-api/" + PATHS["environments"]
@@ -1248,6 +1326,25 @@ def test_export_keeps_a_field_an_environment_answer_leaves_out_out(tmp_path, fak
     assert env_attrs(store, STAGING) == (False, False, None)
     assert notes(store, "POST-GH-005", PAY) == ['environment "production": deployment branch policy not in the answer',
                                                 'environment "staging": protection rules not in the answer']
+
+
+def test_environment_with_an_empty_name_is_that_part_not_evaluated(tmp_path, fake_gh):
+    plan = gh_plan(fx())
+    key = f"gh api repos/{ORG}/payments-api/" + PATHS["environments"]
+    answer = json.loads(plan[key]["stdout"])
+    answer["environments"][1]["name"] = ""
+    plan[key] = {"stdout": json.dumps(answer)}
+    fake_gh(plan)
+    out = tmp_path / "out"
+    assert run_export(out) == 0
+    assert json.loads((out / "github-manifest.json").read_text())["not_evaluated"][f"{ORG}/payments-api"] == {
+        "environments": "BadOutput"}
+    # The rest of the export is read; only payments-api's environments are not.
+    store, pipe = model()
+    pipe.snapshot(github=out / "github.json", at=SNAPSHOT_AT)
+    assert store.entity(PAY)["attrs"]["unread_parts"] == ["environments"] and store.entity(PROD) is None
+    # Control: docs-site's environment, which has a name, is read.
+    assert env_attrs(store, PAGES) == (False, True, ["branch_policy"])
 
 
 def test_environment_answer_one_page_short_is_that_part_not_evaluated(tmp_path, fake_gh):
