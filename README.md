@@ -903,6 +903,44 @@ kind of container:
 - 635 tests pass (107 for v1, 528 for v2, of which 60 are for this change). The mutation run
   removes 697 controls one at a time: 1094 mutant-test pairs, all caught.
 
+A list that a snapshot could not read no longer reads as whole in `ask`. When a repository's
+rulesets, deploy keys, Actions secrets, workflows or environments answer an error on a first
+read, the model holds none of them. Before this change, `ask` for that type answered from the
+other repositories and exited 0. Now `ask` works out the GitHub types its query can reach: the
+type it finds, and each type a step of its walk can end at. For each of these types it names
+every repository whose last snapshot could not read the list of that type. `CHILD_PARTS` in
+`schema.py` maps each type to its list. Each such list gets a note before the rows, such as
+"the deploy keys of example-org/docs-site could not be read in the last snapshot, so the
+answer may leave some out". Then the answer counts as not evaluated, and `ask` exits 2. The
+filter does not narrow the notes: an `ask` for the environments of `docs-site` still names
+`payments-api`. A query on repository attrs with no walk reaches no list and gets no note. To
+see it, ingest the fixture, whose `docs-site` deploy keys answered 403, and ask for the keys
+that can write:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db lists.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ask --db lists.db --now 2026-11-14T10:30:00Z \
+  --question "Which deploy keys can write?" --provider recorded \
+  --answer $G/ask-answer-write-keys.json; echo "exit $?"
+```
+
+Measured on 2026-12-03 at commit `eccdf7c` on the `v2/ask-unread-children` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on the recorded fixture. The export file and the
+saved answer are written by hand.
+
+- On `main` at `7f4b6ba`, the `ask` above listed the write key `5002` and exited 0. On this
+  branch it lists the same key, notes that the deploy keys of `example-org/docs-site` could
+  not be read, and exits 2. With `docs-site`'s deploy keys read as an empty list, it lists
+  `5002` with no note and exits 0.
+- With the environments of `payments-api` a 403 on a first read, an `ask` for environments
+  listed only `docs-site`'s `github-pages` on `main` and exited 0. So did the walk from
+  `repository` by `contains` to `environment`. On this branch both list the same row, name
+  `payments-api`, and exit 2.
+- 651 tests pass (107 for v1, 544 for v2, of which 16 are new for this change). The
+  mutation run removes 724 controls one at a time: 1154 mutant-test pairs, all caught.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
