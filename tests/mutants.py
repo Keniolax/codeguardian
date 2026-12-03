@@ -166,6 +166,21 @@ TR_UNNAMED = "test_role_whose_trust_cannot_be_read_and_that_no_annotation_names_
 TR_ASK = "test_ask_for_trust_verified_lists_the_service_account_marked_and_exits_2"
 TR_HOSTILE = "test_hostile_role_name_in_the_note_cannot_forge_a_line"
 TR_TURN = "test_trust_that_turns_unreadable_and_back_moves_the_note_and_post_iam_007"
+TR_FORMS = "test_readable_trust_policy_in_another_form_gives_trust_verified"
+TR_EMPTY = "test_trust_policy_with_an_empty_statement_list_is_read_and_names_no_one"
+TR_OP_HOSTILE = "test_hostile_operator_name_in_trust_error_cannot_forge_a_line"
+TR_PERM = "test_permission_statement_that_cannot_be_read_marks_the_role_and_ingest_exits_0"
+TR_EVERY = "test_every_finding_on_a_role_whose_trust_cannot_be_read_notes_it"
+TR_PERM_READ = "test_well_formed_permission_policy_gives_no_marker"
+TR_USER = "test_permission_statement_that_cannot_be_read_marks_the_user_and_opens_post_iam_006"
+TR_RECORD = "test_change_record_with_a_statement_that_cannot_be_read_marks_the_role_and_watch_exits_0"
+TR_ADMIN = "test_ask_for_admin_wildcard_false_lists_the_role_with_an_unread_statement_marked"
+TR_POL_HOSTILE = "test_hostile_policy_name_in_a_statement_marker_cannot_forge_a_line"
+TR_OPERATORS = ("sub-for-any-value-string-like", "sub-string-equals-ignore-case", "sub-also-under-another-operator")
+TR_WILDCARDS = ("wildcard-principal", "wildcard-aws-principal", "wildcard-aws-principal-list")
+TR_FIELDS = ("action-number", "action-list-number", "action-missing", "resource-number", "resource-list-number",
+             "action-and-resource")
+TR_NO_LIST = ("statement-null", "statement-missing", "statement-string")
 TR_EDGE_NOTE = ('            pairs += [(r, {"via": "irsa", "not_evaluated": [f"trust policy of {r[' + "'attrs'" + '][' + "'arn'"
                 + ']} could not be read"]})\n')
 
@@ -1571,7 +1586,7 @@ MUTANTS = [
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
     ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
-     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), TT(TR_HOSTILE)]),
+     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), TT(TR_HOSTILE), TT(TR_OP_HOSTILE), TT(TR_POL_HOSTILE)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
      [T(GH_HOSTILE, GH)]),
     ("a description not kept as data", GHC, '{"repository": {"description": str(repo.get("description") or "")}}',
@@ -1827,8 +1842,8 @@ MUTANTS += [
      '                return None, f"statement {n}: {op} is not an object"', "                continue",
      [TT(TR_UNREAD, "operator-not-object")]),
     ("a :sub value of another shape skipped", POL,
-     '                        return None, f"statement {n}: a :sub value is not a string or a list of strings"',
-     "                        continue", [TT(TR_UNREAD, "sub-not-strings"), TT(TR_UNREAD, "sub-null")]),
+     '                    return None, f"statement {n}: a :sub value is not a string or a list of strings"',
+     "                    continue", [TT(TR_UNREAD, "sub-not-strings"), TT(TR_UNREAD, "sub-null")]),
     ("a missing Action or a null :sub value read as nothing", POL,
      "    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))",
      "    return value is None or isinstance(value, str) or (isinstance(value, list)"
@@ -1883,6 +1898,123 @@ MUTANTS += [
      [TT(TR_UNREAD, "undecodable"), TT(TR_READ)]),
     ("irsa_status not evaluated read as known", SCHEMA, '    ("service_account", "irsa_status"): NOT_EVALUATED,\n',
      '    ("service_account", "irsa_status"): None,\n', [TT(TR_ASK, "readable"), TT(TR_ASK, "unread")]),
+]
+# The review of slice 2i: the user's two choices of 2026-12-02, and the controls its own
+# mutations found with no test.
+MUTANTS += [
+    # A trust policy that can be read but is not handled.
+    ("a :sub condition under another operator read as naming no one", POL,
+     '                if op not in SUB_OPERATORS:\n'
+     '                    return None, f"statement {n}: a :sub condition under {op} is not evaluated"\n', "",
+     [TT(TR_UNREAD, c) for c in TR_OPERATORS]),
+    ("a :sub condition the reader handles hides one under another operator", POL,
+     "                if op not in SUB_OPERATORS:", "                if op not in SUB_OPERATORS and not subjects:",
+     [TT(TR_UNREAD, "sub-also-under-another-operator")]),
+    ("StringLike not handled", POL, 'SUB_OPERATORS = ("StringEquals", "StringLike")', 'SUB_OPERATORS = ("StringEquals",)',
+     [TT(TR_FORMS, "string-like")]),
+    ("a statement with no :sub condition read as naming no one", POL,
+     '        if not on_sub:\n            return None, f"statement {n}: no condition on :sub"\n', "",
+     [TT(TR_UNREAD, "no-sub-condition"), TT(TR_UNREAD, "no-condition")]),
+    ("an Effect the trust reader does not know skipped", POL,
+     "            return None, f\"statement {n}: Effect {st.get('Effect')!r} not understood\"", "            continue",
+     [TT(TR_UNREAD, "effect-not-understood")]),
+    ("the trust reader marks an unknown Effect on any principal", POL,
+     '        principal = st.get("Principal")\n        wildcard = _wildcard(principal)\n',
+     '        if st.get("Effect") not in ("Allow", "Deny"):\n            return None, "effect"\n'
+     '        principal = st.get("Principal")\n        wildcard = _wildcard(principal)\n',
+     [TT(TR_FORMS, "effect-unknown-other-principal")]),
+    ("a Deny in a trust policy read as an unknown Effect", POL,
+     '        if st.get("Effect") == "Deny":\n            continue\n        if not _strings(st.get("Action")):',
+     '        if not _strings(st.get("Action")):', [TT(TR_FORMS, "deny-other-operator")]),
+    ("a wildcard principal read as a Federated one", POL,
+     '            return None, f"statement {n}: a wildcard principal may admit a web identity; not evaluated"',
+     "            pass", [TT(TR_UNREAD, c) for c in TR_WILDCARDS]),
+    ("a wildcard principal marked on a statement that allows no web identity", POL,
+     '        if not wildcard and (not isinstance(principal, dict) or "Federated" not in principal):\n            continue\n',
+     '        if wildcard:\n            return None, "wildcard"\n'
+     '        if not isinstance(principal, dict) or "Federated" not in principal:\n            continue\n',
+     [TT(TR_FORMS, "wildcard-assume-role")]),
+    ('a Principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',
+     '    return aws == "*" or ', [TT(TR_UNREAD, "wildcard-principal")]),
+    ('an AWS principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',
+     '    return principal == "*" or ', [TT(TR_UNREAD, "wildcard-aws-principal")]),
+    ('"*" in a list of AWS principals not read as a wildcard', POL,
+     ' or (isinstance(aws, list) and "*" in aws)\n', "\n", [TT(TR_UNREAD, "wildcard-aws-principal-list")]),
+    ("a statement that allows no web identity read for a :sub condition", POL,
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):\n'
+     "            continue\n",
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):\n'
+     "            pass\n", [TT(TR_FORMS, "saml-statement")]),
+    # Controls the review's own mutations found with no test.
+    ("a null operator block read as empty", POL,
+     "            if not isinstance(block, dict):\n"
+     '                return None, f"statement {n}: {op} is not an object"\n'
+     "            for key, value in block.items():",
+     "            if block is not None and not isinstance(block, dict):\n"
+     '                return None, f"statement {n}: {op} is not an object"\n'
+     "            for key, value in (block or {}).items():", [TT(TR_UNREAD, "operator-null")]),
+    ("only the handled operators' blocks checked for shape", POL,
+     "            if not isinstance(block, dict):\n                return",
+     "            if not isinstance(block, dict) and op not in SUB_OPERATORS:\n                continue\n"
+     "            if not isinstance(block, dict):\n                return",
+     [TT(TR_UNREAD, "other-operator-not-object")]),
+    ("a null trust statement skipped", POL,
+     '        if not isinstance(st, dict):\n            return None, f"statement {n} is not an object"',
+     '        if st is None:\n            continue\n'
+     '        if not isinstance(st, dict):\n            return None, f"statement {n} is not an object"',
+     [TT(TR_UNREAD, "statement-null")]),
+    ("a single-object trust Statement read as trusting no one", POL,
+     "    subjects = []\n    for n, st in enumerate([st_list] if isinstance(st_list, dict) else st_list):",
+     "    subjects = []\n    for n, st in enumerate(st_list if isinstance(st_list, list) else []):",
+     [TT(TR_FORMS, "statement-object")]),
+    ("a wildcard trust Action read as another action", POL,
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):',
+     '        if "sts:AssumeRoleWithWebIdentity" not in _list(st.get("Action")):', [TT(TR_FORMS, "action-wildcard")]),
+    ("only the first value of a :sub list read", POL, '                subjects += [f"{op}:{v}" for v in _list(value)]',
+     '                subjects += [f"{op}:{v}" for v in _list(value)[:1]]', [TT(TR_FORMS, "sub-list")]),
+    ("an empty trust Statement list read as not read", POL,
+     "    subjects = []\n    for n, st in", '    subjects = []\n    if not st_list:\n        return None, "empty"\n'
+     "    for n, st in", [TT(TR_EMPTY)]),
+    ("the trust policy not decoded", AWS, 'policy.read_irsa_trust(decode_document(r.get("AssumeRolePolicyDocument")))',
+     'policy.read_irsa_trust(r.get("AssumeRolePolicyDocument"))', [TT(TR_FORMS, "url-encoded"), TT(TR_FORMS, "json-text")]),
+    ("only POST-IAM-007 notes the unread trust", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):',
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error") and rule["id"] == "POST-IAM-007":',
+     [TT(TR_EVERY)]),
+    # A permission policy statement that cannot be read.
+    ("a permission statement that is not an object skipped", POL,
+     '                markers.add(f"statement {n} of {ref}: not an object, not evaluated")\n', "",
+     [TT(TR_PERM, "statement-not-object"), TT(TR_USER, "user-inline"), TT(TR_RECORD), TT(TR_ADMIN, "unread"),
+      TT(TR_POL_HOSTILE), TT(TR_EVERY)]),
+    ("a Statement that is not an object or a list skipped", POL,
+     '            markers.add(f"Statement of {ref}: not an object or a list, not evaluated")\n', "",
+     [*(TT(TR_PERM, c) for c in TR_NO_LIST), TT(TR_USER, "group-inline")]),
+    ("a missing permission Statement read as granting nothing", POL, '        st_list = doc.get("Statement")\n',
+     '        st_list = doc.get("Statement", [])\n', [TT(TR_PERM, "statement-missing")]),
+    ("a single-object permission Statement marked", POL, "        if not isinstance(st_list, (dict, list)):\n            markers",
+     "        if not isinstance(st_list, list):\n            markers", [TT(TR_PERM_READ, "statement-object")]),
+    ("an empty permission Statement list marked", POL, "        if not isinstance(st_list, (dict, list)):\n            markers",
+     "        if not st_list or not isinstance(st_list, (dict, list)):\n            markers",
+     [TT(TR_PERM_READ, "statement-empty-list")]),
+    ("an Action or Resource of another shape not marked", POL,
+     '            markers.update(f"statement {n} of {ref}: {k} is not a string or a list of strings, not evaluated"'
+     " for k in bad)\n", "", [*(TT(TR_PERM, c) for c in TR_FIELDS), TT(TR_USER, "managed")]),
+    ("only the first field of another shape marked", POL, 'not evaluated" for k in bad)',
+     'not evaluated" for k in bad[:1])', [TT(TR_PERM, "action-and-resource")]),
+    ("a missing Action or Resource read as none", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if k in st and not _strings(st.get(k))]',
+     [TT(TR_PERM, "action-missing")]),
+    ("a list that holds a value that is not a string read as a list of strings", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if not isinstance(st.get(k), (str, list))]',
+     [TT(TR_PERM, "action-list-number"), TT(TR_PERM, "resource-list-number")]),
+    ("a list of strings read as another shape", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if not isinstance(st.get(k), str)]',
+     [TT(TR_PERM_READ, "fixture"), TT(TR_ADMIN, "readable")]),
+    ("a marked statement read on", POL, "            if bad:\n                continue\n", "",
+     [TT(TR_PERM, "action-number"), TT(TR_PERM, "resource-number")]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
