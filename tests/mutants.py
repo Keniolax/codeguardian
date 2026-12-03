@@ -126,6 +126,22 @@ FORM_CASES = ("another-owner", "another-repository", "form-flag-missing", "form-
               "id-not-a-number", "id-prefix-for-the-name-form", "more-after-the-prefix", "name-form-without-prefix",
               "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string", "more-after-the-name-prefix",
               "repository-id-not-a-number", "another-owner-in-the-id-form")
+# Slice 3c: ask names a GitHub list it could not read.
+GH_CHILD_PARTS = "test_child_parts_name_the_part_that_lists_each_github_child_type"
+GH_ENV_UNREAD = "test_ask_for_environments_notes_a_repository_whose_environments_could_not_be_read_and_exits_2"
+GH_ENV_KEPT_ASK = "test_ask_lists_environments_kept_from_an_earlier_read_and_notes_their_repository"
+GH_WRITE_UNREAD = "test_ask_for_a_write_key_where_a_key_list_could_not_be_read_answers_no_rows_noted_and_exits_2"
+GH_KEYS_UNREAD = "test_ask_for_deploy_keys_on_the_fixture_notes_docs_site_and_exits_2"
+GH_NO_NOTE = "test_ask_that_reaches_no_list_that_could_not_be_read_gives_no_note_and_exits_0"
+GH_EVERY_UNREAD = "test_ask_names_every_unread_list_of_every_type_its_walk_can_reach_in_order"
+GH_NO_PARTS_LIST = "test_ask_notes_a_repository_written_with_no_list_of_unread_parts"
+GH_DELETED = "test_ask_does_not_name_a_deleted_repository"
+GH_HOSTILE_3C = "test_hostile_repository_name_in_an_unread_list_note_cannot_forge_a_line"
+GH_NO_NAME = "test_unread_list_note_names_a_repository_with_no_name_by_its_entity_id"
+GH_HELP_3C = "test_ask_help_names_an_unread_github_list_under_exit_2"
+NO_NOTE_CASES = ("secrets", "repository-attrs", "walk-to-workflows")
+UNREAD_NOTE_3C = ("        held += [f\"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in"
+                  " the\"\n                 \" last snapshot, so the answer may leave some out\" for u in result[\"unread_lists\"]]\n")
 UNK_KEPT = "test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write"
 UNK_KEPT_EVERY = "test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated"
 # Each entry of PART_ATTRS, as its line in schema.py, and the cases that need it.
@@ -1801,7 +1817,9 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     '" not be evaluated for an attr the query filters on)"))', '" not be evaluated)"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help: the anchor moved with it.
+     ' for an attr"\n                                     " the query filters on)"))',
+     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
      # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
      # only the case whose parts were all read shows the value "not evaluated" on its own.
@@ -2278,6 +2296,74 @@ MUTANTS += [
     ("the source line leaves out the custom branch policies", GHC,
      '              "the branch name patterns of custom deployment branch policies and the reviewers of environments"\n'
      '              " (not in this export)")', '              )', [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+]
+# Slice 3c: ask names a GitHub list it could not read, for each child type its query can reach.
+MUTANTS += [
+    ("the find type reaches no list", ASKS, '    types = {q["find"]}\n', "    types = set()\n",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(GH_NO_PARTS_LIST, GH), T(GH_DELETED, GH), T(GH_HOSTILE_3C, GH), T(GH_NO_NAME, GH)]),
+    ("a query with no walk reaches each type its find type's edges join", ASKS, '    types = {q["find"]}\n',
+     '    types = {q["find"]} | {p[1] for _, pairs in EDGE_MEANINGS.values() for p in pairs or () if p[0] == q["find"]}\n',
+     [T(f"{GH_NO_NOTE}[repository-attrs]", GH)]),
+    ("only the types the last step ends at reach a list", ASKS, "        types.update(far)\n", "        types = set(far)\n",
+     [T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("the types a step ends at reach no list", ASKS, "        types.update(far)\n", "        pass\n",
+     [T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("a step's to type ignored for the lists", ASKS, '        far = [s["to"]] if s.get("to") else',
+     "        far = [p[1 - near] for p in pairs] if s.get(\"to\") else", [T(f"{GH_NO_NOTE}[walk-to-workflows]", GH)]),
+    ("every list named whatever types the query reaches", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})", "    parts = sorted(set(CHILD_PARTS.values()))",
+     [T(f"{GH_NO_NOTE}[{c}]", GH) for c in NO_NOTE_CASES] + [T(GH_EVERY_UNREAD, GH)]),
+    ("the lists of a repository named in reverse order", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS}, reverse=True)", [T(GH_EVERY_UNREAD, GH)]),
+    ("a repository with no list of unread parts not named", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if isinstance(unread, list) and p in unread]", [T(GH_NO_PARTS_LIST, GH)]),
+    ("every list of every repository named, read or not", ASKS, " if not isinstance(unread, list) or p in unread]", "]",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_NO_PARTS_LIST, GH),
+      T(GH_EVERY_UNREAD, GH)]),
+    ("only the first repository named", ASKS, '    for repo in store.entities("repository"):\n',
+     '    for repo in store.entities("repository")[:1]:\n', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("only the first list of a repository named", ASKS, "for p in parts if not", "for p in parts[:1] if not",
+     [T(GH_EVERY_UNREAD, GH)]),
+    ("a deleted repository named", ASKS, 'store.entities("repository")',
+     "[store.entity(r[0], True) for r in store.db.execute(\"SELECT id FROM entities WHERE type='repository' ORDER BY id\")]",
+     [T(GH_DELETED, GH)]),
+    ("the result holds no unread list", ASKS, '            "unread_lists": unread_lists(store, q)}',
+     '            "unread_lists": []}', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH),
+                                       T(GH_ENV_KEPT_ASK, GH), T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH),
+                                       T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("CHILD_PARTS leaves out rulesets", SCHEMA, '    "ruleset": "rulesets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("CHILD_PARTS leaves out deploy keys", SCHEMA, '    "deploy_key": "deploy_keys",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_WRITE_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out Actions secrets", SCHEMA, '    "actions_secret": "secrets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("Actions secrets listed by the deploy keys", SCHEMA, '    "actions_secret": "secrets",\n',
+     '    "actions_secret": "deploy_keys",\n', [T(GH_CHILD_PARTS, GH), T(f"{GH_NO_NOTE}[secrets]", GH)]),
+    ("CHILD_PARTS leaves out workflows", SCHEMA, '    "workflow": "workflows",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(GH_EVERY_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out environments", SCHEMA, '    "environment": "environments",\n}', "}",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_ENV_KEPT_ASK, GH)]),
+    ("CHILD_PARTS names the repository as a child", SCHEMA, '    "environment": "environments",\n}',
+     '    "environment": "environments",\n    "repository": "environments",\n}', [T(GH_CHILD_PARTS, GH)]),
+    ("an unread list not noted", CLI, UNREAD_NOTE_3C, "",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("an unread list noted but the answer not counted as not evaluated", CLI,
+     UNREAD_NOTE_3C + "        for line in held:\n",
+     UNREAD_NOTE_3C.replace("        held += [", "        unread = [") + "        for line in held + unread:\n",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_ENV_UNREAD}[environments]", GH)]),
+    ("an unread list's note names the repository's entity ID", CLI,
+     "{_repository_name(store, u['repository'])}", "{u['repository']}",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_HOSTILE_3C, GH)]),
+    ("an unread list's note names the part by its key", CLI, "{PARTS[u['part']]}", "{u['part']}",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("ask's notes printed unescaped", CLI, '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
+     '        for line in held:\n            print(f"note: {line}")\n        if held:', [T(GH_HOSTILE_3C, GH)]),
+    ("a repository with no name named None", CLI, "    return name if isinstance(name, str) else rid",
+     "    return name", [T(GH_NO_NAME, GH)]),
+    ("ask's help leaves out an unread list", CLI,
+     ' not current or a GitHub list"\n                                     " the last snapshot could not read, or a row',
+     ' not current, or a row', [T(GH_HELP_3C, GH)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
