@@ -66,8 +66,9 @@ def add_subcommands(sub):
     p = common(sub.add_parser("ask", help="ask a question; the model writes a query, code checks and runs it",
                               epilog="exit status: 0 an answer from sources that are current, 2 no answer to act on"
                                      " (the model call failed, the query was refused or cannot match anything, a"
-                                     " note names a source the answer rests on that is not current, or a row could"
-                                     " not be evaluated for an attr the query filters on)"))
+                                     " note names a source the answer rests on that is not current or a GitHub list"
+                                     " the last snapshot could not read, or a row could not be evaluated for an attr"
+                                     " the query filters on)"))
     p.add_argument("--question", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -175,6 +176,7 @@ def run(a):
             sys.stdout.write(render.explanation(explain(store, _incident(store, a.incident), p)))
             return 0
         from .ask import QueryError, ask, sources
+        from .collectors.github import PARTS
         from .render import not_current, term
 
         try:
@@ -186,8 +188,11 @@ def run(a):
             print(f"no answer: {term(type(exc).__name__)}: {term(exc)}", file=sys.stderr)
             return 2
         # An answer from facts that may not hold now is not one to act on: "no rows" from a
-        # collector that never ran would read as "none".
+        # collector that never ran would read as "none". Nor is one from a GitHub list that could
+        # not be read: the model holds none of its entries to mark.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
+        held += [f"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in the"
+                 " last snapshot, so the answer may leave some out" for u in result["unread_lists"]]
         for line in held:
             print(f"note: {term(line)}")
         if held:
@@ -197,6 +202,14 @@ def run(a):
         # one with a row whose filtered attr the model does not know.
         return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0
     return 1
+
+
+def _repository_name(store, rid):
+    """A repository's name as GitHub gives it, for a note; its entity ID if the model holds no
+    name. The name is the environment's text: the caller escapes it."""
+    e = store.entity(rid)
+    name = e["attrs"].get("name") if e else None
+    return name if isinstance(name, str) else rid
 
 
 def _ingest(a, store, pipe, clock):

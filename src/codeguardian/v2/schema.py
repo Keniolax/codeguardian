@@ -223,6 +223,19 @@ PART_ATTRS = {
     ("environment", "protection_rule_types"): ("environments",),
 }
 
+# GitHub child type -> the part of a repository's export that lists it (slice 3c). When that
+# part could not be read on a first read, the model holds none of the repository's children of
+# the type, and only the repository says so in its unread_parts. So ask, for a query that can
+# reach the type, names each such repository: its answer may leave some out. It must match
+# CHILDREN in collectors/github.py; a test checks that.
+CHILD_PARTS = {
+    "ruleset": "rulesets",
+    "deploy_key": "deploy_keys",
+    "actions_secret": "secrets",
+    "workflow": "workflows",
+    "environment": "environments",
+}
+
 
 def not_known(etype, attr, attrs):
     """Whether an entity of etype, with these attrs, holds no known value of attr."""
