@@ -883,6 +883,26 @@ answer are written by hand.
 - 627 tests pass (107 for v1, 520 for v2, of which 52 are new for this change). The
   mutation run removes 685 controls one at a time: 1074 mutant-test pairs, all caught.
 
+Measured on 2026-12-03 after the review, at commit `3929759` on the same branch, in the same
+kind of container:
+
+- The review changed the code of this change by hand in 11 ways and ran the whole suite on
+  each. Eight changes left every test green, so each was a control with no test: the
+  environments of a private repository that a listing leaves out were deleted; protection rule
+  types were not sorted; a name-form prefix matched only at its start; a repository ID that is
+  not a number was read; the owner in an ID-form prefix was not compared; a branch policy was
+  read with one of its two fields; the export wrote an environment with an empty name; and a
+  long value that is not text went whole into a note. Each has a test now.
+- The review found two faults. A note cut the JSON of a GitHub value after it quoted it. An
+  environment name of 100 letters outside ASCII, or of 100 control characters, lost its
+  closing quote, and its last escape was cut in half, such as `\u00e`. The note now cuts the
+  text a whole character at a time before it quotes it. GitHub's docs say that "Environment
+  names are not case sensitive", but the collector refused a name listed twice only in the
+  same letter case. It now refuses `production` and `Production` in one list, as it refuses a
+  repository listed twice.
+- 635 tests pass (107 for v1, 528 for v2, of which 60 are for this change). The mutation run
+  removes 697 controls one at a time: 1094 mutant-test pairs, all caught.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
