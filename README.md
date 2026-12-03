@@ -359,7 +359,7 @@ For most attrs, a collector that cannot read a value writes `null`. A repository
 `default_branch_checks` is "not evaluated" when one or both of its check answers could not
 be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
 the attrs where such a value means "not read": 17 at first, 19 since the trust policy change
-below. A role's or a user's `admin_wildcard` is
+below, and 25 since the OIDC subject settings and environments of GitHub. A role's or a user's `admin_wildcard` is
 in the list too: it is not known when it is not true and a policy document was not read or
 a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
 under a boundary is marked, although it is known. So is a Condition on a grant of every
@@ -712,7 +712,7 @@ GitHub is the first SaaS source. `python -m codeguardian.export github --owner N
 `gh` CLI you already have and writes one file of GitHub REST answers, plus a manifest. For
 each repository of the account it reads the rulesets, the active rules and the classic branch
 protection of the default branch, the Actions workflow permissions, the deploy keys, the names
-of the Actions secrets, and the workflows. `ingest --github-export DIR` reads the export into
+of the Actions secrets, the workflows, the OIDC subject settings and the environments. `ingest --github-export DIR` reads the export into
 the model, and `ingest --github FILE --at TIME` reads one file. One model holds one account: a
 snapshot of another account replaces it.
 
@@ -722,7 +722,7 @@ snapshot of another account replaces it.
 ```
 
 - Every call is `gh api PATH` and nothing more. `gh api` sends a GET when it has no `-X`, `-f`,
-  `-F` or `--input`, so the export refuses every option. PATH must match one of 12 patterns. A
+  `-F` or `--input`, so the export refuses every option. PATH must match one of 14 patterns. A
   repository name or a default branch that does not fit is not sent, and that repository shows
   as not evaluated. A branch name is percent-encoded, so `?`, `{branch}` or `:branch` stays
   inside one path segment, and gh cannot read it as a query or a placeholder. Whether GitHub
@@ -772,7 +772,7 @@ the secret list, and that the secret list needs collaborator access.
 
 `fixtures/github/export.json` is written by hand from the GitHub REST reference (API version
 2022-11-28) for the organisation `example-org`. It holds three repositories, three rulesets,
-two deploy keys, three secret names and four workflows.
+two deploy keys, three secret names, four workflows and three environments.
 
 ```
 G=fixtures/github
@@ -818,6 +818,70 @@ the whole list, on macOS (arm64, Python 3.13.7):
   each. Nine were caught. Three were controls with no test: a `total_count` that is not an
   integer, an empty login or name, and an `archived` flag that is not true or false. Each
   now has a test and a mutant.
+
+The export now also reads each repository's OIDC subject settings and its environments: two
+more GET calls per repository, `actions/oidc/customization/sub` and `environments` (every
+page). GitHub's REST description, read on 2026-12-03, lists both calls, and lists the fields
+`use_immutable_subject` and `sub_claim_prefix` of the first. A repository now holds three
+attrs from it. `oidc_subject_prefix` is the start of the `sub` claim, such as
+`repo:example-org@9001/payments-api@7001`. `oidc_immutable_subject` is true for the form with
+owner and repository IDs, and false for the form with names only. `oidc_default_template` is
+the answer's `use_default`.
+
+GitHub's OIDC reference says that repositories created after July 15, 2026 use the form
+`repo:OWNER@OWNER-ID/REPO@REPO-ID:ref:refs/heads/BRANCH`, and that older repositories keep
+`repo:OWNER/REPO:...` unless they opt in. The collector takes the form from the answer, not
+from a date. The form is known only when `use_immutable_subject` is true or false, and the
+prefix has that form and names this repository. Otherwise the form and the prefix are `null`,
+and `POST-GH-005` names the answer. No answer for a repository in the name form was seen on
+GitHub. The fixture's name-form answer, with the prefix `repo:example-org/web-frontend`,
+follows the reference's words for the field: "The current `sub` claim prefix for this
+repository".
+
+Each environment is an entity, joined to its repository by `contains`. It holds whether only
+protected branches may deploy to it, whether custom branch policies apply, and the types of
+its protection rules, such as `required_reviewers`. A `null` branch policy lets every branch
+deploy. A field the answer leaves out is `null`, and `POST-GH-005` names it. The export does
+not keep the reviewers, and does not read the branch name patterns of a custom policy. It
+also does not read the organisation's OIDC subject template, which a repository whose
+`use_default` is false may use. The source line names both.
+
+A value that the last export could not read again no longer reads as current. Before this
+change, a 403 on a part kept the value the model last read, and `ask` used it as if it were
+new. Now each repository lists the parts that answered an error in `unread_parts`. An
+environment that the model keeps after its repository's environments answered an error lists
+`environments` in its own. `PART_ATTRS` in `schema.py` maps each attr to the part it comes
+from: the checks of the default branch, the two workflow settings, the three OIDC attrs and
+the three environment attrs. When that part is unread, `ask` marks the attr as for any value
+that is not known, whatever the value, and exits 2. To see it, ingest the fixture, then the
+same export three days later with the workflow permissions a 403 for every repository:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-17T10:00:00Z --at 2026-11-17T09:30:00Z \
+  --github $G/export-workflow-403.json
+.venv/bin/python -m codeguardian ask --db kept.db --now 2026-11-17T10:00:00Z \
+  --question "Which repositories give workflows write permissions by default?" --provider recorded \
+  --answer $G/ask-answer-write.json; echo "exit $?"
+```
+
+Measured on 2026-12-03 at commit `844f2bf` on the `v2/github-oidc-settings` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. Both export files and the saved
+answer are written by hand.
+
+- On `v2/trust-unread` at `68f94c5`, the `ask` above listed `web-frontend` as a plain row,
+  with the value of three days before, and exited 0. On this branch it lists all three
+  repositories with `(not evaluated: default_workflow_permissions)`, prints the note after the
+  rows, and exits 2. When the second export is read in full, the `ask` lists `web-frontend`
+  plain and exits 0.
+- On the fixture, `ingest` opens 5 findings, as before. The model holds 19 entities and 20
+  edges (16 and 17 before): three environments and their edges.
+- Against a fake `gh` that replays these answers, the export made 29 calls, each a GET on the
+  list, and wrote the fixture again. It kept no reviewer, ID or link of an environment.
+- 627 tests pass (107 for v1, 520 for v2, of which 52 are new for this change). The
+  mutation run removes 685 controls one at a time: 1074 mutant-test pairs, all caught.
 
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
