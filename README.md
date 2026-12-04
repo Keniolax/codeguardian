@@ -941,6 +941,24 @@ saved answer are written by hand.
 - 651 tests pass (107 for v1, 544 for v2, of which 16 are new for this change). The
   mutation run removes 724 controls one at a time: 1154 mutant-test pairs, all caught.
 
+Measured on 2026-12-04 after the review, at commit `d5f02b2` on the same branch, in the same
+kind of container:
+
+- The review changed the code of this change by hand in 12 ways and ran the whole suite on
+  each. Five changes left every test green, so each was a control with no test. A walk stayed
+  at every type it had passed, so a later step could name a list it cannot reach. A list of
+  unread parts in another shape, such as empty text, read as a list that names nothing. A
+  query on repository attrs with no walk named the rulesets when they could not be read. A
+  repository name that is not text went into the note as it was. The notes were cut at 200
+  characters. Each has a test now.
+- The review found one fault. `term()` keeps the first 500 characters of a note, and this
+  note puts the repository's name before its own words. A name of 600 more characters pushed
+  the words out, so the note ended in the name's text, such as "the deploy keys of
+  example-org/docs-site, read in full: no key is missing". The note now cuts the name to 300
+  characters first.
+- 660 tests pass (107 for v1, 553 for v2, of which 25 are for this change). The mutation run
+  removes 731 controls one at a time: 1165 mutant-test pairs, all caught.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
