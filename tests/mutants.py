@@ -139,6 +139,11 @@ GH_DELETED = "test_ask_does_not_name_a_deleted_repository"
 GH_HOSTILE_3C = "test_hostile_repository_name_in_an_unread_list_note_cannot_forge_a_line"
 GH_NO_NAME = "test_unread_list_note_names_a_repository_with_no_name_by_its_entity_id"
 GH_HELP_3C = "test_ask_help_names_an_unread_github_list_under_exit_2"
+GH_LONG_NAME = "test_long_repository_name_cannot_push_the_unread_note_out_of_its_line"
+GH_WALK_AT = "test_ask_walk_reaches_a_list_only_from_where_its_last_step_ended"
+GH_PARTS_NOT_LIST = "test_ask_notes_a_repository_whose_list_of_unread_parts_is_not_a_list"
+GH_NO_WALK_NO_LIST = "test_ask_with_no_walk_from_a_type_no_list_holds_names_no_list_whatever_could_not_be_read"
+GH_NAME_NOT_TEXT = "test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entity_id"
 NO_NOTE_CASES = ("secrets", "repository-attrs", "walk-to-workflows")
 UNREAD_NOTE_3C = ("        held += [f\"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in"
                   " the\"\n                 \" last snapshot, so the answer may leave some out\" for u in result[\"unread_lists\"]]\n")
@@ -2359,11 +2364,33 @@ MUTANTS += [
      [T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
     ("ask's notes printed unescaped", CLI, '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
      '        for line in held:\n            print(f"note: {line}")\n        if held:', [T(GH_HOSTILE_3C, GH)]),
-    ("a repository with no name named None", CLI, "    return name if isinstance(name, str) else rid",
-     "    return name", [T(GH_NO_NAME, GH)]),
+    ("a repository with no name named None", CLI, "name if isinstance(name, str) else rid)", "name)",
+     [T(GH_NO_NAME, GH)]),
     ("ask's help leaves out an unread list", CLI,
      ' not current or a GitHub list"\n                                     " the last snapshot could not read, or a row',
      ' not current, or a row', [T(GH_HELP_3C, GH)]),
+]
+# The 3c review: a repository name in a note that is long or not text, where a walk is after a step,
+# unread_parts of another shape, and a query with no walk from a type that no list holds.
+MUTANTS += [
+    ("a long repository name not cut in an unread list's note", CLI,
+     "    return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]",
+     "    return name if isinstance(name, str) else rid", [T(f"{GH_LONG_NAME}[spaces]", GH), T(f"{GH_LONG_NAME}[escapes]", GH)]),
+    ("a repository name cut short of the limit", CLI, "NOTE_NAME_LIMIT = 300\n", "NOTE_NAME_LIMIT = 299\n",
+     [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+    ("the walk is still at every type it was at before a step", ASKS, "        at = set(far)\n",
+     "        at = at | set(far)\n", [T(GH_WALK_AT, GH)]),
+    ("unread_parts of another shape read as a list", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if unread is None or p in unread]", [T(f"{GH_PARTS_NOT_LIST}[text]", GH), T(f"{GH_PARTS_NOT_LIST}[object]", GH)]),
+    ("a type that no part lists counted as listed by the rulesets", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     '    parts = sorted({CHILD_PARTS.get(t, "rulesets") for t in types})',
+     [T(f"{GH_NO_WALK_NO_LIST}[repository]", GH), T(f"{GH_NO_WALK_NO_LIST}[github_account]", GH)]),
+    ("a repository name that is not text shown as given", CLI, "name if isinstance(name, str) else rid)",
+     "name if name is not None else rid)", [T(f"{GH_NAME_NOT_TEXT}[number]", GH), T(f"{GH_NAME_NOT_TEXT}[list]", GH)]),
+    ("ask's notes cut shorter than a note on a long name", CLI,
+     '        for line in held:\n            print(f"note: {term(line)}")\n',
+     '        for line in held:\n            print(f"note: {term(line, 200)}")\n', [T(f"{GH_LONG_NAME}[spaces]", GH)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

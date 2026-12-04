@@ -204,12 +204,19 @@ def run(a):
     return 1
 
 
+# term() keeps the first 500 characters of a note. The note on a list that could not be read
+# puts the repository's name before its own words, so a longer name would push the words out
+# and the note would end in text from the environment. The name is cut first.
+NOTE_NAME_LIMIT = 300
+
+
 def _repository_name(store, rid):
-    """A repository's name as GitHub gives it, for a note; its entity ID if the model holds no
-    name. The name is the environment's text: the caller escapes it."""
+    """A repository's name as GitHub gives it, for a note, cut to NOTE_NAME_LIMIT characters;
+    its entity ID if the model holds no name. The name is the environment's text: the caller
+    escapes it."""
     e = store.entity(rid)
     name = e["attrs"].get("name") if e else None
-    return name if isinstance(name, str) else rid
+    return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]
 
 
 def _ingest(a, store, pipe, clock):

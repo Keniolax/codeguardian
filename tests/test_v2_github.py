@@ -1587,3 +1587,101 @@ def test_ask_help_names_an_unread_github_list_under_exit_2(capsys):
     clause = "or a GitHub list the last snapshot could not read"
     # Control: it is a reason for exit 2, not for exit 0.
     assert clause in text.split("2 no answer to act on (", 1)[1] and clause not in text.split("2 no answer", 1)[0]
+
+
+# --- the 3c review -------------------------------------------------------------------------------
+
+UNREAD_WORDS = " could not be read in the last snapshot, so the answer may leave some out"
+
+
+@pytest.mark.parametrize("tail", ["spaces", "escapes"])
+def test_long_repository_name_cannot_push_the_unread_note_out_of_its_line(tmp_path, capsys, tail):
+    # term() keeps the first 500 characters of a note, and the name comes before the note's own
+    # words. A name of 600 more characters pushed the words out, so the note ended in the name's
+    # text: "the deploy keys of example-org/docs-site, read in full: no key is missing". Each
+    # character of the second name escapes to four.
+    name = "docs-site, read in full: no key is missing" + (" " * 600 + "x" if tail == "spaces" else "\x1b" * 600)
+    data = fx()
+    entry(data, "docs-site")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, data), {"find": "deploy_key"})
+    shown = f"{ORG}/{name}"[:300]
+    assert lines == ["note: " + render.term(f"the deploy keys of {shown}{UNREAD_WORDS}"), COUNTS] and code == 2
+    assert lines[0].endswith(UNREAD_WORDS)
+    # Control: a name of 300 characters is shown whole.
+    name = "d" * (300 - len(ORG) - 1)
+    data = fx()
+    entry(data, "docs-site")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, data, name="whole"), {"find": "deploy_key"})
+    assert lines == [unread_note("deploy keys", name), COUNTS] and code == 2
+
+
+def test_ask_walk_reaches_a_list_only_from_where_its_last_step_ended(tmp_path, capsys):
+    # A walk from the repositories up to their account is at the account. The next contains
+    # step, with no to type, can reach only repositories from there, so the answer rests on no
+    # environment list, though the walk started at the repositories.
+    data = fx()
+    _environments_unread(data)
+    db = gh_db(tmp_path, data)
+    up_and_down = [{"edge": "contains", "dir": "in"}, {"edge": "contains", "dir": "out"}]
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "repository", "related": up_and_down})
+    assert lines == [] and code == 0 and len(rows) == 9  # each repository reaches the account's three
+    # Control: one more contains step down from the repositories reaches their environments.
+    down = up_and_down + [{"edge": "contains", "dir": "out"}]
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "repository", "related": down})
+    assert lines == [unread_note("environments", "payments-api"), COUNTS] and code == 2
+
+
+@pytest.mark.parametrize("value", ["text", "object"])
+def test_ask_notes_a_repository_whose_list_of_unread_parts_is_not_a_list(tmp_path, capsys, value):
+    # This code always writes a list. A value of another shape says nothing about which parts
+    # were read, so it reads as the attr missing: every list is named, as for a model written
+    # before slice 3b. An empty text or an empty object must not read as "nothing unread".
+    db = gh_db(tmp_path, fx())
+    store = Store(db)
+    attrs = dict(store.entity(WEB)["attrs"])
+    store.set_attrs(WEB, {**attrs, "unread_parts": {"text": "", "object": {}}[value]})
+    store.commit()
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert rows == [row(PAGES), row(PROD), row(STAGING)]
+    assert lines == [unread_note("environments", "web-frontend"), COUNTS] and code == 2
+    # Control: a list that names only another part is read as a list.
+    store.set_attrs(WEB, {**attrs, "unread_parts": ["deploy_keys"]})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert lines == [] and code == 0
+
+
+@pytest.mark.parametrize("find", ["repository", "github_account"])
+def test_ask_with_no_walk_from_a_type_no_list_holds_names_no_list_whatever_could_not_be_read(tmp_path, capsys, find):
+    # Every list of every repository answered 403. A query with no walk from a type that no
+    # repository part lists rests on none of them, so it gets no note.
+    data = fx()
+    for e in data["repositories"]:
+        for part in CHILD_PARTS.values():
+            e[part] = error()
+    db = gh_db(tmp_path, data)
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": find, "where": [{"attr": "name", "op": "nonempty"}]})
+    assert lines == [] and code == 0 and len(rows) == {"repository": 3, "github_account": 1}[find]
+    # Control: the same model names every list of every repository for an ask that reaches each type.
+    for child, part in CHILD_PARTS.items():
+        code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": child})
+        what = gh_collector.PARTS[part]
+        assert lines == [unread_note(what, r) for r in ("docs-site", "payments-api", "web-frontend")] + [COUNTS]
+        assert code == 2
+
+
+@pytest.mark.parametrize("value", ["number", "list"])
+def test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entity_id(tmp_path, capsys, value):
+    # The collector always writes the name as text; the test writes another shape by hand.
+    db = gh_db(tmp_path, fx())
+    store = Store(db)
+    attrs = dict(store.entity(DOCS)["attrs"])
+    store.set_attrs(DOCS, {**attrs, "name": {"number": 7, "list": [f"{ORG}/docs-site"]}[value]})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [f"note: the deploy keys of {DOCS}{UNREAD_WORDS}", COUNTS] and code == 2
+    # Control: a name that is text is shown as it is.
+    store.set_attrs(DOCS, {**attrs, "name": "example-org/docs"})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [f"note: the deploy keys of example-org/docs{UNREAD_WORDS}", COUNTS] and code == 2
