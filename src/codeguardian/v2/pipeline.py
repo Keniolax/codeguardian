@@ -28,13 +28,15 @@ from . import rules as R
 from .collectors import CollectorError, Delta
 from .collectors import ai as ai_collector
 from .collectors import aws as aws_collector
+from .collectors import entra as entra_collector
 from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
 from .schema import NOT_EVALUATED, entity_id, finding_id, ts
 
-SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE)
+SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
+                  entra_collector.SOURCE)
 # The collectors whose facts a deploys_to edge joins.
 DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
 
@@ -71,8 +73,9 @@ class Pipeline:
 
     # --- snapshots -----------------------------------------------------------------------
 
-    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None):
-        """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai and github are paths.
+    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None):
+        """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github and entra
+        are paths.
 
         A collector that fails is recorded as failed, so its facts read as stale, and the
         others still run. The errors are raised together at the end, with the changes on
@@ -90,6 +93,8 @@ class Pipeline:
             loaders.append((ai_collector.SOURCE, lambda: ai_collector.load(ai)))
         if github is not None:
             loaders.append((github_collector.SOURCE, lambda: github_collector.load(github)))
+        if entra is not None:
+            loaders.append((entra_collector.SOURCE, lambda: entra_collector.load(entra)))
         marked = False
         for name, load in loaders:
             try:
@@ -178,6 +183,8 @@ class Pipeline:
                 self.store.set_setting("cluster", content["cluster"])
             elif name == github_collector.SOURCE:
                 github_collector.apply(self.store, content["data"], at)
+            elif name == entra_collector.SOURCE:
+                entra_collector.apply(self.store, content["data"], at)
             else:
                 ai_collector.apply(self.store, content["data"], at)
             self.store.record_source(name, True, at)

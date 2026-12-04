@@ -1,18 +1,18 @@
-"""python -m codeguardian.export {aws,k8s,github} --out DIR"""
+"""python -m codeguardian.export {aws,k8s,github,entra} --out DIR"""
 
 import argparse
 import sys
 
 from ..v2.render import term
 from ..v2.schema import FixedClock, SystemClock
-from . import ExportError, export_aws, export_github, export_k8s
+from . import ExportError, export_aws, export_entra, export_github, export_k8s
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m codeguardian.export",
-                                 description="Take a read-only snapshot with the aws, kubectl or gh CLI.")
+                                 description="Take a read-only snapshot with the aws, kubectl, gh or az CLI.")
     sub = ap.add_subparsers(dest="kind", required=True)
-    for kind in ("aws", "k8s", "github"):
+    for kind in ("aws", "k8s", "github", "entra"):
         p = sub.add_parser(kind)
         p.add_argument("--out", default=f"exports/{kind}", help=f"output directory (default: exports/{kind})")
         p.add_argument("--now", help="RFC 3339 time to record as the export time; default: the system clock")
@@ -29,6 +29,11 @@ def main(argv=None):
             for name, code in m["not_evaluated"].items():
                 print(f"tags not read for bucket {term(name)}: {term(code)}; it will show as not evaluated",
                       file=sys.stderr)
+        elif a.kind == "entra":
+            m = export_entra(a.out, clock)
+            print(f"exported Entra ID tenant {term(m['tenant_id'])} at {m['exported_at']} to {term(a.out)}")
+            for item, code in sorted(m["not_evaluated"].items()):
+                print(f"{term(item)} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)
         elif a.kind == "github":
             m = export_github(a.out, clock, a.owner)
             print(f"exported GitHub account {term(m['owner'])} (listing: {m['listing']}) at {m['exported_at']}"

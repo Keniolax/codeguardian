@@ -157,3 +157,24 @@ dir = "out"
 to = "s3_bucket"
 # Unknown sensitivity must not read as "not sensitive".
 where = [{ attr = "tags_error", op = "nonempty" }]
+
+# Microsoft Entra ID (slice 5). An owner of an application or service principal can add a
+# credential to it and sign in as it, so it holds what its service principal holds. An
+# application holds the roles of its service principals. The path matters only when the
+# owner holds no privileged role itself; an owner whose roles are not fully known counts as
+# holding none, and the finding notes why.
+[[rule]]
+id = "PATH-ENTRA-001"
+version = 1
+kind = "path"
+severity = "critical"
+title = "A principal that holds no privileged Entra ID role owns an application or service principal that holds one"
+frameworks = []
+start = ["entra_user", "service_principal"]
+start_where = [{ attr = "privileged_roles", op = "empty" }]
+
+[[rule.hops]]
+edge = "owns"
+dir = "out"
+to = ["entra_application", "service_principal"]
+where = [{ attr = "privileged_roles", op = "nonempty" }]

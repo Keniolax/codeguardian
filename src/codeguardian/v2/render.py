@@ -16,7 +16,7 @@ from . import respond
 from .schema import REFRESH_SECONDS, seconds_between
 from .correlate import all_entities, members, timeline
 
-COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state")
+COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
 # How much of one finding note is shown. The longest note, a deploy gate's text (oidc.py),
 # holds a trust subject, a name and a repository name, each cut, then its reason.
 NOTE_LIMIT = 1500

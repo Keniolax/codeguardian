@@ -11,6 +11,9 @@ from . import rules as R
 from .policy import NOT_IN_DATA, action_matches
 from .schema import finding_id
 
+# Types whose not_evaluated notes go on every path finding that passes them.
+NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")
+
 
 def _edge_ok(hop, edge):
     if not all(R.check(c, edge["attrs"]) for c in hop.get("edge_where", [])):
@@ -23,7 +26,7 @@ def _edge_ok(hop, edge):
 
 
 def _node_ok(store, hop, ent):
-    if ent["type"] != hop["to"]:
+    if ent["type"] not in R.types(hop["to"]):
         return False, set()
     if not all(R.check(c, ent["attrs"]) for c in hop.get("where", [])):
         return False, set()
@@ -60,8 +63,10 @@ def evaluate(store, rule, now):
             nodes.pop()
             edges.pop()
 
-    for start in store.entities(rule["start"]):
-        dfs(start["id"], 0, [start["id"]], [], set())
+    for etype in R.types(rule["start"]):
+        for start in store.entities(etype):
+            if all(R.check(c, start["attrs"]) for c in rule.get("start_where", [])):
+                dfs(start["id"], 0, [start["id"]], [], set())
 
     out = []
     for nodes, edges, extra in found:
@@ -78,7 +83,7 @@ def evaluate(store, rule, now):
             ent = store.entity(n)
             if ent and store.is_stale(ent, now):
                 notes.add(f"stale: {n} not confirmed recently")
-            if ent and ent["type"] == "iam_role":
+            if ent and ent["type"] in NODE_NOTES:
                 notes.update(ent["attrs"].get("not_evaluated", []))
         primary = nodes[-1]
         out.append({

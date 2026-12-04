@@ -158,3 +158,61 @@ title = "An IAM role trusts GitHub Actions workflows that the GitHub model does 
 frameworks = []
 entity = "iam_role"
 where = [{ attr = "github_trust_outside", op = "nonempty" }]
+
+# Microsoft Entra ID (slice 5). privileged_roles lists the roles of the privileged list a
+# principal holds tenant-wide, directly or through a group; an assignment at a narrower scope
+# does not count and is noted on the principal.
+
+[[rule]]
+id = "POST-ENTRA-001"
+version = 1
+kind = "posture"
+severity = "high"
+title = "A service principal holds a privileged Entra ID role, directly or through a role-assignable group"
+frameworks = []
+entity = "service_principal"
+where = [{ attr = "privileged_roles", op = "nonempty" }]
+
+# An account whose enabled flag or user type could not be read counts as enabled, or as not a
+# member: missing knowledge must not read as safe. The finding names what was not read.
+[[rule]]
+id = "POST-ENTRA-002"
+version = 1
+kind = "posture"
+severity = "high"
+title = "An enabled guest user holds a privileged Entra ID role"
+frameworks = []
+entity = "entra_user"
+where = [{ attr = "account_enabled", op = "ne", value = false }, { attr = "user_type", op = "ne", value = "Member" },
+         { attr = "privileged_roles", op = "nonempty" }]
+
+# "not evaluated" when an answer it needs could not be read; POST-ENTRA-005 names it.
+[[rule]]
+id = "POST-ENTRA-003"
+version = 1
+kind = "posture"
+severity = "high"
+title = "Multi-factor sign-in is not required tenant-wide: security defaults are off and no enabled Conditional Access policy requires it for all users"
+frameworks = []
+entity = "entra_tenant"
+where = [{ attr = "mfa_tenant_wide", op = "eq", value = "not required" }]
+
+[[rule]]
+id = "POST-ENTRA-004"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "An application has a client secret that ends more than 365 days after the snapshot"
+frameworks = []
+entity = "entra_application"
+where = [{ attr = "long_lived_secrets", op = "nonempty" }]
+
+[[rule]]
+id = "POST-ENTRA-005"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "Parts of the Entra ID state could not be read or evaluated, so the tenant's findings may be incomplete"
+frameworks = []
+entity = "entra_tenant"
+where = [{ attr = "not_evaluated", op = "nonempty" }]

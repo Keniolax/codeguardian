@@ -1895,8 +1895,8 @@ MUTANTS = [
     ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
      'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
      [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
-    ("the table names an attr its type does not have", SCHEMA, '    ("ruleset", "enforcement"): None,\n}',
-     '    ("ruleset", "enforcement"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
+    ("the table names an attr its type does not have", SCHEMA, '    ("service_principal", "account_enabled"): None,\n}',
+     '    ("service_principal", "account_enabled"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
     *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
       for line, case in UNK_ENTRIES),
     # Review of 2g: a Condition on a grant of every action on every resource is not evaluated.

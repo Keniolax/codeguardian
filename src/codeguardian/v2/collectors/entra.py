@@ -1,0 +1,476 @@
+"""Microsoft Entra ID state from the file `python -m codeguardian.export entra` writes: the
+answers of Microsoft Graph v1.0 calls, as the API gives them, cut to the fields listed here:
+
+    {"format": "codeguardian.entra-export/v1",
+     "organization": <GET organization: id, displayName>,
+     "users": [<GET users: id, userPrincipalName, displayName, accountEnabled, userType>],
+     "groups": [{"group": <GET groups: id, displayName, securityEnabled, isAssignableToRole>,
+                 "members": [<GET groups/{id}/members: id, @odata.type>]}],
+     "applications": [{"application": <GET applications: id, appId, displayName,
+                                       passwordCredentials, keyCredentials>,
+                       "owners": [<GET applications/{id}/owners: id, @odata.type>]}],
+     "service_principals": [{"service_principal": <GET servicePrincipals: id, appId, displayName,
+                                                   servicePrincipalType, accountEnabled>,
+                             "owners": [<GET servicePrincipals/{id}/owners: id, @odata.type>]}],
+     "role_definitions": [<GET roleManagement/directory/roleDefinitions: id, displayName,
+                           isBuiltIn, templateId>],
+     "role_assignments": [<GET roleManagement/directory/roleAssignments: principalId,
+                           roleDefinitionId, directoryScopeId>],
+     "security_defaults": <GET policies/identitySecurityDefaultsEnforcementPolicy: isEnabled>,
+     "conditional_access": [<GET identity/conditionalAccess/policies>]}
+
+A call about one object (its members or owners) or one policy answer that failed (a 403 or
+404, a timeout, output that is not JSON, a next page the export would not follow) is
+{"Error": {"Code": ..., "Message": ...}}. That item is "not evaluated": the entity and the
+tenant name it, POST-ENTRA-005 opens, and the model keeps the member and owner edges it last
+read for it, so a list it could not read again does not read as emptied. A failed top-level
+list stops the export, so a snapshot without one is refused.
+
+A credential of an application is metadata only: keyId, displayName, endDateTime and type.
+The export keeps no hint, no key and no other value.
+
+Privileged roles are the five built-in roles of PRIVILEGED, by template ID, from Microsoft's
+"Microsoft Entra built-in roles" page (ms.date 2026-11-03). A principal holds a role
+tenant-wide when an assignment at the directory scope "/" names it or a group it belongs to,
+walking group membership up to MAX_DEPTH levels. An assignment at another scope is kept on its
+edge, noted on the principal, and does not count.
+"""
+
+import json
+import re
+
+from ..schema import entity_id, seconds_between, ts
+from . import Delta, need, read_json
+from .github import _shown
+
+SOURCE = "entra.state"
+FORMAT = "codeguardian.entra-export/v1"
+GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+# Template ID -> name, from "Microsoft Entra built-in roles" (learn.microsoft.com, ms.date
+# 2026-11-03), each marked privileged there.
+PRIVILEGED = {
+    "62e90394-69f5-4237-9190-012177145e10": "Global Administrator",
+    "e8611ab8-c189-46e8-94e1-60213ab1f814": "Privileged Role Administrator",
+    "7be44c8a-adaf-4e2a-84d6-ab2649e08a13": "Privileged Authentication Administrator",
+    "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3": "Application Administrator",
+    "158c047a-c907-4556-b7ef-446551a6b5f7": "Cloud Application Administrator",
+}
+TENANT_SCOPE = "/"
+MAX_DEPTH = 5
+LONG_LIVED_SECONDS = 365 * 24 * 3600
+USER_TYPES = ("Member", "Guest")
+# @odata.type of a member or owner -> entity type. A device or an organisational contact can
+# be a group member but can hold no directory role and own nothing, so it is skipped.
+MEMBER_TYPES = {"#microsoft.graph.user": "entra_user", "#microsoft.graph.group": "entra_group",
+                "#microsoft.graph.servicePrincipal": "service_principal"}
+OWNER_TYPES = {"#microsoft.graph.user": "entra_user", "#microsoft.graph.servicePrincipal": "service_principal"}
+SKIPPED_MEMBERS = ("#microsoft.graph.device", "#microsoft.graph.orgContact")
+# Conditional Access conditions other than users and applications that narrow where a policy
+# applies. Any of them set means the policy does not cover every sign-in.
+WIDE_CLIENT_APPS = (None, [], ["all"])
+NEVER_READ = (
+    "Azure RBAC role assignments (Azure Resource Manager, not Microsoft Graph)",
+    "eligible role assignments (Privileged Identity Management)",
+    "sign-in and audit logs",
+    "each user's authentication methods",
+    "administrative unit membership",
+    "the permissions of custom directory roles (only the five built-in roles of the privileged list count)",
+    "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"
+    " (a known issue), so a role a service principal holds through a group may not show",
+)
+LISTS = ("users", "groups", "applications", "service_principals", "role_definitions", "role_assignments")
+
+
+def _guid(value):
+    return isinstance(value, str) and GUID.fullmatch(value) is not None
+
+
+def _error(part):
+    return isinstance(part, dict) and set(part) == {"Error"} and isinstance(part["Error"], dict) \
+        and isinstance(part["Error"].get("Code"), str)
+
+
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _refs(items, what):
+    need(isinstance(items, list) and all(isinstance(i, dict) and _guid(i.get("id")) for i in items), "entra",
+         f"{what} must be a list of objects with an id of GUID form")
+
+
+def load(path):
+    data = read_json(path, "entra")
+    need(isinstance(data, dict) and data.get("format") == FORMAT, "entra", f"format must be {FORMAT!r}")
+    org = data.get("organization")
+    need(isinstance(org, dict) and _guid(org.get("id")), "entra", "the organization needs an id of GUID form")
+    missing = [k for k in (*LISTS, "security_defaults", "conditional_access") if k not in data]
+    need(not missing, "entra", f"{', '.join(missing)} not collected")
+    for key in LISTS:
+        need(isinstance(data[key], list), "entra", f"{key} must be a list")
+    seen = set()
+
+    def one(obj, what):
+        need(isinstance(obj, dict) and _guid(obj.get("id")), "entra", f"{what}: an entry lacks an id of GUID form")
+        need(obj["id"].lower() not in seen, "entra", f"{what}: the id {obj['id']} is listed twice")
+        seen.add(obj["id"].lower())
+
+    for u in data["users"]:
+        one(u, "users")
+    for key, inner in (("groups", "group"), ("applications", "application"),
+                       ("service_principals", "service_principal")):
+        list_key = "members" if key == "groups" else "owners"
+        for e in data[key]:
+            need(isinstance(e, dict) and inner in e and list_key in e, "entra",
+                 f"{key}: an entry lacks its {inner} or its {list_key}")
+            one(e[inner], key)
+            if not _error(e[list_key]):
+                _refs(e[list_key], f"{key}: the {list_key} of {e[inner]['id']}")
+    app_ids = [e["application"].get("appId").lower() for e in data["applications"]
+               if _guid(e["application"].get("appId"))]
+    need(len(app_ids) == len(set(app_ids)), "entra", "applications: two applications have one appId")
+    roles = set()
+    for d in data["role_definitions"]:
+        need(isinstance(d, dict) and _guid(d.get("id")), "entra", "role_definitions: an entry lacks an id of GUID form")
+        need(d["id"].lower() not in roles, "entra", f"role_definitions: the id {d['id']} is listed twice")
+        roles.add(d["id"].lower())
+    for a in data["role_assignments"]:
+        need(isinstance(a, dict) and _guid(a.get("principalId")) and _guid(a.get("roleDefinitionId"))
+             and isinstance(a.get("directoryScopeId"), str) and a["directoryScopeId"], "entra",
+             "role_assignments: an entry lacks a principalId, a roleDefinitionId or a directoryScopeId")
+    need(_error(data["security_defaults"]) or isinstance(data["security_defaults"], dict), "entra",
+         "security_defaults must be an object or an error")
+    need(_error(data["conditional_access"]) or isinstance(data["conditional_access"], list), "entra",
+         "conditional_access must be a list or an error")
+    return data
+
+
+def _name(obj):
+    value = obj.get("displayName")
+    return value if isinstance(value, str) else None
+
+
+def _bool(obj, key, label, notes):
+    value = obj.get(key)
+    if isinstance(value, bool):
+        return value
+    notes.append(f"{label} {_shown(value, 20)} is not a value the collector reads")
+    return None
+
+
+def _role_name(d):
+    """The role's name on the privileged list, by its template ID or its ID, or None."""
+    key = d.get("templateId") if _guid(d.get("templateId")) else d["id"]
+    return PRIVILEGED.get(key.lower()) or PRIVILEGED.get(d["id"].lower())
+
+
+def _long_lived(app, at, notes):
+    """The client secrets of an application that end more than 365 days after the snapshot."""
+    creds = app.get("passwordCredentials")
+    if not (isinstance(creds, list) and all(isinstance(c, dict) for c in creds)):
+        notes.append("client secrets: not in the answer, or of a form the collector does not read")
+        return []
+    out = []
+    for c in creds:
+        key = _shown(c.get("keyId"), 40)
+        try:
+            end = ts(c["endDateTime"])
+        except (KeyError, TypeError, ValueError):
+            notes.append(f"client secret {key}: its end date {_shown(c.get('endDateTime'), 40)} could not be read")
+            continue
+        if seconds_between(at, end) > LONG_LIVED_SECONDS:
+            out.append(f"client secret {key} ends {end}, more than 365 days after the snapshot")
+    return sorted(out)
+
+
+def _policy(p, tenant_notes):
+    """Whether one Conditional Access policy requires multi-factor sign-in for all users on all
+    applications: "required", "unread" when it has a form the collector does not read and could,
+    or None."""
+    if not isinstance(p, dict):
+        tenant_notes.append("Conditional Access: a policy that is not an object could not be read")
+        return "unread"
+    label = f"Conditional Access policy {_shown(p.get('displayName'))}"
+    state = p.get("state")
+    if not isinstance(state, str):
+        tenant_notes.append(f"{label}: its state {_shown(state, 40)} could not be read")
+        return "unread"
+    if state != "enabled":
+        return None
+    cond, grant = p.get("conditions"), p.get("grantControls")
+    users = cond.get("users") if isinstance(cond, dict) else None
+    apps = cond.get("applications") if isinstance(cond, dict) else None
+    inc_users = users.get("includeUsers") if isinstance(users, dict) else None
+    inc_apps = apps.get("includeApplications") if isinstance(apps, dict) else None
+    if not (_strings(inc_users) and _strings(inc_apps)):
+        tenant_notes.append(f"{label}: its users or applications have a form the collector does not read")
+        return "unread"
+    if "All" not in inc_users or "All" not in inc_apps:
+        return None
+    if grant is None:
+        return None
+    controls = grant.get("builtInControls") if isinstance(grant, dict) else None
+    operator = grant.get("operator") if isinstance(grant, dict) else None
+    if not (_strings(controls) and operator in ("AND", "OR")):
+        tenant_notes.append(f"{label}: its grant controls have a form the collector does not read")
+        return "unread"
+    narrowing = sorted(k for k, v in cond.items() if k not in ("users", "applications", "clientAppTypes")
+                       and v not in (None, [], {}))
+    if cond.get("clientAppTypes") not in WIDE_CLIENT_APPS:
+        narrowing.append("clientAppTypes")
+    # With OR, any one control is enough, so mfa is required only when it is the only one.
+    if "mfa" not in controls or (operator == "OR" and set(controls) != {"mfa"}):
+        if grant.get("authenticationStrength") not in (None, {}) and not narrowing:
+            tenant_notes.append(f"{label}: it requires an authentication strength, which the collector does not read")
+            return "unread"
+        return None
+    if narrowing:
+        tenant_notes.append(f"{label}: it requires multi-factor sign-in for all users only under further conditions"
+                            f" ({', '.join(_shown(k, 40) for k in sorted(narrowing))}), so it does not count as"
+                            " tenant-wide")
+        return None
+    excluded = [f"{len(users[k])} {k[7:].lower()}" for k in ("excludeUsers", "excludeGroups", "excludeRoles")
+                if _strings(users.get(k)) and users[k]]
+    if users.get("excludeGuestsOrExternalUsers") not in (None, {}):
+        excluded.append("guests or external users")
+    if excluded:
+        tenant_notes.append(f"{label}: it requires multi-factor sign-in for all users but excludes "
+                            f"{', '.join(excluded)}; it is not required for them")
+    return "required"
+
+
+def _mfa(data, tenant_notes):
+    """Security defaults (True, False or None) and whether multi-factor sign-in is required
+    tenant-wide: required, not required, or not evaluated. A readable answer that shows it is
+    required decides; else an answer that could not be read leaves it not evaluated."""
+    sd = data["security_defaults"]
+    if _error(sd):
+        tenant_notes.append(f"security defaults: not read ({sd['Error']['Code']})")
+        defaults = None
+    else:
+        defaults = _bool(sd, "isEnabled", "security defaults: isEnabled", tenant_notes)
+    ca = data["conditional_access"]
+    if _error(ca):
+        tenant_notes.append(f"Conditional Access policies: not read ({ca['Error']['Code']})")
+        answers = None
+    else:
+        answers = [_policy(p, tenant_notes) for p in ca]
+    if defaults is True or "required" in (answers or []):
+        return defaults, "required"
+    if defaults is None or answers is None or "unread" in answers:
+        return defaults, "not evaluated"
+    return defaults, "not required"
+
+
+def apply(store, data, at):
+    delta, seen_e, seen_x = Delta(), set(), set()
+
+    def ent(eid, etype, attrs):
+        if store.upsert_entity(eid, etype, attrs, {}, SOURCE, at):
+            delta.entity(eid, etype)
+        seen_e.add(eid)
+
+    def edge(etype, src, dst, attrs=None):
+        xid, changed = store.upsert_edge(etype, src, dst, attrs or {}, SOURCE, at)
+        if changed:
+            delta.edge(etype)
+        seen_x.add(xid)
+
+    def keep(eid, etype):
+        """A member or owner list that could not be read: the edges the model last read for
+        it stay, unconfirmed, so they go stale but are not deleted."""
+        for e in store.edges(eid, etype, "in"):
+            if e["source"] == SOURCE:
+                seen_x.add(e["id"])
+
+    tenant_notes = []
+    org = data["organization"]
+    tid = org["id"].lower()
+    kinds = {}  # lower-case id -> entity type
+    names = {}  # entity ID -> name for a note
+    notes = {}  # entity ID -> what the collector could not read about it
+    scoped = {}  # entity ID -> its role assignments at a narrower scope than the tenant
+    attrs = {}
+
+    def node(etype, obj, extra):
+        oid = obj["id"].lower()
+        eid = entity_id(etype, oid)
+        kinds[oid] = etype
+        names[eid] = f"{_shown(_name(obj))} ({oid})"
+        notes[eid], scoped[eid] = [], []
+        attrs[eid] = {"name": _name(obj), **extra(obj, notes[eid])}
+        return eid
+
+    def user_attrs(u, n):
+        utype = u.get("userType")
+        if utype not in USER_TYPES:
+            n.append(f"userType {_shown(utype, 20)} is not a value the collector reads")
+            utype = None
+        upn = u.get("userPrincipalName")
+        return {"user_principal_name": upn if isinstance(upn, str) else None,
+                "account_enabled": _bool(u, "accountEnabled", "accountEnabled", n), "user_type": utype}
+
+    def group_attrs(g, n):
+        return {"security_enabled": _bool(g, "securityEnabled", "securityEnabled", n),
+                "assignable_to_role": _bool(g, "isAssignableToRole", "isAssignableToRole", n)}
+
+    def app_id(obj, n):
+        if _guid(obj.get("appId")):
+            return obj["appId"].lower()
+        n.append(f"appId {_shown(obj.get('appId'), 40)} is not a value the collector reads")
+        return None
+
+    def sp_attrs(s, n):
+        sptype = s.get("servicePrincipalType")
+        if not isinstance(sptype, str):
+            n.append(f"servicePrincipalType {_shown(sptype, 20)} is not a value the collector reads")
+            sptype = None
+        return {"app_id": app_id(s, n), "service_principal_type": sptype,
+                "account_enabled": _bool(s, "accountEnabled", "accountEnabled", n)}
+
+    def application_attrs(a, n):
+        return {"app_id": app_id(a, n), "long_lived_secrets": _long_lived(a, at, n)}
+
+    for u in data["users"]:
+        node("entra_user", u, user_attrs)
+    groups = [(node("entra_group", e["group"], group_attrs), e) for e in data["groups"]]
+    apps = [(node("entra_application", e["application"], application_attrs), e) for e in data["applications"]]
+    sps = [(node("service_principal", e["service_principal"], sp_attrs), e) for e in data["service_principals"]]
+
+    # Directory roles and their assignments.
+    defs = {}
+    for d in data["role_definitions"]:
+        builtin = d.get("isBuiltIn") if isinstance(d.get("isBuiltIn"), bool) else None
+        native = d["templateId"].lower() if builtin and _guid(d.get("templateId")) else d["id"].lower()
+        rid = entity_id("directory_role", native)
+        privileged = _role_name(d)
+        defs[d["id"].lower()] = (rid, privileged or _shown(_name(d)), privileged is not None)
+        ent(rid, "directory_role", {"name": _name(d), "template_id": d["templateId"].lower()
+                                    if _guid(d.get("templateId")) else None, "built_in": builtin,
+                                    "privileged": privileged is not None})
+    scopes, direct = {}, {}
+    for a in data["role_assignments"]:
+        pid, did, scope = a["principalId"].lower(), a["roleDefinitionId"].lower(), a["directoryScopeId"]
+        if did not in defs:
+            tenant_notes.append(f"a role assignment of principal {pid} names the role definition {did}, which the"
+                                " snapshot does not list; who holds that role is not known")
+            continue
+        rid, role, privileged = defs[did]
+        if pid not in kinds or kinds[pid] == "entra_application":
+            tenant_notes.append(f"the role {role} is assigned to {pid}, which is not a user, group or service principal"
+                                " in the snapshot; who holds it through that assignment is not known")
+            continue
+        peid = entity_id(kinds[pid], pid)
+        scopes.setdefault((peid, rid), set()).add(scope)
+        if scope != TENANT_SCOPE:
+            scoped[peid].append(f"the role {role} is assigned at the scope {_shown(scope)}, which does not count as"
+                                " tenant-wide")
+        elif privileged:
+            direct.setdefault(peid, set()).add(role)
+
+    # Group membership, as each group's member list gives it.
+    parents, kept = {}, set()
+    for gid, e in groups:
+        if _error(e["members"]):
+            code = e["members"]["Error"]["Code"]
+            notes[gid].append(f"its members: not read ({code}); the model keeps the members it last read")
+            kept.add(gid)
+            keep(gid, "member_of")
+            for x in store.edges(gid, "member_of", "in"):
+                if x["source"] == SOURCE:
+                    parents.setdefault(x["src"], set()).add(gid)
+            continue
+        for m in e["members"]:
+            mtype, mid = m.get("@odata.type"), m["id"].lower()
+            if mtype in SKIPPED_MEMBERS:
+                continue
+            etype = MEMBER_TYPES.get(mtype)
+            if etype is None or kinds.get(mid) != etype:
+                why = "is of a type the collector does not read" if etype is None else "is not in the snapshot"
+                notes[gid].append(f"its member {mid} ({_shown(mtype, 60)}) {why}")
+                continue
+            parents.setdefault(entity_id(etype, mid), set()).add(gid)
+
+    # Owners of applications and service principals.
+    owners = []
+    for target, e in apps + sps:
+        if _error(e["owners"]):
+            notes[target].append(f"its owners: not read ({e['owners']['Error']['Code']}); the model keeps the owners"
+                                 " it last read, and who else can add a credential to it is not known")
+            keep(target, "owns")
+            continue
+        for o in e["owners"]:
+            otype, oid = o.get("@odata.type"), o["id"].lower()
+            etype = OWNER_TYPES.get(otype)
+            if etype is None or kinds.get(oid) != etype:
+                why = "is of a type the collector does not read" if etype is None else "is not in the snapshot"
+                notes[target].append(f"its owner {oid} ({_shown(otype, 60)}) {why}")
+                continue
+            owners.append((entity_id(etype, oid), target))
+
+    # The privileged roles each principal holds tenant-wide, directly or through its groups.
+    for eid in attrs:
+        if kinds[eid.split(":", 2)[2]] == "entra_application":
+            continue
+        held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
+        for _ in range(MAX_DEPTH):
+            frontier = {g for x in frontier for g in parents.get(x, ()) if g not in passed and g != eid}
+            passed |= frontier
+            for g in frontier:
+                held |= direct.get(g, set())
+                if g in kept:
+                    notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
+            if not frontier:
+                break
+        if any(g not in passed and g != eid for x in frontier for g in parents.get(x, ())):
+            notes[eid].append(f"group membership deeper than {MAX_DEPTH} levels is not evaluated, so it may hold more"
+                              " roles")
+        attrs[eid]["privileged_roles"] = sorted(held)
+    for aid, _ in apps:
+        app = attrs[aid]["app_id"]
+        attrs[aid]["privileged_roles"] = sorted({r for sid, _ in sps if app and attrs[sid]["app_id"] == app
+                                                 for r in attrs[sid]["privileged_roles"]})
+    for gid, e in groups:
+        held = attrs[gid]["privileged_roles"]
+        if held and gid in kept:
+            tenant_notes.append(f"group {names[gid]}: its members could not be read, and it holds {', '.join(held)},"
+                                " so who holds them through it is not known")
+        elif held:
+            tenant_notes.append(f"group {names[gid]} holds {', '.join(held)}; Microsoft Graph v1.0 member lists may"
+                                " leave out service principals, so a service principal may hold them through it unseen")
+
+    # Write the model.
+    for eid in attrs:
+        attrs[eid]["not_evaluated"] = sorted(set(notes[eid] + scoped[eid]))
+        tenant_notes += [f"{names[eid]}: {n}" for n in notes[eid]]
+        ent(eid, kinds[eid.split(":", 2)[2]], attrs[eid])
+    for (peid, rid), where in scopes.items():
+        edge("assigned_role", peid, rid, {"directory_scope_ids": sorted(where)})
+    for child, gs in parents.items():
+        for gid in gs:
+            if gid not in kept:
+                edge("member_of", child, gid)
+    for owner, target in owners:
+        edge("owns", owner, target)
+    for sid, _ in sps:
+        app = attrs[sid]["app_id"]
+        for aid, _ in apps:
+            if app and attrs[aid]["app_id"] == app:
+                edge("represents", sid, aid)
+    defaults, mfa = _mfa(data, tenant_notes)
+    ent(entity_id("entra_tenant", tid), "entra_tenant",
+        {"name": _name(org), "tenant_id": tid, "security_defaults": defaults, "mfa_tenant_wide": mfa,
+         "not_evaluated": sorted(set(tenant_notes))})
+    store.set_setting(f"unread:{SOURCE}", json.dumps(list(NEVER_READ)))
+    gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)
+    for eid, etype in gone_e:
+        delta.entity(eid, etype)
+    for _, etype in gone_x:
+        delta.edge(etype)
+    return delta
+
+
+def unread(data):
+    """What the export did not read, for the source line."""
+    return list(NEVER_READ)
+

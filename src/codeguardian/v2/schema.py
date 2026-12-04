@@ -49,10 +49,26 @@ ENTITY_TYPES = {
     "actions_secret": ("github", "saas", ("name", "repository")),
     "environment": ("github", "saas", ("name", "repository", "protected_branches_only", "custom_branch_policies",
                                        "protection_rule_types", "unread_parts")),
+    # Microsoft Entra ID (slice 5). privileged_roles names the roles of the privileged list
+    # (collectors/entra.py) a principal holds tenant-wide, directly or through its groups; an
+    # application holds those of its service principals. not_evaluated says what the
+    # collector could not read about the entity; the tenant's names every such item.
+    "entra_tenant": ("entra", "identity", ("name", "tenant_id", "security_defaults", "mfa_tenant_wide",
+                                           "not_evaluated")),
+    "entra_user": ("entra", "identity", ("name", "user_principal_name", "account_enabled", "user_type",
+                                         "privileged_roles", "not_evaluated")),
+    "entra_group": ("entra", "identity", ("name", "security_enabled", "assignable_to_role", "privileged_roles",
+                                          "not_evaluated")),
+    "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "privileged_roles",
+                                                "not_evaluated")),
+    "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
+                                                "privileged_roles", "not_evaluated")),
+    "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
 }
 
 EDGE_TYPES = ("contains", "runs_as", "assumes", "has_permission", "exposes", "reachable_from",
-              "uses_model", "can_call", "holds", "reads", "deploys_to", "protects")
+              "uses_model", "can_call", "holds", "reads", "deploys_to", "protects", "member_of", "assigned_role",
+              "owns", "represents")
 
 # edge type -> (what it means, the (source type, target type) pairs the collectors write
 # it between, or None when no collector writes it yet). ask sends this to the model, so a
@@ -82,6 +98,20 @@ EDGE_MEANINGS = {
     "protects": ("a GitHub ruleset is configured for a repository, at the repository or the organisation level;"
                  " whether its rules require a status check on the default branch is on the repository",
                  (("ruleset", "repository"),)),
+    # Microsoft Entra ID (slice 5).
+    "member_of": ("a user, group or service principal is a direct member of an Entra ID group, as the group's"
+                  " member list gives it",
+                  (("entra_user", "entra_group"), ("entra_group", "entra_group"), ("service_principal", "entra_group"))),
+    "assigned_role": ("a user, group or service principal is assigned an Entra ID directory role;"
+                      " directory_scope_ids says where (/ is the whole tenant). Members of a group hold its roles",
+                      (("entra_user", "directory_role"), ("entra_group", "directory_role"),
+                       ("service_principal", "directory_role"))),
+    "owns": ("a user or service principal is an owner of an Entra ID application or service principal, so it can"
+             " add a credential to it and sign in as it",
+             (("entra_user", "entra_application"), ("entra_user", "service_principal"),
+              ("service_principal", "entra_application"), ("service_principal", "service_principal"))),
+    "represents": ("a service principal is the instance of an Entra ID application in this tenant (the same"
+                   " appId); roles are assigned to the service principal", (("service_principal", "entra_application"),)),
 }
 
 # edge type -> typed attrs a path rule may name in edge_where. exposes carries the
@@ -91,6 +121,8 @@ EDGE_ATTRS = {
     # deploys_to carries the gate of a GitHub OIDC trust (see oidc.py): open, not evaluated
     # or closed.
     "deploys_to": ("gate", "wildcards"),
+    # assigned_role carries the scopes of the assignments of one role to one principal.
+    "assigned_role": ("directory_scope_ids",),
 }
 
 # edge type -> the collectors whose snapshots write it. A detection that walks an edge
@@ -108,6 +140,10 @@ EDGE_SOURCES = {
     "has_permission": ("aws.state",),
     "holds": ("github.state",),
     "protects": ("github.state",),
+    "member_of": ("entra.state",),
+    "assigned_role": ("entra.state",),
+    "owns": ("entra.state",),
+    "represents": ("entra.state",),
 }
 
 # (edge type, source type, target type) -> the collectors that write the edge between those
@@ -157,6 +193,12 @@ TYPE_SOURCES = {
     "deploy_key": ("github.state",),
     "actions_secret": ("github.state",),
     "environment": ("github.state",),
+    "entra_tenant": ("entra.state",),
+    "entra_user": ("entra.state",),
+    "entra_group": ("entra.state",),
+    "entra_application": ("entra.state",),
+    "service_principal": ("entra.state",),
+    "directory_role": ("entra.state",),
 }
 
 # (entity type, attr) -> the other collectors whose facts the pipeline computes the attr
@@ -214,6 +256,18 @@ UNKNOWN_ATTRS = {
     ("ruleset", "source_type"): None,
     ("ruleset", "target"): None,
     ("ruleset", "enforcement"): None,
+    # Entra ID (slice 5): a value the export could not read, or one of a form the collector
+    # does not read. mfa_tenant_wide is "not evaluated" when an answer it needs could not be read.
+    ("entra_tenant", "security_defaults"): None,
+    ("entra_tenant", "mfa_tenant_wide"): NOT_EVALUATED,
+    ("entra_user", "account_enabled"): None,
+    ("entra_user", "user_type"): None,
+    ("entra_group", "security_enabled"): None,
+    ("entra_group", "assignable_to_role"): None,
+    ("entra_application", "app_id"): None,
+    ("service_principal", "app_id"): None,
+    ("service_principal", "service_principal_type"): None,
+    ("service_principal", "account_enabled"): None,
 }
 
 
@@ -254,6 +308,9 @@ CHILD_PARTS = {
 # names when its rule tests that attr.
 NOTE_ATTRS = {
     ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
+    ("service_principal", "privileged_roles"): "holds the privileged role ",
+    ("entra_user", "privileged_roles"): "holds the privileged role ",
+    ("entra_application", "long_lived_secrets"): "it has a ",
 }
 
 
@@ -290,6 +347,7 @@ REFRESH_SECONDS = {
     "k8s.state": 3600,
     "ai.inventory": 24 * 3600,
     "github.state": 24 * 3600,
+    "entra.state": 24 * 3600,
     "builtin": None,
     "link": None,
 }

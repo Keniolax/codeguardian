@@ -19,6 +19,13 @@ from codeguardian.v2.render import answer, safe
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.schema import ENTITY_TYPES, PART_ATTRS, UNKNOWN_ATTRS, FixedClock, not_known
 from codeguardian.v2.store import Store
+from test_v2_entra import CAROL, DEPLOY_APP, DEPLOY_SP, TENANT, TIER0, G
+from test_v2_entra import app as entra_app
+from test_v2_entra import built as entra_built
+from test_v2_entra import error as entra_error
+from test_v2_entra import group as entra_group
+from test_v2_entra import sp as entra_sp
+from test_v2_entra import user as entra_user
 from test_v2_github import DOCS, LATER, ORG, PAY, PROD, WEB, built, entry, error, fx, snap
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
@@ -528,6 +535,12 @@ def _production(key, value=KeyError):
     return edit
 
 
+def _entra(edit):
+    def apply(tmp_path):
+        return entra_built(tmp_path, edit)[0]
+    return apply
+
+
 # (type, attr) -> (the model as recorded, the model with that attr not read, the entity,
 # a condition the recorded entity matches)
 CASES = {
@@ -583,6 +596,33 @@ CASES = {
     ("ruleset", "target"): (_gh(None), _gh(_ruleset_without("target")), RULESET, cond("target", "eq", "branch")),
     ("ruleset", "enforcement"): (_gh(None), _gh(_ruleset_without("enforcement")), RULESET,
                                  cond("enforcement", "eq", "active")),
+    # Entra ID (slice 5).
+    ("entra_tenant", "security_defaults"): (_entra(None), _entra(lambda d: d.update(security_defaults=entra_error())),
+                                            TENANT, cond("security_defaults", "eq", False)),
+    ("entra_tenant", "mfa_tenant_wide"): (_entra(None), _entra(lambda d: d.update(conditional_access=entra_error())),
+                                          TENANT, cond("mfa_tenant_wide", "eq", "not required")),
+    ("entra_user", "account_enabled"): (_entra(None), _entra(lambda d: entra_user(d, "Carol").update(accountEnabled="yes")),
+                                        CAROL, cond("account_enabled", "eq", True)),
+    ("entra_user", "user_type"): (_entra(None), _entra(lambda d: entra_user(d, "Carol").pop("userType")), CAROL,
+                                  cond("user_type", "eq", "Guest")),
+    ("entra_group", "security_enabled"): (
+        _entra(None), _entra(lambda d: entra_group(d, "tier0-admins")["group"].update(securityEnabled=None)), TIER0,
+        cond("security_enabled", "eq", True)),
+    ("entra_group", "assignable_to_role"): (
+        _entra(None), _entra(lambda d: entra_group(d, "tier0-admins")["group"].update(isAssignableToRole="yes")), TIER0,
+        cond("assignable_to_role", "eq", True)),
+    ("entra_application", "app_id"): (
+        _entra(None), _entra(lambda d: entra_app(d, "deploy-bot")["application"].update(appId="deploy-bot")), DEPLOY_APP,
+        cond("app_id", "eq", G("e1"))),
+    ("service_principal", "app_id"): (
+        _entra(None), _entra(lambda d: entra_sp(d, "deploy-bot")["service_principal"].pop("appId")), DEPLOY_SP,
+        cond("app_id", "eq", G("e1"))),
+    ("service_principal", "service_principal_type"): (
+        _entra(None), _entra(lambda d: entra_sp(d, "deploy-bot")["service_principal"].update(servicePrincipalType=42)),
+        DEPLOY_SP, cond("service_principal_type", "eq", "Application")),
+    ("service_principal", "account_enabled"): (
+        _entra(None), _entra(lambda d: entra_sp(d, "deploy-bot")["service_principal"].update(accountEnabled=None)),
+        DEPLOY_SP, cond("account_enabled", "eq", True)),
 }
 
 

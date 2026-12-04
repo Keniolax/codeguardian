@@ -6,6 +6,7 @@ from .schema import NOTE_ATTRS, finding_id
 PRINCIPALS = ("iam_role", "iam_user")
 # Types whose finding names what the collector could not read about the entity.
 NOTED = PRINCIPALS + ("repository",)
+NOTED += ("entra_tenant", "entra_user", "entra_group", "entra_application", "service_principal")
 
 
 def evaluate(store, rule, ent, now):

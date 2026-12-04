@@ -1,10 +1,13 @@
-"""Read-only snapshot export: runs the `aws`, `kubectl` and `gh` CLIs the person already has
-and writes exactly the files the collectors read, plus a manifest.
+"""Read-only snapshot export: runs the `aws`, `kubectl`, `gh` and `az` CLIs the person already
+has and writes exactly the files the collectors read, plus a manifest.
 
 Every command goes through run(), which refuses anything not on the READ_ONLY list and
 passes an argument list, never a shell string. A `gh` call must be `gh api PATH` and
 nothing more, with PATH on the GH_READS list: no option, so no -X, -f, -F, --input or
---method, and `gh api` sends a GET. Nothing here writes to AWS, Kubernetes or GitHub.
+--method, and `gh api` sends a GET. An `az` call must be `az rest --method get --url URL
+--output json` and nothing more, with URL matched whole against the AZ_READS list: Microsoft
+Graph v1.0 only, no --body and no --headers. Nothing here writes to AWS, Kubernetes, GitHub or
+Microsoft Entra ID.
 
 Missing knowledge must not read as safe:
 - A bucket with no tags (NoSuchTagSet) is recorded as {"TagSet": []}.
@@ -18,6 +21,11 @@ Missing knowledge must not read as safe:
   one call about one repository (a 403 or 404, a timeout, output that is not JSON, a list
   shorter than its total_count) is recorded as {"Error": {...}} for that part, and the
   collector shows it as not evaluated.
+- Entra ID: a failure of a top-level list (the organization, users, groups, applications,
+  service principals, role definitions or role assignments), or a next page it would not
+  follow, stops the export. A failure of one object's members or owners, or of one policy
+  answer, is recorded as {"Error": {...}} for that item. A next page is followed only when its
+  link is the same call with a $skiptoken or a $skip added.
 
 Real exports hold real account IDs and pod specs. Output is refused inside a git work
 tree unless git ignores the path, and every file is created with mode 0600.
@@ -29,7 +37,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from ..v2.collectors.manifest import FILES, FORMAT, MANIFEST, sha256
 
@@ -103,6 +111,9 @@ MAX_PAGES = 100
 def allowed(argv):
     if tuple(argv[:2]) == ("gh", "api"):
         return len(argv) == 3 and any(p.fullmatch(argv[2]) for p in GH_READS)
+    if tuple(argv[:2]) == ("az", "rest"):
+        return (len(argv) == 8 and argv[2:5] == ["--method", "get", "--url"] and argv[6:] == ["--output", "json"]
+                and any(p.fullmatch(argv[5]) for p in AZ_READS))
     return any(tuple(argv[:len(p)]) == p for p in READ_ONLY)
 
 
@@ -413,4 +424,187 @@ def export_github(out, clock, owner):
     manifest = {"format": FORMAT, "kind": "github", "exported_at": clock.now(), "owner": login, "listing": listing,
                 "not_evaluated": not_evaluated}
     _write(out, {FILES["github"]["github"]: _dump(data)}, MANIFEST["github"], manifest)
+    return manifest
+
+
+# --- Microsoft Entra ID (slice 5) ----------------------------------------------------------
+
+GRAPH = "https://graph.microsoft.com/v1.0/"
+_GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+GUID = re.compile(_GUID)
+# Each top-level call, whole, as the export makes it first. $select is used where the
+# reference says the call supports it; the role definitions page names no $select.
+ENTRA_LISTS = {
+    "organization": "organization?$select=id,displayName",
+    "users": "users?$select=id,userPrincipalName,displayName,accountEnabled,userType",
+    "groups": "groups?$select=id,displayName,securityEnabled,isAssignableToRole",
+    "applications": "applications?$select=id,appId,displayName,passwordCredentials,keyCredentials",
+    "service_principals": "servicePrincipals?$select=id,appId,displayName,servicePrincipalType,accountEnabled",
+    "role_definitions": "roleManagement/directory/roleDefinitions",
+    "role_assignments": "roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId,directoryScopeId",
+}
+SECURITY_DEFAULTS = "policies/identitySecurityDefaultsEnforcementPolicy"
+CONDITIONAL_ACCESS = "identity/conditionalAccess/policies"
+# The calls about one object: its ID, a GUID, is the only part that varies.
+ENTRA_ITEMS = ("groups/{}/members", "applications/{}/owners", "servicePrincipals/{}/owners")
+
+
+def _paged(path):
+    sep = "&" if "?" in path else r"\?"
+    return path + rf"(?:{sep}\$skiptoken=[A-Za-z0-9%._~-]{{1,4096}}|{sep}\$skip=[0-9]{{1,9}})?"
+
+
+AZ_READS = tuple(re.compile(re.escape(GRAPH) + p) for p in (
+    *(_paged(re.escape(c)) for c in ENTRA_LISTS.values()),
+    *(_paged(re.escape(i).replace(re.escape("{}"), _GUID)) for i in ENTRA_ITEMS),
+    re.escape(SECURITY_DEFAULTS),
+    _paged(re.escape(CONDITIONAL_ACCESS)),
+))
+GRAPH_ERROR = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.]{1,80})"')
+AZ_TIMEOUT = 60
+ENTRA_MAX_PAGES = 500
+ENTRA_FORMAT = "codeguardian.entra-export/v1"
+# What the export keeps of each answer. A credential keeps its metadata only: no hint, no
+# key, no secret text.
+USER_KEYS = ("id", "userPrincipalName", "displayName", "accountEnabled", "userType")
+GROUP_KEYS = ("id", "displayName", "securityEnabled", "isAssignableToRole")
+APPLICATION_KEYS = ("id", "appId", "displayName", "passwordCredentials", "keyCredentials")
+SERVICE_PRINCIPAL_KEYS = ("id", "appId", "displayName", "servicePrincipalType", "accountEnabled")
+ROLE_KEYS = ("id", "displayName", "isBuiltIn", "templateId")
+ASSIGNMENT_KEYS = ("principalId", "roleDefinitionId", "directoryScopeId")
+REF_KEYS = ("id", "@odata.type")
+CREDENTIAL_KEYS = ("keyId", "displayName", "endDateTime", "type")
+POLICY_KEYS = ("id", "displayName", "state", "conditions", "grantControls")
+
+
+class NextLinkRefused(ExportError):
+    pass
+
+
+def _az(url, what):
+    return run_json(["az", "rest", "--method", "get", "--url", url, "--output", "json"], what, AZ_TIMEOUT)
+
+
+def _next_url(path, link, what):
+    """The URL of the next page: the same call with only its $skiptoken or $skip added. A link
+    to another host, version or path, or one that changes the query, is not followed."""
+    call = urlsplit(GRAPH + path)
+    nxt = urlsplit(link) if isinstance(link, str) else None
+    if nxt is None or (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme, call.netloc, call.path, ""):
+        raise NextLinkRefused(f"{what}: the next page link is not the same call, so it was not followed")
+    params = parse_qsl(nxt.query, keep_blank_values=True)
+    added = [(k, v) for k, v in params if k in ("$skiptoken", "$skip")]
+    if len(added) != 1 or [kv for kv in params if kv not in added] != parse_qsl(call.query, keep_blank_values=True) \
+            or not added[0][1] or (added[0][0] == "$skip" and not re.fullmatch(r"[0-9]{1,9}", added[0][1])):
+        raise NextLinkRefused(f"{what}: the next page link changes the query, so it was not followed")
+    return f"{GRAPH}{path}{'&' if call.query else '?'}{added[0][0]}={quote(added[0][1], safe='')}"
+
+
+def _graph_list(path, what):
+    """Every page of a Graph list."""
+    url, items = GRAPH + path, []
+    for _ in range(ENTRA_MAX_PAGES):
+        data = _az(url, what)
+        if not (isinstance(data, dict) and isinstance(data.get("value"), list)):
+            raise ExportError(f"{what}: the answer has no value list")
+        items += data["value"]
+        if "@odata.nextLink" not in data:
+            return items
+        url = _next_url(path, data["@odata.nextLink"], what)
+    raise ExportError(f"{what}: more than {ENTRA_MAX_PAGES} pages")
+
+
+def _keep(obj, keys):
+    return {k: obj[k] for k in keys if k in obj}
+
+
+def _credentials(creds):
+    if not (isinstance(creds, list) and all(isinstance(c, dict) for c in creds)):
+        return None
+    return [_keep(c, CREDENTIAL_KEYS) for c in creds]
+
+
+def _objects(name, keys):
+    """A top-level list, each entry an object with a GUID id, cut to keys."""
+    items = _graph_list(ENTRA_LISTS[name], name)
+    for i in items:
+        if not (isinstance(i, dict) and isinstance(i.get("id"), str) and GUID.fullmatch(i["id"])):
+            raise ExportError(f"{name}: an entry is not an object with an id of GUID form")
+    return [_keep(i, keys) for i in items]
+
+
+def _entra_part(fn):
+    """One call about one object or one policy. Any failure is that item's Error."""
+    try:
+        return fn()
+    except CommandFailed as exc:
+        m = GRAPH_ERROR.search(exc.stderr)
+        return _error(m.group(1) if m else (exc.error_code or "Failed"), exc.stderr.strip()[:300])
+    except NextLinkRefused as exc:
+        return _error("NextLinkRefused", str(exc)[:300])
+    except ExportError as exc:
+        return _error("BadOutput", str(exc)[:300])
+
+
+def _refs(path, what):
+    items = _graph_list(path, what)
+    if not all(isinstance(i, dict) and isinstance(i.get("id"), str) and GUID.fullmatch(i["id"]) for i in items):
+        raise ExportError(f"{what}: an entry is not an object with an id of GUID form")
+    return [_keep(i, REF_KEYS) for i in items]
+
+
+def _security_defaults():
+    data = _az(GRAPH + SECURITY_DEFAULTS, "security defaults")
+    if not isinstance(data, dict):
+        raise ExportError("security defaults: the answer is not an object")
+    return _keep(data, ("isEnabled",))
+
+
+def _policies():
+    items = _graph_list(CONDITIONAL_ACCESS, "Conditional Access policies")
+    return [_keep(p, POLICY_KEYS) if isinstance(p, dict) else p for p in items]
+
+
+def export_entra(out, clock):
+    out = prepare_output(out)
+    orgs = _objects("organization", ("id", "displayName"))
+    if len(orgs) != 1:
+        raise ExportError(f"organization: {len(orgs)} entries, not one")
+    users = _objects("users", USER_KEYS)
+    groups = _objects("groups", GROUP_KEYS)
+    applications = _objects("applications", APPLICATION_KEYS)
+    for a in applications:
+        for key in ("passwordCredentials", "keyCredentials"):
+            if key in a:
+                a[key] = _credentials(a[key])
+    service_principals = _objects("service_principals", SERVICE_PRINCIPAL_KEYS)
+    roles = _objects("role_definitions", ROLE_KEYS)
+    assignments = _graph_list(ENTRA_LISTS["role_assignments"], "role_assignments")
+    if not all(isinstance(a, dict) for a in assignments):
+        raise ExportError("role_assignments: an entry is not an object")
+    not_evaluated = {}
+
+    def items(kind, objs, path, label):
+        entries = []
+        for o in objs:
+            what = f"{label} of {kind} {o['id']}"
+            answer = _entra_part(lambda: _refs(path.format(o["id"]), what))
+            if isinstance(answer, dict):
+                not_evaluated[what] = answer["Error"]["Code"]
+            entries.append({kind: o, label: answer})
+        return entries
+
+    data = {"format": ENTRA_FORMAT, "organization": orgs[0], "users": users,
+            "groups": items("group", groups, ENTRA_ITEMS[0], "members"),
+            "applications": items("application", applications, ENTRA_ITEMS[1], "owners"),
+            "service_principals": items("service_principal", service_principals, ENTRA_ITEMS[2], "owners"),
+            "role_definitions": roles, "role_assignments": [_keep(a, ASSIGNMENT_KEYS) for a in assignments],
+            "security_defaults": _entra_part(_security_defaults),
+            "conditional_access": _entra_part(_policies)}
+    for key, label in (("security_defaults", "security defaults"), ("conditional_access", "Conditional Access policies")):
+        if isinstance(data[key], dict) and set(data[key]) == {"Error"}:
+            not_evaluated[label] = data[key]["Error"]["Code"]
+    manifest = {"format": FORMAT, "kind": "entra", "exported_at": clock.now(), "tenant_id": orgs[0]["id"].lower(),
+                "not_evaluated": not_evaluated}
+    _write(out, {FILES["entra"]["entra"]: _dump(data)}, MANIFEST["entra"], manifest)
     return manifest

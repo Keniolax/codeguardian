@@ -73,6 +73,18 @@ def _cond(c, rule, etype=None, edge=None):
         _need(isinstance(c["value"], list), rule, "op in needs a list")
 
 
+def types(value):
+    """The entity types a path rule's start or a hop's to names: one type, or a list of them
+    (slice 5: an owner may be a user or a service principal)."""
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _types(value, rule, what):
+    ok = _is(value, ENTITY_TYPES) or (isinstance(value, list) and bool(value)
+                                      and all(_is(v, ENTITY_TYPES) for v in value) and len(set(value)) == len(value))
+    _need(ok, rule, f"unknown {what} type {value!r}")
+
+
 def _step(s, rule):
     _keys(s, ("edge", "dir", "to"), rule, "walk step")
     _need(_is(s.get("edge"), EDGE_TYPES), rule, f"unknown edge type {s.get('edge')!r}")
@@ -99,18 +111,24 @@ def validate(rule):
         for c in rule["where"]:
             _cond(c, rule, rule["entity"])
     elif kind == "path":
-        _keys(rule, common + ("start", "hops", "notes"), rule, "rule")
+        _keys(rule, common + ("start", "start_where", "hops", "notes"), rule, "rule")
+        _need(isinstance(rule.get("start_where", []), list), rule, "start_where must be a list")
         _need(isinstance(rule.get("notes", []), list) and all(isinstance(n, str) for n in rule.get("notes", [])),
               rule, "notes must be a list of strings")
-        _need(_is(rule.get("start"), ENTITY_TYPES), rule, f"unknown start type {rule.get('start')!r}")
+        _types(rule.get("start"), rule, "start")
+        for c in rule.get("start_where", []):
+            for t in types(rule["start"]):
+                _cond(c, rule, t)
         _need(isinstance(rule.get("hops"), list) and rule["hops"], rule, "hops must be a non-empty list")
         _need(len(rule["hops"]) <= MAX_HOPS, rule, f"{len(rule['hops'])} hops; the limit is {MAX_HOPS}")
         for h in rule["hops"]:
             _keys(h, ("edge", "dir", "to", "where", "edge_where", "edge_allows", "require"), rule, "hop")
-            _step({k: h[k] for k in ("edge", "dir", "to") if k in h}, rule)
+            _step({k: h[k] for k in ("edge", "dir") if k in h}, rule)
             _need("to" in h, rule, "every hop needs a to type")
+            _types(h["to"], rule, "entity")
             for c in h.get("where", []):
-                _cond(c, rule, h["to"])
+                for t in types(h["to"]):
+                    _cond(c, rule, t)
             _need(isinstance(h.get("edge_where", []), list), rule, "edge_where must be a list")
             for c in h.get("edge_where", []):
                 _cond(c, rule, edge=h["edge"])
@@ -169,6 +187,7 @@ def shadow(rule):
         "id": rule["id"] + SHADOW_SUFFIX, "version": rule["version"], "kind": "path", "severity": SHADOW_SEVERITY,
         "title": f"{rule['title']}, held back only by NetworkPolicy", "frameworks": [], "start": rule["start"],
         "hops": hops, "notes": [*rule.get("notes", []), *SHADOW_NOTES],
+        **({"start_where": rule["start_where"]} if "start_where" in rule else {}),
     })
 
 
@@ -244,10 +263,10 @@ def touched_types(rule):
     if rule["kind"] == "posture":
         ents.add(rule["entity"])
     elif rule["kind"] == "path":
-        ents.add(rule["start"])
+        ents.update(types(rule["start"]))
         for h in rule["hops"]:
             edges.add(h["edge"])
-            ents.add(h["to"])
+            ents.update(types(h["to"]))
             for s in h.get("require", []):
                 edges.add(s["edge"])
                 if "to" in s:

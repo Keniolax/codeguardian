@@ -142,9 +142,9 @@ def test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_j
             seen.setdefault(e["type"], set()).add((src["type"], dst["type"]))
     declared = {t: set(pairs) for t, (_, pairs) in EDGE_MEANINGS.items() if pairs}
     assert {t: v <= declared.get(t, set()) for t, v in seen.items()} == {t: True for t in seen}
-    # The chain holds no IAM user and no GitHub state, so those edges are checked in
-    # tests/test_v2_users.py and tests/test_v2_github.py.
-    saas = {t for t, v in ENTITY_TYPES.items() if v[1] == "saas"}
+    # The chain holds no IAM user, no GitHub state and no Entra ID state, so those edges are
+    # checked in tests/test_v2_users.py, tests/test_v2_github.py and tests/test_v2_entra.py.
+    saas = {t for t, v in ENTITY_TYPES.items() if v[1] == "saas" or v[0] == "entra"}
     elsewhere = {("iam_user", "s3_bucket")} | {p for pairs in declared.values() for p in pairs if set(p) & saas}
     assert seen == {t: pairs - elsewhere for t, pairs in declared.items() if pairs - elsewhere}
 
