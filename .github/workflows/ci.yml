@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy]
+    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy, v2/entra]
 
 permissions:
   contents: read
@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

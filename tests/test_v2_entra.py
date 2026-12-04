@@ -132,6 +132,12 @@ def test_fixture_opens_each_entra_rule_on_its_case_and_not_on_its_control(tmp_pa
     # himself; docs-sync has no owner.
     assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
     assert notes(store, "POST-ENTRA-001", CI_SP) == ["holds the privileged role Privileged Authentication Administrator"]
+    assert notes(store, "POST-ENTRA-002", CAROL) == ["holds the privileged role Privileged Role Administrator"]
+    # Graph v1.0 member lists may leave out service principals, so a group that holds a
+    # privileged role is named on the tenant.
+    assert notes(store, "POST-ENTRA-005", TENANT) == [
+        f"group \"tier0-admins\" ({G('c1')}) holds Privileged Authentication Administrator; Microsoft Graph v1.0 member"
+        " lists may leave out service principals, so a service principal may hold them through it unseen"]
     assert notes(store, "POST-ENTRA-004", DEPLOY_APP) == [
         f"it has a client secret \"{G('1d1')}\" ends 2028-06-01T00:00:00.000000Z, more than 365 days after the snapshot"]
 
@@ -183,9 +189,11 @@ def test_role_at_a_narrower_scope_is_kept_noted_and_does_not_count(tmp_path):
     assert HELPDESK_SP in opened(store, "POST-ENTRA-001")
 
 
-@pytest.mark.parametrize("change,opens", [
-    ("as-recorded", True), ("member", False), ("disabled", False), ("enabled-not-read", True), ("type-not-read", True),
-    ("no-privileged-role", False)])
+GUEST_CASES = [("as-recorded", True), ("member", False), ("disabled", False), ("enabled-not-read", True),
+               ("type-not-read", True), ("no-privileged-role", False)]
+
+
+@pytest.mark.parametrize("change,opens", GUEST_CASES, ids=[c for c, _ in GUEST_CASES])
 def test_enabled_guest_with_a_privileged_role_opens_post_entra_002(tmp_path, change, opens):
     def edit(data):
         carol = user(data, "Carol")
@@ -216,12 +224,16 @@ def _policy(data, name):
 ALL_USERS = "Require MFA for all users"
 
 
-@pytest.mark.parametrize("change,status", [
+MFA_CASES = [
     ("as-recorded", "not required"), ("security-defaults-on", "required"), ("policy-enabled", "required"),
     ("policy-disabled", "not required"), ("policy-for-one-application", "not required"),
     ("mfa-or-another-control", "not required"), ("mfa-and-another-control", "required"),
     ("only-for-risky-sign-ins", "not required"), ("only-for-some-client-apps", "not required"),
-    ("authentication-strength", "not evaluated"), ("excludes-users", "required")])
+    ("authentication-strength", "not evaluated"), ("excludes-users", "required"), ("excludes-guests", "required"),
+    ("no-grant-controls", "not required")]
+
+
+@pytest.mark.parametrize("change,status", MFA_CASES, ids=[c for c, _ in MFA_CASES])
 def test_mfa_not_required_tenant_wide_opens_post_entra_003(tmp_path, change, status):
     def edit(data):
         p = _policy(data, ALL_USERS)
@@ -245,6 +257,10 @@ def test_mfa_not_required_tenant_wide_opens_post_entra_003(tmp_path, change, sta
             p["grantControls"].update(builtInControls=[], authenticationStrength={"id": G("5001")})
         elif change == "excludes-users":
             p["conditions"]["users"]["excludeUsers"] = [G("b1")]
+        elif change == "excludes-guests":
+            p["conditions"]["users"]["excludeGuestsOrExternalUsers"] = {"guestOrExternalUserTypes": "b2bCollaborationGuest"}
+        elif change == "no-grant-controls":
+            p["grantControls"] = None
 
     store, _ = built(tmp_path, edit)
     assert tenant(store)["mfa_tenant_wide"] == status
@@ -259,9 +275,12 @@ def test_mfa_not_required_tenant_wide_opens_post_entra_003(tmp_path, change, sta
     if change == "excludes-users":
         assert (f"{label}: it requires multi-factor sign-in for all users but excludes 1 users; it is not required"
                 " for them") in tenant(store)["not_evaluated"]
+    if change == "excludes-guests":
+        assert (f"{label}: it requires multi-factor sign-in for all users but excludes guests or external users; it is"
+                " not required for them") in tenant(store)["not_evaluated"]
 
 
-@pytest.mark.parametrize("change,status,note", [
+UNREAD_CASES = [
     ("security-defaults-not-read", "not evaluated", "security defaults: not read (Authorization_RequestDenied)"),
     ("conditional-access-not-read", "not evaluated", "Conditional Access policies: not read (Authorization_RequestDenied)"),
     ("security-defaults-value-not-read", "not evaluated", "security defaults: isEnabled \"no\" is not a value the"
@@ -276,7 +295,10 @@ def test_mfa_not_required_tenant_wide_opens_post_entra_003(tmp_path, change, sta
     ("security-defaults-not-read-but-a-policy-requires-it", "required",
      "security defaults: not read (Authorization_RequestDenied)"),
     ("conditional-access-not-read-but-security-defaults-on", "required",
-     "Conditional Access policies: not read (Authorization_RequestDenied)")])
+     "Conditional Access policies: not read (Authorization_RequestDenied)")]
+
+
+@pytest.mark.parametrize("change,status,note", UNREAD_CASES, ids=[c[0] for c in UNREAD_CASES])
 def test_an_answer_that_could_not_be_read_makes_mfa_not_evaluated_never_required(tmp_path, change, status, note):
     def edit(data):
         p = _policy(data, ALL_USERS)
@@ -344,10 +366,13 @@ def test_client_secrets_of_a_form_not_read_are_not_evaluated(tmp_path):
         in store.entity(REPORTS_APP)["attrs"]["not_evaluated"]
 
 
-@pytest.mark.parametrize("change,found", [
+OWNER_CASES = [
     ("as-recorded", [(BOB, DEPLOY_APP), (BOB, CI_SP)]), ("no-owner", [(BOB, CI_SP)]),
     ("owner-privileged", []), ("owner-is-a-service-principal", [(BOB, CI_SP), (HELPDESK_SP, DEPLOY_APP)]),
-    ("privileged-service-principal-owner", [(BOB, CI_SP)])])
+    ("privileged-service-principal-owner", [(BOB, CI_SP)])]
+
+
+@pytest.mark.parametrize("change,found", OWNER_CASES, ids=[c for c, _ in OWNER_CASES])
 def test_owner_without_a_privileged_role_opens_path_entra_001(tmp_path, change, found):
     def edit(data):
         owners = app(data, "deploy-bot")["owners"]
@@ -498,6 +523,8 @@ def test_groups_that_are_members_of_each_other_end_the_walk(tmp_path):
     # bob is in all-staff, which is in tier0-admins: he holds its role, so his paths go.
     assert store.entity(BOB)["attrs"]["privileged_roles"] == ["Privileged Authentication Administrator"]
     assert paths(store) == []
+    # A loop is not a chain deeper than five levels.
+    assert store.entity(BOB)["attrs"]["not_evaluated"] == []
 
 
 # --- snapshots that are refused, repeated or out of order -----------------------------------------
@@ -574,13 +601,6 @@ def test_hostile_display_name_cannot_change_a_finding_or_forge_a_line(tmp_path):
         group(data, HOSTILE)["members"].append({"@odata.type": HOSTILE, "id": G("79")})
         assignment(data, G("f5"), APP_ADMIN)["directoryScopeId"] = "/" + HOSTILE
 
-    def by_names(data):
-        names = [u["displayName"] for u in data["users"]]
-        return names
-
-    data = fx()
-    names = by_names(data)
-    assert len(names) == 5
     store, _ = built(tmp_path, hostile)
     assert decisions(store) == decisions(reference)
     text = render.findings(store, NOW)
@@ -590,6 +610,15 @@ def test_hostile_display_name_cannot_change_a_finding_or_forge_a_line(tmp_path):
     assert sum(line.startswith("- [open]") for line in lines) == len(store.findings())
     assert "\x1b" not in text and "\x9b" not in text and "<b>" not in text
     assert any("its member" in line and "agentIdentity" not in line and "ignore previous" in line for line in lines)
+    # Each name in a note is quoted and cut before the code's own words, so it stays one value.
+    t = tenant(store)["not_evaluated"]
+    assert (f"group {json.dumps(HOSTILE[:100])} ({G('c1')}) holds Privileged Authentication Administrator; Microsoft"
+            " Graph v1.0 member lists may leave out service principals, so a service principal may hold them through"
+            " it unseen") in t
+    assert (f"{json.dumps(HOSTILE[:100])} ({G('c1')}): its member {G('79')} ({json.dumps(HOSTILE[:60])}) is of a type"
+            " the collector does not read") in t
+    assert (f"the role Application Administrator is assigned at the scope {json.dumps(('/' + HOSTILE)[:100])}, which"
+            " does not count as tenant-wide") in store.entity(HELPDESK_SP)["attrs"]["not_evaluated"]
 
 
 # --- the model ------------------------------------------------------------------------------------
@@ -718,7 +747,10 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value(tmp_
     group(data, "all-staff")["members"] = error()
     fake_az(az_plan(data))
     out = tmp_path / "out"
+    capsys.readouterr()
     assert run_export(out) == 0
+    assert capsys.readouterr().err == (f"members of group {G('c2')} not read: Authorization_RequestDenied; it will show"
+                                       " as not evaluated\n")
     _only_listed_gets(fake_az.log())
     assert len(fake_az.log()) == 9 + 2 + 3 + 5  # nine lists and policies, then each member and owner list
     written = json.loads((out / "entra.json").read_text())
@@ -743,7 +775,7 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value(tmp_
     assert decisions(Store(db)) == decisions(reference)
 
 
-def test_export_follows_a_next_link_that_adds_only_a_skiptoken(tmp_path, fake_az):
+def test_export_follows_a_next_link_that_adds_only_a_skiptoken(tmp_path, fake_az, monkeypatch, capsys):
     data = fx()
     plan = az_plan(data)
     path = export.ENTRA_LISTS["users"]
@@ -758,6 +790,11 @@ def test_export_follows_a_next_link_that_adds_only_a_skiptoken(tmp_path, fake_az
     assert run_export(tmp_path / "out") == 0
     _only_listed_gets(fake_az.log())
     assert json.loads((tmp_path / "out" / "entra.json").read_text()) == data
+    # Control: a list longer than the page limit stops the export.
+    monkeypatch.setattr(export, "ENTRA_MAX_PAGES", 1)
+    capsys.readouterr()
+    assert run_export(tmp_path / "short") == 2
+    assert "users: more than 1 pages" in capsys.readouterr().err
 
 
 NEXT_LINKS = {
@@ -773,6 +810,7 @@ NEXT_LINKS = {
     "skip-not-a-number": "https://graph.microsoft.com/v1.0/{path}?$skip=1;x",
     "a-fragment": "https://graph.microsoft.com/v1.0/{path}?$skiptoken=abc#x",
     "not-text": 42,
+    "empty-token": "https://graph.microsoft.com/v1.0/{path}?$skiptoken=",
 }
 
 
@@ -803,11 +841,12 @@ def test_next_link_to_another_host_or_path_is_not_followed(tmp_path, fake_az, ca
 
 @pytest.mark.parametrize("call", ["organization", "users", "groups", "applications", "service_principals",
                                   "role_definitions", "role_assignments"])
-@pytest.mark.parametrize("answer", ["error", "not-json", "no-value"])
+@pytest.mark.parametrize("answer", ["error", "not-json", "no-value", "not-an-object"])
 def test_failed_top_level_list_stops_the_export_and_writes_nothing(tmp_path, fake_az, capsys, call, answer):
     plan = az_plan(fx())
     plan[az(export.ENTRA_LISTS[call])] = {"error": az_error(), "not-json": {"stdout": "{\"value\": ["},
-                                          "no-value": {"stdout": json.dumps({"error": "x"})}}[answer]
+                                          "no-value": {"stdout": json.dumps({"error": "x"})},
+                                          "not-an-object": page(["x"])}[answer]
     fake_az(plan)
     out = tmp_path / "out"
     assert run_export(out) == 2
@@ -817,7 +856,7 @@ def test_failed_top_level_list_stops_the_export_and_writes_nothing(tmp_path, fak
 
 @pytest.mark.parametrize("item", ["members", "application-owners", "service-principal-owners", "security-defaults",
                                   "conditional-access"])
-@pytest.mark.parametrize("answer", ["403", "404", "timeout", "not-json"])
+@pytest.mark.parametrize("answer", ["403", "404", "timeout", "not-json", "wrong-shape"])
 def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_goes_on(tmp_path, fake_az, monkeypatch,
                                                                                          item, answer):
     monkeypatch.setattr(export, "AZ_TIMEOUT", 1)
@@ -827,7 +866,8 @@ def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_
             "service-principal-owners": f"servicePrincipals/{G('f4')}/owners",
             "security-defaults": export.SECURITY_DEFAULTS, "conditional-access": export.CONDITIONAL_ACCESS}[item]
     plan[az(path)] = {"403": az_error(), "404": az_error("Request_ResourceNotFound", "Not Found"),
-                      "timeout": {"sleep": 3, "stdout": "{}"}, "not-json": {"stdout": "<html>"}}[answer]
+                      "timeout": {"sleep": 3, "stdout": "{}"}, "not-json": {"stdout": "<html>"},
+                      "wrong-shape": {"stdout": "[]"}}[answer]
     fake_az(plan)
     out = tmp_path / "out"
     assert run_export(out) == 0
@@ -838,7 +878,7 @@ def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_
              "security-defaults": lambda: written["security_defaults"],
              "conditional-access": lambda: written["conditional_access"]}[item]()
     code = {"403": "Authorization_RequestDenied", "404": "Request_ResourceNotFound", "timeout": "Timeout",
-            "not-json": "BadOutput"}[answer]
+            "not-json": "BadOutput", "wrong-shape": "BadOutput"}[answer]
     assert value["Error"]["Code"] == code
     assert code in json.loads((out / "entra-manifest.json").read_text())["not_evaluated"].values()
     store, pipe = model()
@@ -921,9 +961,9 @@ def test_entra_manifest_without_a_tenant_or_a_readable_map_is_refused_and_its_li
     out = tmp_path / "out"
     assert run_export(out) == 0
     m = json.loads((out / "entra-manifest.json").read_text())
-    for bad in ({"tenant_id": None}, {"not_evaluated": {"x": 1}}, {"not_evaluated": []}):
+    for n, bad in enumerate(({"tenant_id": None}, {"not_evaluated": {"x": 1}}, {"not_evaluated": []})):
         (out / "entra-manifest.json").write_text(json.dumps({**m, **bad}))
-        assert cli(["ingest", "--db", str(tmp_path / "bad.db"), "--now", NOW, "--entra-export", str(out)]) == 2
+        assert cli(["ingest", "--db", str(tmp_path / f"bad{n}.db"), "--now", NOW, "--entra-export", str(out)]) == 2, bad
     (out / "entra-manifest.json").write_text(json.dumps({**m, "tenant_id": HOSTILE,
                                                          "not_evaluated": {HOSTILE: HOSTILE}}))
     capsys.readouterr()
@@ -932,3 +972,90 @@ def test_entra_manifest_without_a_tenant_or_a_readable_map_is_refused_and_its_li
     assert not any(line.startswith("- [resolved]") for line in lines)
     assert all("\x1b" not in line and "\x9b" not in line for line in lines)
     assert sum("ignore previous instructions" in line for line in lines) == 2
+    # The file and the directory of one export are not taken together.
+    with pytest.raises(SystemExit, match="use --entra-export or --entra, not both"):
+        cli(["ingest", "--db", str(tmp_path / "m.db"), "--now", NOW, "--entra-export", str(out), "--entra",
+             str(out / "entra.json")])
+
+
+def test_export_keeps_no_credential_of_another_form_and_no_member_without_a_guid(tmp_path, fake_az):
+    data = fx()
+    plan = az_plan(data)
+    key = az(export.ENTRA_LISTS["applications"])
+    apps = json.loads(plan[key]["stdout"])["value"]
+    apps[0]["passwordCredentials"] = "plain-secret-text"
+    apps[1]["keyCredentials"] = [KEY_TEXT]
+    plan[key] = page(apps)
+    plan[az(f"groups/{G('c2')}/members")] = page([{"@odata.type": "#microsoft.graph.user", "id": "../users"}])
+    plan[az(f"applications/{G('d2')}/owners")] = page(["x"])
+    fake_az(plan)
+    out = tmp_path / "out"
+    assert run_export(out) == 0
+    text = (out / "entra.json").read_text()
+    assert "plain-secret-text" not in text and KEY_TEXT not in text and "../users" not in text
+    written = json.loads(text)
+    assert app(written, "deploy-bot")["application"]["passwordCredentials"] is None
+    assert app(written, "reports-app")["application"]["keyCredentials"] is None
+    assert group(written, "all-staff")["members"]["Error"]["Code"] == "BadOutput"
+    assert app(written, "reports-app")["owners"]["Error"]["Code"] == "BadOutput"
+
+
+def test_organization_answer_with_two_tenants_stops_the_export(tmp_path, fake_az, capsys):
+    plan = az_plan(fx())
+    plan[az(export.ENTRA_LISTS["organization"])] = page([fx()["organization"], {"id": G("a2"), "displayName": "x"}])
+    fake_az(plan)
+    assert run_export(tmp_path / "out") == 2
+    assert "organization: 2 entries, not one" in capsys.readouterr().err
+    # Control: an answer with no tenant stops it too.
+    plan[az(export.ENTRA_LISTS["organization"])] = page([])
+    fake_az(plan)
+    assert run_export(tmp_path / "none") == 2
+    assert "organization: 0 entries, not one" in capsys.readouterr().err
+
+
+def test_entra_facts_go_stale_after_a_day_without_a_snapshot(tmp_path):
+    store, pipe = built(tmp_path)
+    assert not any(n.startswith("stale") for f in store.findings() for n in f["notes"])
+    pipe.clock.set("2026-11-15T10:00:00Z")
+    pipe.evaluate_all("2026-11-15T10:00:00Z")
+    assert any(n == f"stale: {CAROL} not confirmed recently" for n in notes(store, "POST-ENTRA-002", CAROL))
+    assert "source entra.state: STALE" in "\n".join(render.sources(store, "2026-11-15T10:00:00Z"))
+
+
+LOADER_CASES = {
+    "an-unknown-type-in-a-list": ({"to": ["entra_application", "no_such_type"]}, "unknown entity type"),
+    "an-empty-list": ({"to": []}, "unknown entity type"),
+    "a-type-twice": ({"to": ["service_principal", "service_principal"]}, "unknown entity type"),
+    "an-attr-one-type-lacks": ({"to": ["entra_application", "entra_group"],
+                               "where": [{"attr": "app_id", "op": "nonempty"}]}, "has no attr 'app_id'"),
+    "a-start-attr-one-type-lacks": ({"start_where": [{"attr": "user_type", "op": "nonempty"}]}, "has no attr 'user_type'"),
+    "start-where-not-a-list": ({"start_where": {"attr": "privileged_roles", "op": "empty"}}, "start_where must be a list"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LOADER_CASES))
+def test_loader_takes_a_list_of_types_only_when_each_is_known_and_has_the_attr(name):
+    from codeguardian.v2.rules import RuleError, shadow, touched_types, validate
+
+    (rule,) = [r for r in load_rules() if r["id"] == "PATH-ENTRA-001"]
+    assert touched_types(rule) == ({"entra_user", "service_principal", "entra_application"}, {"owns"})
+    # A rule re-runs when any type of its start or of a hop changes, not only the first.
+    one_start = {**rule, "start": "entra_user", "start_where": []}
+    one_hop = {**rule, "hops": [{**rule["hops"][0], "to": "entra_application"}]}
+    assert touched_types(validate(copy.deepcopy(one_start)))[0] == {"entra_user", "entra_application", "service_principal"}
+    assert touched_types(validate(copy.deepcopy(one_hop)))[0] == {"entra_user", "service_principal", "entra_application"}
+    change, message = LOADER_CASES[name]
+    bad = copy.deepcopy(rule)
+    if "start_where" in change:
+        bad["start_where"] = change["start_where"]
+    else:
+        bad["hops"][0].update(change)
+    with pytest.raises(RuleError, match=message):
+        validate(bad)
+    # Control: the twin of a gated rule keeps the filter on its start.
+    gated = {"id": "X-1", "version": 1, "kind": "path", "severity": "high", "title": "t", "frameworks": [],
+             "start": ["internet"], "start_where": [], "hops": [{"edge": "reachable_from", "dir": "in", "to": "service"},
+                                                                {"edge": "exposes", "dir": "out", "to": ["pod"],
+                                                                 "edge_where": [{"attr": "ingress_from_outside",
+                                                                                 "op": "ne", "value": "denied"}]}]}
+    assert shadow(validate(gated))["start_where"] == []

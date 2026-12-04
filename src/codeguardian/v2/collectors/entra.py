@@ -412,17 +412,16 @@ def apply(store, data, at):
     for eid in attrs:
         if kinds[eid.split(":", 2)[2]] == "entra_application":
             continue
+        # Groups that are members of each other end in a frontier the walk has passed.
         held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
         for _ in range(MAX_DEPTH):
-            frontier = {g for x in frontier for g in parents.get(x, ()) if g not in passed and g != eid}
+            frontier = {g for x in frontier for g in parents.get(x, ())}
             passed |= frontier
             for g in frontier:
                 held |= direct.get(g, set())
                 if g in kept:
                     notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
-            if not frontier:
-                break
-        if any(g not in passed and g != eid for x in frontier for g in parents.get(x, ())):
+        if any(g not in passed for x in frontier for g in parents.get(x, ())):
             notes[eid].append(f"group membership deeper than {MAX_DEPTH} levels is not evaluated, so it may hold more"
                               " roles")
         attrs[eid]["privileged_roles"] = sorted(held)

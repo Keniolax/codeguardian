@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust or OIDC files, has no mutant, or any test in the
-ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
-source, GitHub, unknown-attr, trust and OIDC files every parametrized case must also have a
-mutant of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC or Entra ID files, has no mutant, or any
+test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order,
+IAM user, source, GitHub, unknown-attr, trust, OIDC and Entra ID files every parametrized case
+must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -270,6 +270,16 @@ UNK_ENTRIES = (
     ('("environment", "protected_branches_only"): None,', "environment.protected_branches_only"),
     ('("environment", "custom_branch_policies"): None,', "environment.custom_branch_policies"),
     ('("environment", "protection_rule_types"): None,', "environment.protection_rule_types"),
+    ('("entra_tenant", "security_defaults"): None,', "entra_tenant.security_defaults"),
+    ('("entra_tenant", "mfa_tenant_wide"): NOT_EVALUATED,', "entra_tenant.mfa_tenant_wide"),
+    ('("entra_user", "account_enabled"): None,', "entra_user.account_enabled"),
+    ('("entra_user", "user_type"): None,', "entra_user.user_type"),
+    ('("entra_group", "security_enabled"): None,', "entra_group.security_enabled"),
+    ('("entra_group", "assignable_to_role"): None,', "entra_group.assignable_to_role"),
+    ('("entra_application", "app_id"): None,', "entra_application.app_id"),
+    ('("service_principal", "app_id"): None,', "service_principal.app_id"),
+    ('("service_principal", "service_principal_type"): None,', "service_principal.service_principal_type"),
+    ('("service_principal", "account_enabled"): None,', "service_principal.account_enabled"),
 )
 
 
@@ -2876,6 +2886,459 @@ MUTANTS += [
      '    return not subject.read(subject.start(), "repo:", fold=True)', '    return not subject.read(subject.start(), "repo:")',
      [OT(OD_CASE)]),
 ]
+# Slice 5: Microsoft Entra ID. Every test in the Entra file, and each of its cases, has a mutant.
+ENT = "tests/test_v2_entra.py"
+ENC = V2 + "collectors/entra.py"
+ENT_POSTURE = V2 + "rules/posture.toml"
+ENT_PATHS = V2 + "rules/paths.toml"
+E_FIXTURE = "test_fixture_opens_each_entra_rule_on_its_case_and_not_on_its_control"
+E_OFF_LIST = "test_service_principal_with_a_role_not_on_the_list_does_not_open_post_entra_001"
+E_GROUP = "test_role_through_a_group_counts_only_for_members_the_list_names"
+E_SCOPE = "test_role_at_a_narrower_scope_is_kept_noted_and_does_not_count"
+E_GUEST = "test_enabled_guest_with_a_privileged_role_opens_post_entra_002"
+E_MFA = "test_mfa_not_required_tenant_wide_opens_post_entra_003"
+E_MFA_UNREAD = "test_an_answer_that_could_not_be_read_makes_mfa_not_evaluated_never_required"
+E_SECRET = "test_client_secret_more_than_365_days_after_the_snapshot_opens_post_entra_004"
+E_SECRET_END = "test_client_secret_whose_end_cannot_be_read_is_not_evaluated_and_shows"
+E_SECRET_FORM = "test_client_secrets_of_a_form_not_read_are_not_evaluated"
+E_OWNER = "test_owner_without_a_privileged_role_opens_path_entra_001"
+E_NO_SP_ROLE = "test_owner_of_an_application_whose_service_principal_holds_no_role_has_no_path"
+E_MEMBERS_KEPT = "test_member_list_that_could_not_be_read_keeps_the_last_members_and_shows"
+E_MEMBERS_FIRST = "test_member_list_that_could_not_be_read_on_a_first_read_names_the_group"
+E_OWNERS_KEPT = "test_owner_list_that_could_not_be_read_keeps_the_last_owners_and_shows"
+E_MEMBER_PLACE = "test_member_the_model_cannot_place_is_noted_and_a_device_is_not"
+E_OWNER_PLACE = "test_owner_the_model_cannot_place_is_noted"
+E_ASSIGN = "test_assignment_the_model_cannot_place_is_noted_on_the_tenant"
+E_DEPTH = "test_group_membership_is_walked_five_levels_and_a_deeper_chain_is_noted"
+E_LOOP = "test_groups_that_are_members_of_each_other_end_the_walk"
+E_MALFORMED = "test_malformed_snapshot_is_refused_and_the_model_stands"
+E_REPEAT = "test_same_snapshot_twice_changes_nothing_and_an_older_one_is_refused"
+E_GONE = "test_user_gone_from_the_list_is_deleted_and_its_findings_resolve"
+E_HOSTILE = "test_hostile_display_name_cannot_change_a_finding_or_forge_a_line"
+E_PAIRS = "test_edges_of_the_entra_model_join_their_declared_pairs_and_each_pair_occurs"
+E_SOURCE = "test_entra_source_line_names_what_the_export_does_not_read"
+E_ROUNDTRIP = "test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value"
+E_FOLLOWS = "test_export_follows_a_next_link_that_adds_only_a_skiptoken"
+E_NEXT = "test_next_link_to_another_host_or_path_is_not_followed"
+E_TOP = "test_failed_top_level_list_stops_the_export_and_writes_nothing"
+E_ONE = "test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_goes_on"
+E_IDS = "test_export_runs_no_call_that_is_not_a_listed_get_under_any_input"
+E_RUN = "test_run_refuses_an_az_call_that_is_not_a_listed_get"
+E_MANIFEST = "test_entra_manifest_without_a_tenant_or_a_readable_map_is_refused_and_its_lines_are_escaped"
+E_FORMS = "test_export_keeps_no_credential_of_another_form_and_no_member_without_a_guid"
+E_TWO_ORGS = "test_organization_answer_with_two_tenants_stops_the_export"
+E_STALE = "test_entra_facts_go_stale_after_a_day_without_a_snapshot"
+E_LOADER = "test_loader_takes_a_list_of_types_only_when_each_is_known_and_has_the_attr"
+E_TOP_CALLS = ("organization", "users", "groups", "applications", "service_principals", "role_definitions",
+               "role_assignments")
+E_ITEMS = ("members", "application-owners", "service-principal-owners", "security-defaults", "conditional-access")
+E_NEXT_CASES = ("a-fragment", "a-port", "another-parameter", "dot-dot", "empty-token", "no-token", "not-text",
+                "other-host", "other-path", "other-version", "plain-http", "skip-not-a-number", "two-tokens")
+E_UNREAD = ("security-defaults-not-read", "conditional-access-not-read", "security-defaults-value-not-read",
+            "policy-not-an-object", "policy-state-not-read", "policy-users-not-read", "policy-grant-not-read")
+
+
+def ET(name, case=None):
+    return f"{ENT}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # Roles: which count, and where.
+    ("a role at a narrower scope counts as tenant-wide", ENC,
+     "        if scope != TENANT_SCOPE:\n            scoped[peid]",
+     "        if scope != TENANT_SCOPE and False:\n            scoped[peid]", [ET(E_FIXTURE), ET(E_SCOPE)]),
+    ("a role not on the list counts as privileged", ENC, "        elif privileged:\n", "        else:\n",
+     [ET(E_FIXTURE), ET(E_OFF_LIST), ET(E_GUEST, "no-privileged-role")]),
+    ("a role privileged by its own ID only, not its template ID", ENC,
+     "    return PRIVILEGED.get(key.lower()) or PRIVILEGED.get(d[\"id\"].lower())",
+     "    return PRIVILEGED.get(d[\"id\"].lower())", [ET(E_OFF_LIST)]),
+    ("a group's roles not passed to its members", ENC, "                held |= direct.get(g, set())\n",
+     "                pass\n", [ET(E_FIXTURE), ET(E_GROUP), ET(E_LOOP), ET(E_DEPTH, "five-levels"), ET(E_MEMBERS_KEPT)]),
+    ("a walk of four levels", ENC, "MAX_DEPTH = 5\n", "MAX_DEPTH = 4\n", [ET(E_DEPTH, "five-levels")]),
+    ("a walk of six levels", ENC, "MAX_DEPTH = 5\n", "MAX_DEPTH = 6\n", [ET(E_DEPTH, "six-levels")]),
+    ("a deeper chain not noted", ENC, "        if any(g not in passed for x in frontier for g in parents.get(x, ())):",
+     "        if False:", [ET(E_DEPTH, "six-levels")]),
+    ("a loop of groups read as a deeper chain", ENC,
+     "        if any(g not in passed for x in frontier for g in parents.get(x, ())):",
+     "        if any(True for x in frontier for g in parents.get(x, ())):", [ET(E_LOOP)]),
+    ("an application holds the roles of every service principal", ENC,
+     "for sid, _ in sps if app and attrs[sid][\"app_id\"] == app", "for sid, _ in sps if app", [ET(E_NO_SP_ROLE)]),
+    ("an application holds none of the roles of its service principal", ENC,
+     "        attrs[aid][\"privileged_roles\"] = sorted({r for sid",
+     "        attrs[aid][\"privileged_roles\"] = [] or sorted(set() and {r for sid",
+     [ET(E_FIXTURE), *(ET(E_OWNER, c) for c in ("as-recorded", "owner-is-a-service-principal"))]),
+    ("an owner's edge walked the wrong way", ENT_PATHS, 'dir = "out"\nto = ["entra_application", "service_principal"]',
+     'dir = "in"\nto = ["entra_application", "service_principal"]', [ET(E_OWNER, "as-recorded"), ET(E_OWNER, "no-owner")]),
+    ("a represents edge for any appId", ENC,
+     "            if app and attrs[aid][\"app_id\"] == app:\n                edge(\"represents\"",
+     "            if app:\n                edge(\"represents\"", [ET(E_NO_SP_ROLE)]),
+    ("an assignment of a role definition the snapshot does not list counts silently", ENC,
+     "        if did not in defs:\n            tenant_notes.append(",
+     "        if did not in defs:\n            continue\n            tenant_notes.append(", [ET(E_ASSIGN, "unknown-role")]),
+    ("an assignment to a principal the snapshot does not hold not noted", ENC,
+     "            tenant_notes.append(f\"the role {role} is assigned to",
+     "            continue\n            tenant_notes.append(f\"the role {role} is assigned to",
+     [ET(E_ASSIGN, "unknown-principal"), ET(E_ASSIGN, "an-application")]),
+    ("an assignment to an application read as one to a principal", ENC,
+     "        if pid not in kinds or kinds[pid] == \"entra_application\":", "        if pid not in kinds:",
+     [ET(E_ASSIGN, "an-application")]),
+    # Members and owners.
+    ("a member the snapshot does not hold, or holds as another type, gets an edge", ENC,
+     "            if etype is None or kinds.get(mid) != etype:", "            if etype is None:",
+     [ET(E_MEMBER_PLACE, "unknown-user"), ET(E_MEMBER_PLACE, "listed-as-another-type")]),
+    ("a member of a type not read is skipped with no note", ENC, "            if mtype in SKIPPED_MEMBERS:\n",
+     "            if mtype in SKIPPED_MEMBERS or mtype not in MEMBER_TYPES:\n",
+     [ET(E_MEMBER_PLACE, "other-type"), ET(E_MEMBER_PLACE, "no-type")]),
+    ("a device member noted", ENC, "            if mtype in SKIPPED_MEMBERS:\n                continue\n", "",
+     [ET(E_MEMBER_PLACE, c) for c in ("unknown-user", "listed-as-another-type", "other-type", "no-type")]),
+    ("an owner the snapshot does not hold gets an edge", ENC,
+     "            if etype is None or kinds.get(oid) != etype:", "            if etype is None:",
+     [ET(E_OWNER_PLACE, "unknown-user")]),
+    ("a group read as an owner", ENC,
+     'OWNER_TYPES = {"#microsoft.graph.user": "entra_user", "#microsoft.graph.servicePrincipal": "service_principal"}',
+     'OWNER_TYPES = {"#microsoft.graph.user": "entra_user", "#microsoft.graph.servicePrincipal": "service_principal",'
+     ' "#microsoft.graph.group": "entra_group"}', [ET(E_OWNER_PLACE, "group")]),
+    ("a member list that could not be read read as a list", ENC, '        if _error(e["members"]):\n',
+     "        if False:\n", [ET(E_MEMBERS_KEPT), ET(E_MEMBERS_FIRST), ET(E_ROUNDTRIP)]),
+    ("the members last read dropped when the list could not be read", ENC, '            keep(gid, "member_of")\n',
+     "", [ET(E_MEMBERS_KEPT)]),
+    ("a membership kept from an earlier read gives no role", ENC,
+     '                    parents.setdefault(x["src"], set()).add(gid)\n', "                    pass\n",
+     [ET(E_MEMBERS_KEPT)]),
+    ("a membership kept from an earlier read not noted", ENC, "                if g in kept:\n                    notes",
+     "                if False:\n                    notes", [ET(E_MEMBERS_KEPT)]),
+    ("the owners last read dropped when the list could not be read", ENC, '            keep(target, "owns")\n', "",
+     [ET(E_OWNERS_KEPT)]),
+    ("a privileged group whose members could not be read not named", ENC, "        if held and gid in kept:\n",
+     "        if False:\n", [ET(E_MEMBERS_KEPT), ET(E_MEMBERS_FIRST)]),
+    ("a privileged group whose member list may leave out service principals not named", ENC, "        elif held:\n",
+     "        elif False:\n", [ET(E_FIXTURE), ET(E_HOSTILE)]),
+    # Users and Conditional Access.
+    ("a userType that is not read taken as given", ENC, "        if utype not in USER_TYPES:\n", "        if False:\n",
+     [ET(E_GUEST, "type-not-read")]),
+    ("a flag that is not true or false kept as given", ENC,
+     '    notes.append(f"{label} {_shown(value, 20)} is not a value the collector reads")\n    return None\n',
+     '    notes.append(f"{label} {_shown(value, 20)} is not a value the collector reads")\n    return value\n',
+     [ET(E_MFA_UNREAD, "security-defaults-value-not-read")]),
+    ("a guest's enabled flag not read counts as disabled", ENT_POSTURE,
+     '{ attr = "account_enabled", op = "ne", value = false }', '{ attr = "account_enabled", op = "eq", value = true }',
+     [ET(E_GUEST, "enabled-not-read")]),
+    ("a user type not read counts as a member", ENT_POSTURE, '{ attr = "user_type", op = "ne", value = "Member" }',
+     '{ attr = "user_type", op = "eq", value = "Guest" }', [ET(E_GUEST, "type-not-read")]),
+    ("POST-ENTRA-002 does not test the enabled flag", ENT_POSTURE,
+     'where = [{ attr = "account_enabled", op = "ne", value = false }, ', "where = [", [ET(E_GUEST, "disabled")]),
+    ("POST-ENTRA-002 does not test the user type", ENT_POSTURE, '{ attr = "user_type", op = "ne", value = "Member" },\n',
+     "\n", [ET(E_FIXTURE), ET(E_GUEST, "member")]),
+    ("POST-ENTRA-002 does not test the roles", ENT_POSTURE,
+     '{ attr = "user_type", op = "ne", value = "Member" },\n         { attr = "privileged_roles", op = "nonempty" }]',
+     '{ attr = "user_type", op = "ne", value = "Member" }]', [ET(E_FIXTURE), ET(E_GUEST, "no-privileged-role")]),
+    ("a report-only policy counts", ENC, '    if state != "enabled":\n',
+     '    if state not in ("enabled", "enabledForReportingButNotEnforced"):\n',
+     [ET(E_FIXTURE), ET(E_MFA, "as-recorded")]),
+    ("a disabled policy counts", ENC, '    if state != "enabled":\n        return None\n', "",
+     [ET(E_MFA, "policy-disabled")]),
+    ("security defaults on do not count", ENC, '    if defaults is True or "required" in (answers or []):',
+     '    if "required" in (answers or []):',
+     [ET(E_MFA, "security-defaults-on"), ET(E_MFA_UNREAD, "conditional-access-not-read-but-security-defaults-on")]),
+    ("a policy that requires it does not decide", ENC, '    if defaults is True or "required" in (answers or []):',
+     "    if defaults is True:",
+     [ET(E_MFA, c) for c in ("policy-enabled", "mfa-and-another-control", "excludes-users", "excludes-guests")]
+     + [ET(E_MFA_UNREAD, "security-defaults-not-read-but-a-policy-requires-it")]),
+    ("an answer that could not be read reads as not required", ENC,
+     '    if defaults is None or answers is None or "unread" in answers:\n', "    if False:\n",
+     [ET(E_MFA_UNREAD, c) for c in E_UNREAD] + [ET(E_MFA, "authentication-strength")]),
+    ("an answer that could not be read reads as required", ENC, '        return defaults, "not evaluated"',
+     '        return defaults, "required"', [ET(E_MFA_UNREAD, c) for c in E_UNREAD]),
+    ("a policy for one application counts", ENC, '    if "All" not in inc_users or "All" not in inc_apps:',
+     '    if "All" not in inc_users:', [ET(E_MFA, "policy-for-one-application")]),
+    ("a policy for some users counts", ENC, '    if "All" not in inc_users or "All" not in inc_apps:',
+     '    if "All" not in inc_apps:', [ET(E_FIXTURE), ET(E_MFA, "as-recorded")]),
+    ("a policy with no grant controls is not read", ENC, "    if grant is None:\n        return None\n", "",
+     [ET(E_MFA, "no-grant-controls")]),
+    ("mfa or another control counts", ENC,
+     '    if "mfa" not in controls or (operator == "OR" and set(controls) != {"mfa"}):',
+     '    if "mfa" not in controls:', [ET(E_MFA, "mfa-or-another-control")]),
+    ("mfa and another control does not count", ENC,
+     '    if "mfa" not in controls or (operator == "OR" and set(controls) != {"mfa"}):',
+     '    if "mfa" not in controls or set(controls) != {"mfa"}:', [ET(E_MFA, "mfa-and-another-control")]),
+    ("a policy that applies only under further conditions counts", ENC,
+     "    if narrowing:\n        tenant_notes.append(", "    if False:\n        tenant_notes.append(",
+     [ET(E_MFA, "only-for-risky-sign-ins"), ET(E_MFA, "only-for-some-client-apps")]),
+    ("client app types not read", ENC, '    if cond.get("clientAppTypes") not in WIDE_CLIENT_APPS:\n', "    if False:\n",
+     [ET(E_MFA, "only-for-some-client-apps")]),
+    ("an authentication strength read as no MFA", ENC,
+     '        if grant.get("authenticationStrength") not in (None, {}) and not narrowing:', "        if False:",
+     [ET(E_MFA, "authentication-strength")]),
+    ("excluded users not noted", ENC, "    if excluded:\n", "    if False:\n",
+     [ET(E_MFA, "excludes-users"), ET(E_MFA, "excludes-guests")]),
+    ("excluded guests not noted", ENC, '    if users.get("excludeGuestsOrExternalUsers") not in (None, {}):\n',
+     "    if False:\n", [ET(E_MFA, "excludes-guests")]),
+    ("a policy that is not an object read as none", ENC,
+     '        tenant_notes.append("Conditional Access: a policy that is not an object could not be read")\n'
+     '        return "unread"',
+     '        tenant_notes.append("Conditional Access: a policy that is not an object could not be read")\n'
+     "        return None", [ET(E_MFA_UNREAD, "policy-not-an-object")]),
+    ("a state that could not be read read as none", ENC,
+     '        tenant_notes.append(f"{label}: its state {_shown(state, 40)} could not be read")\n        return "unread"',
+     '        tenant_notes.append(f"{label}: its state {_shown(state, 40)} could not be read")\n        return None',
+     [ET(E_MFA_UNREAD, "policy-state-not-read")]),
+    ("users that could not be read read as none", ENC,
+     'its users or applications have a form the collector does not read")\n        return "unread"',
+     'its users or applications have a form the collector does not read")\n        return None',
+     [ET(E_MFA_UNREAD, "policy-users-not-read")]),
+    ("grant controls that could not be read read as none", ENC,
+     'its grant controls have a form the collector does not read")\n        return "unread"',
+     'its grant controls have a form the collector does not read")\n        return None',
+     [ET(E_MFA_UNREAD, "policy-grant-not-read")]),
+    ("security defaults that could not be read read as an answer", ENC, "    if _error(sd):\n", "    if False:\n",
+     [ET(E_MFA_UNREAD, "security-defaults-not-read")]),
+    ("Conditional Access that could not be read read as a list", ENC, "    if _error(ca):\n", "    if False:\n",
+     [ET(E_MFA_UNREAD, "conditional-access-not-read")]),
+    # Client secrets.
+    ("a secret of exactly 365 days counts", ENC, "        if seconds_between(at, end) > LONG_LIVED_SECONDS:",
+     "        if seconds_between(at, end) >= LONG_LIVED_SECONDS:", [ET(E_SECRET, "365-days")]),
+    ("a secret counts only past 366 days", ENC, "LONG_LIVED_SECONDS = 365 * 24 * 3600",
+     "LONG_LIVED_SECONDS = 366 * 24 * 3600", [ET(E_SECRET, "365-days-and-a-second")]),
+    ("a secret judged at the clock's time, not the snapshot's", ENC,
+     '"long_lived_secrets": _long_lived(a, at, n)', '"long_lived_secrets": _long_lived(a, "2027-11-14T10:00:00Z", n)',
+     [ET(E_SECRET, c) for c in ("2028", "365-days-and-a-second", "365-days", "180-days")]),
+    ("a secret whose end could not be read not noted", ENC,
+     "            notes.append(f\"client secret {key}: its end date {_shown(c.get('endDateTime'), 40)} could not be"
+     " read\")\n", "", [ET(E_SECRET_END, c) for c in ("text", "null", "missing")]),
+    ("secrets of another form not noted", ENC,
+     '        notes.append("client secrets: not in the answer, or of a form the collector does not read")\n', "",
+     [ET(E_SECRET_FORM)]),
+    ("POST-ENTRA-004 opens on an application without long-lived secrets", ENT_POSTURE,
+     'where = [{ attr = "long_lived_secrets", op = "nonempty" }]', 'where = [{ attr = "long_lived_secrets", op = "empty" }]',
+     [ET(E_FIXTURE), ET(E_SECRET, "2028"), ET(E_SECRET, "180-days")]),
+    # The path rule and the walk.
+    ("the owner's own roles not tested", ENT_PATHS, 'start_where = [{ attr = "privileged_roles", op = "empty" }]\n', "",
+     [ET(E_FIXTURE), ET(E_OWNER, "owner-privileged"), ET(E_OWNER, "privileged-service-principal-owner")]),
+    ("a path rule's start filter ignored", V2 + "paths.py",
+     '            if all(R.check(c, start["attrs"]) for c in rule.get("start_where", [])):', "            if True:",
+     [ET(E_FIXTURE), ET(E_OWNER, "owner-privileged")]),
+    ("only a user may own", ENT_PATHS, 'start = ["entra_user", "service_principal"]', 'start = "entra_user"',
+     [ET(E_OWNER, "owner-is-a-service-principal")]),
+    ("only an application may be owned", ENT_PATHS, 'to = ["entra_application", "service_principal"]',
+     'to = "entra_application"', [ET(E_FIXTURE), ET(E_OWNER, "as-recorded")]),
+    ("a hop's list of types compared as one type", V2 + "paths.py", '    if ent["type"] not in R.types(hop["to"]):',
+     '    if ent["type"] != hop["to"]:', [ET(E_FIXTURE)]),
+    ("a path rule's start list taken as one type", V2 + "paths.py", '    for etype in R.types(rule["start"]):',
+     '    for etype in [rule["start"]]:', [ET(E_FIXTURE)]),
+    ("an Entra principal's notes left off a path finding", V2 + "paths.py",
+     'NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")',
+     'NODE_NOTES = ("iam_role",)', [ET(E_OWNERS_KEPT)]),
+    ("an Entra finding drops what was not read", V2 + "posture.py",
+     'NOTED += ("entra_tenant", "entra_user", "entra_group", "entra_application", "service_principal")\n', "",
+     [ET(E_FIXTURE), ET(E_GUEST, "enabled-not-read")]),
+    ("a list of types with an unknown type", RULES,
+     " and all(_is(v, ENTITY_TYPES) for v in value) and len(set(value)) == len(value))",
+     " and len(set(map(str, value))) == len(value))", [ET(E_LOADER, "an-unknown-type-in-a-list")]),
+    ("an empty list of types", RULES, "(isinstance(value, list) and bool(value)", "(isinstance(value, list)",
+     [ET(E_LOADER, "an-empty-list")]),
+    ("a type twice in a list", RULES, " and len(set(value)) == len(value))", ")", [ET(E_LOADER, "a-type-twice")]),
+    ("a hop's condition checked on its first type only", RULES,
+     '                for t in types(h["to"]):\n                    _cond(c, rule, t)',
+     '                _cond(c, rule, types(h["to"])[0])', [ET(E_LOADER, "an-attr-one-type-lacks")]),
+    ("a start condition checked on its first type only", RULES,
+     '            for t in types(rule["start"]):\n                _cond(c, rule, t)',
+     '            _cond(c, rule, types(rule["start"])[0])', [ET(E_LOADER, "a-start-attr-one-type-lacks")]),
+    ("a start filter that is not a list", RULES,
+     '        _need(isinstance(rule.get("start_where", []), list), rule, "start_where must be a list")\n', "",
+     [ET(E_LOADER, "start-where-not-a-list")]),
+    ("a rule touches the first type of a hop only", RULES, '            ents.update(types(h["to"]))',
+     '            ents.add(types(h["to"])[0])', [ET(E_LOADER, c) for c in sorted(
+         ("an-unknown-type-in-a-list", "an-empty-list", "a-type-twice", "an-attr-one-type-lacks",
+          "a-start-attr-one-type-lacks", "start-where-not-a-list"))]),
+    ("a rule touches the first type of its start only", RULES, '        ents.update(types(rule["start"]))',
+     '        ents.add(types(rule["start"])[0])', [ET(E_LOADER, "an-empty-list")]),
+    ("a twin loses its rule's start filter", RULES,
+     '        **({"start_where": rule["start_where"]} if "start_where" in rule else {}),\n', "",
+     [ET(E_LOADER, "a-type-twice")]),
+    # The model's tables.
+    ("a pair of owns not declared", SCHEMA, '              ("service_principal", "entra_application"), ("service_principal", "service_principal"))),',
+     '              ("service_principal", "entra_application"))),', [ET(E_PAIRS)]),
+    ("an Entra type with no source", SCHEMA, '    "directory_role": ("entra.state",),\n', "",
+     [T("test_type_sources_name_the_collector_of_every_entity_and_edge_in_the_models", SOURCES)]),
+    ("Entra facts never go stale", SCHEMA, '    "entra.state": 24 * 3600,\n', '    "entra.state": None,\n', [ET(E_STALE)]),
+    ("the Entra collector not in the source lines", V2 + "render.py",
+     'COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")',
+     'COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state")', [ET(E_SOURCE)]),
+    ("the source line leaves out service principals a member list may leave out", ENC,
+     '    "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"\n'
+     '    " (a known issue), so a role a service principal holds through a group may not show",\n', "",
+     [ET(E_SOURCE)]),
+    ("the privileged role of a principal not named in its finding", SCHEMA,
+     '    ("service_principal", "privileged_roles"): "holds the privileged role ",\n', "", [ET(E_FIXTURE)]),
+    ("the privileged role of a user not named in its finding", SCHEMA,
+     '    ("entra_user", "privileged_roles"): "holds the privileged role ",\n', "", [ET(E_FIXTURE)]),
+    ("a long-lived secret not named in its finding", SCHEMA, '    ("entra_application", "long_lived_secrets"): "it has a ",\n',
+     "", [ET(E_FIXTURE)]),
+    # The collector's checks.
+    ("a file of another format read", ENC,
+     '    need(isinstance(data, dict) and data.get("format") == FORMAT, "entra", f"format must be {FORMAT!r}")',
+     '    need(isinstance(data, dict), "entra", f"format must be {FORMAT!r}")', [ET(E_MALFORMED, "not-the-format")]),
+    ("an organization without an id read", ENC,
+     '    need(isinstance(org, dict) and _guid(org.get("id")), "entra", "the organization needs an id of GUID form")',
+     '    need(isinstance(org, dict), "entra", "the organization needs an id of GUID form")',
+     [ET(E_MALFORMED, "organization-without-an-id")]),
+    ("a list not collected read", ENC, '    need(not missing, "entra", f"{\', \'.join(missing)} not collected")',
+     '    need(True, "entra", f"{\', \'.join(missing)} not collected")', [ET(E_MALFORMED, "a-list-not-collected")]),
+    ("a list that is not a list read", ENC, '        need(isinstance(data[key], list), "entra", f"{key} must be a list")',
+     '        need(True, "entra", f"{key} must be a list")', [ET(E_MALFORMED, "a-list-not-a-list")]),
+    ("an id that is not a GUID read", ENC,
+     '        need(isinstance(obj, dict) and _guid(obj.get("id")), "entra", f"{what}: an entry lacks an id of GUID form")',
+     '        need(isinstance(obj, dict) and isinstance(obj.get("id"), str), "entra", f"{what}: an entry lacks an id of'
+     ' GUID form")', [ET(E_MALFORMED, "an-id-not-a-guid")]),
+    ("one id listed twice read", ENC,
+     "        need(obj[\"id\"].lower() not in seen, \"entra\", f\"{what}: the id {obj['id']} is listed twice\")",
+     "        need(True, \"entra\", f\"{what}: the id {obj['id']} is listed twice\")",
+     [ET(E_MALFORMED, "one-id-twice"), ET(E_MALFORMED, "one-id-in-two-lists")]),
+    ("an entry without its member list read", ENC,
+     "            need(isinstance(e, dict) and inner in e and list_key in e, \"entra\",",
+     "            need(isinstance(e, dict) and inner in e, \"entra\",", [ET(E_MALFORMED, "a-group-without-its-members")]),
+    ("members and owners not checked", ENC, "            if not _error(e[list_key]):\n                _refs(",
+     "            if False:\n                _refs(", [ET(E_MALFORMED, "a-member-without-a-guid"),
+                                                   ET(E_MALFORMED, "owners-not-a-list")]),
+    ("two applications with one appId read", ENC,
+     '    need(len(app_ids) == len(set(app_ids)), "entra", "applications: two applications have one appId")',
+     '    need(True, "entra", "applications: two applications have one appId")',
+     [ET(E_MALFORMED, "two-applications-with-one-app-id")]),
+    ("a role definition listed twice read", ENC,
+     "        need(d[\"id\"].lower() not in roles, \"entra\", f\"role_definitions: the id {d['id']} is listed twice\")",
+     "        need(True, \"entra\", f\"role_definitions: the id {d['id']} is listed twice\")",
+     [ET(E_MALFORMED, "a-role-definition-twice")]),
+    ("an assignment without a principal read", ENC, '        need(isinstance(a, dict) and _guid(a.get("principalId")) and ',
+     "        need(isinstance(a, dict) and ", [ET(E_MALFORMED, "an-assignment-without-a-principal")]),
+    ("an assignment with an empty scope read", ENC,
+     '             and isinstance(a.get("directoryScopeId"), str) and a["directoryScopeId"], "entra",',
+     '             and isinstance(a.get("directoryScopeId"), str), "entra",',
+     [ET(E_MALFORMED, "an-assignment-with-an-empty-scope")]),
+    ("security defaults of another form read", ENC,
+     '    need(_error(data["security_defaults"]) or isinstance(data["security_defaults"], dict), "entra",',
+     '    need(True, "entra",', [ET(E_MALFORMED, "security-defaults-a-list")]),
+    ("Conditional Access of another form read", ENC,
+     '    need(_error(data["conditional_access"]) or isinstance(data["conditional_access"], list), "entra",',
+     '    need(True, "entra",', [ET(E_MALFORMED, "conditional-access-an-object")]),
+    # Hostile text in notes: each name is quoted and cut.
+    ("a member's type not quoted in its note", ENC, '({_shown(mtype, 60)}) {why}', "({mtype}) {why}", [ET(E_HOSTILE)]),
+    ("an entity's name not quoted in a note", ENC, 'names[eid] = f"{_shown(_name(obj))} ({oid})"',
+     'names[eid] = f"{_name(obj)} ({oid})"', [ET(E_HOSTILE)]),
+    ("a scope not quoted in its note", ENC, "assigned at the scope {_shown(scope)}", "assigned at the scope {scope}",
+     [ET(E_HOSTILE)]),
+    # The command line and the manifest.
+    ("an Entra manifest without a tenant read", V2 + "collectors/manifest.py",
+     '        if not isinstance(m.get("tenant_id"), str):\n', "        if False:\n", [ET(E_MANIFEST)]),
+    ("an Entra manifest whose map is not read", V2 + "collectors/manifest.py",
+     "        if not (isinstance(ne, dict) and all(isinstance(v, str) for v in ne.values())):\n"
+     '            raise CollectorError(f"{what}: manifest not_evaluated is not a map of item to code")',
+     "        if False:\n"
+     '            raise CollectorError(f"{what}: manifest not_evaluated is not a map of item to code")', [ET(E_MANIFEST)]),
+    ("an Entra manifest's item printed raw", CLI, 'print(f"{term(item)} not read ({term(code)}); shown as not evaluated")',
+     'print(f"{item} not read ({code}); shown as not evaluated")', [ET(E_MANIFEST)]),
+    ("an Entra manifest's lines not printed", CLI,
+     '                print(f"{term(item)} not read ({term(code)}); shown as not evaluated")\n', "", [ET(E_ROUNDTRIP)]),
+    ("an Entra file and directory taken together", CLI,
+     '    if a.entra_export and a.entra:\n', "    if False:\n", [ET(E_MANIFEST)]),
+    ("the export's not-evaluated lines not printed", "src/codeguardian/export/__main__.py",
+     '                print(f"{term(item)} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)\n',
+     "                pass\n", [ET(E_ROUNDTRIP)]),
+    # The export.
+    ("an az call with another method allowed", EXPORT, 'argv[2:5] == ["--method", "get", "--url"]',
+     'argv[2] == "--method" and argv[4] == "--url"', [ET(E_RUN)]),
+    ("an az call with more arguments allowed", EXPORT, 'argv[6:] == ["--output", "json"]', 'argv[6:7] == ["--output"]',
+     [ET(E_RUN)]),
+    ("a URL matched by its start only", EXPORT, "and any(p.fullmatch(argv[5]) for p in AZ_READS))",
+     "and any(p.match(argv[5]) for p in AZ_READS))", [ET(E_RUN)]),
+    ("a skiptoken of any text allowed", EXPORT, "\\$skiptoken=[A-Za-z0-9%._~-]{{1,4096}}", "\\$skiptoken=.{{1,4096}}",
+     [ET(E_RUN)]),
+    ("a next link followed as given", EXPORT, "    call = urlsplit(GRAPH + path)\n    nxt = ",
+     "    return link\n    call = urlsplit(GRAPH + path)\n    nxt = ", [ET(E_NEXT, c) for c in E_NEXT_CASES] + [ET(E_FOLLOWS)]),
+    ("a next link to another scheme followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
+     "    if (call.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,", [ET(E_NEXT, "plain-http")]),
+    ("a next link to another host followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
+     "    if (nxt.scheme, call.netloc, nxt.path, nxt.fragment) != (call.scheme,",
+     [ET(E_NEXT, "other-host"), ET(E_NEXT, "a-port")]),
+    ("a next link to another path followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
+     "    if (nxt.scheme, nxt.netloc, call.path, nxt.fragment) != (call.scheme,",
+     [ET(E_NEXT, c) for c in ("other-version", "other-path", "dot-dot")]),
+    ("a next link with a fragment followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
+     '    if (nxt.scheme, nxt.netloc, nxt.path, "") != (call.scheme,', [ET(E_NEXT, "a-fragment")]),
+    ("a next link with two tokens followed", EXPORT, "    if len(added) != 1 or", "    if len(added) > 1 and False or",
+     [ET(E_NEXT, "two-tokens"), ET(E_NEXT, "no-token")]),
+    ("a next link that changes the query followed", EXPORT,
+     " or [kv for kv in params if kv not in added] != parse_qsl(call.query, keep_blank_values=True)", "",
+     [ET(E_NEXT, "another-parameter")]),
+    ("a next link with an empty token followed", EXPORT, "            or not added[0][1] or (", "            or (",
+     [ET(E_NEXT, "empty-token")]),
+    ("a skip that is not a number followed", EXPORT,
+     ' or (added[0][0] == "$skip" and not re.fullmatch(r"[0-9]{1,9}", added[0][1])):', ":",
+     [ET(E_NEXT, "skip-not-a-number")]),
+    ("a refused next link recorded as bad output", EXPORT, '        return _error("NextLinkRefused", str(exc)[:300])',
+     '        return _error("BadOutput", str(exc)[:300])', [ET(E_NEXT, "other-host")]),
+    ("a list longer than the page limit cut short", EXPORT,
+     '    raise ExportError(f"{what}: more than {ENTRA_MAX_PAGES} pages")', "    return items", [ET(E_FOLLOWS)]),
+    ("an answer without a value list read as empty", EXPORT,
+     '            raise ExportError(f"{what}: the answer has no value list")', "            return items",
+     [ET(E_TOP, f"no-value-{c}") for c in E_TOP_CALLS if c != "organization"]
+     + [ET(E_ONE, f"wrong-shape-{c}") for c in ("members", "application-owners", "service-principal-owners",
+                                                 "conditional-access")]),
+    ("a failed list read as empty", EXPORT,
+     '    return run_json(["az", "rest", "--method", "get", "--url", url, "--output", "json"], what, AZ_TIMEOUT)',
+     '    try:\n        return run_json(["az", "rest", "--method", "get", "--url", url, "--output", "json"], what,'
+     ' AZ_TIMEOUT)\n    except ExportError:\n        return {"value": [], "isEnabled": False}',
+     [ET(E_TOP, f"{a}-{c}") for a in ("error", "not-json") for c in E_TOP_CALLS if c != "organization"]
+     + [ET(E_ONE, f"{a}-{c}") for a in ("403", "404", "timeout", "not-json") for c in E_ITEMS]),
+    ("an organization answer that could not be read replaced by a tenant", EXPORT,
+     '    orgs = _objects("organization", ("id", "displayName"))\n',
+     '    try:\n        orgs = _objects("organization", ("id", "displayName"))\n    except ExportError:\n'
+     '        orgs = [{"id": "00000000-0000-0000-0000-0000000000a1"}]\n',
+     [ET(E_TOP, f"{a}-organization") for a in ("error", "not-json", "no-value", "not-an-object")]),
+    ("an organization answer with no tenant read", EXPORT, "    if len(orgs) != 1:\n", "    if len(orgs) > 1:\n",
+     [ET(E_TWO_ORGS)]),
+    ("two tenants read as one", EXPORT, "    if len(orgs) != 1:\n", "    if not orgs:\n", [ET(E_TWO_ORGS)]),
+    ("an older Entra snapshot applied", PL, "        elif last is not None and at < last:", "        elif False:",
+     [ET(E_REPEAT)]),
+    ("an Entra object the list leaves out kept", ENC, "    gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)\n",
+     "    gone_e, gone_x = [], []\n", [ET(E_GONE)]),
+    ("an id that is not a GUID passed on", EXPORT,
+     '        if not (isinstance(i, dict) and isinstance(i.get("id"), str) and GUID.fullmatch(i["id"])):',
+     '        if not (isinstance(i, dict) and isinstance(i.get("id"), str)):',
+     [ET(E_IDS, c) for c in ("users", "groups", "applications", "service_principals", "role_definitions")]),
+    ("a list entry that is not an object read", EXPORT,
+     '        if not (isinstance(i, dict) and isinstance(i.get("id"), str) and GUID.fullmatch(i["id"])):',
+     '        if not (isinstance(i.get("id"), str) and GUID.fullmatch(i["id"])):',
+     [ET(E_TOP, f"not-an-object-{c}") for c in E_TOP_CALLS if c != "role_assignments"]),
+    ("an assignment that is not an object read", EXPORT,
+     '    if not all(isinstance(a, dict) for a in assignments):\n        raise ExportError("role_assignments: an entry'
+     ' is not an object")\n', "", [ET(E_TOP, "not-an-object-role_assignments")]),
+    ("a member or owner without a GUID passed on", EXPORT,
+     '    if not all(isinstance(i, dict) and isinstance(i.get("id"), str) and GUID.fullmatch(i["id"]) for i in items):',
+     '    if not all(isinstance(i, dict) for i in items):', [ET(E_FORMS)]),
+    ("an answer kept whole", EXPORT, "    return {k: obj[k] for k in keys if k in obj}", "    return dict(obj)",
+     [ET(E_ROUNDTRIP)]),
+    ("a credential kept whole", EXPORT, "    return [_keep(c, CREDENTIAL_KEYS) for c in creds]", "    return creds",
+     [ET(E_ROUNDTRIP)]),
+    ("credentials of another form kept", EXPORT,
+     "    if not (isinstance(creds, list) and all(isinstance(c, dict) for c in creds)):\n        return None",
+     "    if False:\n        return None", [ET(E_FORMS)]),
+    ("a policy kept whole", EXPORT, "    return [_keep(p, POLICY_KEYS) if isinstance(p, dict) else p for p in items]",
+     "    return items", [ET(E_ROUNDTRIP)]),
+    ("security defaults of another form read", EXPORT,
+     '    if not isinstance(data, dict):\n        raise ExportError("security defaults: the answer is not an object")\n',
+     "", [ET(E_ONE, "wrong-shape-security-defaults")]),
+    ("Graph's error code not read", EXPORT, "        m = GRAPH_ERROR.search(exc.stderr)", "        m = None",
+     [ET(E_ROUNDTRIP)] + [ET(E_ONE, f"{a}-{c}") for a in ("403", "404") for c in E_ITEMS]),
+    ("output that is not JSON stops the export", EXPORT, '        return _error("BadOutput", str(exc)[:300])\n\n\ndef _refs',
+     "        raise\n\n\ndef _refs", [ET(E_ONE, f"not-json-{c}") for c in E_ITEMS]),
+    ("an unread member or owner list not in the manifest", EXPORT,
+     '            if isinstance(answer, dict):\n                not_evaluated[what]',
+     "            if False:\n                not_evaluated[what]",
+     [ET(E_ROUNDTRIP)] + [ET(E_ONE, f"403-{c}") for c in ("members", "application-owners", "service-principal-owners")]),
+    ("unread security defaults or policies not in the manifest", EXPORT,
+     '        if isinstance(data[key], dict) and set(data[key]) == {"Error"}:\n', "        if False:\n",
+     [ET(E_ONE, f"{a}-{c}") for a in ("timeout", "wrong-shape") for c in ("security-defaults", "conditional-access")]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -2899,7 +3362,7 @@ def chain_tests():
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
-                       (TR, lambda n: True), (OD, lambda n: True)):
+                       (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -2925,9 +3388,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -2960,7 +3423,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust and OIDC tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC and Entra ID tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

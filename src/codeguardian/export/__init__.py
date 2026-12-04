@@ -112,7 +112,7 @@ def allowed(argv):
     if tuple(argv[:2]) == ("gh", "api"):
         return len(argv) == 3 and any(p.fullmatch(argv[2]) for p in GH_READS)
     if tuple(argv[:2]) == ("az", "rest"):
-        return (len(argv) == 8 and argv[2:5] == ["--method", "get", "--url"] and argv[6:] == ["--output", "json"]
+        return (argv[2:5] == ["--method", "get", "--url"] and argv[6:] == ["--output", "json"]
                 and any(p.fullmatch(argv[5]) for p in AZ_READS))
     return any(tuple(argv[:len(p)]) == p for p in READ_ONLY)
 
@@ -489,8 +489,8 @@ def _next_url(path, link, what):
     """The URL of the next page: the same call with only its $skiptoken or $skip added. A link
     to another host, version or path, or one that changes the query, is not followed."""
     call = urlsplit(GRAPH + path)
-    nxt = urlsplit(link) if isinstance(link, str) else None
-    if nxt is None or (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme, call.netloc, call.path, ""):
+    nxt = urlsplit(str(link))
+    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme, call.netloc, call.path, ""):
         raise NextLinkRefused(f"{what}: the next page link is not the same call, so it was not followed")
     params = parse_qsl(nxt.query, keep_blank_values=True)
     added = [(k, v) for k, v in params if k in ("$skiptoken", "$skip")]
