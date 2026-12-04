@@ -60,6 +60,18 @@ frameworks = []
 entity = "iam_user"
 where = [{ attr = "not_evaluated", op = "nonempty" }]
 
+# trust_error is set exactly when trust_subjects is None: the trust policy could not be
+# read. IRSA then keeps the edge of a service account that names the role, marked.
+[[rule]]
+id = "POST-IAM-007"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "A role's trust policy could not be read, so who can take the role is not known"
+frameworks = []
+entity = "iam_role"
+where = [{ attr = "trust_error", op = "nonempty" }]
+
 [[rule]]
 id = "POST-K8S-001"
 version = 1

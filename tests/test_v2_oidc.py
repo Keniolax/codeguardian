@@ -241,7 +241,7 @@ def test_trust_pinned_to_an_environment_named_in_full_is_closed_and_says_its_pro
     assert [p for p in paths(store) if p[1] == "payments-release"] == []
     # The source line names what the GitHub export does not read.
     line = next(x for x in render.sources(store, NOW) if "github.state" in x)
-    assert "environments and their protection rules" in line and "OIDC subject template" in line
+    assert "the protection of branches other than the default branch" in line and "OIDC subject template" in line
     # Only branches and tags are refs: a name with a space, which git refuses in a ref, is
     # still the name of an environment.
     store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", PAY_DEPLOY + "environment:Production EU"))
@@ -520,8 +520,11 @@ def test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy
         statement(data, "payments-deploy")["Condition"] = {}
 
     store, _ = oidc_model(tmp_path, edit_iam=no_sub)
+    # The IRSA reader (slice 2i) cannot read a web-identity statement with no condition on
+    # sub, so the role's findings say so too.
     assert opened(store)["payments-deploy"] == ["its trust admits GitHub Actions of repositories of any owner (trust"
-                                                " statement 0 reads no condition on the sub claim)"]
+                                                " statement 0 reads no condition on the sub claim)",
+                                                "trust policy could not be read: statement 0: no condition on :sub"]
     # Each edge of such a trust records it too.
     wild = [a["wildcards"] for (r, role), a in deploys(store).items() if role == "payments-deploy"]
     assert len(wild) == 3 and all("repositories of any owner (trust statement 0)" in w for w in wild), wild

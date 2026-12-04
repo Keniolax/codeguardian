@@ -38,7 +38,7 @@ What it does not read, and how each shows instead of a silent deny:
   in the plan, shared with IRSA).
 """
 
-from .policy import _list, action_matches, statements
+from .policy import _list, action_matches
 
 ISSUER = "token.actions.githubusercontent.com"
 HANDLED = ("StringEquals", "StringLike")
@@ -47,6 +47,11 @@ GATE_ORDER = (OPEN, NOT_EVALUATED, CLOSED)
 WILDCARDS = "*?"
 # Characters git refuses in a ref name, so no branch or tag of a sub claim holds one.
 NOT_IN_REFS = set(" ~^:?*[\\")
+
+
+def statements(doc):
+    st = doc.get("Statement", [])
+    return [st] if isinstance(st, dict) else list(st)
 
 
 def _provider(arn):
@@ -64,7 +69,7 @@ def read_trust(doc):
     list of [operator, values] on the sub key, all of which must hold (each holds when one
     of its values matches); None when no condition on sub was read, so any subject holds."""
     out, anyone = [], []
-    for n, st in enumerate(statements(doc or {})):
+    for n, st in enumerate(statements(doc if isinstance(doc, dict) else {})):
         if not isinstance(st, dict):
             continue
         principal = st.get("Principal")

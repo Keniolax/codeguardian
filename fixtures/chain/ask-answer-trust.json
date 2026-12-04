@@ -1,0 +1,1 @@
+{"query": {"find": "service_account", "where": [{"attr": "irsa_status", "op": "eq", "value": "trust verified"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: service accounts whose IAM role trust is verified."}

@@ -32,7 +32,7 @@ from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
-from .schema import entity_id, finding_id, ts
+from .schema import NOT_EVALUATED, entity_id, finding_id, ts
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE)
 # The collectors whose facts a deploys_to edge joins.
@@ -237,25 +237,35 @@ class Pipeline:
 
     def link(self, at):
         """IRSA: a service account assumes a role when its annotation names the role and
-        the role's trust policy names the service account. Either alone is not enough."""
+        the role's trust policy names the service account. Either alone is not enough.
+
+        A role whose trust policy could not be read (trust_subjects None) may trust the
+        service account or not. The pair keeps its edge, marked, so a path through it stays
+        open with a note, and the service account's irsa_status is "not evaluated"."""
         delta, keep = Delta(), set()
         roles = self.store.entities("iam_role")
         for sa in self.store.entities("service_account"):
             a = sa["attrs"]
             arn = a.get("irsa_role_arn")
             trusting = [r for r in roles
-                        if trusts_service_account(r["attrs"].get("trust_subjects", []), a["namespace"], a["name"])]
+                        if trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]
             linked = [r for r in trusting if r["attrs"]["arn"] == arn]
+            unread = [r for r in roles if r["attrs"]["arn"] == arn and r["attrs"].get("trust_subjects") is None]
             if not arn:
                 status = None
             elif not any(r["attrs"]["arn"] == arn for r in roles):
                 status = "role not in model"
+            elif unread:
+                status = NOT_EVALUATED
             elif not linked:
                 status = "role trust policy does not name this service account"
             else:
                 status = "trust verified"
-            for role in linked:
-                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], {"via": "irsa"}, "link", at)
+            pairs = [(r, {"via": "irsa"}) for r in linked]
+            pairs += [(r, {"via": "irsa", "not_evaluated": [f"trust policy of {r['attrs']['arn']} could not be read"]})
+                      for r in unread]
+            for role, attrs in pairs:
+                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], attrs, "link", at)
                 keep.add(xid)
                 if changed:
                     delta.edge("assumes")

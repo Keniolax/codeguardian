@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr or OIDC files, has no mutant, or any test in the ask
-file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
-source, GitHub, unknown-attr and OIDC files every parametrized case must also have a mutant
-of its own.
+IAM user, source, GitHub, unknown-attr, trust or OIDC files, has no mutant, or any test in the
+ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
+source, GitHub, unknown-attr, trust and OIDC files every parametrized case must also have a
+mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -104,6 +104,74 @@ GH_SOURCE_LINE = 'test_github_source_line_names_what_the_export_does_not_read'
 GH_ARCHIVED = 'test_archived_flag_that_is_not_true_or_false_is_unknown'
 GH_PAGES = 'test_export_reads_every_page_of_a_list'
 GH_MANIFEST_TEXT = 'test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line'
+# Slice 3b: each repository's OIDC subject settings and environments; values kept from an earlier read.
+GH_READ = "test_subject_form_and_environments_are_read_from_the_export"
+GH_CASE = "test_subject_prefix_in_another_letter_case_is_kept_as_given"
+GH_FORM = "test_subject_prefix_that_does_not_fit_its_form_leaves_the_form_not_known"
+GH_DEFAULT = "test_default_template_flag_that_is_not_true_or_false_is_not_known"
+GH_ENV = "test_environment_value_of_another_form_is_not_evaluated"
+GH_OIDC_KEPT = "test_failed_oidc_subject_keeps_the_last_values_and_is_not_evaluated"
+GH_ENV_KEPT = "test_failed_environments_keep_the_last_environments_marked"
+GH_UNREAD = "test_unread_parts_name_every_part_that_answered_an_error"
+GH_NO_LIST = "test_environment_without_a_list_of_unread_parts_is_not_known_for_a_kept_attr"
+GH_HOSTILE_3B = "test_hostile_environment_name_or_subject_prefix_cannot_forge_a_line"
+GH_ENV_FIELDS = "test_export_keeps_a_field_an_environment_answer_leaves_out_out"
+GH_ENV_SHORT = "test_environment_answer_one_page_short_is_that_part_not_evaluated"
+# The review of slice 3b.
+GH_LONG = "test_long_github_text_in_a_note_is_cut_whole_and_keeps_its_closing_quote"
+GH_PRIVATE_ENV = "test_environments_of_a_private_repository_a_listing_leaves_out_are_kept"
+GH_RULE_TYPES = "test_protection_rule_types_are_sorted_and_named_once"
+GH_ENV_EMPTY = "test_environment_with_an_empty_name_is_that_part_not_evaluated"
+FORM_CASES = ("another-owner", "another-repository", "form-flag-missing", "form-flag-not-a-flag",
+              "id-not-a-number", "id-prefix-for-the-name-form", "more-after-the-prefix", "name-form-without-prefix",
+              "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string", "more-after-the-name-prefix",
+              "repository-id-not-a-number", "another-owner-in-the-id-form")
+# Slice 3c: ask names a GitHub list it could not read.
+GH_CHILD_PARTS = "test_child_parts_name_the_part_that_lists_each_github_child_type"
+GH_ENV_UNREAD = "test_ask_for_environments_notes_a_repository_whose_environments_could_not_be_read_and_exits_2"
+GH_ENV_KEPT_ASK = "test_ask_lists_environments_kept_from_an_earlier_read_and_notes_their_repository"
+GH_WRITE_UNREAD = "test_ask_for_a_write_key_where_a_key_list_could_not_be_read_answers_no_rows_noted_and_exits_2"
+GH_KEYS_UNREAD = "test_ask_for_deploy_keys_on_the_fixture_notes_docs_site_and_exits_2"
+GH_NO_NOTE = "test_ask_that_reaches_no_list_that_could_not_be_read_gives_no_note_and_exits_0"
+GH_EVERY_UNREAD = "test_ask_names_every_unread_list_of_every_type_its_walk_can_reach_in_order"
+GH_NO_PARTS_LIST = "test_ask_notes_a_repository_written_with_no_list_of_unread_parts"
+GH_DELETED = "test_ask_does_not_name_a_deleted_repository"
+GH_HOSTILE_3C = "test_hostile_repository_name_in_an_unread_list_note_cannot_forge_a_line"
+GH_NO_NAME = "test_unread_list_note_names_a_repository_with_no_name_by_its_entity_id"
+GH_HELP_3C = "test_ask_help_names_an_unread_github_list_under_exit_2"
+GH_LONG_NAME = "test_long_repository_name_cannot_push_the_unread_note_out_of_its_line"
+GH_WALK_AT = "test_ask_walk_reaches_a_list_only_from_where_its_last_step_ended"
+GH_PARTS_NOT_LIST = "test_ask_notes_a_repository_whose_list_of_unread_parts_is_not_a_list"
+GH_NO_WALK_NO_LIST = "test_ask_with_no_walk_from_a_type_no_list_holds_names_no_list_whatever_could_not_be_read"
+GH_NAME_NOT_TEXT = "test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entity_id"
+NO_NOTE_CASES = ("secrets", "repository-attrs", "walk-to-workflows")
+UNREAD_NOTE_3C = ("        held += [f\"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in"
+                  " the\"\n                 \" last snapshot, so the answer may leave some out\" for u in result[\"unread_lists\"]]\n")
+UNK_KEPT = "test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write"
+UNK_KEPT_EVERY = "test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated"
+# Each entry of PART_ATTRS, as its line in schema.py, and the cases that need it.
+PART_ENTRIES = (
+    ('    ("repository", "ruleset_checks"): ("branch_rules",),\n', ["repository.ruleset_checks.branch_rules"]),
+    ('    ("repository", "protection_checks"): ("branch",),\n', ["repository.protection_checks.branch"]),
+    ('    ("repository", "default_branch_checks"): ("branch_rules", "branch"),\n',
+     ["repository.default_branch_checks.branch_rules", "repository.default_branch_checks.branch"]),
+    ('    ("repository", "default_workflow_permissions"): ("workflow_permissions",),\n',
+     ["repository.default_workflow_permissions.workflow_permissions"]),
+    ('    ("repository", "actions_can_approve_pull_requests"): ("workflow_permissions",),\n',
+     ["repository.actions_can_approve_pull_requests.workflow_permissions"]),
+    ('    ("repository", "oidc_subject_prefix"): ("oidc_subject",),\n', ["repository.oidc_subject_prefix.oidc_subject"]),
+    ('    ("repository", "oidc_immutable_subject"): ("oidc_subject",),\n',
+     ["repository.oidc_immutable_subject.oidc_subject"]),
+    ('    ("repository", "oidc_default_template"): ("oidc_subject",),\n', ["repository.oidc_default_template.oidc_subject"]),
+    ('    ("environment", "protected_branches_only"): ("environments",),\n',
+     ["environment.protected_branches_only.environments"]),
+    ('    ("environment", "custom_branch_policies"): ("environments",),\n',
+     ["environment.custom_branch_policies.environments"]),
+    ('    ("environment", "protection_rule_types"): ("environments",),\n', ["environment.protection_rule_types.environments"]),
+)
+KEPT_REPO_CASES = [c for _, cases in PART_ENTRIES for c in cases if c.startswith("repository.")]
+KEPT_ENV_CASES = [c for _, cases in PART_ENTRIES for c in cases if c.startswith("environment.")]
+EXPORT_3B = "src/codeguardian/export/__init__.py"
 UNK = "tests/test_v2_unknown.py"
 SCHEMA = V2 + "schema.py"
 REN = V2 + "render.py"
@@ -164,7 +232,9 @@ UNK_ENTRIES = (
     ('("iam_policy", "document"): None,', "iam_policy.document"),
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
+    ('("iam_role", "trust_subjects"): None,', "iam_role.trust_subjects"),
     ('("iam_role", "github_trust_outside"): None,', "iam_role.github_trust_outside"),
+    ('("service_account", "irsa_status"): NOT_EVALUATED,', "service_account.irsa_status"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
     ('("repository", "private"): None,', "repository.private"),
     ('("repository", "archived"): None,', "repository.archived"),
@@ -178,6 +248,12 @@ UNK_ENTRIES = (
     ('("ruleset", "source_type"): None,', "ruleset.source_type"),
     ('("ruleset", "target"): None,', "ruleset.target"),
     ('("ruleset", "enforcement"): None,', "ruleset.enforcement"),
+    ('("repository", "oidc_subject_prefix"): None,', "repository.oidc_subject_prefix"),
+    ('("repository", "oidc_immutable_subject"): None,', "repository.oidc_immutable_subject"),
+    ('("repository", "oidc_default_template"): None,', "repository.oidc_default_template"),
+    ('("environment", "protected_branches_only"): None,', "environment.protected_branches_only"),
+    ('("environment", "custom_branch_policies"): None,', "environment.custom_branch_policies"),
+    ('("environment", "protection_rule_types"): None,', "environment.protection_rule_types"),
 )
 
 
@@ -190,6 +266,38 @@ LOOP_2H = '        for name in [n for n in SNAPSHOT_ORDER if n in changes["uncha
 # Slice 2h: every test of an applied snapshot whose source is not current.
 APPLIED_TESTS = [T(t, SOURCES) for t in (APPLIED_FAILED, APPLIED_STALE, APPLIED_AWS, APPLIED_ONLY, APPLIED_FIRST,
                                          APPLIED_CONFLICT, APPLIED_FORGE, APPLIED_FAILS)]
+
+# Slice 2i: a role's trust policy that cannot be read.
+TR = "tests/test_v2_trust.py"
+POL = V2 + "policy.py"
+TR_UNREAD = "test_trust_policy_that_cannot_be_read_keeps_the_path_open_noted_and_opens_post_iam_007"
+TR_READ = "test_readable_trust_policy_opens_the_path_with_no_note_and_no_post_iam_007"
+TR_OTHER = "test_readable_trust_policy_that_does_not_name_the_service_account_writes_no_edge"
+TR_UNNAMED = "test_role_whose_trust_cannot_be_read_and_that_no_annotation_names_opens_post_iam_007_only"
+TR_ASK = "test_ask_for_trust_verified_lists_the_service_account_marked_and_exits_2"
+TR_HOSTILE = "test_hostile_role_name_in_the_note_cannot_forge_a_line"
+TR_TURN = "test_trust_that_turns_unreadable_and_back_moves_the_note_and_post_iam_007"
+TR_FORMS = "test_readable_trust_policy_in_another_form_gives_trust_verified"
+TR_EMPTY = "test_trust_policy_with_an_empty_statement_list_is_read_and_names_no_one"
+TR_OP_HOSTILE = "test_hostile_operator_name_in_trust_error_cannot_forge_a_line"
+TR_PERM = "test_permission_statement_that_cannot_be_read_marks_the_role_and_ingest_exits_0"
+TR_EVERY = "test_every_finding_on_a_role_whose_trust_cannot_be_read_notes_it"
+TR_PERM_READ = "test_well_formed_permission_policy_gives_no_marker"
+TR_USER = "test_permission_statement_that_cannot_be_read_marks_the_user_and_opens_post_iam_006"
+TR_RECORD = "test_change_record_with_a_statement_that_cannot_be_read_marks_the_role_and_watch_exits_0"
+TR_ADMIN = "test_ask_for_admin_wildcard_false_lists_the_role_with_an_unread_statement_marked"
+TR_POL_HOSTILE = "test_hostile_policy_name_in_a_statement_marker_cannot_forge_a_line"
+TR_OPERATORS = ("sub-for-any-value-string-like", "sub-string-equals-ignore-case", "sub-also-under-another-operator")
+TR_WILDCARDS = ("wildcard-principal", "wildcard-aws-principal", "wildcard-aws-principal-list")
+TR_FIELDS = ("action-number", "action-list-number", "action-missing", "resource-number", "resource-list-number",
+             "action-and-resource")
+TR_NO_LIST = ("statement-null", "statement-missing", "statement-string")
+TR_EDGE_NOTE = ('            pairs += [(r, {"via": "irsa", "not_evaluated": [f"trust policy of {r[' + "'attrs'" + '][' + "'arn'"
+                + ']} could not be read"]})\n')
+
+
+def TT(name, case=None):
+    return f"{TR}::{name}" + (f"[{case}]" if case else "")
 
 
 DENY_TEST = "test_default_deny_removes_the_path_and_removing_it_brings_back_the_same_finding"
@@ -276,9 +384,9 @@ MUTANTS = [
      '            linked = trusting',
      [T("test_a_each_edge_on_the_path_is_needed[assumes]")]),
     ("IRSA edge made without the role trust policy", V2 + "pipeline.py",
-     '            trusting = [r for r in roles\n                        if trusts_service_account(r["attrs"].get("trust_subjects", []), a["namespace"], a["name"])]',
+     '            trusting = [r for r in roles\n                        if trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
      '            trusting = roles',
-     [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account")]),
+     [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account"), TT(TR_OTHER, "other-service-account")]),
     ("sensitive-bucket predicate removed from the path rule", V2 + "rules/paths.toml",
      'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "sensitive", op = "eq", value = true }]\n',
      'edge_allows = ["s3:GetObject"]\n',
@@ -1515,7 +1623,8 @@ MUTANTS = [
 ] + [
     (f"a failed {part} is not noted", GHC, "        if _error(entry[part]):\n            _note(notes, part,",
      f"        if _error(entry[part]) and part != {part!r}:\n            _note(notes, part,", [T(f"{GH_SHOWS}[{part}]", GH)])
-    for part in ("branch", "branch_rules", "deploy_keys", "rulesets", "secrets", "workflow_permissions", "workflows")
+    for part in ("branch", "branch_rules", "deploy_keys", "rulesets", "secrets", "workflow_permissions", "workflows",
+                 "oidc_subject", "environments")
 ] + [
     ("a repository finding drops what was not read", V2 + "posture.py", 'NOTED = PRINCIPALS + ("repository",)',
      "NOTED = PRINCIPALS", [T(f"{GH_SHOWS}[{p}]", GH) for p in ("rulesets", "secrets")]),
@@ -1590,7 +1699,8 @@ MUTANTS = [
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
     ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
-     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), T(OD_HOSTILE, OD)]),
+     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), T(OD_HOSTILE, OD), TT(TR_HOSTILE), TT(TR_OP_HOSTILE),
+                                          TT(TR_POL_HOSTILE)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
      [T(GH_HOSTILE, GH)]),
     ("a description not kept as data", GHC, '{"repository": {"description": str(repo.get("description") or "")}}',
@@ -1691,7 +1801,8 @@ MUTANTS = [
      '"private": bool(repo.get("private")),', [T(GH_PRIVACY, GH)]),
     ('a repository listed twice in another case read twice', GHC, '    need(full.lower() not in names, "github", f"the repository list holds {full!r} twice")\n    names.add(full.lower())',
      '    need(full not in names, "github", f"the repository list holds {full!r} twice")\n    names.add(full)', [T(GH_REFUSED, GH)]),
-    ('a secret or workflow listed twice read twice', GHC, '            _unique(value[key], field, what)\n',
+    ('a secret or workflow listed twice read twice', GHC,
+     '            _unique(value[key], field, what, fold=part == "environments")\n',
      '', [T(GH_REFUSED, GH)]),
     ('a deploy key listed twice read twice', GHC, '                 "github", f"{what} must be a list of keys with an id, a title and read_only")\n            _unique(value, "id", what)\n',
      '                 "github", f"{what} must be a list of keys with an id, a title and read_only")\n', [T(GH_REFUSED, GH)]),
@@ -1750,9 +1861,13 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     '" not be evaluated for an attr the query filters on)"))', '" not be evaluated)"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help: the anchor moved with it.
+     ' for an attr"\n                                     " the query filters on)"))',
+     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
-     '    return value is None', [T(UNK_CHECKS, UNK), T(f"{UNK_CASE}[repository.default_branch_checks]", UNK)]),
+     # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
+     # only the case whose parts were all read shows the value "not evaluated" on its own.
+     '    return value is None', [T(f"{UNK_CASE}[repository.default_branch_checks]", UNK)]),
     ("a value that is falsy read as not known", SCHEMA, '    return value is None if when is None else value == when',
      '    return not value if when is None else value == when', [T(f"{UNK_BUCKET}[eq]", UNK)]),
     ("an admin grant that was read marked when a document was not", SCHEMA,
@@ -1896,7 +2011,8 @@ MUTANTS = [
      '            " its protection rules are not in the GitHub export", caveat=True)',
      '            " its protection rules are not in the GitHub export", caveat=False)', [OT(OD_ENV)]),
     ("the source line leaves out what an OIDC trust rests on", GHC,
-     '"environments and their protection rules, the protection', '"environments, the protection', [OT(OD_ENV)]),
+     '"the protection of branches other than the default branch, and who', '"the protection of other branches, and who',
+     [OT(OD_ENV)]),
     ("StringNotLike read as StringLike", ODM, 'HANDLED = ("StringEquals", "StringLike")',
      'HANDLED = ("StringEquals", "StringLike", "StringNotLike")', [OT(OD_FORM, "operator")]),
     ("a set operator read as handled", ODM, 'HANDLED = ("StringEquals", "StringLike")',
@@ -1907,10 +2023,6 @@ MUTANTS = [
      "                values = _list(value) if isinstance(value, (str, list)) else None",
      "                values = _list(value) if isinstance(value, (str, list)) else [str(value)]",
      [OT(OD_FORM, "not-a-string")]),
-    ("the IRSA reader iterates a scalar value", V2 + "policy.py",
-     '                    subjects += [f"{op}:{v}" for v in (value if isinstance(value, list) else [value])\n'
-     "                                 if isinstance(v, str)]",
-     '                    subjects += [f"{op}:{v}" for v in _list(value)]', [OT(OD_FORM, "not-a-string")]),
     ("a subject in another template form admits nothing", ODM, "                    if not got and custom_form(subject):",
      "                    if False:", [OT(OD_FORM, "custom-template")]),
     ("a form after the repository admits nothing", ODM,
@@ -1989,15 +2101,6 @@ MUTANTS = [
      "        if False:\n            notes.append", [OT(OD_PROVIDER)]),
     ("a statement that is not an object stops the GitHub reader", ODM,
      "        if not isinstance(st, dict):\n            continue\n        principal", "        principal", [OT(OD_PARTS)]),
-    ("a statement that is not an object stops the IRSA reader", V2 + "policy.py",
-     '        if not isinstance(st, dict) or st.get("Effect") != "Allow":', '        if st.get("Effect") != "Allow":',
-     [OT(OD_PARTS)]),
-    ("a Condition that is not an object stops the IRSA reader", V2 + "policy.py",
-     '        condition = st.get("Condition") if isinstance(st.get("Condition"), dict) else {}',
-     '        condition = st.get("Condition") or {}', [OT(OD_PARTS)]),
-    ("an operator block that is not an object stops the IRSA reader", V2 + "policy.py",
-     "            for key, value in (block.items() if isinstance(block, dict) else ()):",
-     "            for key, value in (block or {}).items():", [OT(OD_PARTS)]),
     ("a Condition that is not an object leaves no note", ODM,
      '            notes.append(f"{where}: a Condition that is not an object was not evaluated")\n', "", [OT(OD_PARTS)]),
     ("an operator block that is not an object leaves no note", ODM,
@@ -2057,6 +2160,501 @@ MUTANTS = [
     ("the loader takes eq on the deploy gate", RULES, "                    _need(c == DEPLOY_GATE, rule,",
      '                    _need(c == DEPLOY_GATE or c["op"] == "eq", rule,', [OT(OD_LOADER)]),
 ]
+# Slice 2i: a trust policy that cannot be read keeps the path open, noted.
+MUTANTS += [
+    ("a trust document that is not an object read as trusting no one", POL,
+     '        return None, "the document could not be read as a JSON object"', "        return [], None",
+     [TT(TR_UNREAD, "undecodable")]),
+    ("a trust policy with no Statement read as trusting no one", POL, '    st_list = trust_doc.get("Statement")\n',
+     '    st_list = trust_doc.get("Statement", [])\n', [TT(TR_UNREAD, "no-statement")]),
+    ("a Statement that is not an object or a list read as trusting no one", POL,
+     '        return None, "it has no Statement that is an object or a list"', "        return [], None",
+     [TT(TR_UNREAD, "statement-not-a-list"), TT(TR_UNREAD, "no-statement")]),
+    ("a trust statement that is not an object skipped", POL, '            return None, f"statement {n} is not an object"',
+     "            continue", [TT(TR_UNREAD, "statement-not-object")]),
+    ("an Action of another shape read as no action", POL,
+     '            return None, f"statement {n} has no Action that is a string or a list of strings"', "            continue",
+     [TT(TR_UNREAD, "action-not-strings"), TT(TR_UNREAD, "not-action")]),
+    ("a list that holds a value that is not a string read as strings", POL,
+     "    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))",
+     "    return isinstance(value, str) or isinstance(value, list)", [TT(TR_UNREAD, "action-not-strings")]),
+    ("a Condition that is not an object read as no condition", POL,
+     '            return None, f"statement {n}: Condition is not an object"', "            condition = {}",
+     [TT(TR_UNREAD, "condition-not-object")]),
+    ("an operator block that is not an object skipped", POL,
+     '                return None, f"statement {n}: {op} is not an object"', "                continue",
+     [TT(TR_UNREAD, "operator-not-object")]),
+    ("a :sub value of another shape skipped", POL,
+     '                    return None, f"statement {n}: a :sub value is not a string or a list of strings"',
+     "                    continue", [TT(TR_UNREAD, "sub-not-strings"), TT(TR_UNREAD, "sub-null")]),
+    ("a missing Action or a null :sub value read as nothing", POL,
+     "    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))",
+     "    return value is None or isinstance(value, str) or (isinstance(value, list)"
+     " and all(isinstance(v, str) for v in value))", [TT(TR_UNREAD, "not-action"), TT(TR_UNREAD, "sub-null")]),
+    ("a readable trust policy read as not read", POL, "    return sorted(set(subjects)), None",
+     '    return None, "not read"', [TT(TR_READ), TT(TR_OTHER, "other-service-account"),
+                                    TT(TR_OTHER, "no-service-account")]),
+    ("the collector keeps no trust_error", AWS, '            "trust_subjects": subjects, "trust_error": trust_error,',
+     '            "trust_subjects": subjects, "trust_error": None,',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_UNREAD, "statement-not-object"), TT(TR_UNNAMED), TT(TR_TURN)]),
+    ("an unread trust policy written as an empty list", AWS,
+     '            "trust_subjects": subjects, "trust_error": trust_error,',
+     '            "trust_subjects": subjects or [], "trust_error": trust_error,',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_ASK, "unread"), TT(TR_TURN)]),
+    ("trust subjects of None walked as a list", PL,
+     'trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
+     'trusts_service_account(r["attrs"].get("trust_subjects"), a["namespace"], a["name"])]',
+     [TT(TR_UNREAD, "undecodable")]),
+    ("an unread trust gives the status of a trust that does not name the service account", PL,
+     "            elif unread:\n                status = NOT_EVALUATED\n", "",
+     [TT(TR_UNREAD, "undecodable"), TT(TR_ASK, "unread"), TT(TR_TURN)]),
+    ("an unread trust writes no edge", PL, "                      for r in unread]", "                      for r in unread if False]",
+     [TT(TR_UNREAD, "undecodable"), TT(TR_UNREAD, "statement-not-object"), TT(TR_TURN)]),
+    ("the edge of an unread trust carries no note", PL, TR_EDGE_NOTE, '            pairs += [(r, {"via": "irsa"})\n',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_HOSTILE)]),
+    ("a readable trust that does not name the service account read as unread", PL,
+     'r["attrs"].get("trust_subjects") is None]',
+     'not trusts_service_account(r["attrs"].get("trust_subjects") or [], a["namespace"], a["name"])]',
+     [TT(TR_OTHER, "other-service-account"), TT(TR_OTHER, "no-service-account")]),
+    ("a readable trust that names no one read as unread", PL, 'r["attrs"].get("trust_subjects") is None]',
+     'not r["attrs"].get("trust_subjects")]', [TT(TR_OTHER, "no-service-account")]),
+    ("an unread role paired with a service account that names another role", PL,
+     '            unread = [r for r in roles if r["attrs"]["arn"] == arn and ',
+     '            unread = [r for r in roles if ', [TT(TR_UNNAMED)]),
+    ("the edge keeps its note after the trust is read again", PL,
+     '                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], attrs, "link", at)',
+     '                xid, changed = self.store.upsert_edge("assumes", sa["id"], role["id"], {**next((e["attrs"]'
+     ' for e in self.store.edges(sa["id"], "assumes", "out") if e["dst"] == role["id"]), {}), **attrs}, "link", at)',
+     [TT(TR_TURN)]),
+    ("a role finding does not say why its trust policy could not be read", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):\n'
+     "        notes.append(f\"trust policy could not be read: {ent['attrs']['trust_error']}\")\n", "",
+     [TT(TR_UNREAD, "undecodable")]),
+    ("every role finding says its trust policy could not be read", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):', '    if ent["type"] == "iam_role":',
+     [TT(TR_READ)]),
+    ("POST-IAM-007 below medium", V2 + "rules/posture.toml",
+     'id = "POST-IAM-007"\nversion = 1\nkind = "posture"\nseverity = "medium"',
+     'id = "POST-IAM-007"\nversion = 1\nkind = "posture"\nseverity = "low"', [TT(TR_UNREAD, "undecodable")]),
+    ("POST-IAM-007 on roles whose trust policy was read", V2 + "rules/posture.toml",
+     'where = [{ attr = "trust_error", op = "nonempty" }]', 'where = [{ attr = "trust_error", op = "empty" }]',
+     [TT(TR_UNREAD, "undecodable"), TT(TR_READ)]),
+    ("irsa_status not evaluated read as known", SCHEMA, '    ("service_account", "irsa_status"): NOT_EVALUATED,\n',
+     '    ("service_account", "irsa_status"): None,\n', [TT(TR_ASK, "readable"), TT(TR_ASK, "unread")]),
+]
+# The review of slice 2i: the user's two choices of 2026-12-02, and the controls its own
+# mutations found with no test.
+MUTANTS += [
+    # A trust policy that can be read but is not handled.
+    ("a :sub condition under another operator read as naming no one", POL,
+     '                if op not in SUB_OPERATORS:\n'
+     '                    return None, f"statement {n}: a :sub condition under {op} is not evaluated"\n', "",
+     [TT(TR_UNREAD, c) for c in TR_OPERATORS]),
+    ("a :sub condition the reader handles hides one under another operator", POL,
+     "                if op not in SUB_OPERATORS:", "                if op not in SUB_OPERATORS and not subjects:",
+     [TT(TR_UNREAD, "sub-also-under-another-operator")]),
+    ("StringLike not handled", POL, 'SUB_OPERATORS = ("StringEquals", "StringLike")', 'SUB_OPERATORS = ("StringEquals",)',
+     [TT(TR_FORMS, "string-like")]),
+    ("a statement with no :sub condition read as naming no one", POL,
+     '        if not on_sub:\n            return None, f"statement {n}: no condition on :sub"\n', "",
+     [TT(TR_UNREAD, "no-sub-condition"), TT(TR_UNREAD, "no-condition")]),
+    ("an Effect the trust reader does not know skipped", POL,
+     "            return None, f\"statement {n}: Effect {st.get('Effect')!r} not understood\"", "            continue",
+     [TT(TR_UNREAD, "effect-not-understood")]),
+    ("the trust reader marks an unknown Effect on any principal", POL,
+     '        principal = st.get("Principal")\n        wildcard = _wildcard(principal)\n',
+     '        if st.get("Effect") not in ("Allow", "Deny"):\n            return None, "effect"\n'
+     '        principal = st.get("Principal")\n        wildcard = _wildcard(principal)\n',
+     [TT(TR_FORMS, "effect-unknown-other-principal")]),
+    ("a Deny in a trust policy read as an unknown Effect", POL,
+     '        if st.get("Effect") == "Deny":\n            continue\n        if not _strings(st.get("Action")):',
+     '        if not _strings(st.get("Action")):', [TT(TR_FORMS, "deny-other-operator")]),
+    ("a wildcard principal read as a Federated one", POL,
+     '            return None, f"statement {n}: a wildcard principal may admit a web identity; not evaluated"',
+     "            pass", [TT(TR_UNREAD, c) for c in TR_WILDCARDS]),
+    ("a wildcard principal marked on a statement that allows no web identity", POL,
+     '        if not wildcard and (not isinstance(principal, dict) or "Federated" not in principal):\n            continue\n',
+     '        if wildcard:\n            return None, "wildcard"\n'
+     '        if not isinstance(principal, dict) or "Federated" not in principal:\n            continue\n',
+     [TT(TR_FORMS, "wildcard-assume-role")]),
+    ("a statement for any principal read as a web identity statement", POL,
+     '        if not wildcard and (not isinstance(principal, dict) or "Federated" not in principal):\n            continue\n',
+     "", [TT(TR_FORMS, "account-principal-sts-star")]),
+    ('a Principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',
+     '    return aws == "*" or ', [TT(TR_UNREAD, "wildcard-principal")]),
+    ('an AWS principal of "*" not read as a wildcard', POL, '    return principal == "*" or aws == "*" or ',
+     '    return principal == "*" or ', [TT(TR_UNREAD, "wildcard-aws-principal")]),
+    ('"*" in a list of AWS principals not read as a wildcard', POL,
+     ' or (isinstance(aws, list) and "*" in aws)\n', "\n", [TT(TR_UNREAD, "wildcard-aws-principal-list")]),
+    ("a statement that allows no web identity read for a :sub condition", POL,
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):\n'
+     "            continue\n",
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):\n'
+     "            pass\n", [TT(TR_FORMS, "saml-statement")]),
+    # Controls the review's own mutations found with no test.
+    ("a null operator block read as empty", POL,
+     "            if not isinstance(block, dict):\n"
+     '                return None, f"statement {n}: {op} is not an object"\n'
+     "            for key, value in block.items():",
+     "            if block is not None and not isinstance(block, dict):\n"
+     '                return None, f"statement {n}: {op} is not an object"\n'
+     "            for key, value in (block or {}).items():", [TT(TR_UNREAD, "operator-null")]),
+    ("only the handled operators' blocks checked for shape", POL,
+     "            if not isinstance(block, dict):\n                return",
+     "            if not isinstance(block, dict) and op not in SUB_OPERATORS:\n                continue\n"
+     "            if not isinstance(block, dict):\n                return",
+     [TT(TR_UNREAD, "other-operator-not-object")]),
+    ("a null trust statement skipped", POL,
+     '        if not isinstance(st, dict):\n            return None, f"statement {n} is not an object"',
+     '        if st is None:\n            continue\n'
+     '        if not isinstance(st, dict):\n            return None, f"statement {n} is not an object"',
+     [TT(TR_UNREAD, "statement-null")]),
+    ("a single-object trust Statement read as trusting no one", POL,
+     "    subjects = []\n    for n, st in enumerate([st_list] if isinstance(st_list, dict) else st_list):",
+     "    subjects = []\n    for n, st in enumerate(st_list if isinstance(st_list, list) else []):",
+     [TT(TR_FORMS, "statement-object")]),
+    ("a wildcard trust Action read as another action", POL,
+     '        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):',
+     '        if "sts:AssumeRoleWithWebIdentity" not in _list(st.get("Action")):', [TT(TR_FORMS, "action-wildcard")]),
+    ("only the first value of a :sub list read", POL, '                subjects += [f"{op}:{v}" for v in _list(value)]',
+     '                subjects += [f"{op}:{v}" for v in _list(value)[:1]]', [TT(TR_FORMS, "sub-list")]),
+    ("an empty trust Statement list read as not read", POL,
+     "    subjects = []\n    for n, st in", '    subjects = []\n    if not st_list:\n        return None, "empty"\n'
+     "    for n, st in", [TT(TR_EMPTY)]),
+    ("the trust policy not decoded", AWS, 'policy.read_irsa_trust(decode_document(r.get("AssumeRolePolicyDocument")))',
+     'policy.read_irsa_trust(r.get("AssumeRolePolicyDocument"))', [TT(TR_FORMS, "url-encoded"), TT(TR_FORMS, "json-text")]),
+    ("only POST-IAM-007 notes the unread trust", V2 + "posture.py",
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):',
+     '    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error") and rule["id"] == "POST-IAM-007":',
+     [TT(TR_EVERY)]),
+    # A permission policy statement that cannot be read.
+    ("a permission statement that is not an object skipped", POL,
+     '                markers.add(f"statement {n} of {ref}: not an object, not evaluated")\n', "",
+     [TT(TR_PERM, "statement-not-object"), TT(TR_USER, "user-inline"), TT(TR_RECORD), TT(TR_ADMIN, "unread"),
+      TT(TR_POL_HOSTILE), TT(TR_EVERY)]),
+    ("a Statement that is not an object or a list skipped", POL,
+     '            markers.add(f"Statement of {ref}: not an object or a list, not evaluated")\n', "",
+     [*(TT(TR_PERM, c) for c in TR_NO_LIST), TT(TR_USER, "group-inline")]),
+    ("a missing permission Statement read as granting nothing", POL, '        st_list = doc.get("Statement")\n',
+     '        st_list = doc.get("Statement", [])\n', [TT(TR_PERM, "statement-missing")]),
+    ("a single-object permission Statement marked", POL, "        if not isinstance(st_list, (dict, list)):\n            markers",
+     "        if not isinstance(st_list, list):\n            markers", [TT(TR_PERM_READ, "statement-object")]),
+    ("an empty permission Statement list marked", POL, "        if not isinstance(st_list, (dict, list)):\n            markers",
+     "        if not st_list or not isinstance(st_list, (dict, list)):\n            markers",
+     [TT(TR_PERM_READ, "statement-empty-list")]),
+    ("an Action or Resource of another shape not marked", POL,
+     '            markers.update(f"statement {n} of {ref}: {k} is not a string or a list of strings, not evaluated"'
+     " for k in bad)\n", "", [*(TT(TR_PERM, c) for c in TR_FIELDS), TT(TR_USER, "managed")]),
+    ("only the first field of another shape marked", POL, 'not evaluated" for k in bad)',
+     'not evaluated" for k in bad[:1])', [TT(TR_PERM, "action-and-resource")]),
+    ("a missing Action or Resource read as none", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if k in st and not _strings(st.get(k))]',
+     [TT(TR_PERM, "action-missing")]),
+    ("a list that holds a value that is not a string read as a list of strings", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if not isinstance(st.get(k), (str, list))]',
+     [TT(TR_PERM, "action-list-number"), TT(TR_PERM, "resource-list-number")]),
+    ("a list of strings read as another shape", POL,
+     '            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]',
+     '            bad = [k for k in ("Action", "Resource") if not isinstance(st.get(k), str)]',
+     [TT(TR_PERM_READ, "fixture"), TT(TR_ADMIN, "readable")]),
+    ("a marked statement read on", POL, "            if bad:\n                continue\n", "",
+     [TT(TR_PERM, "action-number"), TT(TR_PERM, "resource-number")]),
+    # Slice 3b: each repository's OIDC subject settings and environments; values kept from an
+    # earlier read are not known.
+    ("a kept value read as current", SCHEMA,
+     "        if not isinstance(unread, list) or any(part in unread for part in PART_ATTRS[(etype, attr)]):\n"
+     "            return True", "        if False:\n            return True",
+     [T(UNK_KEPT, UNK), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_REPO_CASES + KEPT_ENV_CASES),
+      T(GH_OIDC_KEPT, GH), T(GH_ENV_KEPT, GH), T(GH_NO_LIST, GH)]),
+    ("a model with no list of unread parts read as current", SCHEMA,
+     "        if not isinstance(unread, list) or any(", "        if isinstance(unread, list) and any(", [T(GH_NO_LIST, GH)]),
+    ("only the first part of an attr read", SCHEMA, "any(part in unread for part in PART_ATTRS[(etype, attr)])",
+     "any(part in unread for part in PART_ATTRS[(etype, attr)][:1])",
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch]", UNK)]),
+    ("the default branch's checks marked only for the ruleset rules", SCHEMA,
+     '    ("repository", "default_branch_checks"): ("branch_rules", "branch"),',
+     '    ("repository", "default_branch_checks"): ("branch_rules",),',
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch]", UNK)]),
+    ("the default branch's checks marked only for classic protection", SCHEMA,
+     '    ("repository", "default_branch_checks"): ("branch_rules", "branch"),',
+     '    ("repository", "default_branch_checks"): ("branch",),',
+     [T(f"{UNK_KEPT_EVERY}[repository.default_branch_checks.branch_rules]", UNK)]),
+    *((f"{line.strip()[:60]} left out of PART_ATTRS", SCHEMA, line, "",
+       [T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in cases]) for line, cases in PART_ENTRIES),
+    ("unread parts never named", GHC, '    attrs["unread_parts"] = sorted(p for p in PARTS if _error(entry[p]))',
+     '    attrs["unread_parts"] = []',
+     [T(GH_READ, GH), T(GH_OIDC_KEPT, GH), T(f"{GH_UNREAD}[new-parts]", GH), T(f"{GH_UNREAD}[old-parts]", GH),
+      T(UNK_KEPT, UNK), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_REPO_CASES), T(GH_ENV_SHORT, GH)]),
+    ("only the first unread part named", GHC, "sorted(p for p in PARTS if _error(entry[p]))",
+     "sorted(p for p in PARTS if _error(entry[p]))[:1]", [T(f"{GH_UNREAD}[new-parts]", GH), T(f"{GH_UNREAD}[old-parts]", GH)]),
+    ("a failed OIDC subject answer forgets the last values", GHC,
+     '        oidc = (old.get("oidc_subject_prefix"), old.get("oidc_immutable_subject"), old.get("oidc_default_template"))',
+     "        oidc = (None, None, None)",
+     [T(GH_OIDC_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[repository.{a}.oidc_subject]", UNK)
+                             for a in ("oidc_subject_prefix", "oidc_immutable_subject", "oidc_default_template"))]),
+    ("a failed environment list deletes the environments", GHC,
+     '"environments": ("contains", "environment", False),\n            "workflows"', '"workflows"',
+     [T(GH_ENV_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_ENV_CASES)]),
+    ("kept environments not marked", GHC, "        if envs is None:\n            mark_kept(rid)\n", "",
+     [T(GH_ENV_KEPT, GH), *(T(f"{UNK_KEPT_EVERY}[{c}]", UNK) for c in KEPT_ENV_CASES)]),
+    ("every child of a repository marked as an environment", GHC,
+     '            if env is not None and env["type"] == "environment":', "            if env is not None:",
+     [T(GH_ENV_KEPT, GH)]),
+    ("an environment read leaves no list of unread parts", GHC,
+     '{**env, "repository": full, "unread_parts": []}', '{**env, "repository": full}', [T(GH_READ, GH), T(GH_ENV_KEPT, GH)]),
+    ("environments read are not written", GHC, "        for env in envs or ():", "        for env in ():",
+     [T(GH_READ, GH), T(f"{GH_ENV}[policy-missing]", GH), T(GH_ENV_FIELDS, GH), T(GH_PAIRS, GH)]),
+    ("an environment is not joined to its repository", GHC,
+     '            ent(vid, "environment", {**env, "repository": full, "unread_parts": []})\n            edge("contains", rid, vid)',
+     '            ent(vid, "environment", {**env, "repository": full, "unread_parts": []})', [T(GH_READ, GH), T(GH_PAIRS, GH)]),
+    # The subject form.
+    ("the ID-form prefix not checked", GHC,
+     '        known = m is not None and f"{m.group(1)}/{m.group(3)}".lower() == full.lower()', "        known = True",
+     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-repository", "id-not-a-number", "more-after-the-prefix",
+                                         "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string",
+                                         "repository-id-not-a-number", "another-owner-in-the-id-form")]),
+    ("the name-form prefix not checked", GHC,
+     '        known = immutable is False and isinstance(prefix, str) and prefix.lower() == f"repo:{full}".lower()',
+     "        known = immutable is False",
+     [T(f"{GH_FORM}[{c}]", GH) for c in ("another-owner", "id-prefix-for-the-name-form", "name-form-without-prefix",
+                                         "more-after-the-name-prefix")]),
+    ("a form flag that is not a flag read as the ID form", GHC, "    if immutable is True:\n        m = ID_FORM",
+     "    if immutable is not False:\n        m = ID_FORM", [T(f"{GH_FORM}[{c}]", GH) for c in ("form-flag-missing", "form-flag-not-a-flag")]),
+    ("the ID form's repository not compared", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'm.group(1).lower() == full.split("/")[0].lower()', [T(f"{GH_FORM}[another-repository]", GH)]),
+    ("an ID-form prefix compared in its letter case", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'f"{m.group(1)}/{m.group(3)}" == full', [T(GH_CASE, GH)]),
+    ("a name-form prefix compared in its letter case", GHC, 'prefix.lower() == f"repo:{full}".lower()',
+     'prefix == f"repo:{full}"', [T(GH_CASE, GH)]),
+    ("an ID that is not a number read", GHC, 'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9]+)")',
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([^@/]+)/([^@/]+)@([0-9]+)")', [T(f"{GH_FORM}[id-not-a-number]", GH)]),
+    ("a prefix matched only at its start", GHC, "        m = ID_FORM.fullmatch(prefix)", "        m = ID_FORM.match(prefix)",
+     [T(f"{GH_FORM}[more-after-the-prefix]", GH)]),
+    ("a form not known keeps the prefix and the flag", GHC,
+     "        return None, None, default\n    return prefix, immutable, default",
+     "        return prefix, immutable, default\n    return prefix, immutable, default",
+     [T(f"{GH_FORM}[{c}]", GH) for c in FORM_CASES]),
+    ("a form not known is not noted", GHC,
+     '        notes.append(f"OIDC subject settings: use_immutable_subject {_shown(immutable, 20)} and sub_claim_prefix"\n'
+     '                     f" {_shown(prefix, 160)} do not give a subject form the collector reads, so the form is not known")\n',
+     "", [T(f"{GH_FORM}[prefix-missing]", GH), T(f"{GH_FORM}[another-owner]", GH), T(GH_HOSTILE_3B, GH)]),
+    ("a default-template flag that is not a flag kept", GHC, "        default = None\n    immutable, prefix",
+     "        pass\n    immutable, prefix", [T(f"{GH_DEFAULT}[not-a-flag]", GH)]),
+    ("a missing default-template flag read as true", GHC, '    default = answer.get("use_default")',
+     '    default = answer.get("use_default", True)', [T(f"{GH_DEFAULT}[missing]", GH)]),
+    ("a default-template flag of another form not noted", GHC,
+     '        notes.append(f"OIDC subject settings: use_default {_shown(default, 20)} is not a value the collector reads")\n',
+     "", [T(f"{GH_DEFAULT}[not-a-flag]", GH), T(f"{GH_DEFAULT}[missing]", GH)]),
+    # An environment's values.
+    ("a null branch policy read as not known", GHC, "    if policy is None:  # the reference: null lets every branch deploy\n"
+     "        protected = custom = False", "    if policy is None:  # the reference: null lets every branch deploy\n"
+     "        protected = custom = None", [T(GH_READ, GH), T(f"{GH_ENV}[rules-missing]", GH)]),
+    ("a branch policy whose two flags agree read", GHC,
+     '            and policy["protected_branches"] != policy["custom_branch_policies"]:', "            and True:",
+     [T(f"{GH_ENV}[policy-both-true]", GH), T(f"{GH_ENV}[policy-both-false]", GH)]),
+    ("a branch policy of numbers read", GHC, "all(isinstance(policy.get(k), bool) for k in BRANCH_POLICY)",
+     "all(policy.get(k) in (True, False) for k in BRANCH_POLICY)", [T(f"{GH_ENV}[policy-numbers]", GH)]),
+    ("a missing branch policy read as null", GHC, '    policy = env.get("deployment_branch_policy", KeyError)',
+     '    policy = env.get("deployment_branch_policy")', [T(f"{GH_ENV}[policy-missing]", GH), T(GH_ENV_FIELDS, GH)]),
+    ("a branch policy of another form read as every branch", GHC, "        protected = custom = None\n    rules",
+     "        protected = custom = False\n    rules", [T(f"{GH_ENV}[policy-text]", GH), T(f"{GH_ENV}[policy-missing]", GH)]),
+    ("a branch policy of another form called missing", GHC, '("not in the answer" if policy is KeyError',
+     '("not in the answer" if True', [T(f"{GH_ENV}[policy-text]", GH)]),
+    ("protection rules of another form read as none", GHC, "        types = None\n    return",
+     "        types = []\n    return", [T(f"{GH_ENV}[{c}]", GH) for c in ("rules-missing", "rule-without-type", "rules-not-a-list")]),
+    ("a protection rule without a type read", GHC,
+     "    if isinstance(rules, list) and all(isinstance(r, dict) and _str(r.get(\"type\")) for r in rules):\n"
+     "        types = sorted({r[\"type\"] for r in rules})",
+     "    if isinstance(rules, list):\n        types = sorted({str(r.get(\"type\")) for r in rules if isinstance(r, dict)})",
+     [T(f"{GH_ENV}[rule-without-type]", GH)]),
+    ("protection rules that are not a list read", GHC, "    if isinstance(rules, list) and all(",
+     "    if all(", [T(f"{GH_ENV}[rules-not-a-list]", GH)]),
+    ("protection rules of another form called missing", GHC, '("not in the answer" if rules is None',
+     '("not in the answer" if True', [T(f"{GH_ENV}[rule-without-type]", GH)]),
+    # The checks of the collector on the file.
+    ("an OIDC subject answer that is not an object read", GHC,
+     '        elif part in ("branch", "workflow_permissions", "oidc_subject"):\n            need(isinstance(value, dict),',
+     '        elif part in ("branch", "workflow_permissions", "oidc_subject"):\n'
+     '            need(isinstance(value, dict) or part == "oidc_subject",', [T(GH_REFUSED, GH)]),
+    ("one page of a longer environment list read", GHC,
+     '            need(len(value[key]) == value["total_count"], "github",',
+     '            need(len(value[key]) == value["total_count"] or part == "environments", "github",', [T(GH_REFUSED, GH)]),
+    ("an environment named twice read", GHC, '            _unique(value[key], field, what, fold=part == "environments")',
+     '            _unique(value[key], field, what, fold=part == "environments") if part != "environments" else None',
+     [T(GH_REFUSED, GH)]),
+    # Text from GitHub in a note.
+    ("an environment name put raw in a note", GHC, "    what = f\"environment {_shown(env['name'])}\"",
+     "    what = f\"environment {env['name']}\"", [T(GH_HOSTILE_3B, GH)]),
+    ("a subject prefix put raw in a note", GHC, 'f" {_shown(prefix, 160)} do not give', 'f" {prefix} do not give',
+     [T(GH_HOSTILE_3B, GH)]),
+    ("a value cut after it is quoted", GHC,
+     "    value = value[:limit]\n    while len(json.dumps(value)) > limit + 20:\n        value = value[:-1]\n"
+     "    return json.dumps(value)", "    return json.dumps(value)[:limit]", [T(GH_HOSTILE_3B, GH), T(GH_LONG, GH)]),
+    # The export.
+    ("the OIDC subject path not on the read list", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",\n',
+     "", [T(GH_RUN, GH), T(GH_ROUNDTRIP, GH)]),
+    ("the environments path not on the read list", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",\n', "",
+     [T(GH_RUN, GH), T(GH_ROUNDTRIP, GH)]),
+    ("the environments path takes any query", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",',
+     '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}.*",', [T(GH_RUN, GH)]),
+    ("the OIDC subject path takes a query", EXPORT_3B, '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub",',
+     '    rf"repos/{_LOGIN}/{_REPO}/actions/oidc/customization/sub(\\?.*)?",', [T(GH_RUN, GH)]),
+    ("the manifest leaves out the environments", EXPORT_3B, '            "oidc_subject", "environments")\n',
+     '            "oidc_subject")\n', [T(GH_ENV_SHORT, GH), T(GH_ONE_REPO, GH)]),
+    ("the whole OIDC subject answer kept", EXPORT_3B, "    return {k: answer[k] for k in OIDC_KEYS if k in answer}",
+     "    return answer", [T(GH_ROUNDTRIP, GH)]),
+    ("an OIDC subject answer that is not an object kept", EXPORT_3B,
+     '    entry["oidc_subject"] = _part(lambda: _oidc_subject(_object(base + "actions/oidc/customization/sub",\n'
+     '                                                                f"{what} OIDC subject settings")))',
+     '    entry["oidc_subject"] = _part(lambda: _gh(base + "actions/oidc/customization/sub", what))',
+     [T(GH_ONE_REPO, GH)]),
+    ("the whole environment kept", EXPORT_3B, "    out = {k: env[k] for k in ENVIRONMENT_KEYS if k in env}",
+     "    out = dict(env)", [T(GH_ROUNDTRIP, GH)]),
+    ("a field an environment answer leaves out written as null", EXPORT_3B,
+     "    out = {k: env[k] for k in ENVIRONMENT_KEYS if k in env}", "    out = {k: env.get(k) for k in ENVIRONMENT_KEYS}",
+     [T(GH_ENV_FIELDS, GH)]),
+    ("a protection rule's reviewers kept", EXPORT_3B,
+     '[{"type": r.get("type")} if isinstance(r, dict) else r for r in out["protection_rules"]]',
+     'list(out["protection_rules"])', [T(GH_ROUNDTRIP, GH)]),
+    ("an environment without a name exported", EXPORT_3B,
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:\n        raise',
+     "    if False:\n        raise", [T(GH_ONE_REPO, GH)]),
+    ("one page of environments exported", EXPORT_3B,
+     '"environments": [_environment(e, f"{what} environments") for e in data["environments"]]}',
+     '"environments": [_environment(e, f"{what} environments") for e in data["environments"][:100]]}', [T(GH_PAGES, GH)]),
+    # The review of slice 3b: each control it found untested, and its two fixes.
+    ("environment names compared in their letter case", GHC, 'fold=part == "environments")', "fold=False)",
+     [T(GH_REFUSED, GH)]),
+    ("a long text cut after it is quoted, as the build did", GHC,
+     "    if not isinstance(value, str):\n        value = json.dumps(value)\n        if len(value) <= limit + 20:\n"
+     "            return value\n    value = value[:limit]\n    while len(json.dumps(value)) > limit + 20:\n"
+     "        value = value[:-1]\n    return json.dumps(value)",
+     "    return json.dumps(value[:limit] if isinstance(value, str) else value)[:limit + 20]", [T(GH_LONG, GH)]),
+    ("a text cut only before it is quoted", GHC, "    while len(json.dumps(value)) > limit + 20:\n        value = value[:-1]\n",
+     "", [T(GH_LONG, GH)]),
+    ("a long value of another type shown whole", GHC, "        if len(value) <= limit + 20:\n            return value\n",
+     "        return value\n", [T(GH_LONG, GH)]),
+    ("a short value of another type quoted", GHC, "        if len(value) <= limit + 20:\n            return value\n",
+     "        pass\n", [T(GH_LONG, GH), T(GH_HOSTILE_3B, GH)]),
+    ("the environments of a private repository left out deleted", GHC,
+     '            for part in CHILDREN:\n                keep(r["id"], part)',
+     '            for part in CHILDREN:\n                if part != "environments":\n                    keep(r["id"], part)',
+     [T(GH_PRIVATE_ENV, GH)]),
+    ("protection rule types neither sorted nor named once", GHC, '        types = sorted({r["type"] for r in rules})',
+     '        types = [r["type"] for r in rules]', [T(GH_RULE_TYPES, GH)]),
+    ("a name-form prefix matched only at its start", GHC, 'prefix.lower() == f"repo:{full}".lower()',
+     'prefix.lower().startswith(f"repo:{full}".lower())', [T(f"{GH_FORM}[more-after-the-name-prefix]", GH)]),
+    ("a repository ID that is not a number read", GHC,
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9]+)")',
+     'ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9a-z]+)")',
+     [T(f"{GH_FORM}[repository-id-not-a-number]", GH)]),
+    ("the ID form's owner not compared", GHC, 'f"{m.group(1)}/{m.group(3)}".lower() == full.lower()',
+     'm.group(3).lower() == full.split("/")[1].lower()', [T(f"{GH_FORM}[another-owner-in-the-id-form]", GH)]),
+    ("a branch policy with one of its two fields read", GHC,
+     'BRANCH_POLICY = ("protected_branches", "custom_branch_policies")', 'BRANCH_POLICY = ("protected_branches",)',
+     [T(f"{GH_ENV}[policy-one-field]", GH)]),
+    ("an environment with an empty name exported", EXPORT_3B,
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str) or not env["name"]:',
+     '    if not isinstance(env, dict) or not isinstance(env.get("name"), str):', [T(GH_ENV_EMPTY, GH)]),
+    ("the source line leaves out the OIDC subject template", GHC,
+     '              "the organisation\'s OIDC subject template, which a repository whose use_default is false may use"\n'
+     '              " (not in this export)",\n', "", [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+    ("the source line leaves out the custom branch policies", GHC,
+     '              "the branch name patterns of custom deployment branch policies and the reviewers of environments"\n'
+     '              " (not in this export)",\n', '', [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+]
+# Slice 3c: ask names a GitHub list it could not read, for each child type its query can reach.
+MUTANTS += [
+    ("the find type reaches no list", ASKS, '    types = {q["find"]}\n', "    types = set()\n",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(GH_NO_PARTS_LIST, GH), T(GH_DELETED, GH), T(GH_HOSTILE_3C, GH), T(GH_NO_NAME, GH)]),
+    ("a query with no walk reaches each type its find type's edges join", ASKS, '    types = {q["find"]}\n',
+     '    types = {q["find"]} | {p[1] for _, pairs in EDGE_MEANINGS.values() for p in pairs or () if p[0] == q["find"]}\n',
+     [T(f"{GH_NO_NOTE}[repository-attrs]", GH)]),
+    ("only the types the last step ends at reach a list", ASKS, "        types.update(far)\n", "        types = set(far)\n",
+     [T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("the types a step ends at reach no list", ASKS, "        types.update(far)\n", "        pass\n",
+     [T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("a step's to type ignored for the lists", ASKS, '        far = [s["to"]] if s.get("to") else',
+     "        far = [p[1 - near] for p in pairs] if s.get(\"to\") else", [T(f"{GH_NO_NOTE}[walk-to-workflows]", GH)]),
+    ("every list named whatever types the query reaches", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})", "    parts = sorted(set(CHILD_PARTS.values()))",
+     [T(f"{GH_NO_NOTE}[{c}]", GH) for c in NO_NOTE_CASES] + [T(GH_EVERY_UNREAD, GH)]),
+    ("the lists of a repository named in reverse order", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS}, reverse=True)", [T(GH_EVERY_UNREAD, GH)]),
+    ("a repository with no list of unread parts not named", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if isinstance(unread, list) and p in unread]", [T(GH_NO_PARTS_LIST, GH)]),
+    ("every list of every repository named, read or not", ASKS, " if not isinstance(unread, list) or p in unread]", "]",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_NO_PARTS_LIST, GH),
+      T(GH_EVERY_UNREAD, GH)]),
+    ("only the first repository named", ASKS, '    for repo in store.entities("repository"):\n',
+     '    for repo in store.entities("repository")[:1]:\n', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("only the first list of a repository named", ASKS, "for p in parts if not", "for p in parts[:1] if not",
+     [T(GH_EVERY_UNREAD, GH)]),
+    ("a deleted repository named", ASKS, 'store.entities("repository")',
+     "[store.entity(r[0], True) for r in store.db.execute(\"SELECT id FROM entities WHERE type='repository' ORDER BY id\")]",
+     [T(GH_DELETED, GH)]),
+    ("the result holds no unread list", ASKS, '            "unread_lists": unread_lists(store, q)}',
+     '            "unread_lists": []}', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH),
+                                       T(GH_ENV_KEPT_ASK, GH), T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH),
+                                       T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("CHILD_PARTS leaves out rulesets", SCHEMA, '    "ruleset": "rulesets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("CHILD_PARTS leaves out deploy keys", SCHEMA, '    "deploy_key": "deploy_keys",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_WRITE_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out Actions secrets", SCHEMA, '    "actions_secret": "secrets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("Actions secrets listed by the deploy keys", SCHEMA, '    "actions_secret": "secrets",\n',
+     '    "actions_secret": "deploy_keys",\n', [T(GH_CHILD_PARTS, GH), T(f"{GH_NO_NOTE}[secrets]", GH)]),
+    ("CHILD_PARTS leaves out workflows", SCHEMA, '    "workflow": "workflows",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(GH_EVERY_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out environments", SCHEMA, '    "environment": "environments",\n}', "}",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_ENV_KEPT_ASK, GH)]),
+    ("CHILD_PARTS names the repository as a child", SCHEMA, '    "environment": "environments",\n}',
+     '    "environment": "environments",\n    "repository": "environments",\n}', [T(GH_CHILD_PARTS, GH)]),
+    ("an unread list not noted", CLI, UNREAD_NOTE_3C, "",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("an unread list noted but the answer not counted as not evaluated", CLI,
+     UNREAD_NOTE_3C + "        for line in held:\n",
+     UNREAD_NOTE_3C.replace("        held += [", "        unread = [") + "        for line in held + unread:\n",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_ENV_UNREAD}[environments]", GH)]),
+    ("an unread list's note names the repository's entity ID", CLI,
+     "{_repository_name(store, u['repository'])}", "{u['repository']}",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_HOSTILE_3C, GH)]),
+    ("an unread list's note names the part by its key", CLI, "{PARTS[u['part']]}", "{u['part']}",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("ask's notes printed unescaped", CLI, '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
+     '        for line in held:\n            print(f"note: {line}")\n        if held:', [T(GH_HOSTILE_3C, GH)]),
+    ("a repository with no name named None", CLI, "name if isinstance(name, str) else rid)", "name)",
+     [T(GH_NO_NAME, GH)]),
+    ("ask's help leaves out an unread list", CLI,
+     ' not current or a GitHub list"\n                                     " the last snapshot could not read, or a row',
+     ' not current, or a row', [T(GH_HELP_3C, GH)]),
+]
+# The 3c review: a repository name in a note that is long or not text, where a walk is after a step,
+# unread_parts of another shape, and a query with no walk from a type that no list holds.
+MUTANTS += [
+    ("a long repository name not cut in an unread list's note", CLI,
+     "    return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]",
+     "    return name if isinstance(name, str) else rid", [T(f"{GH_LONG_NAME}[spaces]", GH), T(f"{GH_LONG_NAME}[escapes]", GH)]),
+    ("a repository name cut short of the limit", CLI, "NOTE_NAME_LIMIT = 300\n", "NOTE_NAME_LIMIT = 299\n",
+     [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+    ("the walk is still at every type it was at before a step", ASKS, "        at = set(far)\n",
+     "        at = at | set(far)\n", [T(GH_WALK_AT, GH)]),
+    ("unread_parts of another shape read as a list", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if unread is None or p in unread]", [T(f"{GH_PARTS_NOT_LIST}[text]", GH), T(f"{GH_PARTS_NOT_LIST}[object]", GH)]),
+    ("a type that no part lists counted as listed by the rulesets", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     '    parts = sorted({CHILD_PARTS.get(t, "rulesets") for t in types})',
+     [T(f"{GH_NO_WALK_NO_LIST}[repository]", GH), T(f"{GH_NO_WALK_NO_LIST}[github_account]", GH)]),
+    ("a repository name that is not text shown as given", CLI, "name if isinstance(name, str) else rid)",
+     "name if name is not None else rid)", [T(f"{GH_NAME_NOT_TEXT}[number]", GH), T(f"{GH_NAME_NOT_TEXT}[list]", GH)]),
+    ("ask's notes cut shorter than a note on a long name", CLI,
+     '        for line in held:\n            print(f"note: {term(line)}")\n',
+     '        for line in held:\n            print(f"note: {term(line, 200)}")\n', [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -2073,13 +2671,14 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr and OIDC test, and every ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr, trust and OIDC test, and every ask test since
+    slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
-                       (OD, lambda n: True)):
+                       (TR, lambda n: True), (OD, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -2105,13 +2704,13 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD))
-             and n not in named]
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD)
+    loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
-    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, OD)) for n in loose):
+    if any(n.startswith(files) for n in loose):
         return 1
     nodes = sorted(named)
     baseline = [n for n in nodes if pytest(n) != 0]
@@ -2140,7 +2739,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr and OIDC tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust and OIDC tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

@@ -19,14 +19,16 @@ the data, so the answer names that step instead of reading as "none". An answer 
 on the collectors that write the types and edges the query names; `sources` lists them, so
 the command can say when one of them is not current. A filter on an attr whose value the
 collector could not read (UNKNOWN_ATTRS in schema.py) neither matches nor drops an entity:
-its rows are listed, marked with that attr, so the answer counts as not evaluated.
+its rows are listed, marked with that attr, so the answer counts as not evaluated. A GitHub
+list that could not be read (a repository's deploy keys answered 403) holds no entity to mark,
+so `unread_lists` names the repository and the list, and the answer counts as not evaluated.
 """
 
 import json
 
 from . import rules as R
-from .schema import (ATTR_SOURCES, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES, TYPE_SOURCES,
-                     UNKNOWN_ATTRS, edge_sources, not_known)
+from .schema import (ATTR_SOURCES, CHILD_PARTS, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES,
+                     TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known)
 
 MAX_LIMIT = 100
 KEYS = {"find", "where", "related", "limit"}
@@ -155,7 +157,8 @@ def run(store, q):
     gap = None
     if not rows and q["related"]:
         gap = cannot_match(store, q)
-    return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows)}
+    return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows),
+            "unread_lists": unread_lists(store, q)}
 
 
 def cannot_match(store, q):
@@ -196,17 +199,45 @@ def sources(q):
     names = set(TYPE_SOURCES[q["find"]])
     for c in q["where"]:
         names.update(ATTR_SOURCES.get((q["find"], c["attr"]), ()))
-    at = {q["find"]}
-    for s in q["related"]:
-        near = 0 if s["dir"] == "out" else 1
-        pairs = [p for p in EDGE_MEANINGS[s["edge"]][1] or () if p[near] in at]
+    for s, pairs, far in _steps(q):
         names.update(edge_sources(s["edge"], pairs))
-        far = [s["to"]] if s.get("to") else [p[1 - near] for p in pairs]
-        at = set(far)
         for t in far:
             names.update(TYPE_SOURCES[t])
     order = {n: i for i, n in enumerate(COLLECTORS)}
     return sorted(names, key=lambda n: (order.get(n, len(order)), n))
+
+
+def _steps(q):
+    """Each step of a checked query's walk, with the (source type, target type) pairs its edge
+    joins from where the walk is, and the types the step can end at: its "to" type, or without
+    one every type those pairs join at the far end. The walk starts at the "find" type.
+    `sources` and `unread_lists` both follow the walk from here, so they cannot part."""
+    at = {q["find"]}
+    for s in q["related"]:
+        near = 0 if s["dir"] == "out" else 1
+        pairs = [p for p in EDGE_MEANINGS[s["edge"]][1] or () if p[near] in at]
+        far = [s["to"]] if s.get("to") else [p[1 - near] for p in pairs]
+        at = set(far)
+        yield s, pairs, far
+
+
+def unread_lists(store, q):
+    """The GitHub lists an answer to a checked query may leave entries out of. The query can
+    reach its "find" type and each type a step can end at. For each such type in CHILD_PARTS,
+    every repository the model holds whose last snapshot could not read the part that lists
+    that type is named, and so is one with no list of unread parts (written before slice 3b,
+    as not_known reads it). The filter does not narrow this: a list that could not be read may
+    hold the very entity the filter would match. A list of {"repository", "part"}, in the order
+    of the repository's entity ID, then of the part."""
+    types = {q["find"]}
+    for _, _, far in _steps(q):
+        types.update(far)
+    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})
+    out = []
+    for repo in store.entities("repository"):
+        unread = repo["attrs"].get("unread_parts")
+        out += [{"repository": repo["id"], "part": p} for p in parts if not isinstance(unread, list) or p in unread]
+    return out
 
 
 def ask(store, question, provider):

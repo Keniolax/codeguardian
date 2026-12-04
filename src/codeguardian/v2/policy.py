@@ -12,6 +12,10 @@ What it does not handle, and how each shows up instead of a silent allow or deny
 - Deny statements: nothing is subtracted; every edge of the role says a Deny was not
   evaluated.
 - NotAction, NotResource: the statement is skipped and the role carries a marker.
+- A Statement that is not an object or a list, a statement that is not an object, and an
+  Action or Resource that is not a string or a list of strings: the policy grammar has no
+  such shape, so the statement (or the whole policy) is skipped and the role carries a
+  marker that names the policy and the statement's position.
 - Permissions boundaries: the role carries a marker, and so does every edge.
 - A policy whose document the model does not hold: the role lists it as unknown.
 - Never visible in this data at all: SCPs and RCPs, session policies, bucket policies and
@@ -63,11 +67,6 @@ def _could_be_s3(action):
     return action == "*" or action.lower().startswith("s3:") or action_matches(action, "s3:GetObject")
 
 
-def statements(doc):
-    st = doc.get("Statement", [])
-    return [st] if isinstance(st, dict) else list(st)
-
-
 def resolve(policies, buckets, has_boundary=False):
     """policies: list of (ref, document or None). buckets: bucket names.
 
@@ -82,8 +81,16 @@ def resolve(policies, buckets, has_boundary=False):
         if doc is None:
             unknown.append(ref)
             continue
-        for n, st in enumerate(statements(doc)):
+        # IAM keeps no policy without a Statement, so a missing one was not read either.
+        st_list = doc.get("Statement")
+        if not isinstance(st_list, (dict, list)):
+            markers.add(f"Statement of {ref}: not an object or a list, not evaluated")
+            continue
+        for n, st in enumerate([st_list] if isinstance(st_list, dict) else st_list):
             where = f"{ref} statement {n}"
+            if not isinstance(st, dict):
+                markers.add(f"statement {n} of {ref}: not an object, not evaluated")
+                continue
             if st.get("Effect") == "Deny":
                 deny_refs.append(where)
                 continue
@@ -92,6 +99,10 @@ def resolve(policies, buckets, has_boundary=False):
                 continue
             if "NotAction" in st or "NotResource" in st:
                 markers.add(f"{where}: NotAction/NotResource not evaluated")
+                continue
+            bad = [k for k in ("Action", "Resource") if not _strings(st.get(k))]
+            markers.update(f"statement {n} of {ref}: {k} is not a string or a list of strings, not evaluated" for k in bad)
+            if bad:
                 continue
             actions, resources = _list(st.get("Action")), _list(st.get("Resource"))
             conditional = "Condition" in st
@@ -129,32 +140,89 @@ def resolve(policies, buckets, has_boundary=False):
     return out, sorted(markers), admin, sorted(unknown)
 
 
-def trust_subjects(trust_doc):
-    """Kubernetes service accounts a role's trust policy lets assume it through IRSA.
+# The operators whose ":sub" values the IRSA reader matches. Any other operator on ":sub"
+# is not handled, so the trust policy is not read.
+SUB_OPERATORS = ("StringEquals", "StringLike")
+
+
+def _strings(value):
+    """A policy field that holds a string or a list of strings."""
+    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))
+
+
+def _wildcard(principal):
+    """A Principal of "*", or an AWS principal of "*" (alone or in a list): all principals."""
+    aws = principal.get("AWS") if isinstance(principal, dict) else None
+    return principal == "*" or aws == "*" or (isinstance(aws, list) and "*" in aws)
+
+
+def read_irsa_trust(trust_doc):
+    """(subjects, None): the Kubernetes service accounts a role's trust policy lets assume
+    it through IRSA. (None, reason): the trust policy could not be read, so who can take
+    the role is not known. An empty list is a policy that was read and names no one; it
+    must not stand for one that was not read.
 
     Only Allow statements for sts:AssumeRoleWithWebIdentity with a Federated principal and
     a StringEquals or StringLike condition on an issuer's ":sub" key count. Anything else
-    in the trust policy is not evaluated here.
+    in a statement it can read is not evaluated here. It cannot read a document that is not
+    an object, a missing Statement or one that is not an object or a list, a statement that
+    is not an object, or, in an Allow statement for a Federated principal, a missing Action
+    (such a statement uses NotAction, which is not evaluated), or an Action, a Condition,
+    an operator block or a ":sub" value of a shape the policy grammar does not give. An
+    empty Statement list is read: it trusts no one.
+
+    A statement that allows sts:AssumeRoleWithWebIdentity to a Federated principal is read
+    but not handled, so not read either, when a ":sub" condition is under an operator other
+    than StringEquals or StringLike (StringEqualsIgnoreCase, ForAnyValue:StringLike), or
+    when it has no ":sub" condition at all, which admits every service account of the
+    cluster: either may admit the service account, and the reader cannot tell. So is such a
+    statement whose Effect is neither Allow nor Deny, and one whose principal is a wildcard
+    ("*", or "*" as the AWS principal), which names all principals: the reader handles only
+    a Federated principal, so it cannot tell whether a web identity is among them.
     """
+    if not isinstance(trust_doc, dict):
+        return None, "the document could not be read as a JSON object"
+    # IAM keeps no trust policy without a Statement, so one missing was not read either.
+    st_list = trust_doc.get("Statement")
+    if not isinstance(st_list, (dict, list)):
+        return None, "it has no Statement that is an object or a list"
     subjects = []
-    for st in statements(trust_doc or {}):
-        # A statement, a Condition or an operator block that is not an object, or a value
-        # that is not a string, reads as nothing here; it must not stop the collector.
-        if not isinstance(st, dict) or st.get("Effect") != "Allow":
+    for n, st in enumerate([st_list] if isinstance(st_list, dict) else st_list):
+        if not isinstance(st, dict):
+            return None, f"statement {n} is not an object"
+        principal = st.get("Principal")
+        wildcard = _wildcard(principal)
+        if not wildcard and (not isinstance(principal, dict) or "Federated" not in principal):
             continue
-        if not any(isinstance(a, str) and action_matches(a, "sts:AssumeRoleWithWebIdentity")
-                   for a in _list(st.get("Action"))):
+        if st.get("Effect") == "Deny":
             continue
-        if not isinstance(st.get("Principal"), dict) or "Federated" not in st["Principal"]:
+        if not _strings(st.get("Action")):
+            return None, f"statement {n} has no Action that is a string or a list of strings"
+        if not any(action_matches(a, "sts:AssumeRoleWithWebIdentity") for a in _list(st.get("Action"))):
             continue
-        condition = st.get("Condition") if isinstance(st.get("Condition"), dict) else {}
-        for op in ("StringEquals", "StringLike"):
-            block = condition.get(op)
-            for key, value in (block.items() if isinstance(block, dict) else ()):
-                if str(key).endswith(":sub"):
-                    subjects += [f"{op}:{v}" for v in (value if isinstance(value, list) else [value])
-                                 if isinstance(v, str)]
-    return sorted(set(subjects))
+        if st.get("Effect") != "Allow":
+            return None, f"statement {n}: Effect {st.get('Effect')!r} not understood"
+        if wildcard:
+            return None, f"statement {n}: a wildcard principal may admit a web identity; not evaluated"
+        condition = st.get("Condition", {})
+        if not isinstance(condition, dict):
+            return None, f"statement {n}: Condition is not an object"
+        on_sub = False
+        for op, block in condition.items():
+            if not isinstance(block, dict):
+                return None, f"statement {n}: {op} is not an object"
+            for key, value in block.items():
+                if not key.endswith(":sub"):
+                    continue
+                if op not in SUB_OPERATORS:
+                    return None, f"statement {n}: a :sub condition under {op} is not evaluated"
+                if not _strings(value):
+                    return None, f"statement {n}: a :sub value is not a string or a list of strings"
+                on_sub = True
+                subjects += [f"{op}:{v}" for v in _list(value)]
+        if not on_sub:
+            return None, f"statement {n}: no condition on :sub"
+    return sorted(set(subjects)), None
 
 
 def trusts_service_account(subjects, namespace, name):

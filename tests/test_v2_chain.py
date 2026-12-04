@@ -401,9 +401,9 @@ def test_e_event_reruns_only_the_rules_its_change_can_affect(tmp_path):
     pipe.process(iam_event("PutRolePolicy"))
     # One role changed: the role rules run once, on that role; the path rules that walk a role
     # or its permissions, and their -NP twins, run once; the pod rule does not run at all.
-    assert dict(pipe.evals) == {"POST-IAM-001": 1, "POST-IAM-002": 1, "POST-IAM-003": 1, "POST-DEPLOY-001": 1,
-                                "PATH-AI-001": 1, "PATH-AI-002": 1, "PATH-AI-001-NP": 1, "PATH-AI-002-NP": 1,
-                                "PATH-DEPLOY-001": 1, "PATH-DEPLOY-002": 1, "DET-AI-002": 1}
+    assert dict(pipe.evals) == {"POST-IAM-001": 1, "POST-IAM-002": 1, "POST-IAM-003": 1, "POST-IAM-007": 1,
+                                "POST-DEPLOY-001": 1, "PATH-AI-001": 1, "PATH-AI-002": 1, "PATH-AI-001-NP": 1,
+                                "PATH-AI-002-NP": 1, "PATH-DEPLOY-001": 1, "PATH-DEPLOY-002": 1, "DET-AI-002": 1}
 
 
 def test_e_path_rule_reruns_only_when_a_type_it_follows_changes(tmp_path):

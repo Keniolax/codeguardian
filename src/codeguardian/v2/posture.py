@@ -25,6 +25,8 @@ def evaluate(store, rule, ent, now):
         prefix = NOTE_ATTRS.get((ent["type"], c["attr"]))
         if prefix:
             notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]
+    if ent["type"] == "iam_role" and ent["attrs"].get("trust_error"):
+        notes.append(f"trust policy could not be read: {ent['attrs']['trust_error']}")
     return {
         "finding_id": finding_id(rule["id"], ent["id"], []), "kind": "posture", "rule_id": rule["id"],
         "rule_version": rule["version"], "severity": rule["severity"], "title": rule["title"],

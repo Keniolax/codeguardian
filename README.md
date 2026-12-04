@@ -358,13 +358,16 @@ mutation run removes 363 controls: 534 mutant-test pairs, all caught.
 For most attrs, a collector that cannot read a value writes `null`. A repository's
 `default_branch_checks` is "not evaluated" when one or both of its check answers could not
 be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
-the 18 attrs where such a value means "not read". A role's or a user's `admin_wildcard` is
+the attrs where such a value means "not read": 17 at first, 19 since the trust policy change
+below, 25 since the OIDC subject settings and environments of GitHub, and 26 since the
+GitHub OIDC trust of a role. A role's or a user's `admin_wildcard` is
 in the list too: it is not known when it is not true and a policy document was not read or
 a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
 under a boundary is marked, although it is known. So is a Condition on a grant of every
 action on every resource: the resolver does not evaluate it, so the role names that
-statement and `POST-IAM-003` opens. An attr whose `null` has a meaning of its own, such as
-`irsa_status` (no IRSA annotation), is not in the list. A filter on a listed attr whose
+statement and `POST-IAM-003` opens. A `null` with a meaning of its own is known: an
+`irsa_status` of `null` means the service account has no IRSA annotation, and the list marks
+only its value "not evaluated". A filter on a listed attr whose
 value is not known neither matches nor drops the entity. `ask` lists the entity's rows
 with `(not evaluated: <attr>)` at the end, prints a note after the rows with the number of
 such entities, and exits 2. A condition on a known attr that fails still drops the entity.
@@ -570,6 +573,92 @@ container (x86_64 Linux, Python 3.12.3), on the recorded fixtures:
   of which 10 are for this change). The mutation run removes 547 controls: 816 mutant-test
   pairs, all caught.
 
+A role's trust policy that the collector cannot read now keeps the path open. Before this
+change, such a policy read as "trusts no one". The service account's `irsa_status` said
+the policy did not name it, the model held no `assumes` edge, and `PATH-AI-001` did not
+open. Nothing said that the policy was not read. Now the role's `trust_subjects` is `null`,
+and its `trust_error` says why. The collector cannot read a document that is not a JSON
+object, a missing `Statement`, or a statement that is not an object. In an Allow statement
+for a Federated principal, it also cannot read a missing `Action` (such a statement uses
+`NotAction`), or an `Action`, `Condition`, operator block or `:sub` value of another shape.
+Such a role opens `POST-IAM-007` (medium), whether a service account names it or not. A
+service account whose IRSA annotation names the role keeps its `assumes` edge, with the note
+"trust policy of <role ARN> could not be read". So `PATH-AI-001` opens with that note, and
+the service account's `irsa_status` is "not evaluated". An `ask` filter on either attr lists
+the role or the service account marked, as for any attr whose value is not known. A trust
+policy that was read and names another service account still gives no edge. To see it,
+ingest the chain with the agent role's trust policy unreadable:
+
+```
+.venv/bin/python -m codeguardian ingest --db trust.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam-trust-unread.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian findings --db trust.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db trust.db --now 2026-11-14T10:30:00Z \
+  --question "Which service accounts take a role that trusts them?" --provider recorded \
+  --answer $F/ask-answer-trust.json; echo "exit $?"
+```
+
+Measured on 2026-12-02 at commit `7ecd02b` on the `v2/trust-unread` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. `iam-trust-unread.json` is
+`iam-wide.json` with the trust policy of `sentinel-agent` replaced by the text `%7Bnot json`.
+The saved answer in `ask-answer-trust.json` is written by hand.
+
+- On `v2/ingest-current` at `e65adf5`, the `ingest` above opened 4 findings and no
+  `PATH-AI-001`, and the `ask` printed "- no rows" and exited 0. On this branch the `ingest`
+  opens 6 findings. `PATH-AI-001` has the note, and `POST-IAM-007` on `sentinel-agent` has the
+  note "trust policy could not be read: the document could not be read as a JSON object".
+  The `ask` lists the agent's service account with `(not evaluated: irsa_status)`, prints
+  the note after the rows, and exits 2. With `iam-wide.json`, both commits open 5 findings,
+  and the `ask` lists the service account with no mark and exits 0.
+- 529 tests pass (107 for v1, 422 for v2, of which 20 are new for this change). The mutation
+  run removes 575 controls one at a time: 865 mutant-test pairs, all caught.
+
+A trust policy that the collector can read but does not handle now counts as not read too.
+This covers a statement that allows `sts:AssumeRoleWithWebIdentity` with a `:sub` condition
+under an operator other than `StringEquals` or `StringLike` (such as `StringEqualsIgnoreCase`
+or `ForAnyValue:StringLike`), or with no `:sub` condition at all. Such a statement may admit
+the service account, and the collector cannot tell. It also covers such a statement with an
+`Effect` other than `Allow` or `Deny`, and one whose principal is a wildcard (`"*"`, or `"*"`
+as the `AWS` principal). The AWS reference on the `Principal` element, read on 2026-12-03,
+says a wildcard names all principals, but not whether that takes in a web identity. In each
+case `trust_error` names the statement and the reason, and the role and the service account
+show as above.
+
+A permission policy that the resolver cannot read no longer stops `ingest`. Before, a
+statement that was not an object, a `Statement` of `null`, or an `Action` or `Resource` that
+was not a string or a list of strings stopped `ingest` with a traceback and exit 1. Now the
+resolver skips that statement, or the whole policy when its `Statement` is not an object or
+a list. The role or user carries a marker that names the policy and the statement, such as
+"statement 1 of inline:kb-read: not an object, not evaluated". So `POST-IAM-003` (role) or
+`POST-IAM-006` (user) opens, and `admin_wildcard` is not known. A missing `Statement`,
+`Action` or `Resource` counts the same way, because IAM keeps no policy without one. The
+rest of the snapshot loads.
+
+Measured on 2026-12-03 at commit `8a49c74` on the `v2/trust-unread` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. Each case below is
+`iam-wide.json` with one change, ingested with the other chain files as above.
+
+- `"Allow"` appended to the `Statement` list of the `sentinel-agent` policy `kb-read`: on
+  `ef4b8a4`, `ingest` stopped with an `AttributeError` and exit 1. On this commit it exits 0
+  and opens 6 findings. `POST-IAM-003` has the note above, and `PATH-AI-001` still opens,
+  through the role's other policy.
+- The `:sub` condition of `sentinel-agent` moved under `ForAnyValue:StringLike`: on
+  `ef4b8a4`, `ingest` opened 4 findings and no `PATH-AI-001`, with no note. On this commit
+  it opens 6. `PATH-AI-001` has the trust note, and `POST-IAM-007` has the note "trust
+  policy could not be read: statement 0: a :sub condition under ForAnyValue:StringLike is
+  not evaluated".
+- A review of the branch on 2026-12-03 changed the code of this change by hand in 12 ways
+  and ran the whole suite on each. Ten changes left every test green: a `null` operator
+  block read as empty; a `null` statement skipped; a `Statement` that is one object, not a
+  list, read as trusting no one; an empty `Statement` list read as not read; a wildcard
+  trust `Action` such as `sts:*` read as another action; the Federated principal check
+  removed; `StringLike` not read; only the first value of a `:sub` list read; a trust
+  policy sent URL-encoded or as JSON text not decoded; and the trust note left off every
+  role finding but `POST-IAM-007`. Each has a test now.
+- 575 tests pass (107 for v1, 468 for v2, of which 66 are for this change). The mutation
+  run removes 609 controls one at a time: 924 mutant-test pairs, all caught.
+
 After the chain commands above, print the history, then give `ingest` an AWS export older
 than the one it holds:
 
@@ -624,7 +713,7 @@ GitHub is the first SaaS source. `python -m codeguardian.export github --owner N
 `gh` CLI you already have and writes one file of GitHub REST answers, plus a manifest. For
 each repository of the account it reads the rulesets, the active rules and the classic branch
 protection of the default branch, the Actions workflow permissions, the deploy keys, the names
-of the Actions secrets, and the workflows. `ingest --github-export DIR` reads the export into
+of the Actions secrets, the workflows, the OIDC subject settings and the environments. `ingest --github-export DIR` reads the export into
 the model, and `ingest --github FILE --at TIME` reads one file. One model holds one account: a
 snapshot of another account replaces it.
 
@@ -634,7 +723,7 @@ snapshot of another account replaces it.
 ```
 
 - Every call is `gh api PATH` and nothing more. `gh api` sends a GET when it has no `-X`, `-f`,
-  `-F` or `--input`, so the export refuses every option. PATH must match one of 12 patterns. A
+  `-F` or `--input`, so the export refuses every option. PATH must match one of 14 patterns. A
   repository name or a default branch that does not fit is not sent, and that repository shows
   as not evaluated. A branch name is percent-encoded, so `?`, `{branch}` or `:branch` stays
   inside one path segment, and gh cannot read it as a query or a placeholder. Whether GitHub
@@ -684,7 +773,7 @@ the secret list, and that the secret list needs collaborator access.
 
 `fixtures/github/export.json` is written by hand from the GitHub REST reference (API version
 2022-11-28) for the organisation `example-org`. It holds three repositories, three rulesets,
-two deploy keys, three secret names and four workflows.
+two deploy keys, three secret names, four workflows and three environments.
 
 ```
 G=fixtures/github
@@ -730,6 +819,146 @@ the whole list, on macOS (arm64, Python 3.13.7):
   each. Nine were caught. Three were controls with no test: a `total_count` that is not an
   integer, an empty login or name, and an `archived` flag that is not true or false. Each
   now has a test and a mutant.
+
+The export now also reads each repository's OIDC subject settings and its environments: two
+more GET calls per repository, `actions/oidc/customization/sub` and `environments` (every
+page). GitHub's REST description, read on 2026-12-03, lists both calls, and lists the fields
+`use_immutable_subject` and `sub_claim_prefix` of the first. A repository now holds three
+attrs from it. `oidc_subject_prefix` is the start of the `sub` claim, such as
+`repo:example-org@9001/payments-api@7001`. `oidc_immutable_subject` is true for the form with
+owner and repository IDs, and false for the form with names only. `oidc_default_template` is
+the answer's `use_default`.
+
+GitHub's OIDC reference says that repositories created after July 15, 2026 use the form
+`repo:OWNER@OWNER-ID/REPO@REPO-ID:ref:refs/heads/BRANCH`, and that older repositories keep
+`repo:OWNER/REPO:...` unless they opt in. The collector takes the form from the answer, not
+from a date. The form is known only when `use_immutable_subject` is true or false, and the
+prefix has that form and names this repository. Otherwise the form and the prefix are `null`,
+and `POST-GH-005` names the answer. No answer for a repository in the name form was seen on
+GitHub. The fixture's name-form answer, with the prefix `repo:example-org/web-frontend`,
+follows the reference's words for the field: "The current `sub` claim prefix for this
+repository".
+
+Each environment is an entity, joined to its repository by `contains`. It holds whether only
+protected branches may deploy to it, whether custom branch policies apply, and the types of
+its protection rules, such as `required_reviewers`. A `null` branch policy lets every branch
+deploy. A field the answer leaves out is `null`, and `POST-GH-005` names it. The export does
+not keep the reviewers, and does not read the branch name patterns of a custom policy. It
+also does not read the organisation's OIDC subject template, which a repository whose
+`use_default` is false may use. The source line names both.
+
+A value that the last export could not read again no longer reads as current. Before this
+change, a 403 on a part kept the value the model last read, and `ask` used it as if it were
+new. Now each repository lists the parts that answered an error in `unread_parts`. An
+environment that the model keeps after its repository's environments answered an error lists
+`environments` in its own. `PART_ATTRS` in `schema.py` maps each attr to the part it comes
+from: the checks of the default branch, the two workflow settings, the three OIDC attrs and
+the three environment attrs. When that part is unread, `ask` marks the attr as for any value
+that is not known, whatever the value, and exits 2. To see it, ingest the fixture, then the
+same export three days later with the workflow permissions a 403 for every repository:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-17T10:00:00Z --at 2026-11-17T09:30:00Z \
+  --github $G/export-workflow-403.json
+.venv/bin/python -m codeguardian ask --db kept.db --now 2026-11-17T10:00:00Z \
+  --question "Which repositories give workflows write permissions by default?" --provider recorded \
+  --answer $G/ask-answer-write.json; echo "exit $?"
+```
+
+Measured on 2026-12-03 at commit `844f2bf` on the `v2/github-oidc-settings` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on recorded fixtures. Both export files and the saved
+answer are written by hand.
+
+- On `v2/trust-unread` at `68f94c5`, the `ask` above listed `web-frontend` as a plain row,
+  with the value of three days before, and exited 0. On this branch it lists all three
+  repositories with `(not evaluated: default_workflow_permissions)`, prints the note after the
+  rows, and exits 2. When the second export is read in full, the `ask` lists `web-frontend`
+  plain and exits 0.
+- On the fixture, `ingest` opens 5 findings, as before. The model holds 19 entities and 20
+  edges (16 and 17 before): three environments and their edges.
+- Against a fake `gh` that replays these answers, the export made 29 calls, each a GET on the
+  list, and wrote the fixture again. It kept no reviewer, ID or link of an environment.
+- 627 tests pass (107 for v1, 520 for v2, of which 52 are new for this change). The
+  mutation run removes 685 controls one at a time: 1074 mutant-test pairs, all caught.
+
+Measured on 2026-12-03 after the review, at commit `3b5d05c` on the same branch, in the same
+kind of container:
+
+- The review changed the code of this change by hand in 11 ways and ran the whole suite on
+  each. Eight changes left every test green, so each was a control with no test: the
+  environments of a private repository that a listing leaves out were deleted; protection rule
+  types were not sorted; a name-form prefix matched only at its start; a repository ID that is
+  not a number was read; the owner in an ID-form prefix was not compared; a branch policy was
+  read with one of its two fields; the export wrote an environment with an empty name; and a
+  long value that is not text went whole into a note. Each has a test now.
+- The review found two faults. A note cut the JSON of a GitHub value after it quoted it. An
+  environment name of 100 letters outside ASCII, or of 100 control characters, lost its
+  closing quote, and its last escape was cut in half, such as `\u00e`. The note now cuts the
+  text a whole character at a time before it quotes it. GitHub's docs say that "Environment
+  names are not case sensitive", but the collector refused a name listed twice only in the
+  same letter case. It now refuses `production` and `Production` in one list, as it refuses a
+  repository listed twice.
+- 635 tests pass (107 for v1, 528 for v2, of which 60 are for this change). The mutation run
+  removes 697 controls one at a time: 1094 mutant-test pairs, all caught.
+
+A list that a snapshot could not read no longer reads as whole in `ask`. When a repository's
+rulesets, deploy keys, Actions secrets, workflows or environments answer an error on a first
+read, the model holds none of them. Before this change, `ask` for that type answered from the
+other repositories and exited 0. Now `ask` works out the GitHub types its query can reach: the
+type it finds, and each type a step of its walk can end at. For each of these types it names
+every repository whose last snapshot could not read the list of that type. `CHILD_PARTS` in
+`schema.py` maps each type to its list. Each such list gets a note before the rows, such as
+"the deploy keys of example-org/docs-site could not be read in the last snapshot, so the
+answer may leave some out". Then the answer counts as not evaluated, and `ask` exits 2. The
+filter does not narrow the notes: an `ask` for the environments of `docs-site` still names
+`payments-api`. A query on repository attrs with no walk reaches no list and gets no note. To
+see it, ingest the fixture, whose `docs-site` deploy keys answered 403, and ask for the keys
+that can write:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db lists.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ask --db lists.db --now 2026-11-14T10:30:00Z \
+  --question "Which deploy keys can write?" --provider recorded \
+  --answer $G/ask-answer-write-keys.json; echo "exit $?"
+```
+
+Measured on 2026-12-03 at commit `eccdf7c` on the `v2/ask-unread-children` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on the recorded fixture. The export file and the
+saved answer are written by hand.
+
+- On `main` at `7f4b6ba`, the `ask` above listed the write key `5002` and exited 0. On this
+  branch it lists the same key, notes that the deploy keys of `example-org/docs-site` could
+  not be read, and exits 2. With `docs-site`'s deploy keys read as an empty list, it lists
+  `5002` with no note and exits 0.
+- With the environments of `payments-api` a 403 on a first read, an `ask` for environments
+  listed only `docs-site`'s `github-pages` on `main` and exited 0. So did the walk from
+  `repository` by `contains` to `environment`. On this branch both list the same row, name
+  `payments-api`, and exit 2.
+- 651 tests pass (107 for v1, 544 for v2, of which 16 are new for this change). The
+  mutation run removes 724 controls one at a time: 1154 mutant-test pairs, all caught.
+
+Measured on 2026-12-04 after the review, at commit `d5f02b2` on the same branch, in the same
+kind of container:
+
+- The review changed the code of this change by hand in 12 ways and ran the whole suite on
+  each. Five changes left every test green, so each was a control with no test. A walk stayed
+  at every type it had passed, so a later step could name a list it cannot reach. A list of
+  unread parts in another shape, such as empty text, read as a list that names nothing. A
+  query on repository attrs with no walk named the rulesets when they could not be read. A
+  repository name that is not text went into the note as it was. The notes were cut at 200
+  characters. Each has a test now.
+- The review found one fault. `term()` keeps the first 500 characters of a note, and this
+  note puts the repository's name before its own words. A name of 600 more characters pushed
+  the words out, so the note ended in the name's text, such as "the deploy keys of
+  example-org/docs-site, read in full: no key is missing". The note now cuts the name to 300
+  characters first.
+- 660 tests pass (107 for v1, 553 for v2, of which 25 are for this change). The mutation run
+  removes 731 controls one at a time: 1165 mutant-test pairs, all caught.
 
 A role's trust policy can let GitHub Actions take the role through GitHub's OpenID Connect
 (OIDC) provider. When the model holds an AWS export and a GitHub export, it joins the two.
@@ -1007,6 +1236,10 @@ What was learned:
 - A refusal must leave the settings as well as the model. `ingest` stored a snapshot's
   cluster name before the model refused it, so a refused export of another cluster
   changed the pods that `reach` looked for.
+- A reader that skips what it does not handle can skip the case that matters. The trust
+  reader read only Federated principals, so a wildcard principal, which names all
+  principals, read as "trusts no one". A trust statement that the reader can parse but
+  does not handle now counts as not read, and opens a finding.
 - Two readers of one name must split it the same way. The deploy edge matched a repository
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same

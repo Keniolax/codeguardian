@@ -182,6 +182,36 @@
             "badge_url": "https://github.com/example-org/payments-api/workflows/deploy/badge.svg"
           }
         ]
+      },
+      "oidc_subject": {
+        "use_default": true,
+        "use_immutable_subject": true,
+        "sub_claim_prefix": "repo:example-org@9001/payments-api@7001"
+      },
+      "environments": {
+        "total_count": 2,
+        "environments": [
+          {
+            "name": "production",
+            "deployment_branch_policy": {
+              "protected_branches": true,
+              "custom_branch_policies": false
+            },
+            "protection_rules": [
+              {
+                "type": "required_reviewers"
+              },
+              {
+                "type": "wait_timer"
+              }
+            ]
+          },
+          {
+            "name": "staging",
+            "deployment_branch_policy": null,
+            "protection_rules": []
+          }
+        ]
       }
     },
     {
@@ -204,7 +234,7 @@
         "disabled": false,
         "visibility": "public",
         "default_branch": "main",
-        "created_at": "2026-09-01T12:00:00Z",
+        "created_at": "2026-03-02T12:00:00Z",
         "updated_at": "2026-11-10T08:00:00Z",
         "pushed_at": "2026-11-13T17:30:00Z"
       },
@@ -325,6 +355,15 @@
             "badge_url": "https://github.com/example-org/web-frontend/workflows/build/badge.svg"
           }
         ]
+      },
+      "oidc_subject": {
+        "use_default": true,
+        "use_immutable_subject": false,
+        "sub_claim_prefix": "repo:example-org/web-frontend"
+      },
+      "environments": {
+        "total_count": 0,
+        "environments": []
       }
     },
     {
@@ -431,6 +470,32 @@
             "url": "https://api.github.com/repos/example-org/docs-site/actions/workflows/8004",
             "html_url": "https://github.com/example-org/docs-site/blob/main/.github/workflows/publish.yml",
             "badge_url": "https://github.com/example-org/docs-site/workflows/publish/badge.svg"
+          }
+        ]
+      },
+      "oidc_subject": {
+        "use_default": false,
+        "include_claim_keys": [
+          "repo",
+          "context"
+        ],
+        "use_immutable_subject": true,
+        "sub_claim_prefix": "repo:example-org@9001/docs-site@7003"
+      },
+      "environments": {
+        "total_count": 1,
+        "environments": [
+          {
+            "name": "github-pages",
+            "deployment_branch_policy": {
+              "protected_branches": false,
+              "custom_branch_policies": true
+            },
+            "protection_rules": [
+              {
+                "type": "branch_policy"
+              }
+            ]
           }
         ]
       }
