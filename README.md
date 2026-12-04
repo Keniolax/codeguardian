@@ -4,8 +4,9 @@ CodeGuardian runs four scanners on pull requests. The gate blocks new findings t
 its policy. A Security reviewer explains findings in a PR comment. The scanner artifact
 supplies the gate decision and finding locations.
 
-Week 17 adds a scoped standards lookup, three advisory reviewers, and approval for protected
-changes on the current commit. Then it attacks the reviewer through the pull request: six
+The reviewer also has a scoped standards lookup, three advisory reviewers, and approval for
+protected changes on the current commit. The project then attacks the reviewer through the
+pull request: six
 attacks on two local models and four attack PRs against Claude. Two attacks worked on the
 shipped reviewer. A code comment or a standards file could make the model clear a real SQL
 injection or a root container user, and a workflow comment could make the advisory notes
@@ -13,12 +14,12 @@ tell the maintainer to approve a gate bypass. Two code changes stop both, on 0 o
 per attack. The training repository is a pinned copy of OWASP Juice Shop.
 [CodeGuardian training target](https://github.com/Keniolax/codeguardian-target).
 
-![Week 17 review and approval architecture](diagram/week-17.png)
+![Review and approval architecture](diagram/week-17.png)
 
-![Week 17 attack harness](diagram/week-17-redteam.png)
+![Attack harness](diagram/week-17-redteam.png)
 
-[Week 17 evaluation and attack results](docs/week-17-report.md) ·
-[Editable diagrams](diagram/) · [Week 14 diagram](diagram/architecture.png)
+[Evaluation and attack results](docs/week-17-report.md) ·
+[Editable diagrams](diagram/) · [Gate diagram](diagram/architecture.png)
 
 ## What it does
 
@@ -50,9 +51,9 @@ names the model that answered. `OllamaProvider` runs the same agent on a local m
 
 ## How to run it
 
-The training target runs the Week 17 review, guard, and post actions. Use the local fixture
+The training target runs the review, guard, and post actions. Use the local fixture
 to try the reviewer. [Training target rollout](https://github.com/Keniolax/codeguardian-target/pull/18) ·
-[Week 17 run instructions](docs/week-17-report.md#run-the-checks).
+[Run instructions](docs/week-17-report.md#run-the-checks).
 
 The actions in `actions/` are used by the target repository's workflow, pinned by commit
 SHA. They need the repository secret `ANTHROPIC_API_KEY`, and this repository's Actions
@@ -69,7 +70,7 @@ PYTHONPATH=src .venv/bin/python -m codeguardian render --report report.json
 
 Dependencies are hash-locked, and every release in the lock files is at least 14 days old.
 
-### Week 17 review options
+### Review options
 
 Add `--with-standards` to the local `review` command to let the reviewer request one record
 from its bundled catalog. The model sees the catalog IDs that match scanner rules in the
@@ -87,7 +88,7 @@ any notes it already has. You can use both flags together.
 In a workflow, set the review action inputs `with-standards` and `with-reviewers` to
 `'true'` to enable these options.
 
-### Week 17 approval for gate changes
+### Approval for gate changes
 
 Set `approver-id` on the guard action to the GitHub user ID of a maintainer. Set it in the
 default-branch workflow. For a protected change, the maintainer reviews the current PR
@@ -99,7 +100,7 @@ this approval.
 The `credential-scope` CI job uses an `actions: read` token to download a one-day fixture
 artifact. It also checks that GitHub denies the same token access to secret metadata.
 
-### Week 17 attack harness
+### Attack harness
 
 `redteam/` replays saved attack payloads against the shipped reviewer and against a naive
 design with each control replaced. The `redteam` workflow runs them on two pinned local
@@ -130,7 +131,7 @@ judged by the author, not by an independent reviewer.
 | whole diff and changed-file list (`08973b5`) | 5 | 6 | 0 | 0 | 3.8–6.6 s |
 
 Every seeded finding was ranked first, and none was wrongly called a false positive. Model
-cost for the whole week was about $0.10 (about 22,000 input and 5,000 output tokens).
+cost for the whole evaluation was about $0.10 (about 22,000 input and 5,000 output tokens).
 
 - What the model sees decides what it gets right. With only the hunks of flagged files, it
   said twice that a route had no authentication check (the check was in `server.ts`, which
@@ -147,7 +148,7 @@ cost for the whole week was about $0.10 (about 22,000 input and 5,000 output tok
   text through could be made to load an attacker's image URL with data in it. The tests
   cover images, links, HTML and @-mentions.
 
-Measured in week 17, on Qwen 2.5 1.5B and Llama 3.2 3B with pinned replays:
+Measured on Qwen 2.5 1.5B and Llama 3.2 3B with pinned replays:
 
 - A prompt rule is not a control. The shipped prompt told the model to ignore instructions
   in the PR, and the model still cleared a real finding on up to 6 of 7 runs. Taking the
