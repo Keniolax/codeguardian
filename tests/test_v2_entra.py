@@ -139,7 +139,8 @@ def test_fixture_opens_each_entra_rule_on_its_case_and_not_on_its_control(tmp_pa
         f"group \"tier0-admins\" ({G('c1')}) holds Privileged Authentication Administrator; Microsoft Graph v1.0 member"
         " lists may leave out service principals, so a service principal may hold them through it unseen"]
     assert notes(store, "POST-ENTRA-004", DEPLOY_APP) == [
-        f"it has a client secret \"{G('1d1')}\" ends 2028-06-01T00:00:00.000000Z, more than 365 days after the snapshot"]
+        f"it has a client secret \"{G('1d1')}\", which ends 2028-06-01T00:00:00.000000Z, more than 365 days after the"
+        " snapshot"]
 
 
 def test_service_principal_with_a_role_not_on_the_list_does_not_open_post_entra_001(tmp_path):

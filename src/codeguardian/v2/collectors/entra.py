@@ -179,7 +179,7 @@ def _long_lived(app, at, notes):
             notes.append(f"client secret {key}: its end date {_shown(c.get('endDateTime'), 40)} could not be read")
             continue
         if seconds_between(at, end) > LONG_LIVED_SECONDS:
-            out.append(f"client secret {key} ends {end}, more than 365 days after the snapshot")
+            out.append(f"client secret {key}, which ends {end}, more than 365 days after the snapshot")
     return sorted(out)
 
 
