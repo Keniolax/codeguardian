@@ -1131,6 +1131,128 @@ a cloud container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   88 are for this slice). The mutation run removes 886 controls one at a time: 1373
   mutant-test pairs, all caught.
 
+Microsoft Entra ID is the identity provider of stage 3. `python -m codeguardian.export entra
+--out DIR` runs the person's own `az`, signed in with `az login`. It runs only
+`az rest --method get --url URL --output json`, and each URL is matched whole against a list
+of Microsoft Graph v1.0 calls. No other method, host or API version passes, and no `--body`
+or `--headers`. Only an object's ID varies, and it must be a GUID. A display name never
+reaches a URL. The export follows a next page only when the link is the same call with a
+`$skiptoken` or `$skip` added. A link to another host, version or path, or one that changes
+the query, is not followed: that list is not evaluated.
+
+| Call (Graph v1.0) | Fields the export keeps | Least privileged permission, delegated and application |
+|---|---|---|
+| `organization` | `id`, `displayName` | `User.Read`, `Organization.Read.All` |
+| `users` | `id`, `userPrincipalName`, `displayName`, `accountEnabled`, `userType` | `User.ReadBasic.All`, `User.Read.All` |
+| `groups` | `id`, `displayName`, `securityEnabled`, `isAssignableToRole` | see below |
+| `groups/{id}/members` | `id`, `@odata.type` | `GroupMember.ReadBasic.All`, the same |
+| `applications` | `id`, `appId`, `displayName`, `passwordCredentials`, `keyCredentials` | `Application.Read.All`, the same |
+| `applications/{id}/owners` | `id`, `@odata.type` | `Application.Read.All`, the same |
+| `servicePrincipals` | `id`, `appId`, `displayName`, `servicePrincipalType`, `accountEnabled` | `Application.Read.All`, the same |
+| `servicePrincipals/{id}/owners` | `id`, `@odata.type` | `Application.Read.All`, the same |
+| `roleManagement/directory/roleDefinitions` | `id`, `displayName`, `isBuiltIn`, `templateId` | `RoleManagement.Read.Directory`, the same |
+| `roleManagement/directory/roleAssignments` | `principalId`, `roleDefinitionId`, `directoryScopeId` | `RoleManagement.Read.Directory`, the same |
+| `policies/identitySecurityDefaultsEnforcementPolicy` | `isEnabled` | `Policy.Read.All`, the same |
+| `identity/conditionalAccess/policies` | `id`, `displayName`, `state`, `conditions`, `grantControls` | `Policy.Read.All`, the same |
+
+This slice's build read the paths, fields and permissions in the Microsoft Graph v1.0
+reference on 2026-12-04. The List groups page names `Group-NestingSupport.ReadWrite.All` as the least
+privileged permission, which looks like an error in the page; the next one it lists is
+`Group.ReadBasic.All`. The export uses `$select` wherever the reference says a call
+supports it. The role definitions page does not say so, so that call has none. A
+credential of an application keeps its `keyId`, `displayName`, `endDateTime` and `type`.
+The export keeps no hint, no key and no secret text.
+
+A failed top-level list (the organization, users, groups, applications, service principals,
+role definitions or role assignments) stops the export, and it writes nothing. A failed
+member list, owner list, security defaults answer or Conditional Access answer, whether a
+403, a 404, a timeout or output that is not JSON, is that item's error. The model shows it
+as not evaluated.
+
+The collector writes six entity types (`entra_tenant`, `entra_user`, `entra_group`,
+`entra_application`, `service_principal` and `directory_role`) and four edges: `member_of`,
+`assigned_role`, `owns` and `represents`. Five built-in roles count as privileged, by
+template ID from Microsoft's "Microsoft Entra built-in roles" page (dated 2026-11-03):
+Global Administrator, Privileged Role Administrator, Privileged Authentication
+Administrator, Application Administrator and Cloud Application Administrator.
+
+| Rule | Opens when |
+|---|---|
+| `POST-ENTRA-001` (high) | a service principal holds a privileged role, directly or through a group |
+| `POST-ENTRA-002` (high) | an enabled guest user holds a privileged role |
+| `POST-ENTRA-003` (high) | security defaults are off, and no enabled Conditional Access policy requires multi-factor sign-in for all users on all applications |
+| `POST-ENTRA-004` (medium) | an application has a client secret that ends more than 365 days after the snapshot |
+| `POST-ENTRA-005` (medium) | something about the tenant could not be read or evaluated |
+| `PATH-ENTRA-001` (critical) | a user or service principal that holds no privileged role owns an application or service principal that holds one |
+
+- A principal holds a role when an assignment at the scope `/` names it, or names a group it
+  belongs to. The walk follows group membership up to five levels and notes a deeper chain.
+  An assignment at a narrower scope stays on its edge and is noted on the principal. It
+  does not count.
+- An application holds the roles of its service principal, the one with its `appId`. An
+  owner can add a credential to it and sign in as it, so the path rule asks whether the
+  owner holds a privileged role of its own.
+- A user whose `accountEnabled` or `userType` could not be read counts as enabled, or as
+  not a member. The finding names what was not read.
+- Multi-factor sign-in is required tenant-wide when security defaults are on, or when an
+  enabled policy requires `mfa` for all users on all applications with no further
+  condition. A policy in report-only mode does not count. Nor does `mfa` OR another
+  control, or a policy with a further condition, such as sign-in risk, location, platform
+  or client app. The tenant notes how many users, groups or roles a policy excludes. The
+  collector does not read an authentication strength, so a policy that requires one makes
+  the result "not evaluated". When an answer could not be read and no readable
+  answer shows that multi-factor sign-in is required, the result is "not evaluated", never
+  "required".
+- The client secret rule uses the snapshot's time, never the clock.
+- The Graph v1.0 reference for group members has a known issue: the list may leave out
+  service principals. The source line says so, and `POST-ENTRA-005` names each group that
+  holds a privileged role.
+- A member or owner list that could not be read keeps the edges the model last read,
+  unconfirmed, and the group, the application and the tenant say so.
+- The source line names what the export does not read: Azure RBAC role assignments, eligible
+  role assignments (Privileged Identity Management), sign-in and audit logs, each user's
+  authentication methods, administrative unit membership, and the permissions of custom
+  roles.
+- The export has run only against a fake `az` that replays answers written by hand from the
+  reference. It has not run against a real tenant.
+
+`fixtures/entra/export.json` holds one tenant, written by hand with example GUIDs; only the
+five role template IDs are Microsoft's. `fixtures/entra/export-403.json` is the same tenant
+with a 403 on the members of `tier0-admins` and on the Conditional Access policies:
+
+```
+.venv/bin/python -m codeguardian ingest --db entra.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra fixtures/entra/export.json
+.venv/bin/python -m codeguardian ingest --db entra.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --entra fixtures/entra/export-403.json
+.venv/bin/python -m codeguardian findings --db entra.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-04 with the code of commit `80157e6` on the `v2/entra` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
+
+- The first `ingest` opens 10 findings and exits 0. `POST-ENTRA-001` opens four times: for
+  `deploy-bot`, `reports-app` and `docs-sync`, which hold a privileged role directly, and for
+  `ci-runner`, a member of the role-assignable group `tier0-admins`. `helpdesk-tool` holds a
+  custom role, and Application Administrator only at the scope of one application, so it
+  opens none. `POST-ENTRA-002` opens for the guest `carol`; the guest `erin` holds only the
+  custom role. `POST-ENTRA-003` opens: security defaults are off, the policy for all users is
+  in report-only mode, and the enforced policy covers two administrator roles only.
+  `POST-ENTRA-004` opens for `deploy-bot`, whose secret ends on 2028-06-01; the secret of
+  `reports-app` ends 180 days after the snapshot. `POST-ENTRA-005` names `tier0-admins`,
+  whose member list may leave out service principals. `PATH-ENTRA-001` opens twice: `bob`
+  holds no privileged role and owns `deploy-bot` and `ci-runner`. `dave` owns `reports-app`
+  but holds Global Administrator himself, and `docs-sync` has no owner.
+- The model holds 22 entities and 21 edges: 5 `member_of`, 10 `assigned_role`, 3 `owns` and
+  3 `represents`.
+- The export with the two 403s opens no finding, resolves 1, and exits 0. `POST-ENTRA-003`
+  resolves, because with the Conditional Access answer not read, multi-factor sign-in is
+  "not evaluated". `POST-ENTRA-005` names both answers that could not be read. The
+  `POST-ENTRA-001` of `ci-runner` and `bob`'s path to it stay open, from the membership the
+  model last read, each with a note that says so.
+- 924 tests pass (107 for v1, 817 for v2, of which 176 are for this slice). The mutation run
+  removes 1041 controls one at a time: 1681 mutant-test pairs, all caught.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
