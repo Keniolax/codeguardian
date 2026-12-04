@@ -106,7 +106,7 @@ def read_trust(doc):
         principal = st.get("Principal")
         federated = principal.get("Federated") if isinstance(principal, dict) else None
         named = federated if isinstance(federated, list) else [federated]
-        providers = [p for p in (_provider(a) for a in named if isinstance(a, str)) if p]
+        providers = [p for p in (_provider(a) for a in named) if p]
         where = f"trust statement {n}"
         effect = st.get("Effect")
         if not providers:

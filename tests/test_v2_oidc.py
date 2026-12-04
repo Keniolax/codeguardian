@@ -822,6 +822,21 @@ def test_the_github_reader_leaves_a_trust_unread_only_where_the_irsa_reader_does
         assert ("web-frontend", "web-deploy") in deploys(store), case
 
 
+def test_a_federated_principal_that_is_not_text_does_not_stop_the_collector(tmp_path):
+    # Before the rework, the GitHub reader iterated a Federated value of 42, and ingest
+    # stopped with a TypeError (exit 1).
+    store, _ = oidc_model(tmp_path, edit_iam=_trust("web-deploy", lambda d: d["Statement"][0]["Principal"].update(
+        Federated=42)))
+    assert store.source("aws.state")["status"] == "ok"
+    # It names no GitHub provider, so it is no GitHub trust.
+    assert store.entity(rid("web-deploy"))["attrs"]["github_trust"] == []
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
+    # Control: a list that holds the GitHub provider beside such a value is a GitHub trust.
+    store, _ = oidc_model(tmp_path, edit_iam=_trust("web-deploy", lambda d: d["Statement"][0]["Principal"].update(
+        Federated=[42, PROVIDER])))
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
+
+
 # Shapes the IRSA reader cannot read but the GitHub reader reads, with a note or as a trust of
 # every repository: POST-IAM-007 opens, and so does the path. With no condition on sub read,
 # the trust admits every repository.

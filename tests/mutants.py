@@ -215,6 +215,7 @@ OD_FORM_UNREAD = "test_subject_form_not_read_lets_either_form_admit_and_the_edge
 OD_FORM_KEPT = "test_subject_form_kept_from_an_earlier_read_lets_either_form_admit"
 OD_CLOSED_FORM = "test_a_closed_gate_stays_closed_when_the_subject_form_was_not_read"
 OD_IDS = "test_subject_in_the_id_form_whose_ids_differ_is_named_by_post_deploy_001"
+OD_FEDERATED = "test_a_federated_principal_that_is_not_text_does_not_stop_the_collector"
 OD_CASE = "test_repository_named_in_another_letter_case_is_not_evaluated"
 OD_GROUPS = "test_two_conditions_on_sub_must_each_admit_the_repository"
 OD_OUTSIDE = "test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy_001"
@@ -2288,6 +2289,9 @@ MUTANTS = [
     ("a sub value that is not a string read past", ODM,
      '                elif str(key).endswith(":sub") and not _strings(value):', "                elif False:",
      [OT(OD_UNREAD, "sub-not-a-string")]),
+    ("a Federated principal that is not a list iterated", ODM,
+     "        named = federated if isinstance(federated, list) else [federated]", "        named = _list(federated)",
+     [OT(OD_FEDERATED)]),
     ("a sub condition under another operator read as not readable", ODM,
      '                elif str(key).endswith(":sub") and not _strings(value):',
      '                elif str(key).endswith(":sub") and (not _strings(value) or op not in HANDLED):',
