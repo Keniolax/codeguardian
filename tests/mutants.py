@@ -3028,7 +3028,7 @@ MUTANTS += [
     ("POST-ENTRA-002 does not test the enabled flag", ENT_POSTURE,
      'where = [{ attr = "account_enabled", op = "ne", value = false }, ', "where = [", [ET(E_GUEST, "disabled")]),
     ("POST-ENTRA-002 does not test the user type", ENT_POSTURE, '{ attr = "user_type", op = "ne", value = "Member" },\n',
-     "\n", [ET(E_FIXTURE), ET(E_GUEST, "member")]),
+     "\n", [ET(E_FIXTURE), ET(E_GUEST, "member"), ET(E_GUEST, "as-recorded")]),
     ("POST-ENTRA-002 does not test the roles", ENT_POSTURE,
      '{ attr = "user_type", op = "ne", value = "Member" },\n         { attr = "privileged_roles", op = "nonempty" }]',
      '{ attr = "user_type", op = "ne", value = "Member" }]', [ET(E_FIXTURE), ET(E_GUEST, "no-privileged-role")]),
