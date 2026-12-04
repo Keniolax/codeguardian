@@ -229,6 +229,9 @@ OD_MORE = "test_subject_that_goes_on_past_the_default_forms_of_a_repository_is_n
 OD_MORE_CASES = ("branch-then-claims", "tag-then-claims", "wildcard-after-branch", "wildcard-after-repository")
 OD_EVERY = "test_a_deny_for_every_principal_makes_an_open_gate_not_evaluated"
 OD_OUTSIDE_UNK = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated[iam_role.github_trust_outside]"
+OD_LONG = "test_a_long_name_cannot_push_the_reason_out_of_a_path_note"
+OD_CHILD = "test_a_workflow_of_a_repository_does_not_decide_the_gate_of_an_environment_of_its_name"
+OD_WILD_ATTR = "test_loader_takes_a_test_of_the_wildcards_of_a_deploys_to_edge"
 # Lines of oidc.py that hold a quote of each kind, as mutant anchors.
 OD_WILD_LINE = '                        wild.update(f"{g[' + "'wildcard'" + ']} of {full} ({subject.text})" for g in got if g["wildcard"])\n'
 OD_ANY_OWNER = ('            out.add(f"repositories of any owner (trust statement {st[' + "'statement'" + ']} reads no condition'
@@ -1711,7 +1714,7 @@ MUTANTS = [
      " for k in value),", [T(GH_REFUSED, GH)]),
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
-    ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
+    ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, NOTE_LIMIT)}")',
      '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), T(OD_HOSTILE, OD), TT(TR_HOSTILE), TT(TR_OP_HOSTILE),
                                           TT(TR_POL_HOSTILE)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
@@ -2827,6 +2830,51 @@ MUTANTS += [
     ("ask's notes cut shorter than a note on a long name", CLI,
      '        for line in held:\n            print(f"note: {term(line)}")\n',
      '        for line in held:\n            print(f"note: {term(line, 200)}")\n', [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+]
+# The slice 4 review of the rework: a gate's note cut before its reason, and controls with no test.
+MUTANTS += [
+    ("a finding note cut at 400 characters", V2 + "render.py", "NOTE_LIMIT = 1500\n", "NOTE_LIMIT = 400\n",
+     [OT(OD_LONG, c) for c in ("absent-environment", "checks-not-read", "other-letter-case")]),
+    ("a repository name not cut in a gate's text", ODM, '    full = repo["attrs"]["name"][:NAME_LIMIT]\n',
+     '    full = repo["attrs"]["name"]\n', [OT(OD_LONG, "name-of-2000-characters")]),
+    ("a default branch name not cut in a gate's text", ODM, "    shown = None if branch is None else branch[:200]\n",
+     "    shown = branch\n", [OT(OD_LONG, "default-branch-of-2000-characters")]),
+    ("a role's ARN not cut in a kept edge's note", ODM, "{str(arn)[:ARN_LIMIT]}", "{arn}",
+     [OT(OD_LONG, "arn-of-2000-characters")]),
+    ("a trust subject not cut in a gate's text", ODM, '        self.text = f"{op}:{value[:200]}"',
+     '        self.text = f"{op}:{value}"', [OT(OD_LONG, "default-branch-of-2000-characters")]),
+    ("an environment name not cut in a gate's text", ODM, "admits the environment {name[:200]} of {full}",
+     "admits the environment {name} of {full}", [OT(OD_LONG, "environment-of-2000-characters")]),
+    ("a branch name not cut in a gate's text", ODM, "admits the branch {name[:200]} of {full}",
+     "admits the branch {name} of {full}", [OT(OD_LONG, "branch-of-2000-characters")]),
+    ("a tag name not cut in a gate's text", ODM, "admits the tag {name[:200]} of {full}", "admits the tag {name} of {full}",
+     [OT(OD_LONG, "tag-of-2000-characters")]),
+    ("an Effect not cut in the note of a statement for the GitHub provider", ODM,
+     "a {str(effect)[:20]} statement for the GitHub provider", "a {str(effect)} statement for the GitHub provider",
+     [OT(OD_LONG, "effect-of-2000-characters")]),
+    ("an Effect not cut in the note of a statement for every principal", ODM,
+     "a {str(effect)[:20]} statement for every principal", "a {str(effect)} statement for every principal",
+     [OT(OD_LONG, "effect-for-every-principal-of-2000-characters")]),
+    ("children of any type read as environments", PL, 'if v is not None and v["type"] == "environment"]',
+     "if v is not None]", [OT(OD_CHILD)]),
+    ("an empty list of sub values read as a subject that admits nothing", ODM,
+     "if k in subs and op in HANDLED and _strings(value) and _list(value):",
+     "if k in subs and op in HANDLED and _strings(value):", [OT(OD_FORM, "empty-list")]),
+    ("a deploys_to edge's wildcards not an attr a rule may test", SCHEMA, '    "deploys_to": ("gate", "wildcards"),',
+     '    "deploys_to": ("gate",),', [OT(OD_WILD_ATTR)]),
+    ("an Action list must hold only the web identity action", ODM,
+     "return _strings(action) and any(action_matches(a, WEB_IDENTITY) for a in _list(action))",
+     "return _strings(action) and all(action_matches(a, WEB_IDENTITY) for a in _list(action))", [OT(OD_PROVIDER)]),
+    ("the sub key of an issuer matched in the letter case of its ARN", ODM,
+     'groups, subs = [], {f"{p.lower()}:sub" for p in providers}', 'groups, subs = [], {f"{p}:sub" for p in providers}',
+     [OT(OD_PROVIDER)]),
+    ("a held name with other IDs matched in its own letter case", ODM,
+     'same = [a for a in repos if m and a["name"].lower() == f"{m.group(1)}/{m.group(3)}".lower()]',
+     'same = [a for a in repos if m and a["name"] == f"{m.group(1)}/{m.group(3)}"]',
+     [OT(OD_IDS, "repository-in-another-letter-case")]),
+    ("REPO: in capitals with a wildcard read as another template form", ODM,
+     '    return not subject.read(subject.start(), "repo:", fold=True)', '    return not subject.read(subject.start(), "repo:")',
+     [OT(OD_CASE)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

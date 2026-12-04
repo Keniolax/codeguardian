@@ -497,6 +497,11 @@ IDS_DIFFER = {
     "owner": (f"repo:{ORG}@9999/payments-api@7001:ref:refs/heads/main", "StringEquals",
               f"{ORG}/payments-api with the owner ID 9999 and the repository ID 7001, a repository the GitHub model"
               f" does not hold: the IDs differ from those of {PAY}, so the name may have been used again"),
+    # GitHub's names have no letter case: the name in another case is the same name.
+    "repository-in-another-letter-case": (
+        "repo:Example-Org@9001/Payments-Api@7999:ref:refs/heads/main", "StringEquals",
+        "Example-Org/Payments-Api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model does"
+        f" not hold: the IDs differ from those of {PAY}, so the name may have been used again"),
     "owner-wildcard": (f"repo:{ORG}@9999/*:ref:refs/heads/main", "StringLike",
                        f"repositories of {ORG}@9999, an account the GitHub model does not hold: the owner ID differs"
                        f" from that of {ORG} in the subject forms read, so the name may have been used again"),
@@ -551,6 +556,9 @@ UNHANDLED = {
                         "is not in the form of GitHub's default subject template"),
     "form-after-repository": ("StringEquals", SUB, PAY_DEPLOY + "job_workflow_ref:x.yml@refs/heads/main",
                               f"names {ORG}/payments-api in a form the collector does not read"),
+    # A sub condition with no value: the reader does not read it as a subject that admits
+    # nothing.
+    "empty-list": ("StringEquals", SUB, [], f"trust statement 0: condition StringEquals on {SUB} not evaluated"),
 }
 
 
@@ -705,8 +713,13 @@ def test_only_an_allow_of_assume_role_with_web_identity_to_the_github_provider_i
     # An enterprise's own issuer below GitHub's host is GitHub.
     assert gate(principal(PROVIDER + "/example-enterprise", "token.actions.githubusercontent.com/example-enterprise:sub")) \
         == "open"
+    # Condition keys have no letter case, so the key of an issuer written with capitals is read.
+    assert gate(principal(PROVIDER + "/Example-Enterprise", "token.actions.githubusercontent.com/example-enterprise:sub")) \
+        == "open"
     assert gate(action("sts:AssumeRole")) is None
     assert gate(action(["sts:*"])) == "open"
+    # A list that holds the action beside another, as for session tags, allows it.
+    assert gate(action(["sts:AssumeRoleWithWebIdentity", "sts:TagSession"])) == "open"
     # NotAction may or may not leave the action allowed: not evaluated, never a deny.
     assert gate(action(["sts:TagSession"], "NotAction")) == "not evaluated"
 
@@ -960,6 +973,11 @@ def test_repository_named_in_another_letter_case_is_not_evaluated(tmp_path):
     assert {r: a["gate"] for (r, role), a in deploys(store).items() if role == "web-deploy"} == {
         "web-frontend": "not evaluated"}
     assert rid("web-deploy") not in [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")]
+    # The same with a wildcard: REPO: in capitals names the default template's form.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", "REPO:Example-Org/Web-*:ref:refs/heads/main", "StringLike"))
+    assert {r: a["gate"] for (r, role), a in deploys(store).items() if role == "web-deploy"} == {
+        "web-frontend": "not evaluated"}
+    assert rid("web-deploy") not in [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")]
     # Control: the same name in its own case is open.
     store, _ = oidc_model(tmp_path)
     assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
@@ -1144,6 +1162,19 @@ def test_loader_refuses_a_gate_test_that_could_read_not_evaluated_as_closed():
     validate(rule({"attr": "gate", "op": "ne", "value": "closed"}))
 
 
+def test_loader_takes_a_test_of_the_wildcards_of_a_deploys_to_edge():
+    # The edge's attrs that a rule may test are its gate and its wildcards (EDGE_ATTRS).
+    def rule(cond):
+        return {"id": "T-3", "version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": [],
+                "start": "repository", "hops": [{"edge": "deploys_to", "dir": "out", "to": "iam_role",
+                                                 "edge_where": [cond]}]}
+
+    validate(rule({"attr": "wildcards", "op": "nonempty"}))
+    # Control: an attr of the edge that is not declared is refused.
+    with pytest.raises(RuleError, match="edge type deploys_to has no attr 'subjects'"):
+        validate(rule({"attr": "subjects", "op": "nonempty"}))
+
+
 # --- hostile text --------------------------------------------------------------------------------
 
 def test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_change_a_finding(tmp_path, capsys):
@@ -1188,3 +1219,149 @@ def test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_c
 
     assert rules(store) == rules(plain) == [("PATH-DEPLOY-001", "docs-preview"), ("PATH-DEPLOY-001", "web-deploy"),
                                             ("POST-DEPLOY-001", "infra-deploy")]
+
+
+# --- a gate's text in findings ----------------------------------------------------------------------
+
+# 100 characters, the most GitHub allows in a repository's name.
+LONG = "payments-api-" + "x" * 87
+# More than an export from GitHub holds.
+HUGE = "payments-api-" + "x" * 2000
+
+
+def _renamed(name, edit=None):
+    """An edit of the GitHub export: optional other edits of payments-api, then payments-api
+    renamed, with its prefix in the ID form."""
+    def apply(data):
+        if edit:
+            edit(data)
+        pay = entry(data, "payments-api")
+        pay["repository"].update(full_name=f"{ORG}/{name}", name=name)
+        pay["oidc_subject"]["sub_claim_prefix"] = f"repo:{ORG}@9001/{name}@7001"
+    return apply
+
+
+def _environment_canary(t, name):
+    return oidc_model(t, edit_iam=subject("payments-release", f"repo:{ORG}@9001/{name}@7001:environment:canary"),
+                      edit_github=_renamed(name))[0]
+
+
+def _checks_unread(t, name):
+    unread = lambda d: entry(d, "payments-api").update(branch_rules=error(), branch=error())  # noqa: E731
+    return oidc_model(t, edit_iam=subject("payments-deploy", f"repo:{ORG}@9001/{name}@7001:ref:refs/heads/main"),
+                      edit_github=_renamed(name, unread))[0]
+
+
+def _other_case(t, name):
+    return oidc_model(t, edit_iam=subject("payments-deploy", f"repo:Example-Org@9001/{name.upper()}@7001:pull_request"),
+                      edit_github=_renamed(name))[0]
+
+
+def _default_branch(t, branch):
+    def edit(data):
+        entry(data, "web-frontend")["repository"]["default_branch"] = branch
+    return oidc_model(t, edit_iam=subject("web-deploy", f"{WEB}:ref:refs/heads/{branch}"), edit_github=edit)[0]
+
+
+def _arn(t, path):
+    """web-deploy with a path in its ARN, then its trust policy not readable."""
+    def arn(data):
+        role_entry(data, "web-deploy")["Arn"] = f"arn:aws:iam::{ACCT}:role/{path}web-deploy"
+
+    store, pipe = oidc_model(t, edit_iam=arn)
+    data = json.loads(OIDC.read_text())
+    arn(data)
+    role_entry(data, "web-deploy")["AssumeRolePolicyDocument"] = "%7Bnot json"
+    later = t / "iam-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(aws=(later, FX / "aws/s3-buckets.json", FX / "aws/s3-tags.json"), at=LATER)
+    return store
+
+
+def _named(role, form):
+    def build(t, name):
+        return oidc_model(t, edit_iam=subject(role, form.format(name)))[0]
+    return build
+
+
+def _effect(principal):
+    """web-deploy with one more statement, for sts:TagSession, whose Effect is given."""
+    def build(t, effect):
+        def edit(data):
+            role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"].append(
+                {"Effect": effect, **principal, "Action": "sts:TagSession"})
+        return oidc_model(t, edit_iam=edit)[0]
+    return build
+
+
+X = "x" * 2000
+# case -> (build the model from a name, the long name, the same name as the fixture has it,
+# the role of the path, the words its note must end with, what of the long name the note
+# shows, or None when it shows it whole)
+GATE_TEXT = {
+    "absent-environment": (_environment_canary, LONG, "payments-api", "payments-release",
+                           "a workflow that names an environment that does not exist creates it with no protection rules",
+                           None),
+    "checks-not-read": (_checks_unread, LONG, "payments-api", "payments-deploy",
+                        "so whether a status check is required on it was not read", None),
+    "other-letter-case": (_other_case, LONG, "payments-api", "payments-deploy",
+                          "and whether GitHub's sub claim matches it was not evaluated", None),
+    "name-of-2000-characters": (_environment_canary, HUGE, "payments-api", "payments-release",
+                                "creates it with no protection rules", f"{ORG}/{HUGE}"[:300]),
+    "default-branch-of-2000-characters": (_default_branch, "main" + X, "main", "web-deploy",
+                                          "and no ruleset or branch protection requires a status check on it",
+                                          ("main" + X)[:200]),
+    "environment-of-2000-characters": (_named("payments-release", PAY + ":environment:{}"), "canary" + X, "canary",
+                                       "payments-release", "creates it with no protection rules", ("canary" + X)[:200]),
+    "branch-of-2000-characters": (_named("payments-deploy", PAY + ":ref:refs/heads/{}"), "release" + X, "release",
+                                  "payments-deploy", "the protection of a branch other than the default branch is not in"
+                                  " the GitHub export", ("release" + X)[:200]),
+    "tag-of-2000-characters": (_named("payments-deploy", PAY + ":ref:refs/tags/{}"), "v1.0" + X, "v1.0",
+                               "payments-deploy", "who may push a tag is not in the GitHub export", ("v1.0" + X)[:200]),
+    "effect-of-2000-characters": (_effect({"Principal": {"Federated": PROVIDER}}), "allow" + X, "allow", "web-deploy",
+                                  "statement for the GitHub provider was not evaluated; nothing was subtracted",
+                                  ("allow" + X)[:20]),
+    "effect-for-every-principal-of-2000-characters": (
+        _effect({"Principal": "*"}), "Denied" + X, "Denied", "web-deploy",
+        "statement for every principal, the GitHub provider included, was not evaluated; nothing was subtracted",
+        ("Denied" + X)[:20]),
+    "arn-of-2000-characters": (_arn, "p/" * 1000, "", "web-deploy",
+                               "could not be read; this edge is the one its last readable trust gave",
+                               f"arn:aws:iam::{ACCT}:role/" + ("p/" * 1000)[:700 - len(f"arn:aws:iam::{ACCT}:role/")]),
+}
+
+
+def _note_line(store, role, words):
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-DEPLOY-001") if short(f["path"][1]) == role]
+    lines = [x for x in render.finding_lines(f) if x.startswith("  note: ") and render.safe(words) in x]
+    assert len(lines) == 1, render.finding_lines(f)
+    return lines[0]
+
+
+@pytest.mark.parametrize("case", list(GATE_TEXT))
+def test_a_long_name_cannot_push_the_reason_out_of_a_path_note(tmp_path, case):
+    # findings showed the first 400 characters of a note, and a name GitHub allows was long
+    # enough to cut the words that say why a gate is open or not evaluated.
+    build, long, plain, role, words, shown = GATE_TEXT[case]
+    line = _note_line(build(tmp_path, long), role, words)
+    assert line.endswith(render.safe(words)), line
+    if shown is None:
+        assert render.safe(long) in line
+    else:
+        # A name longer than any GitHub gives is cut: the note shows its first part only.
+        assert render.safe(shown) in line and len(line) < len(render.safe(long))
+    # Control: with the fixture's own name, the same note ends with the same words.
+    assert _note_line(build(tmp_path, plain), role, words).endswith(render.safe(words))
+
+def test_a_workflow_of_a_repository_does_not_decide_the_gate_of_an_environment_of_its_name(tmp_path):
+    # A repository contains its workflows and its environments. payments-api has a workflow
+    # named ci and no environment of that name: a trust that names the environment ci is open.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", f"{PAY}:environment:ci"))
+    edge = deploys(store)[("payments-api", "payments-release")]
+    assert edge["gate"] == "open" and edge["triggers"] == [{"trigger": "environment", "ref": "ci", "gate": "open"}]
+    assert any("the repository has no environment of that name" in r for r in edge["reasons"])
+    # Control: the environment staging, which the repository has, is read for its protection.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", f"{PAY}:environment:staging"))
+    assert deploys(store)[("payments-api", "payments-release")]["reasons"] == [
+        f"the trust subject StringEquals:{PAY}:environment:staging admits the environment staging of {ORG}/payments-api,"
+        " and it requires no reviewer and lets every branch deploy"]

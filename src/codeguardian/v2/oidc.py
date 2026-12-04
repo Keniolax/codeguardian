@@ -68,6 +68,9 @@ DIGITS = "0123456789"
 NOT_IN_REFS = set(" ~^:?*[\\")
 # A repository segment in the immutable form, up to the colon after it.
 ID_SEGMENT = re.compile(r"repo:([^@/]*)@([0-9]+)/([^@/]*)@([0-9]+):")
+# How much of a repository's name and of a role's ARN a gate's text holds. GitHub allows 140
+# characters in OWNER/NAME and IAM about 600 in a role's ARN; an export can hold more.
+NAME_LIMIT, ARN_LIMIT = 300, 700
 
 
 def _provider(arn):
@@ -350,8 +353,11 @@ def admitted(subject, repo, environments=()):
     "text", "wildcard"}, empty when it admits nothing of it. text is the reason when the
     gate is open and the note otherwise; wildcard names what a wildcard let in, if any.
     environments are the repository's environment entities."""
-    full = repo["attrs"]["name"]
+    # The names in a text are cut, so the words after them (why the gate is what it is)
+    # stay inside the note that findings shows (render.NOTE_LIMIT).
+    full = repo["attrs"]["name"][:NAME_LIMIT]
     branch = repo["attrs"].get("default_branch")
+    shown = None if branch is None else branch[:200]
     states = after_repository(subject, repo["attrs"])
     folded = False
     if not states:
@@ -387,9 +393,9 @@ def admitted(subject, repo, environments=()):
         else:
             if subject.accepts(subject.read(heads, branch)):
                 gate, why = _checks_gate(repo)
-                add("branch", branch, gate, f"{by} admits {branch}, the default branch of {full}, and {why}")
+                add("branch", branch, gate, f"{by} admits {shown}, the default branch of {full}, and {why}")
             if names is None:
-                add("branch", None, NOT_EVALUATED, f"{by} admits branches of {full} other than {branch}; the"
+                add("branch", None, NOT_EVALUATED, f"{by} admits branches of {full} other than {shown}; the"
                     " protection of a branch other than the default branch is not in the GitHub export", "branches")
             for name in sorted(n for n in names or () if n != branch):
                 add("branch", name, NOT_EVALUATED, f"{by} admits the branch {name[:200]} of {full}; the protection"
@@ -521,7 +527,8 @@ def unread(attrs, arn):
     """The attrs of an edge kept from a trust policy that can no longer be read: what the
     trust admits is not known, so the gate and each trigger are not evaluated, and the edge
     says why."""
-    note = f"trust policy of {arn} could not be read; this edge is the one its last readable trust gave"
+    note = (f"trust policy of {str(arn)[:ARN_LIMIT]} could not be read; this edge is the one its last readable"
+            " trust gave")
     return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],
             "triggers": [{**t, "gate": NOT_EVALUATED} for t in attrs.get("triggers") or []],
             "not_evaluated": sorted(set(attrs.get("not_evaluated") or []) | {note})}
