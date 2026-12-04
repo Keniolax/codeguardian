@@ -1110,6 +1110,26 @@ a cloud container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   through `ingest` also showed that a GitHub trust statement whose `Federated` principal or
   `Action` was a number stopped `ingest` with a Python `TypeError` (exit 1). Both are read
   now.
+- A review of the rework on 2026-12-04 found one fault. `findings` showed the first 400
+  characters of a note. A gate's note puts the trust subject and the names first and the
+  reason last. A repository name of 100 characters, which GitHub allows, cut the reason.
+  For an environment that the repository does not have, the note ended "and a workflow
+  that nam". For a name in another letter case, the note lost the words that say why the
+  gate is not evaluated. `findings` now shows 1,500 characters of a note. A gate's note
+  cuts the repository's name to 300 characters, the default branch to 200 and the role's
+  ARN to 700. With names of 3,000 characters, the longest gate note the review could build
+  was 1,304 characters, so its reason shows.
+- The review also gave a test to thirteen controls that had none. Six are the cuts of the
+  trust subject, of a branch, tag or environment name, and of the `Effect` in two notes.
+  The other seven: a workflow does not count as an environment of the same name. An empty
+  list of `sub` values is not evaluated. An `Action` list that holds
+  `sts:AssumeRoleWithWebIdentity` beside `sts:TagSession` is read. The `sub` key of an
+  issuer whose ARN has capitals is read. A name with other IDs in another letter case is
+  named as "IDs differ". `REPO:` in capitals with a wildcard is the default form. A rule
+  may test a `deploys_to` edge's `wildcards`.
+- After the review, at commit `2722fb5`, 748 tests pass (107 for v1, 641 for v2, of which
+  88 are for this slice). The mutation run removes 886 controls one at a time: 1373
+  mutant-test pairs, all caught.
 
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
