@@ -280,22 +280,37 @@ class Pipeline:
         """GitHub OIDC: a repository deploys to a role when the role's trust policy admits a
         workflow of the repository (oidc.py). The edge carries the gate a path rule reads.
         Each role also lists what its GitHub trust admits that the model does not hold; while
-        the model holds no GitHub account, that list is not known (None)."""
+        the model holds no GitHub account, that list is not known (None). A role whose trust
+        policy could not be read (github_trust None) keeps the edges its last readable trust
+        gave, marked, and what it admits outside the model is not known."""
         delta, keep = Delta(), set()
         repos = self.store.entities("repository")
-        names = {r["attrs"]["name"].lower() for r in repos}
+        environments = {r["id"]: [v for v in (self.store.entity(e["dst"]) for e in self.store.edges(r["id"], "contains"))
+                                  if v is not None and v["type"] == "environment"] for r in repos}
         accounts = {a["attrs"]["name"].lower() for a in self.store.entities("github_account")}
         for role in self.store.entities("iam_role"):
-            trust = role["attrs"].get("github_trust") or []
+            trust = role["attrs"].get("github_trust")
+            if trust is None:
+                for e in self.store.edges(role["id"], "deploys_to", "in"):
+                    if self.store.entity(e["src"]) is None:
+                        continue
+                    attrs = oidc.unread(e["attrs"], role["attrs"].get("arn"))
+                    xid, changed = self.store.upsert_edge("deploys_to", e["src"], role["id"], attrs, "link", at)
+                    keep.add(xid)
+                    if changed:
+                        delta.edge("deploys_to")
+                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):
+                    delta.entity(role["id"], "iam_role")
+                continue
             for repo in repos:
-                attrs = oidc.edge(trust, repo)
+                attrs = oidc.edge(trust, repo, environments[repo["id"]])
                 if attrs is None:
                     continue
                 xid, changed = self.store.upsert_edge("deploys_to", repo["id"], role["id"], attrs, "link", at)
                 keep.add(xid)
                 if changed:
                     delta.edge("deploys_to")
-            outside = oidc.outside(trust, names, accounts) if accounts or not trust else None
+            outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts) if accounts or not trust else None
             if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside}):
                 delta.entity(role["id"], "iam_role")
         for e in self.store.edges(etype="deploys_to"):

@@ -20,7 +20,7 @@
             "Condition": {
               "StringEquals": {
                 "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                "token.actions.githubusercontent.com:sub": "repo:example-org/payments-api:ref:refs/heads/main"
+                "token.actions.githubusercontent.com:sub": "repo:example-org@9001/payments-api@7001:ref:refs/heads/main"
               }
             }
           }
@@ -70,7 +70,7 @@
             "Condition": {
               "StringEquals": {
                 "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                "token.actions.githubusercontent.com:sub": "repo:example-org/payments-api:environment:production"
+                "token.actions.githubusercontent.com:sub": "repo:example-org@9001/payments-api@7001:environment:production"
               }
             }
           }
@@ -173,8 +173,8 @@
               },
               "StringLike": {
                 "token.actions.githubusercontent.com:sub": [
-                  "repo:example-org/docs-site:ref:refs/heads/main",
-                  "repo:example-org/docs-site:pull_request"
+                  "repo:example-org@9001/docs-site@7003:ref:refs/heads/main",
+                  "repo:example-org@9001/docs-site@7003:pull_request"
                 ]
               }
             }

@@ -9,7 +9,9 @@ on. The plan's controls: a trust pinned to a protected branch or to an environme
 ruleset that requires the check.
 
 The model holds fixtures/oidc/iam.json (six roles, written by hand for the documentation
-account), the chain's buckets and tags, and the GitHub fixture of slice 3.
+account), the chain's buckets and tags, and the GitHub fixture of slices 3 and 3b. In that
+fixture payments-api and docs-site use GitHub's immutable subject form (owner and repository
+IDs), and web-frontend the name form; the roles' subjects use the form of each.
 """
 
 import json
@@ -27,6 +29,8 @@ from test_v2_unknown import QueryModel
 from v2_helpers import ACCT, FINANCE, FX, GITHUB, NOW, OIDC, SNAPSHOT_AT, decisions, oidc_model, role_entry
 
 ORG = "example-org"
+# The repository segment of each fixture repository's sub claim, in the form it uses.
+PAY, DOCS, WEB = f"repo:{ORG}@9001/payments-api@7001", f"repo:{ORG}@9001/docs-site@7003", f"repo:{ORG}/web-frontend"
 SUB = "token.actions.githubusercontent.com:sub"
 PROVIDER = f"arn:aws:iam::{ACCT}:oidc-provider/token.actions.githubusercontent.com"
 WEB_ASSETS = "aws:s3_bucket:arn:aws:s3:::example-web-assets"
@@ -131,22 +135,22 @@ def test_trust_that_admits_pull_requests_opens_even_while_the_default_branch_req
     assert edge["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "closed"},
                                 {"trigger": "pull_request", "ref": None, "gate": "open"}]
     assert ("docs-site", "docs-preview", "example-finance-records") in paths(store)
-    assert (f"the trust subject StringLike:repo:{ORG}/docs-site:pull_request admits pull request workflows of"
+    assert (f"the trust subject StringLike:{DOCS}:pull_request admits pull request workflows of"
             f" {ORG}/docs-site" in notes(store, "docs-site", "docs-preview"))
     # Control: without pull_request the same trust is closed.
-    store, _ = oidc_model(tmp_path, edit_iam=subject("docs-preview", [f"repo:{ORG}/docs-site:ref:refs/heads/main"],
-                                                     "StringLike"))
+    store, _ = oidc_model(tmp_path, edit_iam=subject("docs-preview", [f"{DOCS}:ref:refs/heads/main"], "StringLike"))
     assert deploys(store)[("docs-site", "docs-preview")]["gate"] == "closed"
     assert [p for p in paths(store) if p[1] == "docs-preview"] == []
 
 
 WILD = {
-    "any-branch": (None, {"payments-api": "open", "web-frontend": "open", "docs-site": "open"},
+    # payments-api and docs-site use the immutable form, which repo:example-org/ does not match.
+    "any-branch": (None, {"web-frontend": "open"},
                    [{"trigger": "branch", "ref": None, "gate": "open"}],
                    ["any branch of {full} ({s})", "other repositories of example-org ({s})"]),
     "any-owner": ("repo:*:ref:refs/heads/main", {"payments-api": "closed", "web-frontend": "open", "docs-site": "closed"},
                   None, ["repositories of other owners ({s})"]),
-    "every-workflow": (f"repo:{ORG}/payments-api:*", {"payments-api": "open"},
+    "every-workflow": (f"{PAY}:*", {"payments-api": "open"},
                        [{"trigger": "any", "ref": None, "gate": "open"}], ["every workflow of {full} ({s})"]),
     # The first wildcard, here a ?, is where the subject stops naming one repository.
     "question-mark": (f"repo:{ORG}/web-?rontend:ref:refs/heads/*", {"web-frontend": "open"},
@@ -192,7 +196,16 @@ def test_string_equals_reads_a_wildcard_as_itself(tmp_path):
     assert deploys(store)[("web-frontend", "web-deploy")]["triggers"] == [{"trigger": "branch", "ref": None, "gate": "open"}]
 
 
-PAY_DEPLOY = f"repo:{ORG}/payments-api:"
+PAY_DEPLOY = f"repo:{ORG}@9001/payments-api@7001:"
+
+
+def _checks_value_not_read(data):
+    pay = entry(data, "payments-api")
+    pay["branch_rules"] = [r for r in pay["branch_rules"] if r["type"] != "required_status_checks"]
+    pay["branch"]["protection"]["enabled"] = True
+    pay["branch"]["protection"]["required_status_checks"]["enforcement_level"] = "sometimes"
+
+
 NOT_READ = {
     "other-branch": (subject("payments-deploy", PAY_DEPLOY + "ref:refs/heads/release"), None,
                      {"trigger": "branch", "ref": "release", "gate": "not evaluated"},
@@ -205,9 +218,14 @@ NOT_READ = {
     "environment-pattern": (subject("payments-deploy", PAY_DEPLOY + "environment:prod*", "StringLike"), None,
                             {"trigger": "environment", "ref": None, "gate": "not evaluated"},
                             "a workflow that names an environment that does not exist creates it"),
-    "checks-not-read": (None, lambda d: (entry(d, "payments-api").update(branch_rules=error(), branch=error())),
-                        {"trigger": "branch", "ref": "main", "gate": "not evaluated"},
-                        "whether a status check is required on it was not read"),
+    # Every part read, the rules require no check, and the protection has an enforcement
+    # level the collector does not read: only the value says "not evaluated".
+    "checks-not-read": (None, _checks_value_not_read, {"trigger": "branch", "ref": "main", "gate": "not evaluated"},
+                        "and whether a status check is required on it was not read"),
+    "checks-not-read-in-the-last-snapshot": (
+        None, lambda d: (entry(d, "payments-api").update(branch_rules=error(), branch=error())),
+        {"trigger": "branch", "ref": "main", "gate": "not evaluated"},
+        "its ruleset rules or branch protection could not be read in the last snapshot"),
     "default-branch-not-known": (None, lambda d: entry(d, "payments-api")["repository"].pop("default_branch"),
                                  {"trigger": "branch", "ref": None, "gate": "not evaluated"},
                                  "whose default branch is not known"),
@@ -224,33 +242,300 @@ def test_branch_tag_or_environment_whose_protection_is_not_read_keeps_the_path_o
     assert ("payments-api", "payments-deploy", "example-finance-records") in paths(store)
     assert any(words in n for n in notes(store, "payments-api", "payments-deploy")), notes(store, "payments-api",
                                                                                            "payments-deploy")
+    # The source line names what such a trust rests on that the GitHub export does not read.
+    line = next(x for x in render.sources(store, NOW) if "github.state" in x)
+    assert "the protection of branches other than the default branch, and who may push tags" in line
     # Control: the trust as recorded, main with its two required checks, is closed.
     store, _ = oidc_model(tmp_path)
     assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "closed"
     assert [p for p in paths(store) if p[1] == "payments-deploy"] == []
 
 
-def test_trust_pinned_to_an_environment_named_in_full_is_closed_and_says_its_protection_was_not_read(tmp_path):
-    store, _ = oidc_model(tmp_path)
-    edge = deploys(store)[("payments-api", "payments-release")]
-    assert edge["gate"] == "closed"
-    assert edge["triggers"] == [{"trigger": "environment", "ref": "production", "gate": "closed"}]
-    assert edge["not_evaluated"] == [f"the trust subject StringEquals:repo:{ORG}/payments-api:environment:production"
-                                     f" admits the environment production of {ORG}/payments-api, taken as protected;"
-                                     " its protection rules are not in the GitHub export"]
-    assert [p for p in paths(store) if p[1] == "payments-release"] == []
-    # The source line names what the GitHub export does not read.
-    line = next(x for x in render.sources(store, NOW) if "github.state" in x)
-    assert "the protection of branches other than the default branch" in line and "OIDC subject template" in line
+def _environment(name, **fields):
+    """An edit: fields of one of payments-api's environments set (KeyError removes one)."""
+    def edit(data):
+        (env,) = [e for e in entry(data, "payments-api")["environments"]["environments"] if e["name"] == name]
+        for key, value in fields.items():
+            if value is KeyError:
+                env.pop(key)
+            else:
+                env[key] = value
+    return edit
+
+
+def _environments_unread(data):
+    entry(data, "payments-api")["environments"] = error()
+
+
+# name the trust admits -> (GitHub edit, gate, the words that say why). The fixture's
+# production requires reviewers and lets only protected branches deploy; staging has neither.
+ENVIRONMENT = {
+    "required-reviewers": ("production", None, "closed", "it requires a reviewer to approve each deployment"),
+    "protected-branches-only": ("production", _environment("production", protection_rules=[]), "closed",
+                                "only protected branches can deploy to it"),
+    "no-protection": ("staging", None, "open", "it requires no reviewer and lets every branch deploy"),
+    "absent": ("canary", None, "open", "the repository has no environment of that name, and a workflow that names an"
+               " environment that does not exist creates it with no protection rules"),
     # Only branches and tags are refs: a name with a space, which git refuses in a ref, is
     # still the name of an environment.
-    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", PAY_DEPLOY + "environment:Production EU"))
-    assert deploys(store)[("payments-api", "payments-release")]["triggers"] == [
-        {"trigger": "environment", "ref": "Production EU", "gate": "closed"}]
-    # Control: the same trust that also admits pull requests opens the path.
-    store, _ = oidc_model(tmp_path, edit_iam=subject(
-        "payments-release", [PAY_DEPLOY + "environment:production", PAY_DEPLOY + "pull_request"], "StringLike"))
+    "absent-with-a-space": ("canary eu", None, "open", "the repository has no environment of that name, and a"
+                            " workflow that names an environment that does not exist creates it with no protection"
+                            " rules"),
+    "custom-policies": ("production", _environment("production", protection_rules=[], deployment_branch_policy={
+        "protected_branches": False, "custom_branch_policies": True}), "not evaluated",
+        "only the branches its custom deployment branch policies name can deploy to it, and those policies are not in"
+        " the GitHub export"),
+    "not-read": ("production", _environments_unread, "not evaluated",
+                 "the environments of the repository could not be read in the last snapshot"),
+    "rules-not-read": ("staging", _environment("staging", protection_rules=KeyError), "not evaluated",
+                       "its protection rules or its deployment branch policy could not be read"),
+    # GitHub compares environment names without letter case.
+    "other-letter-case": ("Production", None, "closed", "it requires a reviewer to approve each deployment"),
+}
+
+
+@pytest.mark.parametrize("case", list(ENVIRONMENT))
+def test_trust_pinned_to_an_environment_is_closed_only_by_its_protection(tmp_path, case):
+    name, edit_github, gate, why = ENVIRONMENT[case]
+    value = f"{PAY}:environment:{name}"
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-release", value), edit_github=edit_github)
+    edge = deploys(store)[("payments-api", "payments-release")]
+    assert edge["gate"] == gate
+    assert edge["triggers"] == [{"trigger": "environment", "ref": name, "gate": gate}]
+    words = f"the trust subject StringEquals:{value} admits the environment {name} of {ORG}/payments-api, and {why}"
+    # Each gate says which: an open edge in its reasons, a closed one in closed_by, the rest
+    # in not_evaluated.
+    where = {"open": "reasons", "closed": "closed_by", "not evaluated": "not_evaluated"}[gate]
+    assert edge[where] == [words], edge
+    assert [k for k in ("reasons", "closed_by", "not_evaluated") if edge[k]] == [where]
+    found = [p for p in paths(store) if p[1] == "payments-release"]
+    if gate == "closed":
+        assert found == []
+    else:
+        assert found == [("payments-api", "payments-release", "example-finance-records")]
+        assert words in notes(store, "payments-api", "payments-release")
+    # Control: the trust as recorded names production, which requires a reviewer: closed.
+    store, _ = oidc_model(tmp_path)
+    assert deploys(store)[("payments-api", "payments-release")]["gate"] == "closed"
+    assert [p for p in paths(store) if p[1] == "payments-release"] == []
+
+
+def test_environments_kept_from_an_earlier_read_do_not_close_the_gate(tmp_path):
+    store, pipe = oidc_model(tmp_path)
+    assert deploys(store)[("payments-api", "payments-release")]["gate"] == "closed"
+    data = json.loads(GITHUB.read_text())
+    _environments_unread(data)
+    later = tmp_path / "github-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(github=later, at=LATER)
+    # The model keeps production, which requires reviewers, but the last snapshot did not read it.
+    assert store.entity(f"github:environment:{ORG}/payments-api/production")["attrs"]["protection_rule_types"] == [
+        "required_reviewers", "wait_timer"]
+    edge = deploys(store)[("payments-api", "payments-release")]
+    assert edge["gate"] == "not evaluated"
     assert ("payments-api", "payments-release", "example-finance-records") in paths(store)
+    assert any("the environments of the repository could not be read in the last snapshot" in n
+               for n in notes(store, "payments-api", "payments-release"))
+    # Control: read again, the gate closes and the path resolves.
+    pipe.snapshot(github=GITHUB, at="2026-11-14T10:15:00Z")
+    assert deploys(store)[("payments-api", "payments-release")]["gate"] == "closed"
+    assert [p for p in paths(store) if p[1] == "payments-release"] == []
+
+
+def test_default_branch_checks_kept_from_an_earlier_read_do_not_close_the_gate(tmp_path):
+    # The review's case of 2026-12-02: a 403 on both the rules and the protection of
+    # payments-api after a read that found two required checks.
+    store, pipe = oidc_model(tmp_path)
+    assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "closed"
+    data = json.loads(GITHUB.read_text())
+    entry(data, "payments-api").update(branch_rules=error(), branch=error())
+    later = tmp_path / "github-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(github=later, at=LATER)
+    attrs = store.entity(repo("payments-api"))["attrs"]
+    assert attrs["default_branch_checks"] == "required" and attrs["unread_parts"] == ["branch", "branch_rules"]
+    edge = deploys(store)[("payments-api", "payments-deploy")]
+    assert edge["gate"] == "not evaluated"
+    assert edge["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "not evaluated"}]
+    words = (f"the trust subject StringEquals:{PAY}:ref:refs/heads/main admits main, the default branch of"
+             f" {ORG}/payments-api, and its ruleset rules or branch protection could not be read in the last"
+             " snapshot, so whether a status check is required on it was not read")
+    assert edge["not_evaluated"] == [words]
+    assert ("payments-api", "payments-deploy", "example-finance-records") in paths(store)
+    assert words in notes(store, "payments-api", "payments-deploy")
+    # Either part alone is enough, whatever the other part says: the rules that require the
+    # checks kept while the protection is read, and the rules read while the protection is kept.
+    for part in ("branch_rules", "branch"):
+        store, pipe = oidc_model(tmp_path)
+        data = json.loads(GITHUB.read_text())
+        entry(data, "payments-api")[part] = error()
+        one = tmp_path / f"github-{part}.json"
+        one.write_text(json.dumps(data))
+        pipe.snapshot(github=one, at=LATER)
+        assert store.entity(repo("payments-api"))["attrs"]["default_branch_checks"] == "required", part
+        assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "not evaluated", part
+    # Control: read again, the gate closes and the path resolves.
+    store, pipe = oidc_model(tmp_path)
+    pipe.snapshot(github=later, at=LATER)
+    pipe.snapshot(github=GITHUB, at="2026-11-14T10:15:00Z")
+    assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "closed"
+    assert [p for p in paths(store) if p[1] == "payments-deploy"] == []
+
+
+# --- the subject form of each repository (slice 3b reads it) --------------------------------------
+
+def _form(name, immutable, prefix):
+    """An edit: the OIDC subject settings GitHub gave for one repository."""
+    def edit(data):
+        entry(data, name)["oidc_subject"].update(use_immutable_subject=immutable, sub_claim_prefix=prefix)
+    return edit
+
+
+def deploy_findings(store, role):
+    return sorted((f["rule_id"], short(f["path"][0]) if f["path"] else "") for f in store.findings(status="open")
+                  if "DEPLOY" in f["rule_id"] and (short(f["path"][1]) if f["path"] else short(f["primary_entity"])) == role)
+
+
+def test_subject_in_the_id_form_admits_a_repository_whose_form_is_immutable_with_that_prefix(tmp_path):
+    # The review's case of 2026-12-02, for a web-frontend made after July 15, 2026.
+    ids = f"repo:{ORG}@9001/web-frontend@7002"
+    edit_iam = subject("web-deploy", f"{ids}:ref:refs/heads/main")
+    store, _ = oidc_model(tmp_path, edit_iam=edit_iam, edit_github=_form("web-frontend", True, ids))
+    edge = deploys(store)[("web-frontend", "web-deploy")]
+    assert edge["gate"] == "open" and edge["not_evaluated"] == []
+    assert edge["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "open"}]
+    assert deploy_findings(store, "web-deploy") == [("PATH-DEPLOY-001", "web-frontend")]
+    # IDs exact, names in another letter case: not evaluated, as for the name form.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", f"repo:Example-Org@9001/Web-Frontend@7002:ref:refs/heads/main"),
+                          edit_github=_form("web-frontend", True, ids))
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "not evaluated"
+    # Control: the same subject for web-frontend in the name form, as recorded. GitHub issues
+    # it no claim in the ID form, so the trust admits nothing of it, and the model holds it.
+    store, _ = oidc_model(tmp_path, edit_iam=edit_iam)
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
+    assert deploy_findings(store, "web-deploy") == []
+
+
+def test_subject_in_the_name_form_admits_nothing_of_a_repository_in_the_immutable_form(tmp_path):
+    for value in (f"repo:{ORG}/payments-api:ref:refs/heads/release", f"repo:{ORG}/payments-api:*"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, "StringLike"))
+        assert [k for k in deploys(store) if k[1] == "payments-deploy"] == [], value
+        # The model holds payments-api: no finding names it as a repository it does not hold.
+        assert deploy_findings(store, "payments-deploy") == [], value
+    # Control: the same subject in the ID form admits the branch release, not evaluated.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"{PAY}:ref:refs/heads/release"))
+    assert deploys(store)[("payments-api", "payments-deploy")]["triggers"] == [
+        {"trigger": "branch", "ref": "release", "gate": "not evaluated"}]
+    assert deploy_findings(store, "payments-deploy") == [("PATH-DEPLOY-001", "payments-api")]
+
+
+def _oidc_subject_unread(name):
+    def edit(data):
+        entry(data, name)["oidc_subject"] = error()
+    return edit
+
+
+FORM_NOT_READ = {
+    "not-read": _oidc_subject_unread("web-frontend"),
+    # Slice 3b reads a prefix that does not fit the form GitHub names as a form not known.
+    "prefix-of-the-other-form": _form("web-frontend", True, f"repo:{ORG}/web-frontend"),
+}
+
+
+@pytest.mark.parametrize("case", list(FORM_NOT_READ))
+def test_subject_form_not_read_lets_either_form_admit_and_the_edge_says_so(tmp_path, case):
+    note = (f"the repository's subject form was not read, so each trust subject was matched against both forms of"
+            f" {ORG}/web-frontend, with any IDs")
+    for value in (f"{WEB}:ref:refs/heads/main", f"repo:{ORG}@123456/web-frontend@456789:ref:refs/heads/main"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value), edit_github=FORM_NOT_READ[case])
+        assert store.entity(repo("web-frontend"))["attrs"]["oidc_immutable_subject"] is None
+        edge = deploys(store)[("web-frontend", "web-deploy")]
+        assert edge["gate"] == "not evaluated" and edge["reasons"] == [] and note in edge["not_evaluated"], value
+        assert note in notes(store, "web-frontend", "web-deploy")
+        # IDs are not known, so no subject names a repository the model does not hold by them.
+        assert deploy_findings(store, "web-deploy") == [("PATH-DEPLOY-001", "web-frontend")]
+    # Control: with the name form read, the name form is open with no note, and the ID form
+    # admits nothing.
+    store, _ = oidc_model(tmp_path)
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
+    assert deploys(store)[("web-frontend", "web-deploy")]["not_evaluated"] == []
+    store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy",
+                                                     f"repo:{ORG}@123456/web-frontend@456789:ref:refs/heads/main"))
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
+
+
+def test_subject_form_kept_from_an_earlier_read_lets_either_form_admit(tmp_path):
+    store, pipe = oidc_model(tmp_path)
+    data = json.loads(GITHUB.read_text())
+    _oidc_subject_unread("web-frontend")(data)
+    later = tmp_path / "github-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(github=later, at=LATER)
+    attrs = store.entity(repo("web-frontend"))["attrs"]
+    assert attrs["oidc_immutable_subject"] is False and "oidc_subject" in attrs["unread_parts"]
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "not evaluated"
+
+
+def test_a_closed_gate_stays_closed_when_the_subject_form_was_not_read(tmp_path):
+    # Whether the subject admits main of payments-api or not, a required check holds it back.
+    store, _ = oidc_model(tmp_path, edit_github=_oidc_subject_unread("payments-api"))
+    edge = deploys(store)[("payments-api", "payments-deploy")]
+    assert edge["gate"] == "closed"
+    assert any("the repository's subject form was not read" in n for n in edge["not_evaluated"])
+    assert [p for p in paths(store) if p[1] == "payments-deploy"] == []
+    # Control: an open trigger of the same repository is not evaluated, and opens the path.
+    store, _ = oidc_model(tmp_path, edit_github=_oidc_subject_unread("payments-api"),
+                          edit_iam=subject("payments-deploy", f"{PAY}:pull_request"))
+    assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "not evaluated"
+    assert ("payments-api", "payments-deploy", "example-finance-records") in paths(store)
+
+
+IDS_DIFFER = {
+    "repository": (f"repo:{ORG}@9001/payments-api@7999:ref:refs/heads/main", "StringEquals",
+                   f"{ORG}/payments-api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model"
+                   f" does not hold: the IDs differ from those of {PAY}, so the name may have been used again"),
+    "owner": (f"repo:{ORG}@9999/payments-api@7001:ref:refs/heads/main", "StringEquals",
+              f"{ORG}/payments-api with the owner ID 9999 and the repository ID 7001, a repository the GitHub model"
+              f" does not hold: the IDs differ from those of {PAY}, so the name may have been used again"),
+    "owner-wildcard": (f"repo:{ORG}@9999/*:ref:refs/heads/main", "StringLike",
+                       f"repositories of {ORG}@9999, an account the GitHub model does not hold: the owner ID differs"
+                       f" from that of {ORG} in the subject forms read, so the name may have been used again"),
+}
+
+
+@pytest.mark.parametrize("case", list(IDS_DIFFER))
+def test_subject_in_the_id_form_whose_ids_differ_is_named_by_post_deploy_001(tmp_path, case):
+    value, op, words = IDS_DIFFER[case]
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, op))
+    assert [k for k in deploys(store) if k[1] == "payments-deploy"] == []
+    (f,) = [f for f in store.findings(status="open", rule_id="POST-DEPLOY-001") if f["primary_entity"] == rid("payments-deploy")]
+    assert f["notes"] == [f"its trust admits GitHub Actions of {words} ({op}:{value})"]
+    # Control: the IDs of payments-api, and the owner ID of example-org, name what the model holds.
+    for same, same_op in ((f"{PAY}:ref:refs/heads/main", "StringEquals"),
+                          (f"repo:{ORG}@9001/*:ref:refs/heads/main", "StringLike")):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", same, same_op))
+        assert store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"] == [], same
+    # Control: a prefix GitHub gives in another letter case names the same repository.
+    upper = f"repo:Example-Org@9001/Payments-Api@7001"
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"{PAY}:ref:refs/heads/main"),
+                          edit_github=_form("payments-api", True, upper))
+    assert store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"] == []
+    # Control: with the forms of example-org's repositories in the ID form not read in the
+    # last snapshot, on a first read or kept from an earlier one, the IDs are not known, so
+    # they cannot differ.
+    unread = both(_oidc_subject_unread("payments-api"), _oidc_subject_unread("docs-site"))
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, op), edit_github=unread)
+    assert not any("IDs differ" in n or "owner ID differs" in n
+                   for n in store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"])
+    store, pipe = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, op))
+    data = json.loads(GITHUB.read_text())
+    unread(data)
+    later = tmp_path / "github-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(github=later, at=LATER)
+    assert store.entity(repo("payments-api"))["attrs"]["oidc_immutable_subject"] is True
+    assert not any("IDs differ" in n or "owner ID differs" in n
+                   for n in store.entity(rid("payments-deploy"))["attrs"]["github_trust_outside"])
 
 
 # --- a condition form that is not handled is not evaluated, never a deny -------------------------
@@ -262,7 +547,6 @@ UNHANDLED = {
                      f"trust statement 0: condition ForAnyValue:StringLike on {SUB} not evaluated"),
     "other-key": ("StringEquals", "token.actions.githubusercontent.com:repository", f"{ORG}/payments-api",
                   "trust statement 0: condition StringEquals on token.actions.githubusercontent.com:repository not evaluated"),
-    "not-a-string": ("StringEquals", SUB, 42, f"trust statement 0: condition StringEquals on {SUB} not evaluated"),
     "custom-template": ("StringEquals", SUB, f"repository_owner:{ORG}:environment:production",
                         "is not in the form of GitHub's default subject template"),
     "form-after-repository": ("StringEquals", SUB, PAY_DEPLOY + "job_workflow_ref:x.yml@refs/heads/main",
@@ -313,7 +597,7 @@ def test_subject_that_goes_on_past_the_default_forms_of_a_repository_is_not_eval
     assert words in notes(store, "payments-api", "payments-deploy")
     # Control: a wildcard across the colon after the repository name admits no claim of
     # web-frontend or docs-site; it admits main of payments-api, closed as recorded.
-    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"repo:{ORG}/*-api:ref:refs/heads/main",
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"repo:{ORG}@9001/*-api@*:ref:refs/heads/main",
                                                      "StringLike"))
     assert {r: a["gate"] for (r, role), a in deploys(store).items() if role == "payments-deploy"} == {
         "payments-api": "closed"}
@@ -366,15 +650,18 @@ def test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_an
     def narrow(data):
         statement(data, "web-deploy")["Condition"]["StringNotEquals"] = {SUB: f"repo:{ORG}/web-frontend:pull_request"}
 
-    def other_effect(data):
-        # An Effect that is not Allow allows nothing; it is read as a Deny is.
+    def other_action(data):
+        # A statement with an Effect other than Allow or Deny that does not allow
+        # sts:AssumeRoleWithWebIdentity is read as a Deny is; one that does cannot be read
+        # (test_a_trust_policy_that_cannot_be_read_...).
         deny(data)
-        role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"][1]["Effect"] = "allow"
+        st = role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]["Statement"][1]
+        st["Effect"], st["Action"] = "allow", "sts:TagSession"
 
     for edit, words in ((deny, "trust statement 1: a Deny statement for the GitHub provider was not evaluated;"
                                " nothing was subtracted"),
                         (narrow, f"trust statement 0: condition StringNotEquals on {SUB} not evaluated"),
-                        (other_effect, "trust statement 1: a allow statement for the GitHub provider was not evaluated;"
+                        (other_action, "trust statement 1: a allow statement for the GitHub provider was not evaluated;"
                                        " nothing was subtracted")):
         store, _ = oidc_model(tmp_path, edit_iam=edit)
         edge = deploys(store)[("web-frontend", "web-deploy")]
@@ -435,30 +722,212 @@ def test_only_an_allow_of_assume_role_with_web_identity_to_the_github_provider_i
     assert gate(None) == "open"
 
 
-def test_trust_policy_parts_that_are_not_objects_are_noted_and_do_not_stop_the_collector(tmp_path):
-    def broken(data):
-        doc = role_entry(data, "web-deploy")["AssumeRolePolicyDocument"]
-        doc["Statement"] = ["not a statement", *doc["Statement"]]
-        statement(data, "payments-deploy")["Condition"] = "not an object"
-        statement(data, "docs-preview")["Condition"]["StringLike"] = "not an object"
+# --- a trust policy that cannot be read (slice 2i's rule, read by the GitHub reader too) ----------
 
-    store, _ = oidc_model(tmp_path, edit_iam=broken)
+def _trust(role, edit):
+    def apply(data):
+        edit(role_entry(data, role)["AssumeRolePolicyDocument"])
+    return apply
+
+
+def _first(**fields):
+    """An edit of a trust document: fields of its first statement set (KeyError removes one)."""
+    def edit(doc):
+        for key, value in fields.items():
+            if value is KeyError:
+                doc["Statement"][0].pop(key)
+            else:
+                doc["Statement"][0][key] = value
+    return edit
+
+
+def _set_doc(value):
+    def edit(data):
+        role_entry(data, "web-deploy")["AssumeRolePolicyDocument"] = value
+    return edit
+
+
+# The shapes slice 2i's IRSA reader cannot read, on web-deploy's GitHub trust, and the
+# reason it gives (trust_error).
+UNREADABLE = {
+    "not-json": (_set_doc("%7Bnot json"), "the document could not be read as a JSON object"),
+    "no-statement": (_trust("web-deploy", lambda d: d.pop("Statement")), "it has no Statement that is an object or a list"),
+    "statement-not-an-object": (_trust("web-deploy", lambda d: d["Statement"].insert(0, "not a statement")),
+                                "statement 0 is not an object"),
+    "action-not-a-string": (_trust("web-deploy", _first(Action=42)),
+                            "statement 0 has no Action that is a string or a list of strings"),
+    "no-action": (_trust("web-deploy", _first(Action=KeyError)),
+                  "statement 0 has no Action that is a string or a list of strings"),
+    "effect-not-understood": (_trust("web-deploy", _first(Effect="allow")), "statement 0: Effect 'allow' not understood"),
+    "condition-not-an-object": (_trust("web-deploy", _first(Condition="not an object")),
+                                "statement 0: Condition is not an object"),
+    "operator-not-an-object": (_trust("web-deploy", lambda d: d["Statement"][0]["Condition"].update(StringLike="x")),
+                               "statement 0: StringLike is not an object"),
+    "sub-not-a-string": (subject("web-deploy", 42), "statement 0: a :sub value is not a string or a list of strings"),
+    "wildcard-principal": (_trust("web-deploy", lambda d: d["Statement"].append(
+        {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRoleWithWebIdentity"})),
+        "statement 1: a wildcard principal may admit a web identity; not evaluated"),
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_a_trust_policy_that_cannot_be_read_gives_no_github_trust_and_opens_post_iam_007(tmp_path, case):
+    edit, reason = UNREADABLE[case]
+    store, _ = oidc_model(tmp_path, edit_iam=edit)
+    role = store.entity(rid("web-deploy"))["attrs"]
+    # Not known, which is not "no GitHub trust": the IRSA reader says why.
+    assert role["github_trust"] is None and role["trust_subjects"] is None and role["trust_error"] == reason
     assert store.source("aws.state")["status"] == "ok"
-    edges = deploys(store)
-    # The statement that is an object is read as before.
-    assert edges[("web-frontend", "web-deploy")]["gate"] == "open"
-    # A Condition that cannot be read may admit any workflow: every repository, not evaluated.
-    for name in ("payments-api", "web-frontend", "docs-site"):
-        assert edges[(name, "payments-deploy")]["gate"] == "not evaluated"
-        assert "trust statement 0: a Condition that is not an object was not evaluated" in \
-            edges[(name, "payments-deploy")]["not_evaluated"]
-        assert edges[(name, "docs-preview")]["gate"] == "not evaluated"
-        assert "trust statement 0: condition StringLike is not an object; not evaluated" in \
-            edges[(name, "docs-preview")]["not_evaluated"]
-    # Control: as recorded, payments-deploy admits only payments-api, and docs-preview docs-site.
+    # With no earlier edge none is written, and what it admits outside the model is not known.
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
+    assert role["github_trust_outside"] is None
+    (f,) = [f for f in store.findings(status="open", rule_id="POST-IAM-007")]
+    assert f["primary_entity"] == rid("web-deploy") and f"trust policy could not be read: {reason}" in f["notes"]
+    # The other roles are read as before.
+    assert deploys(store)[("payments-api", "payments-deploy")]["gate"] == "closed"
+    # Control: the trust as recorded is read, and no role's trust policy is unread.
     store, _ = oidc_model(tmp_path)
-    assert sorted(k for k in deploys(store) if k[1] in ("payments-deploy", "docs-preview")) == [
-        ("docs-site", "docs-preview"), ("payments-api", "payments-deploy")]
+    assert store.entity(rid("web-deploy"))["attrs"]["github_trust"] != []
+    assert store.findings(status="open", rule_id="POST-IAM-007") == []
+
+
+def test_the_github_reader_leaves_a_trust_unread_only_where_the_irsa_reader_does(tmp_path):
+    # Each shape above: both readers say not read, so POST-IAM-007 always shows the role.
+    for case, (edit, _) in UNREADABLE.items():
+        store, _ = oidc_model(tmp_path, edit_iam=edit)
+        role = store.entity(rid("web-deploy"))["attrs"]
+        assert role["github_trust"] is None and role["trust_error"], case
+    # Controls: shapes the IRSA reader reads. The GitHub reader reads them too, or notes them;
+    # it never leaves one unread, which would hide the role.
+    controls = {
+        # An Allow for every principal that does not allow sts:AssumeRoleWithWebIdentity.
+        "allow-every-principal-other-action": _trust("web-deploy", lambda d: d["Statement"].append(
+            {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"})),
+        # A Deny for every principal, and a Deny for the GitHub provider with no readable Action.
+        "deny-every-principal": _trust("web-deploy", lambda d: d["Statement"].append(
+            {"Effect": "Deny", "Principal": "*", "Action": "sts:AssumeRoleWithWebIdentity"})),
+        "deny-action-not-a-string": _trust("web-deploy", lambda d: d["Statement"].append(
+            {"Effect": "Deny", "Principal": {"Federated": PROVIDER}, "Action": 42})),
+        # An Effect other than Allow or Deny on a statement for another action.
+        "other-effect-other-action": _trust("web-deploy", lambda d: d["Statement"].append(
+            {"Effect": "allow", "Principal": {"Federated": PROVIDER}, "Action": "sts:TagSession"})),
+        # A sub key in another letter case whose value is not a string, beside the sub key.
+        "sub-key-in-another-case": _trust("web-deploy", lambda d: d["Statement"][0]["Condition"]["StringEquals"].update(
+            {"Token.Actions.GitHubUserContent.com:Sub": 42})),
+    }
+    for case, edit in controls.items():
+        store, _ = oidc_model(tmp_path, edit_iam=edit)
+        role = store.entity(rid("web-deploy"))["attrs"]
+        assert role["trust_error"] is None and isinstance(role["github_trust"], list), case
+        assert ("web-frontend", "web-deploy") in deploys(store), case
+
+
+# Shapes the IRSA reader cannot read but the GitHub reader reads, with a note or as a trust of
+# every repository: POST-IAM-007 opens, and so does the path. With no condition on sub read,
+# the trust admits every repository.
+EVERY = ["docs-site", "payments-api", "web-frontend"]
+READ_BY_THE_GITHUB_READER = {
+    "other-operator": (subject("web-deploy", f"{WEB}:ref:refs/heads/main", "StringEqualsIgnoreCase"),
+                       "statement 0: a :sub condition under StringEqualsIgnoreCase is not evaluated", "not evaluated",
+                       f"trust statement 0: condition StringEqualsIgnoreCase on {SUB} not evaluated", EVERY),
+    "no-sub": (_trust("web-deploy", lambda d: d["Statement"][0]["Condition"]["StringEquals"].pop(SUB)),
+               "statement 0: no condition on :sub", "open", None, EVERY),
+    "not-action": (_trust("web-deploy", _first(Action=KeyError, NotAction="sts:TagSession")),
+                   "statement 0 has no Action that is a string or a list of strings", "not evaluated",
+                   "trust statement 0: NotAction not evaluated", ["web-frontend"]),
+}
+
+
+@pytest.mark.parametrize("case", list(READ_BY_THE_GITHUB_READER))
+def test_a_trust_the_irsa_reader_cannot_read_is_read_by_the_github_reader_and_opens_post_iam_007(tmp_path, case):
+    edit, reason, gate, note, admits = READ_BY_THE_GITHUB_READER[case]
+    store, _ = oidc_model(tmp_path, edit_iam=edit)
+    role = store.entity(rid("web-deploy"))["attrs"]
+    assert role["trust_error"] == reason and role["github_trust"]
+    edges = {r: a for (r, x), a in deploys(store).items() if x == "web-deploy"}
+    assert sorted(edges) == admits
+    assert edges["web-frontend"]["gate"] == gate
+    assert note is None or note in edges["web-frontend"]["not_evaluated"]
+    assert ("web-frontend", "web-deploy", "example-finance-records") in paths(store)
+    assert [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-IAM-007")] == [rid("web-deploy")]
+    # Control: as recorded, one edge, open, and no POST-IAM-007.
+    store, _ = oidc_model(tmp_path)
+    assert [k for k in deploys(store) if k[1] == "web-deploy"] == [("web-frontend", "web-deploy")]
+    assert store.findings(status="open", rule_id="POST-IAM-007") == []
+
+
+def test_a_trust_that_cannot_be_read_keeps_the_edges_of_its_last_readable_trust_marked(tmp_path):
+    store, pipe = oidc_model(tmp_path)
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
+    assert deploys(store)[("payments-api", "payments-release")]["gate"] == "closed"
+    data = json.loads(OIDC.read_text())
+    for name in ("web-deploy", "payments-release"):
+        role_entry(data, name)["AssumeRolePolicyDocument"] = "%7Bnot json"
+    later = tmp_path / "iam-later.json"
+    later.write_text(json.dumps(data))
+    pipe.snapshot(aws=(later, FX / "aws/s3-buckets.json", FX / "aws/s3-tags.json"), at=LATER)
+    for repository, role, trigger in (("web-frontend", "web-deploy", "branch"),
+                                      ("payments-api", "payments-release", "environment")):
+        edge = deploys(store)[(repository, role)]
+        note = (f"trust policy of arn:aws:iam::{ACCT}:role/{role} could not be read; this edge is the one its last"
+                " readable trust gave")
+        # What the trust admits now is not known: the gate is not evaluated, open or closed before.
+        assert edge["gate"] == "not evaluated" and edge["reasons"] == [] and edge["closed_by"] == []
+        assert [t["gate"] for t in edge["triggers"]] == ["not evaluated"] and edge["triggers"][0]["trigger"] == trigger
+        assert note in edge["not_evaluated"]
+        assert (repository, role, "example-finance-records") in paths(store)
+        assert note in notes(store, repository, role)
+        assert store.entity(rid(role))["attrs"]["github_trust_outside"] is None
+    assert sorted(short(f["primary_entity"]) for f in store.findings(status="open", rule_id="POST-IAM-007")) == [
+        "payments-release", "web-deploy"]
+    # An edge kept to a repository the model no longer holds goes: web-frontend is public, so
+    # a listing that leaves it out deletes it.
+    gone, gpipe = oidc_model(tmp_path)
+    gpipe.snapshot(aws=(later, FX / "aws/s3-buckets.json", FX / "aws/s3-tags.json"), at=LATER)
+    gh = json.loads(GITHUB.read_text())
+    gh["repositories"] = [e for e in gh["repositories"] if e["repository"]["name"] != "web-frontend"]
+    left_out = tmp_path / "github-left-out.json"
+    left_out.write_text(json.dumps(gh))
+    gpipe.snapshot(github=left_out, at="2026-11-14T10:05:00Z")
+    assert gone.entity(repo("web-frontend")) is None
+    assert ("web-frontend", "web-deploy") not in deploys(gone)
+    assert ("payments-api", "payments-release") in deploys(gone)
+    # The same snapshot again keeps them as they are.
+    pipe.snapshot(aws=(later, FX / "aws/s3-buckets.json", FX / "aws/s3-tags.json"), at="2026-11-14T10:05:00Z")
+    assert deploys(store)[("web-frontend", "web-deploy")]["not_evaluated"] == [
+        f"trust policy of arn:aws:iam::{ACCT}:role/web-deploy could not be read; this edge is the one its last"
+        " readable trust gave"]
+    # Control: the trust readable again gives the edges as read, with no note, and the
+    # path of the environment that requires a reviewer resolves.
+    pipe.snapshot(aws=(OIDC, FX / "aws/s3-buckets.json", FX / "aws/s3-tags.json"), at="2026-11-14T10:15:00Z")
+    assert deploys(store)[("web-frontend", "web-deploy")]["gate"] == "open"
+    assert deploys(store)[("web-frontend", "web-deploy")]["not_evaluated"] == []
+    assert deploys(store)[("payments-api", "payments-release")]["gate"] == "closed"
+    assert [p for p in paths(store) if p[1] == "payments-release"] == []
+    assert store.findings(status="open", rule_id="POST-IAM-007") == []
+
+
+def test_a_repository_with_no_list_of_unread_parts_counts_as_not_read():
+    # A model written before slice 3b: its repositories hold no unread_parts, so the checks,
+    # the environments and the subject form they hold may be kept values.
+    from codeguardian.v2.oidc import edge, read_trust
+
+    doc = {"Statement": [{"Effect": "Allow", "Principal": {"Federated": PROVIDER},
+                          "Action": "sts:AssumeRoleWithWebIdentity", "Condition": {"StringEquals": {SUB: [
+                              f"{WEB}:ref:refs/heads/main", f"{WEB}:environment:production"]}}}]}
+    trust = read_trust(doc)
+    env = {"attrs": {"name": "production", "protection_rule_types": ["required_reviewers"],
+                     "protected_branches_only": True, "custom_branch_policies": False}}
+    attrs = {"name": f"{ORG}/web-frontend", "default_branch": "main", "default_branch_checks": "required",
+             "oidc_subject_prefix": WEB, "oidc_immutable_subject": False}
+    old = edge(trust, {"attrs": attrs}, [env])
+    assert old["gate"] == "not evaluated"
+    assert old["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "not evaluated"},
+                               {"trigger": "environment", "ref": "production", "gate": "not evaluated"}]
+    assert any("the repository's subject form was not read" in n for n in old["not_evaluated"])
+    # Control: the same repository with an empty list was read in full: closed both ways.
+    new = edge(trust, {"attrs": {**attrs, "unread_parts": []}}, [env])
+    assert new["gate"] == "closed" and new["not_evaluated"] == []
 
 
 def test_repository_named_in_another_letter_case_is_not_evaluated(tmp_path):
@@ -641,7 +1110,7 @@ def test_edges_of_the_oidc_model_join_their_declared_pair_and_rest_on_both_colle
     assert pairs == set(EDGE_MEANINGS["deploys_to"][1]) == {("repository", "iam_role")}
     assert {e["source"] for e in store.edges(etype="deploys_to")} == {"link"}
     assert edge_sources("deploys_to", sorted(pairs)) == ("aws.state", "github.state")
-    assert len(deploys(store)) == 7
+    assert len(deploys(store)) == 5
 
 
 # --- the rule loader ----------------------------------------------------------------------------
@@ -669,7 +1138,11 @@ def test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_c
     iam = json.loads(OIDC.read_text())
     subject("web-deploy", f"repo:{full}:ref:refs/heads/main")(iam)
     gh = json.loads(GITHUB.read_text())
-    entry(gh, "web-frontend")["repository"]["full_name"] = full
+    web = entry(gh, "web-frontend")
+    web["repository"]["full_name"] = full
+    # GitHub's subject prefix names the repository too, so the form is read and the subject
+    # is matched against the hostile prefix.
+    web["oidc_subject"]["sub_claim_prefix"] = f"repo:{full}"
     files = {}
     for name, data in (("iam", iam), ("github", gh)):
         files[name] = tmp_path / f"{name}.json"
@@ -687,6 +1160,9 @@ def test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_c
     (line,) = [x for x in out.splitlines() if x.startswith("  note: the trust subject StringEquals:repo:example\\-org/web")]
     assert line.endswith("and no ruleset or branch protection requires a status check on it") and line.count(forged) == 2
     store = Store(db)
+    # The hostile name's own form was read: its edge is open, as with the plain name.
+    (web_edge,) = [e for e in store.edges(etype="deploys_to") if e["dst"] == rid("web-deploy")]
+    assert web_edge["attrs"]["gate"] == "open" and web_edge["attrs"]["not_evaluated"] == []
     # The same decisions as with plain names: the same rules open on the same roles, and the
     # name the trust gives with its colon is the one the model holds.
     plain, _ = oidc_model(tmp_path)
