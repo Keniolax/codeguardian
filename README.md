@@ -1131,6 +1131,97 @@ a cloud container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   88 are for this slice). The mutation run removes 886 controls one at a time: 1373
   mutant-test pairs, all caught.
 
+A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
+`kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
+reads that file as it reads any file of records. With `--follow` it reads the new lines as each
+export adds them.
+
+```
+.venv/bin/python -m codeguardian.export falco --cluster lab --since 2026-12-05T09:00:00Z --out exports/falco
+.venv/bin/python -m codeguardian watch --db exports/model.db --input exports/falco/falco.ndjson --follow
+```
+
+- The export runs `kubectl logs --namespace NS --selector SEL --since-time TIME
+  --all-containers=false --prefix=false --tail=-1` and nothing else. The namespace (default
+  `falco`) must be a DNS label. The selector (default `app.kubernetes.io/name=falco`, the label
+  that the Falco Helm chart gives its pods) must be one to ten `key=value` requirements. The
+  export checks each value, and then the read-only list checks the whole command, each argument
+  in its place. With a selector, `kubectl logs` shows only the last 10 lines unless `--tail=-1`
+  is given (kubectl reference, v1.37).
+- Only a newline ends a log line. Falco writes a newline inside a field as `\n`, so a field
+  cannot end an alert's line. A carriage return or a U+2028 does not end a line either, so text
+  that Falco did not write cannot cut an alert in two.
+- A line is an alert when it is a JSON object that the event parser reads as a Falco record:
+  a rule name, an output and a priority as text, and a time with a time zone. The export
+  counts every other line and does not pass it on. It prints the count, and the manifest keeps
+  it. Falco's start-up lines are in the same log, so some lines are always left out. When
+  kubectl prints no line at all, the export says that this does not show that nothing happened:
+  the selector may match no pod.
+- The export writes each alert again from the parsed object, on one line, in ASCII. It adds at
+  the end of the file only the alerts that the file does not hold yet. The manifest lists each
+  run with its time range and its counts. The export refuses to add to a file that does not
+  match its manifest, to the export of another cluster, and to a link.
+- A failed `kubectl` call stops the export, and it writes nothing.
+- An alert keeps the command line that Falco reports, which can hold a secret. The files have
+  mode 0600, and the export refuses a directory that git would commit.
+
+Falco can leave out an alert's pod: `k8s.pod.name` or `k8s.ns.name` is null or `<NA>`, after a
+lookup delay or with a driver that has less privilege. Such an alert keeps its event with no
+actor and the note "Falco gave no pod name". A name that is not a Kubernetes name gets its own
+note and joins no pod. A new rule, `DET-RT-003` (medium), opens one finding for each such alert
+of priority Warning or higher. A priority that is not one of Falco's eight levels counts as
+Warning or higher, with a note. A rule that needs the pod, such as `DET-RT-002`, holds the
+record, and `findings` counts it under "Not evaluated". No snapshot can name the pod, so the
+record stays held. The same alert with its pod fields joins the pod and opens the rule that it
+opened before this change.
+
+`DET-RT-003` names no framework ID, because it finds missing data, not an attack technique. It
+is the first detection rule that matches every action of its source (`actions = ["*"]`). A
+detection finding now also carries the notes of its records.
+
+`fixtures/falco/logs.txt` is written by hand. It is what `kubectl logs` could print for the
+Falco pod: three start-up lines, the chain's three alerts, two alerts with no pod name (Warning
+and Critical), a shell alert with no pod name at Notice, and one JSON line that is not an
+alert. `fixtures/falco/falco.ndjson` is what the export writes from it, and a test checks that
+the two agree.
+
+```
+F=fixtures/chain
+.venv/bin/python -m codeguardian ingest --db rt.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian watch --db rt.db --now 2026-11-14T10:30:00Z --input fixtures/falco/falco.ndjson
+.venv/bin/python -m codeguardian findings --db rt.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-05 at commit `d1df540` on the `v2/falco-feed` branch, in a cloud container
+(x86_64 Linux, Python 3.12.3), on these recorded fixtures:
+
+- Against a fake `kubectl` that prints `logs.txt`, the export made one call and wrote 6 alerts.
+  It left out 4 of the 10 lines.
+- `watch` reads 6 records and opens 5 detection findings: `DET-RT-001` for the shells in
+  `sentinel-agent-7d9f` and `report-builder-5c2b`, `DET-RT-002` for the token read, and
+  `DET-RT-003` twice, each with its note. `findings` counts 3 events with no actor, and one
+  record held for each of `DET-RT-001` and `DET-RT-002`. The model holds 4 incidents. Each
+  `DET-RT-003` finding has an incident of its own, and its response plan has no step, because
+  it names no pod.
+- With the rest of the chain, the token read is in one incident with the path finding and the
+  role's read of the bucket, as before this change.
+- A second export that read three alerts already in the file and three new ones added only the
+  new three. `watch --follow` read them. It held back a line that the writer had only half
+  written until its newline came, and when it stopped it said that it had not read that line.
+- An alert whose output and command line held a newline, a carriage return, U+2028, U+0085, an
+  escape code, U+009B and three copies of a forged alert stayed one alert. The forged alert did
+  not reach the model or the terminal.
+- 820 tests pass (107 for v1, 713 for v2, of which 72 are for this slice). The mutation run
+  removes 982 controls one at a time, 96 of them for this slice: 1508 mutant-test pairs, all
+  caught.
+- The export has not run on a real cluster: no Falco is installed, and no cluster may be
+  called from here. The least privilege it needs, `get` on `pods/log` and `list` on `pods` in
+  Falco's namespace, is not measured. The kubectl reference does not say which container
+  `kubectl logs` reads in a pod with more than one when no container is named. The Falco chart
+  lists the Falco container first and sets no default-container annotation.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
@@ -1312,3 +1403,7 @@ What was learned:
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same
   repository. Only a test with a hostile name showed it.
+- Only the character a writer escapes may end its line. Python's `splitlines()` also ends a line
+  at a carriage return, U+2028 and U+0085, and JSON allows the last two inside a string. With
+  it in the Falco export, a command line that held one cut its alert in two, and a forged alert
+  after a carriage return passed as real.
