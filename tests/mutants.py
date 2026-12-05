@@ -3054,12 +3054,12 @@ MUTANTS += [
     ("the append follows a link", EXPORT, "os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW",
      "os.O_WRONLY | os.O_APPEND | os.O_CREAT", [FT(FA_LINK)]),
     # watch --follow.
-    ("watch passes on a line before its newline", CLI, '                if part.endswith("\\n"):\n',
+    ("watch passes on a line before its newline", CLI, '                if part.endswith(newline):\n',
      "                if True:\n", [FT(FA_FOLLOW)]),
     ("a last line with no newline dropped at the end of the input", CLI,
-     "                last, part = part, \"\"\n                if last:\n                    yield last\n",
-     "                part = \"\"\n", [FT(FA_FOLLOW)]),
-    ("a last line kept when watch ends", CLI, '                last, part = part, ""\n', "                last = part\n",
+     "                last, part = part, newline[:0]\n                if last:\n                    yield _decoded(last)\n",
+     "                part = newline[:0]\n", [FT(FA_FOLLOW)]),
+    ("a last line kept when watch ends", CLI, '                last, part = part, newline[:0]\n', "                last = part\n",
      [FT(FA_FOLLOW)]),
     ("no word on an unfinished last line", CLI,
      '        if part:\n            print("note: the last line had no newline yet, so it was not read", file=sys.stderr)\n',
@@ -3135,6 +3135,52 @@ MUTANTS += [
       for level in FA_HIGH],
     *[(f"{level} read as Warning or higher", EVENTS, FA_PRIORITIES, _priorities(level, True), [FT(FA_PRIORITY, level)])
       for level in FA_LOW],
+]
+# Slice 7, the review: times, text and lines the recorded logs do not hold, and controls with no test.
+FA_NO_UTC = "test_a_time_with_no_utc_time_is_not_an_alert_and_stops_neither_the_export_nor_watch"
+FA_EARLY = "test_a_time_before_the_year_1000_keeps_four_digits_so_string_order_stays_time_order"
+FA_NOT_TEXT = "test_text_that_is_not_unicode_is_replaced_and_costs_neither_the_alert_nor_the_feed"
+FA_UNREADABLE = "test_watch_reads_past_a_line_it_cannot_read_and_a_character_written_in_two"
+FA_TWICE = "test_an_alert_logged_twice_in_one_call_is_added_once"
+MUTANTS += [
+    ("a time with no UTC time stops the reader", SCHEMA,
+     "    try:\n        return dt.astimezone(timezone.utc)\n    except OverflowError as exc:",
+     "    return dt.astimezone(timezone.utc)\n    try:\n        pass\n    except OverflowError as exc:", [FT(FA_NO_UTC)]),
+    ("a year before 1000 written with fewer than four digits", SCHEMA,
+     '    return f"{dt.year:04d}{dt.strftime(TS_FORMAT[2:])}"\n', "    return dt.strftime(TS_FORMAT)\n", [FT(FA_EARLY)]),
+    ("a lone surrogate kept in a record", EVENTS, "    raw = _text_only(raw)\n", "", [FT(FA_NOT_TEXT)]),
+    ("JSON nested too deep stops watch", CLI,
+     '            except RecursionError:\n                bad += 1\n                print("skipped a line of JSON nested too deep'
+     ' to read", file=sys.stderr)\n                continue\n', "", [FT(FA_UNREADABLE)]),
+    ("a file read as text, a piece at a time", CLI,
+     '    stream = sys.stdin if path == "-" else open(path, "rb")\n    newline = b"\\n" if stream is not sys.stdin else "\\n"\n',
+     '    stream = sys.stdin if path == "-" else open(path, encoding="utf-8", errors="surrogateescape")\n'
+     '    newline = "\\n"\n', [FT(FA_UNREADABLE)]),
+    ("a byte that is not UTF-8 stops watch", CLI, 'line.decode("utf-8", "surrogateescape")', 'line.decode("utf-8")',
+     [FT(FA_UNREADABLE)]),
+    ("the same alert twice in one call added twice", EXPORT, "        seen.add(text)\n", "", [FT(FA_TWICE)]),
+    ("the no-log-line word when no alert was new", EXPORT_MAIN, 'if not r["log_lines"]:', 'if not r["alerts"]:',
+     [FT(FA_TWICE)]),
+    ("a run whose not_alerts is not a number read", EXPORT,
+     'isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"), int)', 'isinstance(r.get("alerts"), int)',
+     [FT(FA_EARLIER, "not-alerts-not-a-count")]),
+    ("a selector key prefix of any form", EXPORT,
+     '_REQUIREMENT = rf"(?:{_NAMESPACE}(?:\\.{_NAMESPACE})*/)?{_LABEL}=', '_REQUIREMENT = rf"(?:[^=,]*/)?{_LABEL}=',
+     [FT(FA_OPTION, "selector-prefix-an-option")]),
+    ("a label name that starts with a hyphen", EXPORT, '_LABEL = r"[A-Za-z0-9](?:', '_LABEL = r"[-A-Za-z0-9](?:',
+     [FT(FA_OPTION, "selector-key-an-option")]),
+    ("a namespace option that starts with a hyphen", EXPORT, '_NAMESPACE = r"[a-z0-9](?:', '_NAMESPACE = r"[-a-z0-9](?:',
+     [FT(FA_OPTION, "namespace-short-option")]),
+    ("a cluster name of any length", EXPORT, "if not 0 < len(cluster) <= 253 or", "if not 0 < len(cluster) or",
+     [FT(FA_OPTION, "cluster-too-long")]),
+    ("a start time with any fraction of a second", EXPORT, '\\.[0-9]{6}Z")', '\\.[0-9]{1,9}Z")',
+     [FT(FA_RUN, "time-in-nanoseconds")]),
+    ("a pod name of any length", EVENTS, 'K8S_POD = re.compile(r"(?=.{1,253}$)', 'K8S_POD = re.compile(r"',
+     [FT(FA_NO_POD, "pod-too-long")]),
+    ("a namespace of any length in an alert", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")',
+     'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")', [FT(FA_NO_POD, "namespace-too-long")]),
+    ("a namespace in an alert that starts with a hyphen", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]',
+     'K8S_NAMESPACE = re.compile(r"[-a-z0-9]', [FT(FA_NO_POD, "namespace-with-a-leading-hyphen")]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

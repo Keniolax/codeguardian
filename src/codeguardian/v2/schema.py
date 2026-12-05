@@ -353,11 +353,17 @@ def parse_ts(value):
         dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
         raise ValueError(f"timestamp without a time zone: {value!r}")
-    return dt.astimezone(timezone.utc)
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError as exc:  # such as year 1 at +01:00: a time with no UTC time is not a time
+        raise ValueError("timestamp out of range in UTC") from exc
 
 
 def ts(value):
-    return parse_ts(value).strftime(TS_FORMAT)
+    dt = parse_ts(value)
+    # %Y writes a year before 1000 with fewer than four digits, and then string order is not
+    # time order.
+    return f"{dt.year:04d}{dt.strftime(TS_FORMAT[2:])}"
 
 
 def shift(value, seconds):

@@ -18,6 +18,7 @@ from codeguardian.export.__main__ import main as export_main
 from codeguardian.v2 import detect, render
 from codeguardian.v2.collectors import events
 from codeguardian.v2.rules import RuleError, load_rules, validate
+from codeguardian.v2.schema import ts
 from codeguardian.v2.store import Store
 from v2_helpers import FX, NOW, POD, SNAPSHOT_AT, build, chain, decisions, find_event
 
@@ -129,18 +130,23 @@ def test_falco_export_runs_one_logs_call_of_the_listed_form(tmp_path, kubectl, c
     ("--namespace", "-A", "namespace"),
     ("--namespace", "Falco", "namespace"),
     ("--namespace", "falco --context=prod", "namespace"),
+    ("--namespace", "-n", "namespace"),
     ("--selector", "app!=falco", "selector"),
     ("--selector", "-l", "selector"),
     ("--selector", "app=falco --context=prod", "selector"),
     ("--selector", ",".join(f"k{n}=v" for n in range(11)), "selector"),
+    ("--selector", "-x/app=falco", "selector"),
+    ("--selector", "-app=falco", "selector"),
     ("--since", "yesterday", "RFC 3339"),
     ("--since", "2026-11-14T09:55:00", "RFC 3339"),
     ("--since", "2026-11-14T10:30:00.000001Z", "after the export time"),
     ("--cluster", "lab\nexported 9 new Falco alerts", "cluster name"),
     ("--cluster", "", "cluster name"),
-], ids=["namespace-option", "namespace-capitals", "namespace-with-an-option", "selector-not-equal", "selector-option",
-        "selector-with-an-option", "selector-of-eleven", "since-text", "since-without-a-zone", "since-after-now",
-        "cluster-with-a-newline", "cluster-empty"])
+    ("--cluster", "c" * 254, "cluster name"),
+], ids=["namespace-option", "namespace-capitals", "namespace-with-an-option", "namespace-short-option",
+        "selector-not-equal", "selector-option",
+        "selector-with-an-option", "selector-of-eleven", "selector-prefix-an-option", "selector-key-an-option", "since-text", "since-without-a-zone", "since-after-now",
+        "cluster-with-a-newline", "cluster-empty", "cluster-too-long"])
 def test_falco_export_refuses_an_option_value_that_does_not_fit(tmp_path, kubectl, capsys, option, value, message):
     kubectl()
     opts = {"--out": str(tmp_path / "f"), "--cluster": "lab", "--since": SINCE, "--now": NOW, option: value}
@@ -162,11 +168,12 @@ def test_falco_export_refuses_an_option_value_that_does_not_fit(tmp_path, kubect
     DEFAULT_LOGS[:5] + ["app=falco --all-namespaces"] + DEFAULT_LOGS[6:],
     DEFAULT_LOGS[:6] + ["--since"] + DEFAULT_LOGS[7:],
     DEFAULT_LOGS[:7] + ["2026-11-14T09:55:00Z"] + DEFAULT_LOGS[8:],
+    DEFAULT_LOGS[:7] + ["2026-11-14T09:55:00.000000000Z"] + DEFAULT_LOGS[8:],
     ["kubectl", "logs", "pod/falco-x"],
     DEFAULT_LOGS[:4],
 ], ids=["follow", "no-tail", "all-containers", "tail-10", "context-for-namespace", "namespace-list",
         "context-for-selector", "selector-with-an-option", "since-for-since-time", "time-not-as-written",
-        "one-pod", "cut-short"])
+        "time-in-nanoseconds", "one-pod", "cut-short"])
 def test_run_refuses_a_logs_call_that_is_not_the_listed_form(kubectl, argv):
     kubectl()
     assert export.allowed(DEFAULT_LOGS)  # control: the listed form
@@ -281,6 +288,21 @@ def test_a_second_export_adds_only_new_alerts_and_lists_both_runs(tmp_path, kube
     assert "exported 3 new Falco alerts" in capsys.readouterr().out
 
 
+def test_an_alert_logged_twice_in_one_call_is_added_once(tmp_path, kubectl, capsys):
+    kubectl(LOGS.read_bytes() * 2)
+    out = tmp_path / "f"
+    assert run_falco(out) == 0
+    assert (out / "falco.ndjson").read_bytes() == SHIPPED.read_bytes()
+    r = manifest(out)["runs"][0]
+    assert (r["log_lines"], r["alerts"], r["repeats"], r["not_alerts"]) == (20, 6, 6, 8)
+    assert "6 were already in the file" in capsys.readouterr().out
+    # The same logs again: lines, but no new alert, and no word that kubectl printed nothing.
+    assert run_falco(out, now="2026-11-14T10:40:00Z") == 0
+    text = capsys.readouterr()
+    assert "exported 0 new Falco alerts" in text.out and "no log line" not in text.err
+    assert (out / "falco.ndjson").read_bytes() == SHIPPED.read_bytes()
+
+
 def _edit_manifest(out, **changes):
     m = manifest(out)
     m.update(changes)
@@ -294,11 +316,12 @@ def _edit_manifest(out, **changes):
     (lambda out: _edit_manifest(out, cluster="prod"), "another cluster"),
     (lambda out: _edit_manifest(out, kind="k8s"), "not a codeguardian.export/v1 falco manifest"),
     (lambda out: _edit_manifest(out, runs=[{"alerts": "6", "not_alerts": 4}]), "not a codeguardian.export/v1 falco"),
+    (lambda out: _edit_manifest(out, runs=[{"alerts": 6, "not_alerts": "4"}]), "not a codeguardian.export/v1 falco"),
     (lambda out: _edit_manifest(out, runs=None), "not a codeguardian.export/v1 falco"),
     (lambda out: _edit_manifest(out, format="codeguardian.export/v0"), "not a codeguardian.export/v1 falco"),
     (lambda out: (out / "falco-manifest.json").write_text("[]"), "not a codeguardian.export/v1 falco"),
 ], ids=["file-changed", "manifest-missing", "file-missing", "other-cluster", "not-a-falco-manifest",
-        "runs-not-counts", "runs-missing", "other-format", "manifest-a-list"])
+        "runs-not-counts", "not-alerts-not-a-count", "runs-missing", "other-format", "manifest-a-list"])
 def test_an_earlier_export_that_is_not_whole_or_of_another_cluster_is_refused(tmp_path, kubectl, capsys, damage,
                                                                                message):
     kubectl()
@@ -371,8 +394,12 @@ BAD_POD = events.BAD_POD
     ({"k8s.pod.name": "sentinel-agent-7d9f/x"}, [BAD_POD]),
     ({"k8s.ns.name": "agents/sentinel-agent-7d9f", "k8s.pod.name": "x"}, [BAD_POD]),
     ({"k8s.pod.name": 7}, [BAD_POD]),
+    ({"k8s.pod.name": "p" * 254}, [BAD_POD]),
+    ({"k8s.ns.name": "n" * 64}, [BAD_POD]),
+    ({"k8s.ns.name": "-agents"}, [BAD_POD]),
 ], ids=["pod-null", "namespace-null", "pod-na", "namespace-na", "pod-empty", "pod-missing", "fields-missing",
-        "fields-a-list", "pod-not-a-name", "namespace-not-a-name", "pod-a-number"])
+        "fields-a-list", "pod-not-a-name", "namespace-not-a-name", "pod-a-number", "pod-too-long", "namespace-too-long",
+        "namespace-with-a-leading-hyphen"])
 def test_alert_that_names_no_pod_opens_det_rt_003_and_holds_the_pod_rules(tmp_path, fields, notes):
     store, pipe = build(tmp_path)
     raw = alert()
@@ -574,3 +601,104 @@ def test_the_time_range_ends_after_the_logs_were_read(tmp_path, kubectl):
     m = export.export_falco(tmp_path / "f", Ticking(), "lab", SINCE)
     assert (m["run"]["since"], m["run"]["until"], m["exported_at"]) == (
         SINCE_TS, "2026-11-14T10:31:00.000000Z", "2026-11-14T10:31:00.000000Z")
+
+
+# --- times, text and lines the recorded logs do not hold ---------------------------------------
+
+NO_UTC = "0001-01-01T00:00:00+01:00"  # a time with a zone, but with no UTC time
+
+
+def test_a_time_with_no_utc_time_is_not_an_alert_and_stops_neither_the_export_nor_watch(tmp_path, kubectl, capsys):
+    odd = json.dumps(alert(**{"k8s.pod.name": None}) | {"time": NO_UTC}).encode() + b"\n"
+    kubectl(odd + LOGS.read_bytes())
+    out = tmp_path / "f"
+    assert run_falco(out) == 0
+    assert manifest(out)["runs"][0]["not_alerts"] == 5
+    assert (out / "falco.ndjson").read_bytes() == SHIPPED.read_bytes()
+    capsys.readouterr()
+    n = len(kubectl.log())
+    assert run_falco(tmp_path / "g", since="9999-12-31T23:59:59-01:00") == 2
+    assert "RFC 3339" in capsys.readouterr().err and len(kubectl.log()) == n
+    feed = tmp_path / "feed.ndjson"
+    feed.write_bytes(odd + SHIPPED.read_bytes())
+    db = chain_model(tmp_path)
+    capsys.readouterr()
+    assert watch(db, feed) == 0
+    err = capsys.readouterr().err
+    assert "records read 7, duplicates 0, skipped 1" in err and "out of range" in err
+    assert len(Store(str(db)).findings(rule_id="DET-RT-003")) == 2
+
+
+def test_a_time_before_the_year_1000_keeps_four_digits_so_string_order_stays_time_order(tmp_path, kubectl, capsys):
+    early = "0999-01-01T00:00:00.000000Z"
+    assert ts("0999-01-01T00:00:00Z") == early and early < SINCE_TS
+    kubectl(argv=DEFAULT_LOGS[:7] + [early] + DEFAULT_LOGS[8:])
+    out = tmp_path / "f"
+    assert run_falco(out, since="0999-01-01T00:00:00Z") == 0
+    assert manifest(out)["runs"][0]["since"] == early
+    store, pipe = build(tmp_path)
+    r = pipe.process(alert(**{"k8s.pod.name": None}) | {"time": "0999-01-01T00:00:00Z"})
+    assert store.event(r["event_id"])["time"] == early
+    (f,) = store.findings(rule_id="DET-RT-003")
+    assert f["first_seen"] == f["last_seen"] == early
+
+
+def test_text_that_is_not_unicode_is_replaced_and_costs_neither_the_alert_nor_the_feed(tmp_path, kubectl, capsys):
+    token = alert(**{"proc.cmdline": "cat \ud800/token"})
+    token["output_fields"]["\udc80key"] = "x"
+    shell = alert(**{"k8s.pod.name": None})
+    shell["rule"], shell["time"] = "Shell \ud800", "2026-11-14T10:05:00Z"
+    kubectl((json.dumps(token) + "\n" + json.dumps(shell) + "\n").encode())
+    out = tmp_path / "f"
+    assert run_falco(out) == 0
+    assert manifest(out)["runs"][0]["alerts"] == 2 and "\\ud800" in (out / "falco.ndjson").read_text()
+    db = chain_model(tmp_path)
+    capsys.readouterr()
+    assert watch(db, out / "falco.ndjson") == 0
+    assert "records read 2, duplicates 0, skipped 0" in capsys.readouterr().err
+    store = Store(str(db))
+    (t,) = store.findings(rule_id="DET-RT-002")
+    assert store.event(t["events"][0])["attrs"]["proc.cmdline"] == "cat \ufffd/token"
+    (s,) = store.findings(rule_id="DET-RT-003")
+    assert store.event(s["events"][0])["action"] == "falco:Shell \ufffd"
+
+
+def _record(minute, output):
+    a = alert(**{"k8s.pod.name": None})
+    a["time"], a["output"] = f"2026-11-14T10:{minute:02d}:00Z", output
+    return json.dumps(a, ensure_ascii=False).encode()
+
+
+def test_watch_reads_past_a_line_it_cannot_read_and_a_character_written_in_two(tmp_path, monkeypatch, capsys):
+    db = chain_model(tmp_path)
+    feed = tmp_path / "feed.ndjson"
+    feed.write_bytes(b"\n".join([_record(5, "cafX").replace(b"cafX", b"caf\xe9"), b"[" * 100000 + b"]" * 100000,
+                                 b"\xff\xfe not json", _record(6, "plain")]) + b"\n")
+    capsys.readouterr()
+    assert watch(db, feed) == 0
+    err = capsys.readouterr().err
+    assert "records read 2, duplicates 0, skipped 2" in err and "nested too deep" in err
+    store = Store(str(db))
+    assert sorted(store.event(f["events"][0])["attrs"]["output"] for f in store.findings(rule_id="DET-RT-003")) == [
+        "caf\ufffd", "plain"]
+    # A writer caught half-way through a character: the line is read once whole, as written.
+    (tmp_path / "follow").mkdir()
+    db2 = chain_model(tmp_path / "follow")
+    whole = _record(7, "caf\u00e9")
+    cut = whole.index("\u00e9".encode()) + 1
+    half = tmp_path / "half.ndjson"
+    half.write_bytes(whole[:cut])
+    steps = [lambda: half.open("ab").write(whole[cut:] + b"\n")]
+
+    def sleep(_):
+        if not steps:
+            raise KeyboardInterrupt
+        steps.pop(0)()
+
+    monkeypatch.setattr("codeguardian.v2.cli.time.sleep", sleep)
+    capsys.readouterr()
+    assert watch(db2, half, "--follow") == 0
+    assert "records read 1, duplicates 0, skipped 0" in capsys.readouterr().err
+    store2 = Store(str(db2))
+    (f,) = store2.findings(rule_id="DET-RT-003")
+    assert store2.event(f["events"][0])["attrs"]["output"] == "caf\u00e9"

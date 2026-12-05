@@ -10,6 +10,7 @@ at the model; the pipeline resolves the hints against it. Every string field is 
 data, including fields an attacker can set, such as a CloudTrail userAgent.
 """
 
+import json
 import re
 
 from ..schema import EVENT_SOURCES, entity_id, event_id, raw_ref, ts
@@ -33,8 +34,24 @@ def detect(raw):
     raise ParseError("record is not CloudTrail, Kubernetes audit or Falco output")
 
 
+# A lone surrogate: JSON can write one as an escape (\ud800), but it is not text, and no UTF-8
+# store, query or terminal can hold it. watch also reads a byte that is not UTF-8 as one.
+SURROGATE = re.compile("[\\ud800-\\udfff]")
+
+
+def _text_only(raw):
+    """The record with each lone surrogate, in a key or a value, replaced by U+FFFD, so the
+    record is kept and its text can be stored. One JSON round trip, with no recursion in
+    Python, so a record as deep as json.loads reads stays readable."""
+    text = json.dumps(raw, ensure_ascii=False)
+    if not SURROGATE.search(text):
+        return raw
+    return json.loads(SURROGATE.sub("\ufffd", text))
+
+
 def parse(raw, cluster):
     source = detect(raw)
+    raw = _text_only(raw)
     try:
         ev, hints, change = PARSERS[source](raw, cluster)
     except (KeyError, TypeError, ValueError) as exc:
