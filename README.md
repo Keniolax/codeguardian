@@ -1196,14 +1196,20 @@ Administrator, Application Administrator and Cloud Application Administrator.
   not a member. The finding names what was not read.
 - Multi-factor sign-in is required tenant-wide when security defaults are on, or when an
   enabled policy requires `mfa` for all users on all applications with no further
-  condition. A policy in report-only mode does not count. Nor does `mfa` OR another
-  control, or a policy with a further condition, such as sign-in risk, location, platform
-  or client app. The tenant notes how many users, groups or roles a policy excludes. The
-  collector does not read an authentication strength, so a policy that requires one makes
-  the result "not evaluated". When an answer could not be read and no readable
-  answer shows that multi-factor sign-in is required, the result is "not evaluated", never
-  "required".
-- The client secret rule uses the snapshot's time, never the clock.
+  condition. A policy in report-only mode does not count. Nor does a policy with a further
+  condition, such as sign-in risk, location, platform or client app. A grant's operator
+  joins all its controls: built-in controls, terms of use, custom controls and an
+  authentication strength. So `mfa` OR another control does not count, and `mfa` OR a terms
+  of use does not count either. The collector does not read a custom control or an
+  authentication strength. A policy that requires one, or accepts one in place of `mfa`,
+  makes the result "not evaluated". The tenant notes how many users, groups, roles or
+  applications a policy excludes, and a filter that excludes applications. An exclusion of
+  a form the collector does not read makes the result "not evaluated". When an answer could
+  not be read and no readable answer shows that multi-factor sign-in is required, the
+  result is "not evaluated", never "required".
+- The client secret rule uses the snapshot's time, never the clock. When an application's
+  list of client secrets, or the end date of one, could not be read, and no secret that was
+  read ends more than a year out, `long_lived_secrets` is not known. `ask` marks it.
 - The Graph v1.0 reference for group members has a known issue: the list may leave out
   service principals. The source line says so, and `POST-ENTRA-005` names each group that
   holds a privileged role.
@@ -1242,7 +1248,7 @@ container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   `reports-app` ends 180 days after the snapshot. `POST-ENTRA-005` names `tier0-admins`,
   whose member list may leave out service principals. `PATH-ENTRA-001` opens twice: `bob`
   holds no privileged role and owns `deploy-bot` and `ci-runner`. `dave` owns `reports-app`
-  but holds Global Administrator himself, and `docs-sync` has no owner.
+  but holds Global Administrator, and `docs-sync` has no owner.
 - The model holds 22 entities and 21 edges: 5 `member_of`, 10 `assigned_role`, 3 `owns` and
   3 `represents`.
 - The export with the two 403s opens no finding, resolves 1, and exits 0. `POST-ENTRA-003`
@@ -1252,6 +1258,30 @@ container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   model last read, each with a note that says so.
 - 924 tests pass (107 for v1, 817 for v2, of which 176 are for this slice). The mutation run
   removes 1041 controls one at a time: 1681 mutant-test pairs, all caught.
+- A review on 2026-12-05 found four faults. First, the collector read only a grant's
+  built-in controls. A policy for all users that accepted `mfa` OR a terms of use read as
+  requiring multi-factor sign-in, though accepting the terms passes it. So did one that
+  accepted `mfa` OR a custom control or an authentication strength. The Graph v1.0 page for
+  grant controls says the operator joins all of them. Second, a policy that excluded
+  applications, such as `MicrosoftAdminPortals`, or excluded them by a filter, read as
+  required tenant-wide with no note. Third, when an application's client secrets could not
+  be read, `long_lived_secrets` was an empty list, so `ask` listed the application as one
+  with no long-lived secret and exited 0. Fourth, an error code in the export file went
+  into a note as it was. A code of 2,000 characters cut the note's own words ("the model
+  keeps the members it last read") from what `findings` shows. Each fault now has a test
+  that fails without the fix.
+- The review also gave a test to twelve controls that had none: IDs, template IDs and
+  `appId` values in capitals; one ID or one `appId` listed twice in two letter cases; an
+  application and a service principal whose `appId` values were both not read, which must
+  not join; excluded groups and roles; a condition that is an empty object, and an empty
+  list of client app types, which do not narrow a policy; and the form of an error code and
+  the length of an error message that the export keeps.
+- `ask` still reads a principal's `privileged_roles` as whole when a member list could not
+  be read, when a membership is kept from an earlier read, or past five levels of groups.
+  `findings` names each case through `POST-ENTRA-005`. How `ask` should mark it is open.
+- After the review, at commit `f9b5385`, 958 tests pass (107 for v1, 851 for v2, of which
+  210 are for this slice). The mutation run removes 1077 controls one at a time: 1729
+  mutant-test pairs, all caught.
 
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
