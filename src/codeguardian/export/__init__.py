@@ -18,6 +18,9 @@ Missing knowledge must not read as safe:
   one call about one repository (a 403 or 404, a timeout, output that is not JSON, a list
   shorter than its total_count) is recorded as {"Error": {...}} for that part, and the
   collector shows it as not evaluated.
+- Falco: one `kubectl logs` call, whole, with the namespace, label selector and start time
+  checked against fixed patterns. A failure stops the export and it writes nothing. A log
+  line that is not an alert is not passed on, and the manifest counts it.
 
 Real exports hold real account IDs and pod specs. Output is refused inside a git work
 tree unless git ignores the path, and every file is created with mode 0600.
@@ -31,7 +34,9 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
+from ..v2.collectors.events import ParseError, detect
 from ..v2.collectors.manifest import FILES, FORMAT, MANIFEST, sha256
+from ..v2.schema import ts
 
 # Namespaces are cluster-scoped; their labels decide a NetworkPolicy namespaceSelector.
 K8S_KINDS = "pods,services,serviceaccounts,networkpolicies,namespaces"
@@ -100,25 +105,49 @@ PER_PAGE = 100
 MAX_PAGES = 100
 
 
+# Falco: `kubectl logs` is allowed in one form only, every argument in its place. A namespace is
+# a DNS label. A selector is one to ten key=value requirements with no other operator, so it
+# cannot start with "-" or hold a space. The start time is written as ts() writes it.
+_NAMESPACE = r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
+_LABEL = r"[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?"
+_REQUIREMENT = rf"(?:{_NAMESPACE}(?:\.{_NAMESPACE})*/)?{_LABEL}=(?:{_LABEL})?"
+NAMESPACE = re.compile(_NAMESPACE)
+SELECTOR = re.compile(rf"{_REQUIREMENT}(?:,{_REQUIREMENT}){{0,9}}")
+SINCE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
+LOGS_FLAGS = ("--all-containers=false", "--prefix=false", "--tail=-1")
+
+
+def _logs_allowed(argv):
+    return (len(argv) == 11 and list(argv[:3]) == ["kubectl", "logs", "--namespace"]
+            and NAMESPACE.fullmatch(argv[3]) is not None and argv[4] == "--selector"
+            and SELECTOR.fullmatch(argv[5]) is not None and argv[6] == "--since-time"
+            and SINCE.fullmatch(argv[7]) is not None and tuple(argv[8:]) == LOGS_FLAGS)
+
+
 def allowed(argv):
     if tuple(argv[:2]) == ("gh", "api"):
         return len(argv) == 3 and any(p.fullmatch(argv[2]) for p in GH_READS)
+    if tuple(argv[:2]) == ("kubectl", "logs"):
+        return _logs_allowed(argv)
     return any(tuple(argv[:len(p)]) == p for p in READ_ONLY)
 
 
-def run(argv, timeout=TIMEOUT, cwd=None):
+def run(argv, timeout=TIMEOUT, cwd=None, binary=False):
+    """Run one listed read. With binary, stdout comes back as bytes, cut nowhere and decoded
+    by nobody; stderr is text either way."""
     argv = [str(a) for a in argv]
     if not allowed(argv):
         raise ExportError(f"refusing to run a command that is not on the read-only list: {argv[:3]}")
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
+        proc = subprocess.run(argv, capture_output=True, text=not binary, timeout=timeout, check=False, cwd=cwd)
     except FileNotFoundError as exc:
         raise ExportError(f"{argv[0]} is not on PATH") from exc
     except subprocess.TimeoutExpired as exc:
         raise CommandFailed(argv, None, f"no answer in {timeout} s", "Timeout") from exc
+    stderr = proc.stderr.decode("utf-8", "replace") if binary else proc.stderr
     if proc.returncode != 0:
-        m = AWS_ERROR.search(proc.stderr or "")
-        raise CommandFailed(argv, proc.returncode, proc.stderr, m.group(1) if m else None)
+        m = AWS_ERROR.search(stderr or "")
+        raise CommandFailed(argv, proc.returncode, stderr, m.group(1) if m else None)
     return proc.stdout
 
 
@@ -414,3 +443,123 @@ def export_github(out, clock, owner):
                 "not_evaluated": not_evaluated}
     _write(out, {FILES["github"]["github"]: _dump(data)}, MANIFEST["github"], manifest)
     return manifest
+
+
+# --- Falco -----------------------------------------------------------------------------------
+
+FALCO_FILE, FALCO_MANIFEST = "falco.ndjson", "falco-manifest.json"
+FALCO_NAMESPACE, FALCO_SELECTOR = "falco", "app.kubernetes.io/name=falco"  # the Falco chart's label
+ALERT_KEYS = ("rule", "output", "priority", "time")
+
+
+def falco_alert(line):
+    """The alert one log line holds, or None. An alert is a JSON object that the event parser
+    takes as Falco's, whose rule, output, priority and time are text, with a rule name and a
+    time that has a time zone."""
+    try:
+        obj = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(obj, dict) or not all(isinstance(obj.get(k), str) for k in ALERT_KEYS) or not obj["rule"]:
+        return None
+    try:
+        ts(obj["time"])
+        if detect(obj) != "k8s.runtime":
+            return None
+    except (ValueError, ParseError):
+        return None
+    return obj
+
+
+def _falco_before(data_path, manifest_path, cluster):
+    """The manifest and the alert lines of an earlier export in the directory, or (None, set())
+    if there is none. An earlier export that is not whole, or of another cluster, is refused:
+    appending to it would mix two sets."""
+    if not data_path.exists() and not manifest_path.exists():
+        return None, set()
+    what = f"the earlier Falco export in {data_path.parent}"
+    try:
+        m = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = data_path.read_bytes()
+    except (OSError, ValueError) as exc:
+        raise ExportError(f"{what} has no readable {FALCO_FILE} and {FALCO_MANIFEST}; give another --out") from exc
+    if not isinstance(m, dict) or m.get("format") != FORMAT or m.get("kind") != "falco" \
+            or not isinstance(m.get("runs"), list) \
+            or not all(isinstance(r, dict) and isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"), int)
+                       for r in m["runs"]):
+        raise ExportError(f"{what}: {FALCO_MANIFEST} is not a {FORMAT} falco manifest; give another --out")
+    if m.get("files") != {FALCO_FILE: sha256(data)}:
+        raise ExportError(f"{what}: {FALCO_FILE} does not match {FALCO_MANIFEST}; an earlier export may have"
+                          " stopped half-way or the file was changed; give another --out")
+    if m.get("cluster") != cluster:
+        raise ExportError(f"{what} holds alerts of another cluster; give another --out")
+    return m, {line + b"\n" for line in data.split(b"\n") if line}
+
+
+def _append(path, data):
+    """Add whole lines at the end in one write, so a reader that follows the file sees them
+    come; create the file with mode 0600 if there is none."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+    finally:
+        os.close(fd)
+
+
+def export_falco(out, clock, cluster, since, namespace=FALCO_NAMESPACE, selector=FALCO_SELECTOR):
+    """Read the Falco pods' logs since a time and add the alerts not yet in the directory's
+    falco.ndjson, one JSON object a line, written again from the parsed alert. The manifest
+    lists every run with its time range and counts."""
+    if not isinstance(cluster, str) or not 0 < len(cluster) <= 253 or not cluster.isprintable():
+        raise ExportError("the cluster name must be printable text of 1 to 253 characters")
+    if not isinstance(namespace, str) or not NAMESPACE.fullmatch(namespace):
+        raise ExportError("the namespace is not a Kubernetes namespace name (a DNS label)")
+    if not isinstance(selector, str) or not SELECTOR.fullmatch(selector):
+        raise ExportError("the selector is not one to ten key=value label requirements")
+    try:
+        start = ts(since)
+    except (TypeError, ValueError) as exc:
+        raise ExportError("--since is not an RFC 3339 time with a time zone") from exc
+    if start > clock.now():
+        raise ExportError(f"--since {start} is after the export time {clock.now()}")
+    out = prepare_output(out)
+    data_path, manifest_path = out / FALCO_FILE, out / FALCO_MANIFEST
+    before, seen = _falco_before(data_path, manifest_path, cluster)
+    stdout = run(["kubectl", "logs", "--namespace", namespace, "--selector", selector, "--since-time", start,
+                  *LOGS_FLAGS], binary=True)
+    until = clock.now()  # after the call, so the range holds every line it can have read
+    # Only a newline ends a line: Falco escapes it inside a JSON string, and a line it did not
+    # write cannot cut an alert in two at a carriage return or U+2028.
+    lines = stdout.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    new, not_alerts, repeats = [], 0, 0
+    for line in lines:
+        alert = falco_alert(line)
+        if alert is None:
+            not_alerts += 1
+            continue
+        text = (json.dumps(alert, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+        if text in seen:
+            repeats += 1
+            continue
+        seen.add(text)
+        new.append(text)
+    runs = [*(before["runs"] if before else []),
+            {"since": start, "until": until, "namespace": namespace, "selector": selector, "log_lines": len(lines),
+             "alerts": len(new), "repeats": repeats, "not_alerts": not_alerts}]
+    _append(data_path, b"".join(new))
+    manifest = {"format": FORMAT, "kind": "falco", "exported_at": until, "cluster": cluster, "runs": runs,
+                "alerts": sum(r["alerts"] for r in runs), "not_alerts": sum(r["not_alerts"] for r in runs),
+                "files": {FALCO_FILE: sha256(data_path.read_bytes())}}
+    fd, tmp = tempfile.mkstemp(prefix=f".{FALCO_MANIFEST}.", dir=out)  # mkstemp creates mode 0600
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(_dump(manifest))
+        os.replace(tmp, manifest_path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return {**manifest, "run": runs[-1]}

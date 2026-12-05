@@ -10,6 +10,8 @@ at the model; the pipeline resolves the hints against it. Every string field is 
 data, including fields an attacker can set, such as a CloudTrail userAgent.
 """
 
+import re
+
 from ..schema import EVENT_SOURCES, entity_id, event_id, raw_ref, ts
 
 MODEL_CHANGES = ("PutRolePolicy", "DeleteRolePolicy", "AttachRolePolicy", "DetachRolePolicy")
@@ -127,15 +129,48 @@ def _k8s_audit(raw, cluster):
 
 FALCO_FIELDS = ("proc.name", "proc.cmdline", "proc.pname", "fd.name", "user.name", "container.id",
                 "container.name", "container.image.repository")
+# Falco's eight priorities, from its rules reference ("a case-insensitive representation of the
+# severity"); its guidelines also write INFO. True: Warning or higher.
+FALCO_PRIORITIES = {"emergency": True, "alert": True, "critical": True, "error": True, "warning": True,
+                    "notice": False, "informational": False, "info": False, "debug": False}
+# What Falco writes for a field it could not fill, besides a null.
+FALCO_NOT_SET = (None, "", "<NA>")
+# Kubernetes names: a namespace is a DNS label, a pod name a DNS subdomain. A name of another
+# form is not one Kubernetes gave, and "a/b" + "c" must not read as "a" + "b/c".
+K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+K8S_POD = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
+NO_POD = "Falco gave no pod name"
+BAD_POD = "Falco gave a pod name that is not a Kubernetes name"
+NO_FIELDS = "Falco gave output fields that are not an object"
+BAD_PRIORITY = "Falco gave a priority that is not one of its eight levels; counted as Warning or higher"
 
 
 def _falco(raw, cluster):
-    fields = raw.get("output_fields") or {}
+    notes = []
+    fields = raw.get("output_fields")
+    if fields is None:
+        fields = {}
+    elif not isinstance(fields, dict):
+        fields, notes = {}, [NO_FIELDS]
+    ns, pod = fields.get("k8s.ns.name"), fields.get("k8s.pod.name")
     actor = None
-    if fields.get("k8s.ns.name") and fields.get("k8s.pod.name"):
-        actor = ("id", "pod", entity_id("pod", f"{cluster}/{fields['k8s.ns.name']}/{fields['k8s.pod.name']}"))
-    attrs = {"rule": str(raw["rule"]), "priority": _s(raw.get("priority")), "hostname": _s(raw.get("hostname")),
-             "tags": [str(t) for t in raw.get("tags") or []], "output": _s(raw.get("output"))}
+    if ns in FALCO_NOT_SET or pod in FALCO_NOT_SET:
+        notes.append(NO_POD)
+    elif isinstance(ns, str) and isinstance(pod, str) and K8S_NAMESPACE.fullmatch(ns) and K8S_POD.fullmatch(pod):
+        actor = ("id", "pod", entity_id("pod", f"{cluster}/{ns}/{pod}"))
+    else:
+        notes.append(BAD_POD)
+    priority = raw.get("priority")
+    severe = FALCO_PRIORITIES.get(priority.lower()) if isinstance(priority, str) else None
+    if severe is None:
+        notes.append(BAD_PRIORITY)
+    attrs = {"rule": str(raw["rule"]), "priority": _s(priority), "hostname": _s(raw.get("hostname")),
+             "tags": [str(t) for t in raw.get("tags") or []], "output": _s(raw.get("output")),
+             # A rule reads these two, never the text: an alert names a pod or it does not, and a
+             # priority that cannot be read is not taken as a low one.
+             "pod_named": actor is not None, "warning_or_higher": severe is not False}
+    if notes:
+        attrs["notes"] = notes
     for f in FALCO_FIELDS:
         if fields.get(f) is not None:
             attrs[f] = _s(fields[f])
