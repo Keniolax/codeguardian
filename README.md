@@ -1152,16 +1152,22 @@ export adds them.
   cannot end an alert's line. A carriage return or a U+2028 does not end a line either, so text
   that Falco did not write cannot cut an alert in two.
 - A line is an alert when it is a JSON object that the event parser reads as a Falco record:
-  a rule name, an output and a priority as text, and a time with a time zone. The export
-  counts every other line and does not pass it on. It prints the count, and the manifest keeps
-  it. Falco's start-up lines are in the same log, so some lines are always left out. When
-  kubectl prints no line at all, the export says that this does not show that nothing happened:
-  the selector may match no pod.
+  a rule name, an output and a priority as text, and a time with a time zone that has a UTC
+  time (year 1 at `+01:00` has none). The export counts every other line and does not pass it
+  on. It prints the count, and the manifest keeps it. Falco's start-up lines are in the same
+  log, so some lines are always left out. When kubectl prints no line at all, the export says
+  that this does not show that nothing happened: the selector may match no pod.
 - The export writes each alert again from the parsed object, on one line, in ASCII. It adds at
   the end of the file only the alerts that the file does not hold yet. The manifest lists each
   run with its time range and its counts. The export refuses to add to a file that does not
   match its manifest, to the export of another cluster, and to a link.
 - A failed `kubectl` call stops the export, and it writes nothing.
+- `watch` reads a file as bytes and decodes a line only when the line is whole, so a writer
+  caught half-way through a character does not stop it. A byte that is not UTF-8, and half of a
+  surrogate pair that a JSON escape can give (`\ud800`), become U+FFFD, so the record is kept.
+  `watch` skips and counts a line of JSON nested too deep to read.
+- Every time in the model has a four-digit year, also before the year 1000, so the order of
+  the text is the order in time.
 - An alert keeps the command line that Falco reports, which can hold a secret. The files have
   mode 0600, and the export refuses a directory that git would commit.
 
@@ -1216,6 +1222,26 @@ Measured on 2026-12-05 at commit `d1df540` on the `v2/falco-feed` branch, in a c
 - 820 tests pass (107 for v1, 713 for v2, of which 72 are for this slice). The mutation run
   removes 982 controls one at a time, 96 of them for this slice: 1508 mutant-test pairs, all
   caught.
+- A review on 2026-12-05 found five faults, each with input that the fixtures do not hold.
+  First, one log line whose time had no UTC time, such as year 1 at `+01:00`, stopped the
+  export with a traceback, so it wrote none of the alerts. `--since` with such a time did the
+  same, and so did `watch`. Second, a time before the year 1000 was written with three digits,
+  so it sorted after 2026, and `--since 0999-01-01T00:00:00Z` was refused as after the export
+  time. Third, an alert whose rule name held half a surrogate pair (`\ud800`) passed the export
+  and stopped `watch` when it stored the record. Fourth, `watch --follow` stopped when a writer
+  was caught half-way through a character. The build made it wait for a whole line, but not
+  for a whole character.
+  Fifth, `watch` stopped on a line of JSON nested too deep and on a byte that is not UTF-8.
+  Each fault now has a test that fails without the fix.
+- The review also gave a test to eleven controls that had none: the same alert twice in
+  one call, a selector or namespace that starts with a hyphen, a cluster name longer than 253
+  characters, a start time with nine digits after the second, an earlier run whose count of
+  lines that are not alerts is not a number, a pod name longer than 253 characters, a
+  namespace in an alert longer than 63 characters or that starts with a hyphen, and a run that
+  read lines but no new alert, which must not say that kubectl printed nothing.
+- After the review, at commit `bbc4516`, 834 tests pass (107 for v1, 727 for v2, of which 86
+  are for this slice). The mutation run removes 999 controls one at a time: 1525 mutant-test
+  pairs, all caught.
 - The export has not run on a real cluster: no Falco is installed, and no cluster may be
   called from here. The least privilege it needs, `get` on `pods/log` and `list` on `pods` in
   Falco's namespace, is not measured. The kubectl reference does not say which container
@@ -1403,6 +1429,10 @@ What was learned:
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same
   repository. Only a test with a hostile name showed it.
+- A reader of a live feed must not stop on one line. A Falco time at year 1 with an offset,
+  half a surrogate pair in a rule name, a line nested too deep, a byte that is not UTF-8, and
+  half a character each stopped the export or `watch` with a traceback. With `--follow`, every
+  later alert was then left unread. Only input that the fixtures did not hold showed it.
 - Only the character a writer escapes may end its line. Python's `splitlines()` also ends a line
   at a carriage return, U+2028 and U+0085, and JSON allows the last two inside a string. With
   it in the Falco export, a command line that held one cut its alert in two, and a forged alert
