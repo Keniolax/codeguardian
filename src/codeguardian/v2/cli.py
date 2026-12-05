@@ -371,8 +371,9 @@ def _ts(value):
 
 
 def _lines(path, follow):
-    """Each line of the input. When following a file, a line is passed on only once its
-    newline is there: a writer can be caught half-way through a line."""
+    """Each line of the input. A line is passed on once its newline is there, as a writer
+    can be caught half-way through one when watch follows a file; a last line with no
+    newline is passed on at the end of an input that is not followed."""
     stream = sys.stdin if path == "-" else open(path, encoding="utf-8")
     part = ""
     try:
@@ -380,7 +381,7 @@ def _lines(path, follow):
             line = stream.readline()
             if line:
                 part += line
-                if part.endswith("\n") or not follow:
+                if part.endswith("\n"):
                     whole, part = part, ""
                     yield whole
             elif follow and path != "-":

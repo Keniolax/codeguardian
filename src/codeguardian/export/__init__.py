@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from ..v2.collectors.events import ParseError, detect
+from ..v2.collectors.events import detect
 from ..v2.collectors.manifest import FILES, FORMAT, MANIFEST, sha256
 from ..v2.schema import ts
 
@@ -449,32 +449,32 @@ def export_github(out, clock, owner):
 
 FALCO_FILE, FALCO_MANIFEST = "falco.ndjson", "falco-manifest.json"
 FALCO_NAMESPACE, FALCO_SELECTOR = "falco", "app.kubernetes.io/name=falco"  # the Falco chart's label
-ALERT_KEYS = ("rule", "output", "priority", "time")
+TEXT_KEYS = ("rule", "output", "priority")  # and a time, which ts() must read
 
 
 def falco_alert(line):
     """The alert one log line holds, or None. An alert is a JSON object that the event parser
-    takes as Falco's, whose rule, output, priority and time are text, with a rule name and a
-    time that has a time zone."""
+    takes as Falco's, whose rule, output and priority are text, with a rule name, and whose
+    time reads as a time with a time zone."""
     try:
-        obj = json.loads(line.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        obj = json.loads(line.decode("utf-8"))  # UnicodeDecodeError is a ValueError
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(obj, dict) or not all(isinstance(obj.get(k), str) for k in ALERT_KEYS) or not obj["rule"]:
+    if not isinstance(obj, dict) or not all(isinstance(obj.get(k), str) for k in TEXT_KEYS) or not obj["rule"]:
         return None
     try:
-        ts(obj["time"])
-        if detect(obj) != "k8s.runtime":
-            return None
-    except (ValueError, ParseError):
+        ts(obj.get("time"))
+    except ValueError:
         return None
-    return obj
+    return obj if detect(obj) == "k8s.runtime" else None
 
 
 def _falco_before(data_path, manifest_path, cluster):
     """The manifest and the alert lines of an earlier export in the directory, or (None, set())
     if there is none. An earlier export that is not whole, or of another cluster, is refused:
     appending to it would mix two sets."""
+    if data_path.is_symlink():
+        raise ExportError(f"{data_path} is a link; the export adds alerts to a plain file only")
     if not data_path.exists() and not manifest_path.exists():
         return None, set()
     what = f"the earlier Falco export in {data_path.parent}"
@@ -493,12 +493,12 @@ def _falco_before(data_path, manifest_path, cluster):
                           " stopped half-way or the file was changed; give another --out")
     if m.get("cluster") != cluster:
         raise ExportError(f"{what} holds alerts of another cluster; give another --out")
-    return m, {line + b"\n" for line in data.split(b"\n") if line}
+    return m, {line + b"\n" for line in data.split(b"\n")}
 
 
 def _append(path, data):
-    """Add whole lines at the end in one write, so a reader that follows the file sees them
-    come; create the file with mode 0600 if there is none."""
+    """Add whole lines at the end, so a reader that follows the file sees them come; create
+    the file with mode 0600 if there is none."""
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         view = memoryview(data)
@@ -512,18 +512,19 @@ def export_falco(out, clock, cluster, since, namespace=FALCO_NAMESPACE, selector
     """Read the Falco pods' logs since a time and add the alerts not yet in the directory's
     falco.ndjson, one JSON object a line, written again from the parsed alert. The manifest
     lists every run with its time range and counts."""
-    if not isinstance(cluster, str) or not 0 < len(cluster) <= 253 or not cluster.isprintable():
+    if not 0 < len(cluster) <= 253 or not cluster.isprintable():
         raise ExportError("the cluster name must be printable text of 1 to 253 characters")
-    if not isinstance(namespace, str) or not NAMESPACE.fullmatch(namespace):
+    if not NAMESPACE.fullmatch(namespace):
         raise ExportError("the namespace is not a Kubernetes namespace name (a DNS label)")
-    if not isinstance(selector, str) or not SELECTOR.fullmatch(selector):
+    if not SELECTOR.fullmatch(selector):
         raise ExportError("the selector is not one to ten key=value label requirements")
     try:
         start = ts(since)
-    except (TypeError, ValueError) as exc:
+    except ValueError as exc:
         raise ExportError("--since is not an RFC 3339 time with a time zone") from exc
-    if start > clock.now():
-        raise ExportError(f"--since {start} is after the export time {clock.now()}")
+    first = clock.now()
+    if start > first:
+        raise ExportError(f"--since {start} is after the export time {first}")
     out = prepare_output(out)
     data_path, manifest_path = out / FALCO_FILE, out / FALCO_MANIFEST
     before, seen = _falco_before(data_path, manifest_path, cluster)

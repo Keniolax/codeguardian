@@ -163,9 +163,10 @@ def test_falco_export_refuses_an_option_value_that_does_not_fit(tmp_path, kubect
     DEFAULT_LOGS[:6] + ["--since"] + DEFAULT_LOGS[7:],
     DEFAULT_LOGS[:7] + ["2026-11-14T09:55:00Z"] + DEFAULT_LOGS[8:],
     ["kubectl", "logs", "pod/falco-x"],
+    DEFAULT_LOGS[:4],
 ], ids=["follow", "no-tail", "all-containers", "tail-10", "context-for-namespace", "namespace-list",
         "context-for-selector", "selector-with-an-option", "since-for-since-time", "time-not-as-written",
-        "one-pod"])
+        "one-pod", "cut-short"])
 def test_run_refuses_a_logs_call_that_is_not_the_listed_form(kubectl, argv):
     kubectl()
     assert export.allowed(DEFAULT_LOGS)  # control: the listed form
@@ -176,10 +177,14 @@ def test_run_refuses_a_logs_call_that_is_not_the_listed_form(kubectl, argv):
 
 # --- what the export writes ---------------------------------------------------------------------
 
-def test_falco_export_writes_the_shipped_fixture_from_the_recorded_logs(tmp_path, kubectl, capsys):
+def test_falco_export_writes_the_shipped_fixture_from_the_recorded_logs(tmp_path, kubectl, monkeypatch, capsys):
     kubectl()
     out = tmp_path / "f"
+    write = os.write
+    # A write may take fewer bytes than it was given; the export writes the rest.
+    monkeypatch.setattr(export.os, "write", lambda fd, data: write(fd, bytes(data[:64])))
     assert run_falco(out) == 0
+    monkeypatch.undo()
     assert (out / "falco.ndjson").read_bytes() == SHIPPED.read_bytes()
     m = manifest(out)
     assert m["runs"] == [{"since": SINCE_TS, "until": "2026-11-14T10:30:00.000000Z", "namespace": "falco",
@@ -207,6 +212,9 @@ NOT_ALERTS = [
     b'{"output": "x", "priority": "Warning", "time": "2026-11-14T10:00:00Z"}',
     b'{"rule": 7, "output": "x", "priority": "Warning", "time": "2026-11-14T10:00:00Z"}',
     b'{"rule": "", "output": "x", "priority": "Warning", "time": "2026-11-14T10:00:00Z"}',
+    b'{"rule": "r", "output": 7, "priority": "Warning", "time": "2026-11-14T10:00:00Z"}',
+    b'{"rule": "r", "output": "x", "priority": 4, "time": "2026-11-14T10:00:00Z"}',
+    b'{"rule": "r", "output": "x", "priority": "Warning", "time": 1763114400}',
     b'{"rule": "r", "output": "x", "priority": "Warning", "time": "ten past ten"}',
     b'{"rule": "r", "output": "x", "priority": "Warning", "time": "2026-11-14T10:00:00"}',
     b'{"rule": "r", "output": "caf\xe9", "priority": "Warning", "time": "2026-11-14T10:00:00Z"}',
@@ -286,8 +294,11 @@ def _edit_manifest(out, **changes):
     (lambda out: _edit_manifest(out, cluster="prod"), "another cluster"),
     (lambda out: _edit_manifest(out, kind="k8s"), "not a codeguardian.export/v1 falco manifest"),
     (lambda out: _edit_manifest(out, runs=[{"alerts": "6", "not_alerts": 4}]), "not a codeguardian.export/v1 falco"),
+    (lambda out: _edit_manifest(out, runs=None), "not a codeguardian.export/v1 falco"),
+    (lambda out: _edit_manifest(out, format="codeguardian.export/v0"), "not a codeguardian.export/v1 falco"),
+    (lambda out: (out / "falco-manifest.json").write_text("[]"), "not a codeguardian.export/v1 falco"),
 ], ids=["file-changed", "manifest-missing", "file-missing", "other-cluster", "not-a-falco-manifest",
-        "runs-not-counts"])
+        "runs-not-counts", "runs-missing", "other-format", "manifest-a-list"])
 def test_an_earlier_export_that_is_not_whole_or_of_another_cluster_is_refused(tmp_path, kubectl, capsys, damage,
                                                                                message):
     kubectl()
@@ -443,10 +454,13 @@ def test_notes_of_a_detection_keep_each_records_note(tmp_path):
     odd = alert("Severe")
     odd["time"] = "2026-11-14T10:01:41Z"
     plain = alert()
+    again = alert("Severe")
+    again["time"] = "2026-11-14T10:01:43Z"
     first = pipe.process(odd)
-    pipe.process(plain)
+    pipe.process(again)
+    pipe.process(plain)  # the last record has no note
     (f,) = store.findings(rule_id="DET-RT-002")
-    assert len(f["events"]) == 2 and f["notes"] == [events.BAD_PRIORITY]
+    assert len(f["events"]) == 3 and f["notes"] == [events.BAD_PRIORITY]
     # Control: two records with no note give a finding with none.
     (tmp_path / "control").mkdir()
     store2, pipe2 = build(tmp_path / "control")
@@ -525,3 +539,38 @@ def test_recorded_feed_joins_the_chain_pod_and_its_incident(tmp_path, monkeypatc
         if any(f["finding_id"] in i["finding_ids"] for f in rt3):
             assert cli(["plan", "--db", str(db), "--now", NOW, "--incident", i["incident_id"][:8]]) == 0
             assert "No steps" in capsys.readouterr().out
+
+
+def test_the_alert_file_is_added_to_in_place_never_through_a_link(tmp_path, kubectl, capsys):
+    kubectl()
+    out = tmp_path / "f"
+    assert run_falco(out) == 0
+    elsewhere = tmp_path / "elsewhere.ndjson"
+    (out / "falco.ndjson").rename(elsewhere)
+    (out / "falco.ndjson").symlink_to(elsewhere)
+    before = elsewhere.read_bytes()
+    n = len(kubectl.log())
+    assert run_falco(out, now="2026-11-14T10:40:00Z") == 2
+    assert "is a link" in capsys.readouterr().err
+    assert len(kubectl.log()) == n and elsewhere.read_bytes() == before
+    # The append itself refuses a link too, for one made after the check.
+    with pytest.raises(OSError):
+        export._append(out / "falco.ndjson", b"{}\n")
+    assert elsewhere.read_bytes() == before
+
+
+class Ticking:
+    """A clock that moves on a minute each time it is read."""
+
+    def __init__(self):
+        self.times = iter(f"2026-11-14T10:{m:02d}:00.000000Z" for m in range(30, 60))
+
+    def now(self):
+        return next(self.times)
+
+
+def test_the_time_range_ends_after_the_logs_were_read(tmp_path, kubectl):
+    kubectl()
+    m = export.export_falco(tmp_path / "f", Ticking(), "lab", SINCE)
+    assert (m["run"]["since"], m["run"]["until"], m["exported_at"]) == (
+        SINCE_TS, "2026-11-14T10:31:00.000000Z", "2026-11-14T10:31:00.000000Z")
