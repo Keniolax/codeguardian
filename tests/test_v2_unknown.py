@@ -614,6 +614,9 @@ CASES = {
     ("entra_application", "app_id"): (
         _entra(None), _entra(lambda d: entra_app(d, "deploy-bot")["application"].update(appId="deploy-bot")), DEPLOY_APP,
         cond("app_id", "eq", G("e1"))),
+    ("entra_application", "long_lived_secrets"): (
+        _entra(None), _entra(lambda d: entra_app(d, "deploy-bot")["application"].update(passwordCredentials="x")),
+        DEPLOY_APP, cond("long_lived_secrets", "nonempty")),
     ("service_principal", "app_id"): (
         _entra(None), _entra(lambda d: entra_sp(d, "deploy-bot")["service_principal"].pop("appId")), DEPLOY_SP,
         cond("app_id", "eq", G("e1"))),

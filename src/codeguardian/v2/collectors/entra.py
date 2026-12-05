@@ -68,6 +68,9 @@ SKIPPED_MEMBERS = ("#microsoft.graph.device", "#microsoft.graph.orgContact")
 # Conditional Access conditions other than users and applications that narrow where a policy
 # applies. Any of them set means the policy does not cover every sign-in.
 WIDE_CLIENT_APPS = (None, [], ["all"])
+# A grant's controls besides its built-in ones, and a policy's exclusions: lists of IDs.
+OTHER_GRANTS = ("termsOfUse", "customAuthenticationFactors")
+EXCLUSIONS = ("excludeUsers", "excludeGroups", "excludeRoles")
 NEVER_READ = (
     "Azure RBAC role assignments (Azure Resource Manager, not Microsoft Graph)",
     "eligible role assignments (Privileged Identity Management)",
@@ -78,6 +81,8 @@ NEVER_READ = (
     "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"
     " (a known issue), so a role a service principal holds through a group may not show",
 )
+# An error code as the export writes it (export/__init__.py, GRAPH_ERROR).
+CODE = re.compile(r"[A-Za-z0-9_.]{1,80}")
 LISTS = ("users", "groups", "applications", "service_principals", "role_definitions", "role_assignments")
 
 
@@ -88,6 +93,14 @@ def _guid(value):
 def _error(part):
     return isinstance(part, dict) and set(part) == {"Error"} and isinstance(part["Error"], dict) \
         and isinstance(part["Error"].get("Code"), str)
+
+
+def _code(part):
+    """The code of an answer that could not be read, for a note. The export writes a code of
+    the form CODE; any other text is quoted and cut, so it stays one value and the note keeps
+    its own words after it."""
+    code = part["Error"]["Code"]
+    return code if CODE.fullmatch(code) else _shown(code, 80)
 
 
 def _strings(value):
@@ -165,22 +178,46 @@ def _role_name(d):
 
 
 def _long_lived(app, at, notes):
-    """The client secrets of an application that end more than 365 days after the snapshot."""
+    """The client secrets of an application that end more than 365 days after the snapshot, or
+    None when it has none that the collector could read as such and one it could not read: an
+    empty list would read as "no long-lived secret"."""
     creds = app.get("passwordCredentials")
     if not (isinstance(creds, list) and all(isinstance(c, dict) for c in creds)):
         notes.append("client secrets: not in the answer, or of a form the collector does not read")
-        return []
-    out = []
+        return None
+    out, unread = [], False
     for c in creds:
         key = _shown(c.get("keyId"), 40)
         try:
             end = ts(c["endDateTime"])
         except (KeyError, TypeError, ValueError):
             notes.append(f"client secret {key}: its end date {_shown(c.get('endDateTime'), 40)} could not be read")
+            unread = True
             continue
         if seconds_between(at, end) > LONG_LIVED_SECONDS:
             out.append(f"client secret {key}, which ends {end}, more than 365 days after the snapshot")
-    return sorted(out)
+    return sorted(out) if out or not unread else None
+
+
+def _grant(grant):
+    """Whether a grant asks for multi-factor sign-in: ("required", None), ("unread", what) when it
+    rests on a control the collector does not read (an authentication strength or a custom
+    control), or (None, None). The operator joins every control of the grant: its built-in
+    controls, terms of use, custom controls and authentication strength (the Graph v1.0
+    conditionalAccessGrantControls page, 2026-04-06). With OR any one of them is enough, so a
+    terms of use or another built-in control beside mfa is a way past it."""
+    controls, operator = grant["builtInControls"], grant["operator"]
+    unread = ((["an authentication strength"] if grant.get("authenticationStrength") not in (None, {}) else [])
+              + (["a custom control"] if grant.get("customAuthenticationFactors") else []))
+    if operator == "OR" and (set(controls) - {"mfa"} or grant.get("termsOfUse")):
+        return None, None
+    if "mfa" in controls and (operator == "AND" or not unread):
+        return "required", None
+    if not unread:
+        return None, None
+    if "mfa" in controls:
+        return "unread", f"multi-factor sign-in or {' or '.join(unread)}"
+    return "unread", " and ".join(unread)
 
 
 def _policy(p, tenant_notes):
@@ -211,28 +248,42 @@ def _policy(p, tenant_notes):
         return None
     controls = grant.get("builtInControls") if isinstance(grant, dict) else None
     operator = grant.get("operator") if isinstance(grant, dict) else None
-    if not (_strings(controls) and operator in ("AND", "OR")):
+    if not (_strings(controls) and operator in ("AND", "OR")
+            and all(grant.get(k) is None or _strings(grant[k]) for k in OTHER_GRANTS)):
         tenant_notes.append(f"{label}: its grant controls have a form the collector does not read")
         return "unread"
     narrowing = sorted(k for k, v in cond.items() if k not in ("users", "applications", "clientAppTypes")
                        and v not in (None, [], {}))
     if cond.get("clientAppTypes") not in WIDE_CLIENT_APPS:
         narrowing.append("clientAppTypes")
-    # With OR, any one control is enough, so mfa is required only when it is the only one.
-    if "mfa" not in controls or (operator == "OR" and set(controls) != {"mfa"}):
-        if grant.get("authenticationStrength") not in (None, {}) and not narrowing:
-            tenant_notes.append(f"{label}: it requires an authentication strength, which the collector does not read")
-            return "unread"
+    verdict, what = _grant(grant)
+    if verdict is None:
         return None
     if narrowing:
-        tenant_notes.append(f"{label}: it requires multi-factor sign-in for all users only under further conditions"
-                            f" ({', '.join(_shown(k, 40) for k in sorted(narrowing))}), so it does not count as"
-                            " tenant-wide")
+        if verdict == "required":
+            tenant_notes.append(f"{label}: it requires multi-factor sign-in for all users only under further"
+                                f" conditions ({', '.join(_shown(k, 40) for k in sorted(narrowing))}), so it does"
+                                " not count as tenant-wide")
         return None
-    excluded = [f"{len(users[k])} {k[7:].lower()}" for k in ("excludeUsers", "excludeGroups", "excludeRoles")
-                if _strings(users.get(k)) and users[k]]
+    if verdict == "unread":
+        tenant_notes.append(f"{label}: it requires {what}, which the collector does not read")
+        return "unread"
+    # Required tenant-wide: name whom and what it leaves out. An exclusion is noted, not counted
+    # against the policy; one of a form the collector does not read leaves it not evaluated.
+    lists = [users.get(k) for k in EXCLUSIONS] + [apps.get("excludeApplications")]
+    app_filter = apps.get("applicationFilter")
+    if not (all(v is None or _strings(v) for v in lists) and (app_filter in (None, {}) or (
+            isinstance(app_filter, dict) and app_filter.get("mode") in ("include", "exclude")))):
+        tenant_notes.append(f"{label}: what it excludes has a form the collector does not read")
+        return "unread"
+    excluded = [f"{len(users[k])} {k[7:].lower()}" for k in EXCLUSIONS if users.get(k)]
     if users.get("excludeGuestsOrExternalUsers") not in (None, {}):
         excluded.append("guests or external users")
+    if apps.get("excludeApplications"):
+        excluded.append(f"{len(apps['excludeApplications'])} applications")
+    # A filter in include mode adds to All, which the policy already holds.
+    if isinstance(app_filter, dict) and app_filter.get("mode") == "exclude":
+        excluded.append("the applications its filter matches")
     if excluded:
         tenant_notes.append(f"{label}: it requires multi-factor sign-in for all users but excludes "
                             f"{', '.join(excluded)}; it is not required for them")
@@ -245,13 +296,13 @@ def _mfa(data, tenant_notes):
     required decides; else an answer that could not be read leaves it not evaluated."""
     sd = data["security_defaults"]
     if _error(sd):
-        tenant_notes.append(f"security defaults: not read ({sd['Error']['Code']})")
+        tenant_notes.append(f"security defaults: not read ({_code(sd)})")
         defaults = None
     else:
         defaults = _bool(sd, "isEnabled", "security defaults: isEnabled", tenant_notes)
     ca = data["conditional_access"]
     if _error(ca):
-        tenant_notes.append(f"Conditional Access policies: not read ({ca['Error']['Code']})")
+        tenant_notes.append(f"Conditional Access policies: not read ({_code(ca)})")
         answers = None
     else:
         answers = [_policy(p, tenant_notes) for p in ca]
@@ -372,8 +423,8 @@ def apply(store, data, at):
     parents, kept = {}, set()
     for gid, e in groups:
         if _error(e["members"]):
-            code = e["members"]["Error"]["Code"]
-            notes[gid].append(f"its members: not read ({code}); the model keeps the members it last read")
+            notes[gid].append(f"its members: not read ({_code(e['members'])}); the model keeps the members it last"
+                              " read")
             kept.add(gid)
             keep(gid, "member_of")
             for x in store.edges(gid, "member_of", "in"):
@@ -395,7 +446,7 @@ def apply(store, data, at):
     owners = []
     for target, e in apps + sps:
         if _error(e["owners"]):
-            notes[target].append(f"its owners: not read ({e['owners']['Error']['Code']}); the model keeps the owners"
+            notes[target].append(f"its owners: not read ({_code(e['owners'])}); the model keeps the owners"
                                  " it last read, and who else can add a credential to it is not known")
             keep(target, "owns")
             continue

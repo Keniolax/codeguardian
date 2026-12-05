@@ -265,6 +265,8 @@ UNKNOWN_ATTRS = {
     ("entra_group", "security_enabled"): None,
     ("entra_group", "assignable_to_role"): None,
     ("entra_application", "app_id"): None,
+    # None when a client secret could not be read and none read ends past a year.
+    ("entra_application", "long_lived_secrets"): None,
     ("service_principal", "app_id"): None,
     ("service_principal", "service_principal_type"): None,
     ("service_principal", "account_enabled"): None,
