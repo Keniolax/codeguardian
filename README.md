@@ -1293,7 +1293,8 @@ Administrator, Application Administrator and Cloud Application Administrator.
   applications a policy excludes, and a filter that excludes applications. An exclusion of
   a form the collector does not read makes the result "not evaluated". When an answer could
   not be read and no readable answer shows that multi-factor sign-in is required, the
-  result is "not evaluated", never "required".
+  result is "not evaluated", never "required". Since the rework of 2026-12-06, a "not
+  required" that the model already holds is kept in one case (see below).
 - The client secret rule uses the snapshot's time, never the clock. When an application's
   list of client secrets, or the end date of one, could not be read, and no secret that was
   read ends more than a year out, `long_lived_secrets` is not known. `ask` marks it.
@@ -1363,12 +1364,83 @@ container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   not join; excluded groups and roles; a condition that is an empty object, and an empty
   list of client app types, which do not narrow a policy; and the form of an error code and
   the length of an error message that the export keeps.
-- `ask` still reads a principal's `privileged_roles` as whole when a member list could not
-  be read, when a membership is kept from an earlier read, or past five levels of groups.
-  `findings` names each case through `POST-ENTRA-005`. How `ask` should mark it is open.
+- `ask` still read a principal's `privileged_roles` as whole when a member list could not
+  be read, when a membership was kept from an earlier read, or past five levels of groups.
+  `findings` named each case through `POST-ENTRA-005`. The rework below settles how `ask`
+  marks it.
 - After the review, at commit `f9b5385`, 958 tests pass (107 for v1, 851 for v2, of which
   210 are for this slice). The mutation run removes 1077 controls one at a time: 1729
   mutant-test pairs, all caught.
+
+The rework of 2026-12-06 settles the open question. `ask` marks a principal's
+`privileged_roles` when the list may not be whole. It also names each group that holds a
+privileged role and whose members could not be read. A 403 on security defaults or on the
+Conditional Access policies no longer resolves `POST-ENTRA-003`.
+
+- The collector writes three new attrs. `roles_unread`, on each user, group and service
+  principal, names why its list of roles may not be whole: `kept membership` (the walk
+  passed a membership kept from an earlier read) or `deeper than 5 levels` (the walk
+  stopped with groups left). An application takes the marks of its service principals.
+  `members_unread`, on each group, says whether its member list could not be read in the
+  last snapshot. `mfa_kept`, on the tenant, says whether its multi-factor answer is kept
+  from an earlier read.
+- `ask` treats `privileged_roles` as not known when the list rests on a kept membership,
+  whatever it holds. After a walk that stopped past five levels, an empty list is not
+  known. A list that names a role stays known, because the walk read that role in this
+  snapshot. `ask` marks each row whose `privileged_roles` is not known, and exits 2.
+- For a query that can reach a user, a group or a service principal, `ask` prints one note
+  for each group whose members could not be read and that holds a privileged role. The
+  note quotes and cuts the group's name, then gives its ID: display names need not be
+  unique. The answer then counts as not evaluated, and `ask` exits 2.
+- Sometimes multi-factor sign-in is "not evaluated" only because security defaults or the
+  Conditional Access policies answered with an error. If the model then holds "not
+  required", the collector keeps that value, sets `mfa_kept`, and notes which answer it
+  could not read. `POST-ENTRA-003` stays open, and `ask` treats the kept value as not known.
+  The collector never keeps "required", and an answer of a form it does not read keeps
+  nothing.
+- A Graph v1.0 member list that was read may still leave out service principals. `ask`
+  adds no note for that case; the source line and `POST-ENTRA-005` name it, as before.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-403.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-403.json
+.venv/bin/python -m codeguardian ask --db entra-403.db --now 2026-11-14T10:30:00Z \
+  --question "Which service principals hold no privileged role?" --provider recorded \
+  --answer $E/ask-answer-no-role.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db entra.db --now 2026-11-14T10:30:00Z \
+  --question "Which service principals hold a privileged role?" --provider recorded \
+  --answer $E/ask-answer-roles.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db entra.db --now 2026-11-14T10:30:00Z \
+  --question "Where is multi-factor sign-in not required?" --provider recorded \
+  --answer $E/ask-answer-mfa.json; echo "exit $?"
+```
+
+`entra.db` is the model that the commands above wrote: the full export, then the export
+with the 403s. The three saved answers are written by hand.
+
+Measured on 2026-12-06 at commit `efcf02b` on the `v2/entra` branch, in a cloud container
+(x86_64 Linux, Python 3.12.3), on these recorded fixtures. The "before" figures are from
+commit `978c1e7`, the same branch before the rework.
+
+- Before, the first `ask` listed `ci-runner` and `helpdesk-tool` as holding no privileged
+  role and exited 0. `ci-runner` is a member of `tier0-admins`, but the model had never read
+  that list. Now the same two rows follow a note on `tier0-admins` and the line that the
+  answer counts as not evaluated, and `ask` exits 2. On the full export alone, the same
+  query lists only `helpdesk-tool`, with no note, and exits 0.
+- Before, the second `ask` listed four service principals as plain rows and exited 0. Now
+  the row of `ci-runner` ends in `(not evaluated: privileged_roles)`, because it holds its
+  role through the membership of `tier0-admins` that the model kept. The note on
+  `tier0-admins` comes first, and `ask` exits 2.
+- Before, the `ingest` of the export with the 403s resolved `POST-ENTRA-003`, and
+  `findings` listed 9 open findings. Now it resolves none, and `findings` lists 10.
+  `POST-ENTRA-003` keeps its ID and its first-seen time, and its last note reads
+  `multi-factor sign-in: "not required" is kept from an earlier read, as Conditional Access
+  policies could not be read`. The third `ask` lists the tenant with
+  `(not evaluated: mfa_tenant_wide)` and exits 2, as it did before, when the value was
+  "not evaluated".
+- 1099 tests pass (107 for v1, 992 for v2; 39 are new in the rework). The mutation run
+  removes 1268 controls one at a time: 2042 mutant-test pairs, all caught.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
