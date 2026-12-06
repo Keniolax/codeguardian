@@ -17,7 +17,7 @@ ENTITY_TYPES = {
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
                                      "trust_subjects", "trust_error", "permissions_boundary", "policy_changes",
-                                     "change_markers")),
+                                     "change_markers", "github_trust", "github_trust_outside")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
@@ -75,7 +75,10 @@ EDGE_MEANINGS = {
               " IAM permission and not a read seen in logs", (("tool", "s3_bucket"),)),
     "holds": ("a GitHub repository holds an Actions secret (its name only, never a value) or a deploy key",
               (("repository", "actions_secret"), ("repository", "deploy_key"))),
-    "deploys_to": ("no collector writes this edge yet", None),
+    "deploys_to": ("GitHub Actions workflows of a repository can take an IAM role through GitHub's OIDC provider,"
+                   " as the role's trust policy admits them; the edge says which workflows (branch, tag,"
+                   " environment, pull request) and whether a required status check holds them back",
+                   (("repository", "iam_role"),)),
     "protects": ("a GitHub ruleset is configured for a repository, at the repository or the organisation level;"
                  " whether its rules require a status check on the default branch is on the repository",
                  (("ruleset", "repository"),)),
@@ -85,6 +88,9 @@ EDGE_MEANINGS = {
 # NetworkPolicy answer for a connection from outside the cluster (see netpol.py).
 EDGE_ATTRS = {
     "exposes": ("ingress_from_outside",),
+    # deploys_to carries the gate of a GitHub OIDC trust (see oidc.py): open, not evaluated
+    # or closed.
+    "deploys_to": ("gate", "wildcards"),
 }
 
 # edge type -> the collectors whose snapshots write it. A detection that walks an edge
@@ -98,6 +104,7 @@ EDGE_SOURCES = {
     "exposes": ("k8s.state",),
     "reachable_from": ("k8s.state",),
     "assumes": ("aws.state", "k8s.state"),
+    "deploys_to": ("aws.state", "github.state"),
     "has_permission": ("aws.state",),
     "holds": ("github.state",),
     "protects": ("github.state",),
@@ -154,9 +161,12 @@ TYPE_SOURCES = {
 
 # (entity type, attr) -> the other collectors whose facts the pipeline computes the attr
 # from. irsa_status says whether the IAM role a service account names exists and trusts
-# it, so a filter on it rests on the AWS collector as well as on the k8s one.
+# it, so a filter on it rests on the AWS collector as well as on the k8s one. A role's
+# github_trust_outside lists what its GitHub trust admits that the GitHub model does not
+# hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
+    ("iam_role", "github_trust_outside"): ("github.state",),
 }
 
 # (entity type, attr) -> when the value its collector wrote means "not read", so a filter
@@ -168,7 +178,9 @@ ATTR_SOURCES = {
 # it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
 # though False is known under it. A role's trust_subjects is None when its trust policy
 # could not be read (trust_error says why), and then a service account whose IRSA
-# annotation names that role has irsa_status "not evaluated". An attr whose None has a
+# annotation names that role has irsa_status "not evaluated". A role's github_trust_outside
+# is None while its trust admits GitHub Actions and the model holds no GitHub account, or
+# while its trust policy could not be read. An attr whose None has a
 # meaning of its own, such as irsa_status None (no IRSA annotation), is not known only for
 # the value listed here. A repository attr that the GitHub collector keeps from an earlier
 # read, when the part it comes from could not be read again, is not known whatever its value
@@ -181,6 +193,7 @@ UNKNOWN_ATTRS = {
     ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_role", "trust_subjects"): None,
+    ("iam_role", "github_trust_outside"): None,
     ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,
@@ -221,6 +234,26 @@ PART_ATTRS = {
     ("environment", "protected_branches_only"): ("environments",),
     ("environment", "custom_branch_policies"): ("environments",),
     ("environment", "protection_rule_types"): ("environments",),
+}
+
+# GitHub child type -> the part of a repository's export that lists it (slice 3c). When that
+# part could not be read on a first read, the model holds none of the repository's children of
+# the type, and only the repository says so in its unread_parts. So ask, for a query that can
+# reach the type, names each such repository: its answer may leave some out. It must match
+# CHILDREN in collectors/github.py; a test checks that.
+CHILD_PARTS = {
+    "ruleset": "rulesets",
+    "deploy_key": "deploy_keys",
+    "actions_secret": "secrets",
+    "workflow": "workflows",
+    "environment": "environments",
+}
+
+
+# (entity type, attr) -> the words before each item of a list attr that a posture finding
+# names when its rule tests that attr.
+NOTE_ATTRS = {
+    ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
 }
 
 
@@ -320,11 +353,17 @@ def parse_ts(value):
         dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
         raise ValueError(f"timestamp without a time zone: {value!r}")
-    return dt.astimezone(timezone.utc)
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError as exc:  # such as year 1 at +01:00: a time with no UTC time is not a time
+        raise ValueError("timestamp out of range in UTC") from exc
 
 
 def ts(value):
-    return parse_ts(value).strftime(TS_FORMAT)
+    dt = parse_ts(value)
+    # %Y writes a year before 1000 with fewer than four digits, and then string order is not
+    # time order.
+    return f"{dt.year:04d}{dt.strftime(TS_FORMAT[2:])}"
 
 
 def shift(value, seconds):

@@ -19,7 +19,7 @@ the collector does not read is named there too, so it cannot read as "no finding
 import json
 from urllib.parse import unquote
 
-from .. import policy
+from .. import oidc, policy
 from ..schema import entity_id
 from . import CollectorError, Delta, need, read_json
 
@@ -207,6 +207,7 @@ def apply(store, data, at):
             "attached_policies": sorted(str(p.get("PolicyArn")) for p in r["AttachedManagedPolicies"]),
             "permissions_boundary": (r.get("PermissionsBoundary") or {}).get("PermissionsBoundaryArn"),
             "trust_subjects": subjects, "trust_error": trust_error,
+            "github_trust": oidc.read_trust(decode_document(r.get("AssumeRolePolicyDocument"))),
         }
         old = store.entity(rid)
         # Changes from CloudTrail newer than this snapshot are not in it yet: re-apply them

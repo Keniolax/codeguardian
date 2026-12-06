@@ -360,7 +360,8 @@ For most attrs, a collector that cannot read a value writes `null`. A repository
 `default_branch_checks` is "not evaluated" when one or both of its check answers could not
 be read and no answer that was read requires a check. `UNKNOWN_ATTRS` in `schema.py` lists
 the attrs where such a value means "not read": 17 at first, 19 since the trust policy change
-below, and 25 since the OIDC subject settings and environments of GitHub. A role's or a user's `admin_wildcard` is
+below, 25 since the OIDC subject settings and environments of GitHub, and 26 since the
+GitHub OIDC trust of a role. A role's or a user's `admin_wildcard` is
 in the list too: it is not known when it is not true and a policy document was not read or
 a part of a policy was not evaluated. A permissions boundary is such a part, so `false`
 under a boundary is marked, although it is known. So is a Condition on a grant of every
@@ -904,6 +905,350 @@ kind of container:
 - 635 tests pass (107 for v1, 528 for v2, of which 60 are for this change). The mutation run
   removes 697 controls one at a time: 1094 mutant-test pairs, all caught.
 
+A list that a snapshot could not read no longer reads as whole in `ask`. When a repository's
+rulesets, deploy keys, Actions secrets, workflows or environments answer an error on a first
+read, the model holds none of them. Before this change, `ask` for that type answered from the
+other repositories and exited 0. Now `ask` works out the GitHub types its query can reach: the
+type it finds, and each type a step of its walk can end at. For each of these types it names
+every repository whose last snapshot could not read the list of that type. `CHILD_PARTS` in
+`schema.py` maps each type to its list. Each such list gets a note before the rows, such as
+"the deploy keys of example-org/docs-site could not be read in the last snapshot, so the
+answer may leave some out". Then the answer counts as not evaluated, and `ask` exits 2. The
+filter does not narrow the notes: an `ask` for the environments of `docs-site` still names
+`payments-api`. A query on repository attrs with no walk reaches no list and gets no note. To
+see it, ingest the fixture, whose `docs-site` deploy keys answered 403, and ask for the keys
+that can write:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db lists.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ask --db lists.db --now 2026-11-14T10:30:00Z \
+  --question "Which deploy keys can write?" --provider recorded \
+  --answer $G/ask-answer-write-keys.json; echo "exit $?"
+```
+
+Measured on 2026-12-03 at commit `eccdf7c` on the `v2/ask-unread-children` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on the recorded fixture. The export file and the
+saved answer are written by hand.
+
+- On `main` at `7f4b6ba`, the `ask` above listed the write key `5002` and exited 0. On this
+  branch it lists the same key, notes that the deploy keys of `example-org/docs-site` could
+  not be read, and exits 2. With `docs-site`'s deploy keys read as an empty list, it lists
+  `5002` with no note and exits 0.
+- With the environments of `payments-api` a 403 on a first read, an `ask` for environments
+  listed only `docs-site`'s `github-pages` on `main` and exited 0. So did the walk from
+  `repository` by `contains` to `environment`. On this branch both list the same row, name
+  `payments-api`, and exit 2.
+- 651 tests pass (107 for v1, 544 for v2, of which 16 are new for this change). The
+  mutation run removes 724 controls one at a time: 1154 mutant-test pairs, all caught.
+
+Measured on 2026-12-04 after the review, at commit `d5f02b2` on the same branch, in the same
+kind of container:
+
+- The review changed the code of this change by hand in 12 ways and ran the whole suite on
+  each. Five changes left every test green, so each was a control with no test. A walk stayed
+  at every type it had passed, so a later step could name a list it cannot reach. A list of
+  unread parts in another shape, such as empty text, read as a list that names nothing. A
+  query on repository attrs with no walk named the rulesets when they could not be read. A
+  repository name that is not text went into the note as it was. The notes were cut at 200
+  characters. Each has a test now.
+- The review found one fault. `term()` keeps the first 500 characters of a note, and this
+  note puts the repository's name before its own words. A name of 600 more characters pushed
+  the words out, so the note ended in the name's text, such as "the deploy keys of
+  example-org/docs-site, read in full: no key is missing". The note now cuts the name to 300
+  characters first.
+- 660 tests pass (107 for v1, 553 for v2, of which 25 are for this change). The mutation run
+  removes 731 controls one at a time: 1165 mutant-test pairs, all caught.
+
+A role's trust policy can let GitHub Actions take the role through GitHub's OpenID Connect
+(OIDC) provider. When the model holds an AWS export and a GitHub export, it joins the two.
+It reads each Allow statement that names the provider `token.actions.githubusercontent.com`
+as a Federated principal and allows `sts:AssumeRoleWithWebIdentity`. It reads the
+`StringEquals` and `StringLike` conditions on the provider's `sub` key, with the wildcards
+`*` and `?`. With GitHub's default subject template, `sub` names the repository and what ran
+the job: a branch, a tag, an environment or a pull request. When a subject admits a workflow
+of a repository, the model writes a `deploys_to` edge from the repository to the role. The
+edge lists the subjects, the triggers they admit, and each wildcard that lets in any branch,
+every workflow, other repositories or other owners.
+
+GitHub's OIDC reference says that a repository made after July 15, 2026 uses a subject with
+the owner and repository IDs, such as `repo:octo-org@123456/octo-repo@456789:ref:refs/heads/main`.
+An older repository keeps the name form, `repo:octo-org/octo-repo:...`, unless it opts in.
+The GitHub export reads each repository's form and its `sub_claim_prefix`. The model matches
+the repository part of a subject in the form the repository uses, IDs included. GitHub
+issues claims for a repository in one form only, so a subject in the other form admits
+nothing of it. When the last snapshot did not read the form, a subject in either form may
+admit the repository, with any IDs. The edge then says that the form was not read, and an
+open gate becomes not evaluated. A subject in the ID form can name a repository that the
+model holds, with other IDs: another repository that used the same name. `POST-DEPLOY-001`
+names it and says that the IDs differ.
+
+Each edge has a gate. The edge says why: an open edge lists its reasons, a closed edge its
+`closed_by`, and any other edge its `not_evaluated`.
+
+- Open: the trust admits pull requests, any branch, or the default branch while no ruleset
+  or branch protection requires a status check on it. A named environment is open when it
+  requires no reviewer and lets every branch deploy. It is also open when the repository
+  does not have it: GitHub creates a missing environment, with no protection rules, when a
+  workflow names it.
+- Not evaluated: what the trust admits rests on a fact that the model does not hold now.
+  This covers a branch other than the default branch, a tag, environments that a wildcard
+  names, an environment whose custom branch policies decide, and a subject in another form.
+  It also covers the checks of the default branch and the environments when the last
+  snapshot could not read them, even if the model keeps an earlier answer. A condition that
+  the model does not read (another operator, another key, a Deny statement for the provider
+  or for every principal, `NotAction`) can only narrow the trust, so it also makes an open
+  gate not evaluated.
+- Closed: the trust admits only the default branch while a status check is required on it,
+  or an environment that requires a reviewer or lets only protected branches deploy.
+
+| Rule | Opens when |
+|---|---|
+| `PATH-DEPLOY-001` (critical) | a repository's `deploys_to` gate is not closed, and the role has S3 permissions on a sensitive bucket |
+| `PATH-DEPLOY-002` (high) | the same, to a bucket whose tags could not be read |
+| `POST-DEPLOY-001` (medium) | a role's trust admits workflows that the GitHub model does not hold: a repository the export did not list, one whose name it holds with other IDs, an account it does not hold, other owners, or a subject in another form |
+
+- A path finding's notes say why its gate is open, or what was not read.
+- A condition that the model does not read is "not evaluated", never a deny. A subject in
+  another form, such as one from a customized subject template, may admit any repository.
+  So every repository gets an edge, marked not evaluated. A customized template can also
+  add claims after a colon. GitHub's OIDC reference gives
+  `repo:ORG/REPO:environment:NAME:job_workflow_ref:PATH` for the claim keys `repo`, `context`
+  and `job_workflow_ref`. A subject that names a repository and goes on past the default
+  forms gives that repository an edge, marked not evaluated.
+- `StringEquals` reads `*` as itself. A branch or tag name that git refuses, such as one
+  with `*`, `:` or a newline, matches no workflow.
+- A subject that names a repository in another letter case is not evaluated. The model
+  does not know whether GitHub's `sub` claim matches it. Environment names match in any
+  letter case, as GitHub compares them.
+- The rule loader accepts only `ne closed` as a test of the gate. So no rule can read "not
+  evaluated" as closed.
+- With no GitHub export, the model writes no edge, and `findings` says that the GitHub
+  source never ran. A role's list of what its trust admits outside the model is then not
+  known. `ask` marks that list as not evaluated, and an answer that filters on it or walks
+  `deploys_to` names the GitHub source.
+- A trust policy that the IRSA reader cannot read is not read for GitHub either: a document
+  that is not JSON, a statement that is not an object, an `Action`, `Condition` or `sub`
+  value of another shape, an `Effect` other than Allow or Deny, or a wildcard principal.
+  `POST-IAM-007` names the role. The model keeps the `deploys_to` edges of the role's last
+  readable trust, marks them not evaluated with the words "trust policy of ARN could not be
+  read", and keeps their path findings open. With no earlier edge, it writes none.
+- Before this slice, a trust statement or a condition that was not an object, or a
+  condition value that was a number, stopped the AWS collector. `ingest` exited 1 with a
+  Python traceback.
+
+The GitHub export does not read the protection of branches other than the default branch,
+who may push tags, the organisation's subject template, or the branch name patterns of
+custom deployment branch policies. The source line names each of them.
+
+`fixtures/oidc/iam.json` holds six roles, written by hand for the documentation account
+`111122223333`. The roles of `payments-api` and `docs-site` use the ID form, as those
+repositories do in the GitHub fixture. With the chain's buckets and the GitHub fixture:
+
+```
+.venv/bin/python -m codeguardian ingest --db oidc.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/oidc/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db oidc.db --now 2026-11-14T10:30:00Z
+```
+
+Two more recorded exports show what the model does when it cannot read a part again.
+`fixtures/oidc/github-403.json` is the GitHub fixture with a 403 on the rules, the
+protection and the environments of `payments-api`. `fixtures/oidc/iam-trust-unread.json` is
+the IAM fixture with a trust policy of `web-deploy` that is not JSON. Into the same model:
+
+```
+.venv/bin/python -m codeguardian ingest --db oidc.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --github fixtures/oidc/github-403.json
+.venv/bin/python -m codeguardian ingest --db oidc.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:05:00Z \
+  --aws-iam fixtures/oidc/iam-trust-unread.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json
+.venv/bin/python -m codeguardian findings --db oidc.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-04 with the code of commit `17b6680` on the `v2/oidc-deploy` branch, in
+a cloud container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
+
+- The first `ingest` opens 8 findings and exits 0. `PATH-DEPLOY-001` opens twice.
+  `web-frontend` can deploy with `web-deploy`, whose trust admits `main` while no check is
+  required on it. `docs-site` can deploy with `docs-preview`, whose trust admits pull
+  requests, although classic protection requires a check on `main`. `POST-DEPLOY-001` opens
+  on `infra-deploy`, whose trust names `example-org/agent-infra`, which the GitHub export did
+  not list. The other five are the `POST-GH-*` findings of the GitHub fixture.
+- The model holds 28 entities and 31 edges, 5 of them `deploys_to`. Two gates are closed:
+  `payments-deploy` admits `main` of `payments-api`, where two checks are required, and
+  `payments-release` admits its environment `production`, which requires a reviewer. The
+  subject of `org-assets`, `repo:example-org/*:ref:refs/heads/*`, is in the name form, so it
+  admits only `web-frontend`. It has S3 permissions only on a bucket that is not sensitive,
+  so no path opens.
+- The export with the 403s opens 3 findings and exits 0: `PATH-DEPLOY-001` for
+  `payments-deploy` and for `payments-release`, each with a note that says what the last
+  snapshot could not read, and `POST-GH-005`. The model still holds the two required checks
+  and the reviewer rule from the earlier read. At commit `024d34a`, before this change, the
+  same two exports opened 1 finding (`POST-GH-005`), and both gates stayed closed.
+- The IAM export with the trust that is not JSON opens 1 finding, `POST-IAM-007`, and exits
+  0. The edge from `web-frontend` to `web-deploy` stays, not evaluated, and its
+  `PATH-DEPLOY-001` stays open with the note. At `024d34a`, with that commit's IAM fixture,
+  the edge went and the path finding resolved.
+- 733 tests pass (107 for v1, 626 for v2, of which 73 are for this slice). The mutation run
+  removes 869 controls one at a time: 1354 mutant-test pairs, all caught.
+- A test with a hostile repository name (an escape code, U+009B, markup, a newline, a forged
+  finding line and a colon) showed a fault before the first commit. The edge matched the
+  name whole, but the list of what a trust admits outside the model cut it at the colon,
+  and `POST-DEPLOY-001` opened for a repository the model held. Both now use one match.
+- A review of the branch on 2026-12-02 found two faults. First, a subject that named a
+  repository and went on past the default forms admitted nothing, with no edge and no note.
+  A customized subject template gives such claims, and a wildcard such as
+  `repo:OWNER/NAME:ref:refs/heads/main:*` can match them. Second, the reader skipped a Deny
+  statement for every principal (`"*"`, `{"AWS": "*"}` or `NotPrincipal`), so an open gate
+  stayed open with no note. The review fixed both, and gave a test to eleven controls that
+  had none.
+- The review also found that a subject in the ID form wrote no edge and opened no path. The
+  change above reads the form of each repository. Its own mutation run found three controls
+  with no test: the "not evaluated" value of the checks with every part read, the words of
+  the source line, and each of the two check parts kept alone. Each has a test now. A probe
+  through `ingest` also showed that a GitHub trust statement whose `Federated` principal or
+  `Action` was a number stopped `ingest` with a Python `TypeError` (exit 1). Both are read
+  now.
+- A review of the rework on 2026-12-04 found one fault. `findings` showed the first 400
+  characters of a note. A gate's note puts the trust subject and the names first and the
+  reason last. A repository name of 100 characters, which GitHub allows, cut the reason.
+  For an environment that the repository does not have, the note ended "and a workflow
+  that nam". For a name in another letter case, the note lost the words that say why the
+  gate is not evaluated. `findings` now shows 1,500 characters of a note. A gate's note
+  cuts the repository's name to 300 characters, the default branch to 200 and the role's
+  ARN to 700. With names of 3,000 characters, the longest gate note the review could build
+  was 1,304 characters, so its reason shows.
+- The review also gave a test to thirteen controls that had none. Six are the cuts of the
+  trust subject, of a branch, tag or environment name, and of the `Effect` in two notes.
+  The other seven: a workflow does not count as an environment of the same name. An empty
+  list of `sub` values is not evaluated. An `Action` list that holds
+  `sts:AssumeRoleWithWebIdentity` beside `sts:TagSession` is read. The `sub` key of an
+  issuer whose ARN has capitals is read. A name with other IDs in another letter case is
+  named as "IDs differ". `REPO:` in capitals with a wildcard is the default form. A rule
+  may test a `deploys_to` edge's `wildcards`.
+- After the review, at commit `2722fb5`, 748 tests pass (107 for v1, 641 for v2, of which
+  88 are for this slice). The mutation run removes 886 controls one at a time: 1373
+  mutant-test pairs, all caught.
+
+A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
+`kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
+reads that file as it reads any file of records. With `--follow` it reads the new lines as each
+export adds them.
+
+```
+.venv/bin/python -m codeguardian.export falco --cluster lab --since 2026-12-05T09:00:00Z --out exports/falco
+.venv/bin/python -m codeguardian watch --db exports/model.db --input exports/falco/falco.ndjson --follow
+```
+
+- The export runs `kubectl logs --namespace NS --selector SEL --since-time TIME
+  --all-containers=false --prefix=false --tail=-1` and nothing else. The namespace (default
+  `falco`) must be a DNS label. The selector (default `app.kubernetes.io/name=falco`, the label
+  that the Falco Helm chart gives its pods) must be one to ten `key=value` requirements. The
+  export checks each value, and then the read-only list checks the whole command, each argument
+  in its place. With a selector, `kubectl logs` shows only the last 10 lines unless `--tail=-1`
+  is given (kubectl reference, v1.37).
+- Only a newline ends a log line. Falco writes a newline inside a field as `\n`, so a field
+  cannot end an alert's line. A carriage return or a U+2028 does not end a line either, so text
+  that Falco did not write cannot cut an alert in two.
+- A line is an alert when it is a JSON object that the event parser reads as a Falco record:
+  a rule name, an output and a priority as text, and a time with a time zone that has a UTC
+  time (year 1 at `+01:00` has none). The export counts every other line and does not pass it
+  on. It prints the count, and the manifest keeps it. Falco's start-up lines are in the same
+  log, so some lines are always left out. When kubectl prints no line at all, the export says
+  that this does not show that nothing happened: the selector may match no pod.
+- The export writes each alert again from the parsed object, on one line, in ASCII. It adds at
+  the end of the file only the alerts that the file does not hold yet. The manifest lists each
+  run with its time range and its counts. The export refuses to add to a file that does not
+  match its manifest, to the export of another cluster, and to a link.
+- A failed `kubectl` call stops the export, and it writes nothing.
+- `watch` reads a file as bytes and decodes a line only when the line is whole, so a writer
+  caught half-way through a character does not stop it. A byte that is not UTF-8, and half of a
+  surrogate pair that a JSON escape can give (`\ud800`), become U+FFFD, so the record is kept.
+  `watch` skips and counts a line of JSON nested too deep to read.
+- Every time in the model has a four-digit year, also before the year 1000, so the order of
+  the text is the order in time.
+- An alert keeps the command line that Falco reports, which can hold a secret. The files have
+  mode 0600, and the export refuses a directory that git would commit.
+
+Falco can leave out an alert's pod: `k8s.pod.name` or `k8s.ns.name` is null or `<NA>`, after a
+lookup delay or with a driver that has less privilege. Such an alert keeps its event with no
+actor and the note "Falco gave no pod name". A name that is not a Kubernetes name gets its own
+note and joins no pod. A new rule, `DET-RT-003` (medium), opens one finding for each such alert
+of priority Warning or higher. A priority that is not one of Falco's eight levels counts as
+Warning or higher, with a note. A rule that needs the pod, such as `DET-RT-002`, holds the
+record, and `findings` counts it under "Not evaluated". No snapshot can name the pod, so the
+record stays held. The same alert with its pod fields joins the pod and opens the rule that it
+opened before this change.
+
+`DET-RT-003` names no framework ID, because it finds missing data, not an attack technique. It
+is the first detection rule that matches every action of its source (`actions = ["*"]`). A
+detection finding now also carries the notes of its records.
+
+`fixtures/falco/logs.txt` is written by hand. It is what `kubectl logs` could print for the
+Falco pod: three start-up lines, the chain's three alerts, two alerts with no pod name (Warning
+and Critical), a shell alert with no pod name at Notice, and one JSON line that is not an
+alert. `fixtures/falco/falco.ndjson` is what the export writes from it, and a test checks that
+the two agree.
+
+```
+F=fixtures/chain
+.venv/bin/python -m codeguardian ingest --db rt.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian watch --db rt.db --now 2026-11-14T10:30:00Z --input fixtures/falco/falco.ndjson
+.venv/bin/python -m codeguardian findings --db rt.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-05 at commit `d1df540` on the `v2/falco-feed` branch, in a cloud container
+(x86_64 Linux, Python 3.12.3), on these recorded fixtures:
+
+- Against a fake `kubectl` that prints `logs.txt`, the export made one call and wrote 6 alerts.
+  It left out 4 of the 10 lines.
+- `watch` reads 6 records and opens 5 detection findings: `DET-RT-001` for the shells in
+  `sentinel-agent-7d9f` and `report-builder-5c2b`, `DET-RT-002` for the token read, and
+  `DET-RT-003` twice, each with its note. `findings` counts 3 events with no actor, and one
+  record held for each of `DET-RT-001` and `DET-RT-002`. The model holds 4 incidents. Each
+  `DET-RT-003` finding has an incident of its own, and its response plan has no step, because
+  it names no pod.
+- With the rest of the chain, the token read is in one incident with the path finding and the
+  role's read of the bucket, as before this change.
+- A second export that read three alerts already in the file and three new ones added only the
+  new three. `watch --follow` read them. It held back a line that the writer had only half
+  written until its newline came, and when it stopped it said that it had not read that line.
+- An alert whose output and command line held a newline, a carriage return, U+2028, U+0085, an
+  escape code, U+009B and three copies of a forged alert stayed one alert. The forged alert did
+  not reach the model or the terminal.
+- 820 tests pass (107 for v1, 713 for v2, of which 72 are for this slice). The mutation run
+  removes 982 controls one at a time, 96 of them for this slice: 1508 mutant-test pairs, all
+  caught.
+- A review on 2026-12-05 found five faults, each with input that the fixtures do not hold.
+  First, one log line whose time had no UTC time, such as year 1 at `+01:00`, stopped the
+  export with a traceback, so it wrote none of the alerts. `--since` with such a time did the
+  same, and so did `watch`. Second, a time before the year 1000 was written with three digits,
+  so it sorted after 2026, and `--since 0999-01-01T00:00:00Z` was refused as after the export
+  time. Third, an alert whose rule name held half a surrogate pair (`\ud800`) passed the export
+  and stopped `watch` when it stored the record. Fourth, `watch --follow` stopped when a writer
+  was caught half-way through a character. The build made it wait for a whole line, but not
+  for a whole character.
+  Fifth, `watch` stopped on a line of JSON nested too deep and on a byte that is not UTF-8.
+  Each fault now has a test that fails without the fix.
+- The review also gave a test to eleven controls that had none: the same alert twice in
+  one call, a selector or namespace that starts with a hyphen, a cluster name longer than 253
+  characters, a start time with nine digits after the second, an earlier run whose count of
+  lines that are not alerts is not a number, a pod name longer than 253 characters, a
+  namespace in an alert longer than 63 characters or that starts with a hyphen, and a run that
+  read lines but no new alert, which must not say that kubectl printed nothing.
+- After the review, at commit `bbc4516`, 834 tests pass (107 for v1, 727 for v2, of which 86
+  are for this slice). The mutation run removes 999 controls one at a time: 1525 mutant-test
+  pairs, all caught.
+- The export has not run on a real cluster: no Falco is installed, and no cluster may be
+  called from here. The least privilege it needs, `get` on `pods/log` and `list` on `pods` in
+  Falco's namespace, is not measured. The kubectl reference does not say which container
+  `kubectl logs` reads in a pod with more than one when no container is named. The Falco chart
+  lists the Falco container first and sets no default-container annotation.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
@@ -1081,3 +1426,15 @@ What was learned:
   reader read only Federated principals, so a wildcard principal, which names all
   principals, read as "trusts no one". A trust statement that the reader can parse but
   does not handle now counts as not read, and opens a finding.
+- Two readers of one name must split it the same way. The deploy edge matched a repository
+  name whole, and the list of what a trust admits outside the model cut it at a colon. So a
+  path finding and a finding that the model did not hold the repository opened for the same
+  repository. Only a test with a hostile name showed it.
+- A reader of a live feed must not stop on one line. A Falco time at year 1 with an offset,
+  half a surrogate pair in a rule name, a line nested too deep, a byte that is not UTF-8, and
+  half a character each stopped the export or `watch` with a traceback. With `--follow`, every
+  later alert was then left unread. Only input that the fixtures did not hold showed it.
+- Only the character a writer escapes may end its line. Python's `splitlines()` also ends a line
+  at a carriage return, U+2028 and U+0085, and JSON allows the last two inside a string. With
+  it in the Falco export, a command line that held one cut its alert in two, and a forged alert
+  after a carriage return passed as real.

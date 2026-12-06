@@ -105,3 +105,55 @@ to = "pod"
 # The gate of this rule: only a NetworkPolicy deny closes the hop, and the -NP twin finds
 # the pods it closes.
 edge_where = [{ attr = "ingress_from_outside", op = "ne", value = "denied" }]
+
+# GitHub OIDC (slice 4): the first path that starts in SaaS and ends in cloud. A repository's
+# workflows can take a role whose trust policy admits them, and the role can reach a
+# sensitive bucket. The deploys_to gate is open when the trust admits pull requests, any
+# branch, or the default branch while no status check is required on it; it is "not
+# evaluated" when what it admits rests on protection the model does not hold. Only a
+# closed gate (the default branch with a required check, or an environment named in full)
+# closes the hop.
+[[rule]]
+id = "PATH-DEPLOY-001"
+version = 1
+kind = "path"
+severity = "critical"
+title = "GitHub Actions workflows that no required status check holds back can take an IAM role with S3 permissions on a sensitive bucket"
+frameworks = []
+start = "repository"
+
+[[rule.hops]]
+edge = "deploys_to"
+dir = "out"
+to = "iam_role"
+edge_where = [{ attr = "gate", op = "ne", value = "closed" }]
+
+[[rule.hops]]
+edge = "has_permission"
+dir = "out"
+to = "s3_bucket"
+# Any S3 permission: a deploy role that can write or delete matters as much as one that reads.
+where = [{ attr = "sensitive", op = "eq", value = true }]
+
+# The same path to a bucket whose tags could not be read, as PATH-AI-002 is to PATH-AI-001.
+[[rule]]
+id = "PATH-DEPLOY-002"
+version = 1
+kind = "path"
+severity = "high"
+title = "GitHub Actions workflows that no required status check holds back can take an IAM role with S3 permissions on a bucket whose sensitivity is not known"
+frameworks = []
+start = "repository"
+
+[[rule.hops]]
+edge = "deploys_to"
+dir = "out"
+to = "iam_role"
+edge_where = [{ attr = "gate", op = "ne", value = "closed" }]
+
+[[rule.hops]]
+edge = "has_permission"
+dir = "out"
+to = "s3_bucket"
+# Unknown sensitivity must not read as "not sensitive".
+where = [{ attr = "tags_error", op = "nonempty" }]

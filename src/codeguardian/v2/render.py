@@ -17,6 +17,9 @@ from .schema import REFRESH_SECONDS, seconds_between
 from .correlate import all_entities, members, timeline
 
 COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state")
+# How much of one finding note is shown. The longest note, a deploy gate's text (oidc.py),
+# holds a trust subject, a name and a repository name, each cut, then its reason.
+NOTE_LIMIT = 1500
 CHANGE_COUNTERS = {
     "model_change_role_not_in_model": "IAM change records for a role the model does not hold (not applied)",
     "model_change_not_evaluated": "IAM change records that could not be ordered (role marked not evaluated)",
@@ -104,7 +107,7 @@ def finding_lines(f):
     if f["frameworks"]:
         lines.append(f"  frameworks: {_list(f['frameworks'])}")
     for n in f["notes"]:
-        lines.append(f"  note: {safe(n, 400)}")
+        lines.append(f"  note: {safe(n, NOTE_LIMIT)}")
     lines.append(f"  first seen {f['first_seen']}, last seen {f['last_seen']}, events {len(f['events'])}")
     return lines
 

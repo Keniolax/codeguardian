@@ -1,0 +1,1 @@
+{"query": {"find": "deploy_key", "where": [{"attr": "read_only", "op": "eq", "value": false}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: deploy keys with write access."}

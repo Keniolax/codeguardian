@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 
-from . import correlate, detect, netpol, paths, posture
+from . import correlate, detect, netpol, oidc, paths, posture
 from . import rules as R
 from .collectors import CollectorError, Delta
 from .collectors import ai as ai_collector
@@ -35,6 +35,8 @@ from .policy import trusts_service_account
 from .schema import NOT_EVALUATED, entity_id, finding_id, ts
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE)
+# The collectors whose facts a deploys_to edge joins.
+DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
 
 
 def snapshot_content(source, data, cluster, outside):
@@ -182,6 +184,7 @@ class Pipeline:
         if aws_collector.SOURCE in admitted:
             self._apply_pending()
         self.link(self._link_time(at))
+        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))
         found = self.evaluate_all(self._model_time(at))
         changes["opened"], changes["resolved"] = found["opened"], found["resolved"]
         self._decide_held(changes)
@@ -194,11 +197,11 @@ class Pipeline:
         times = [at] + [s["last_success"] for s in self.store.sources() if s["last_success"]]
         return max(times)
 
-    def _link_time(self, at):
+    def _link_time(self, at, names=(aws_collector.SOURCE, k8s_collector.SOURCE)):
         """IRSA edges come from the role and the service account together, so they are as
-        new as the newer of the two collectors' last snapshots."""
-        times = [at] + [(self.store.source(n) or {}).get("last_success") for n in (aws_collector.SOURCE,
-                                                                                   k8s_collector.SOURCE)]
+        new as the newer of the two collectors' last snapshots. deploys_to edges come from
+        the role and the repository, so from the AWS and GitHub collectors."""
+        times = [at] + [(self.store.source(n) or {}).get("last_success") for n in names]
         return max(t for t in times if t)
 
     def _apply_pending(self):
@@ -273,6 +276,48 @@ class Pipeline:
                 delta.edge("assumes")
         return delta
 
+    def link_deploys(self, at):
+        """GitHub OIDC: a repository deploys to a role when the role's trust policy admits a
+        workflow of the repository (oidc.py). The edge carries the gate a path rule reads.
+        Each role also lists what its GitHub trust admits that the model does not hold; while
+        the model holds no GitHub account, that list is not known (None). A role whose trust
+        policy could not be read (github_trust None) keeps the edges its last readable trust
+        gave, marked, and what it admits outside the model is not known."""
+        delta, keep = Delta(), set()
+        repos = self.store.entities("repository")
+        environments = {r["id"]: [v for v in (self.store.entity(e["dst"]) for e in self.store.edges(r["id"], "contains"))
+                                  if v is not None and v["type"] == "environment"] for r in repos}
+        accounts = {a["attrs"]["name"].lower() for a in self.store.entities("github_account")}
+        for role in self.store.entities("iam_role"):
+            trust = role["attrs"].get("github_trust")
+            if trust is None:
+                for e in self.store.edges(role["id"], "deploys_to", "in"):
+                    if self.store.entity(e["src"]) is None:
+                        continue
+                    attrs = oidc.unread(e["attrs"], role["attrs"].get("arn"))
+                    xid, changed = self.store.upsert_edge("deploys_to", e["src"], role["id"], attrs, "link", at)
+                    keep.add(xid)
+                    if changed:
+                        delta.edge("deploys_to")
+                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):
+                    delta.entity(role["id"], "iam_role")
+                continue
+            for repo in repos:
+                attrs = oidc.edge(trust, repo, environments[repo["id"]])
+                if attrs is None:
+                    continue
+                xid, changed = self.store.upsert_edge("deploys_to", repo["id"], role["id"], attrs, "link", at)
+                keep.add(xid)
+                if changed:
+                    delta.edge("deploys_to")
+            outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts) if accounts or not trust else None
+            if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside}):
+                delta.entity(role["id"], "iam_role")
+        for e in self.store.edges(etype="deploys_to"):
+            if e["source"] == "link" and e["id"] not in keep and self.store.delete_edge(e["id"], at):
+                delta.edge("deploys_to")
+        return delta
+
     # --- rule evaluation -----------------------------------------------------------------
 
     def evaluate_all(self, at):
@@ -341,6 +386,9 @@ class Pipeline:
                     times = self.store.event_times(events)
                     events.sort(key=key)
             first = min(first, at)
+            if old:
+                # A detection's notes are about its records: a later record keeps an earlier one's.
+                f = {**f, "notes": list(old["notes"]) + [n for n in f["notes"] if n not in old["notes"]]}
         f = {**f, "events": events, "status": "open", "first_seen": first,
              "last_seen": max(at, old["last_seen"]) if old else at}
         self.store.put_finding(f)
@@ -465,7 +513,8 @@ class Pipeline:
             self.cause = ev["event_id"]
             changes = self.apply_change_record(ev, change)
         alerts = []
-        for rule in self.detections.get((ev["source"], ev["action"]), []):
+        for rule in [*self.detections.get((ev["source"], ev["action"]), []),
+                     *self.detections.get((ev["source"], R.ANY_ACTION), [])]:
             self.evals[rule["id"]] += 1
             f = detect.evaluate(self.store, rule, ev)
             if f == detect.UNEVALUABLE:

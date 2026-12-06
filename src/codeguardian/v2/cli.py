@@ -66,8 +66,9 @@ def add_subcommands(sub):
     p = common(sub.add_parser("ask", help="ask a question; the model writes a query, code checks and runs it",
                               epilog="exit status: 0 an answer from sources that are current, 2 no answer to act on"
                                      " (the model call failed, the query was refused or cannot match anything, a"
-                                     " note names a source the answer rests on that is not current, or a row could"
-                                     " not be evaluated for an attr the query filters on)"))
+                                     " note names a source the answer rests on that is not current or a GitHub list"
+                                     " the last snapshot could not read, or a row could not be evaluated for an attr"
+                                     " the query filters on)"))
     p.add_argument("--question", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -175,6 +176,7 @@ def run(a):
             sys.stdout.write(render.explanation(explain(store, _incident(store, a.incident), p)))
             return 0
         from .ask import QueryError, ask, sources
+        from .collectors.github import PARTS
         from .render import not_current, term
 
         try:
@@ -186,8 +188,11 @@ def run(a):
             print(f"no answer: {term(type(exc).__name__)}: {term(exc)}", file=sys.stderr)
             return 2
         # An answer from facts that may not hold now is not one to act on: "no rows" from a
-        # collector that never ran would read as "none".
+        # collector that never ran would read as "none". Nor is one from a GitHub list that could
+        # not be read: the model holds none of its entries to mark.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
+        held += [f"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in the"
+                 " last snapshot, so the answer may leave some out" for u in result["unread_lists"]]
         for line in held:
             print(f"note: {term(line)}")
         if held:
@@ -197,6 +202,21 @@ def run(a):
         # one with a row whose filtered attr the model does not know.
         return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0
     return 1
+
+
+# term() keeps the first 500 characters of a note. The note on a list that could not be read
+# puts the repository's name before its own words, so a longer name would push the words out
+# and the note would end in text from the environment. The name is cut first.
+NOTE_NAME_LIMIT = 300
+
+
+def _repository_name(store, rid):
+    """A repository's name as GitHub gives it, for a note, cut to NOTE_NAME_LIMIT characters;
+    its entity ID if the model holds no name. The name is the environment's text: the caller
+    escapes it."""
+    e = store.entity(rid)
+    name = e["attrs"].get("name") if e else None
+    return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]
 
 
 def _ingest(a, store, pipe, clock):
@@ -350,18 +370,39 @@ def _ts(value):
     return ts(value)
 
 
+def _decoded(line):
+    """A whole line of a file as text. A byte that is not UTF-8 is kept as an escape, which
+    the event parser replaces, so one such byte costs neither the record nor the feed."""
+    return line.decode("utf-8", "surrogateescape") if isinstance(line, bytes) else line
+
+
 def _lines(path, follow):
-    stream = sys.stdin if path == "-" else open(path, encoding="utf-8")
+    """Each line of the input. A line is passed on once its newline is there, as a writer
+    can be caught half-way through one when watch follows a file; a last line with no
+    newline is passed on at the end of an input that is not followed. A file is read as
+    bytes and decoded a whole line at a time, as the writer can also be caught half-way
+    through a character."""
+    stream = sys.stdin if path == "-" else open(path, "rb")
+    newline = b"\n" if stream is not sys.stdin else "\n"
+    part = newline[:0]
     try:
         while True:
             line = stream.readline()
             if line:
-                yield line
+                part += line
+                if part.endswith(newline):
+                    whole, part = part, newline[:0]
+                    yield _decoded(whole)
             elif follow and path != "-":
                 time.sleep(0.5)
             else:
+                last, part = part, newline[:0]
+                if last:
+                    yield _decoded(last)
                 return
     finally:
+        if part:
+            print("note: the last line had no newline yet, so it was not read", file=sys.stderr)
         if stream is not sys.stdin:
             stream.close()
 
@@ -379,6 +420,10 @@ def _watch(a, store, pipe):
             except json.JSONDecodeError as exc:
                 bad += 1
                 print(f"skipped a line that is not JSON: {exc}", file=sys.stderr)
+                continue
+            except RecursionError:
+                bad += 1
+                print("skipped a line of JSON nested too deep to read", file=sys.stderr)
                 continue
             r = pipe.process(raw)
             seen += 1

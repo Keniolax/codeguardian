@@ -80,7 +80,10 @@ NEVER_READ = ("bypass lists of rulesets and branch protection (not in this expor
               "the organisation's OIDC subject template, which a repository whose use_default is false may use"
               " (not in this export)",
               "the branch name patterns of custom deployment branch policies and the reviewers of environments"
-              " (not in this export)")
+              " (not in this export)",
+              # What a GitHub OIDC trust rests on that the export does not read (slice 4).
+              "the protection of branches other than the default branch, and who may push tags (not in this"
+              " export)")
 ID_FORM = re.compile(r"repo:([^@/]+)@([0-9]+)/([^@/]+)@([0-9]+)")
 BRANCH_POLICY = ("protected_branches", "custom_branch_policies")
 

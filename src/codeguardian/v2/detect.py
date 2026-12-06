@@ -18,7 +18,7 @@ CONTEXT_STEPS = (  # identity neighbourhood that lets findings meet in one incid
 
 def matches(rule, ev):
     m = rule["match"]
-    if ev["source"] != m["source"] or ev["action"] not in m["actions"]:
+    if ev["source"] != m["source"] or (m["actions"] != [R.ANY_ACTION] and ev["action"] not in m["actions"]):
         return False
     if "outcome" in m and ev["outcome"] != m["outcome"]:
         return False
@@ -88,5 +88,6 @@ def evaluate(store, rule, ev):
         "finding_id": finding_id(rule["id"], primary, path), "kind": "detection", "rule_id": rule["id"],
         "rule_version": rule["version"], "severity": rule["severity"], "title": rule["title"],
         "primary_entity": primary, "entities": sorted(ents), "path": path, "events": [ev["event_id"]],
-        "frameworks": rule["frameworks"], "notes": [],
+        # What the record itself says it could not give, such as an alert that names no pod.
+        "frameworks": rule["frameworks"], "notes": list(ev["attrs"].get("notes") or []),
     }

@@ -1,18 +1,18 @@
-"""python -m codeguardian.export {aws,k8s,github} --out DIR"""
+"""python -m codeguardian.export {aws,k8s,github,falco} --out DIR"""
 
 import argparse
 import sys
 
 from ..v2.render import term
 from ..v2.schema import FixedClock, SystemClock
-from . import ExportError, export_aws, export_github, export_k8s
+from . import FALCO_NAMESPACE, FALCO_SELECTOR, ExportError, export_aws, export_falco, export_github, export_k8s
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m codeguardian.export",
                                  description="Take a read-only snapshot with the aws, kubectl or gh CLI.")
     sub = ap.add_subparsers(dest="kind", required=True)
-    for kind in ("aws", "k8s", "github"):
+    for kind in ("aws", "k8s", "github", "falco"):
         p = sub.add_parser(kind)
         p.add_argument("--out", default=f"exports/{kind}", help=f"output directory (default: exports/{kind})")
         p.add_argument("--now", help="RFC 3339 time to record as the export time; default: the system clock")
@@ -20,6 +20,14 @@ def main(argv=None):
             p.add_argument("--cluster-name", help="name for the cluster in entity IDs; default: the context name")
         if kind == "github":
             p.add_argument("--owner", required=True, help="the GitHub user or organisation whose repositories to read")
+        if kind == "falco":
+            p.add_argument("--cluster", required=True, help="the cluster's name, as the k8s export names it")
+            p.add_argument("--since", required=True, help="RFC 3339 time: read the Falco logs written after it")
+            p.add_argument("--namespace", default=FALCO_NAMESPACE, help=f"Falco's namespace (default: {FALCO_NAMESPACE})")
+            p.add_argument("--selector", default=FALCO_SELECTOR,
+                           help=f"label selector of the Falco pods, key=value[,key=value] (default: {FALCO_SELECTOR})")
+            p.epilog = ("the alerts not yet in OUT/falco.ndjson are added at its end, so `watch --input"
+                        " OUT/falco.ndjson --follow` reads them as they come")
     a = ap.parse_args(argv)
     clock = FixedClock(a.now) if a.now else SystemClock()
     try:
@@ -37,6 +45,15 @@ def main(argv=None):
                 for part, code in sorted(parts.items()):
                     print(f"repository {term(repo)}: {part} not read: {term(code)}; it will show as not evaluated",
                           file=sys.stderr)
+        elif a.kind == "falco":
+            m = export_falco(a.out, clock, a.cluster, a.since, a.namespace, a.selector)
+            r = m["run"]
+            print(f"exported {r['alerts']} new Falco alerts of cluster {term(m['cluster'])} logged from {r['since']} to"
+                  f" {r['until']} to {term(a.out)}; {r['repeats']} were already in the file")
+            print(f"{r['not_alerts']} of {r['log_lines']} log lines were not Falco alerts and were not passed on")
+            if not r["log_lines"]:
+                print("kubectl printed no log line: no pod may match the selector, or Falco wrote nothing in that"
+                      " time; this does not show that nothing happened", file=sys.stderr)
         else:
             m = export_k8s(a.out, clock, a.cluster_name)
             print(f"exported context {term(m['context'])} as cluster {term(m['cluster'])} at {m['exported_at']}"

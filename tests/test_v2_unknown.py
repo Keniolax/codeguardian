@@ -22,7 +22,7 @@ from codeguardian.v2.store import Store
 from test_v2_github import DOCS, LATER, ORG, PAY, PROD, WEB, built, entry, error, fx, snap
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
-from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, role_entry
+from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, oidc_model, role_entry
 
 WEB_ASSETS = "aws:s3_bucket:arn:aws:s3:::example-web-assets"
 FINANCE_REPORTS = f"aws:iam_role:arn:aws:iam::{ACCT}:role/finance-reports"
@@ -499,6 +499,12 @@ def _workflow_state(data):
     del entry(data, "payments-api")["workflows"]["workflows"][0]["state"]
 
 
+def _oidc(github):
+    def apply(tmp_path):
+        return oidc_model(tmp_path, github=github)[0]
+    return apply
+
+
 def _trust_unread(data):
     role_entry(data, "sentinel-agent")["AssumeRolePolicyDocument"] = "%7Bnot json"
 
@@ -509,6 +515,7 @@ POLICY = f"aws:iam_policy:arn:aws:iam::{ACCT}:policy/finance-export"
 EGRESS = "k8s:network_policy:course/shop/default-deny-ingress"
 CI = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
 RULESET = f"github:ruleset:{ORG}/payments-api/101"
+INFRA = f"aws:iam_role:arn:aws:iam::{ACCT}:role/infra-deploy"
 
 
 def _docs_protection_unread(data):
@@ -519,6 +526,7 @@ def _production(key, value=KeyError):
     def edit(data):
         _set((key,), value)(entry(data, "payments-api")["environments"]["environments"][0])
     return edit
+
 
 # (type, attr) -> (the model as recorded, the model with that attr not read, the entity,
 # a condition the recorded entity matches)
@@ -531,6 +539,8 @@ CASES = {
                                      cond("admin_wildcard", "eq", False)),
     ("iam_user", "admin_wildcard"): (_aws_model(edit_iam=DEVS), _aws_model(edit_iam=GHOSTS), uid("dev"),
                                      cond("admin_wildcard", "eq", False)),
+    # Not known while the model holds no GitHub account: which repositories are outside it.
+    ("iam_role", "github_trust_outside"): (_oidc(True), _oidc(False), INFRA, cond("github_trust_outside", "nonempty")),
     ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
                                      cond("trust_subjects", "nonempty")),
     ("service_account", "irsa_status"): (_aws_model(), _aws_model(edit_iam=_trust_unread), SA,

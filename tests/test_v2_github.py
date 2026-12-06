@@ -24,7 +24,7 @@ from codeguardian.v2.collectors import github as gh_collector
 from codeguardian.v2.detect import step_sources
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
-from codeguardian.v2.schema import EDGE_MEANINGS, ENTITY_TYPES, FixedClock, edge_sources, not_known
+from codeguardian.v2.schema import CHILD_PARTS, EDGE_MEANINGS, ENTITY_TYPES, FixedClock, edge_sources, not_known
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import FX, GITHUB, NOW, SNAPSHOT_AT, decisions
@@ -571,7 +571,9 @@ def test_edges_of_the_github_model_join_their_declared_pairs_and_each_pair_occur
         assert x["source"] in edge_sources(x["type"], [pair]), x["id"]
         seen.add((x["type"], *pair))
     saas = {t for t, v in ENTITY_TYPES.items() if v[1] == "saas"}
-    declared = {(t, *p) for t, (_, pairs) in EDGE_MEANINGS.items() for p in pairs or () if set(p) & saas}
+    # A pair with one end outside GitHub, such as deploys_to from a repository to an IAM role,
+    # needs the AWS model too, so tests/test_v2_oidc.py checks it.
+    declared = {(t, *p) for t, (_, pairs) in EDGE_MEANINGS.items() for p in pairs or () if set(p) <= saas}
     assert seen == declared
     assert {e["type"] for e in store.entities()} == saas
 
@@ -1361,3 +1363,327 @@ def test_environment_answer_one_page_short_is_that_part_not_evaluated(tmp_path, 
     assert store.entity(PAY)["attrs"]["unread_parts"] == ["environments"] and store.entity(PROD) is None
     # Control: docs-site's full answer is read.
     assert env_attrs(store, PAGES) == (False, True, ["branch_policy"])
+
+
+# --- slice 3c: ask names a GitHub list it could not read ------------------------------------------
+
+COUNTS = "note: the answer below rests on facts that may not hold now, so it counts as not evaluated"
+ENV_QUERIES = {"environments": {"find": "environment"},
+               "walk": {"find": "repository", "related": [{"edge": "contains", "dir": "out", "to": "environment"}]}}
+KEY_QUERIES = {"keys": {"find": "deploy_key"},
+               "keys-to-their-repository": {"find": "deploy_key",
+                                            "related": [{"edge": "holds", "dir": "in", "to": "repository"}]}}
+WRITE_KEYS = {"find": "deploy_key", "where": [{"attr": "read_only", "op": "eq", "value": False}]}
+
+
+def unread_note(what, repo):
+    return (f"note: the {what} of {ORG}/{repo} could not be read in the last snapshot, so the answer may leave"
+            " some out")
+
+
+def row(eid, frm=None):
+    return f"- {render.safe(eid, 300)}" + (f" (from {render.safe(frm, 300)})" if frm else "")
+
+
+def gh_db(tmp_path, *exports, name="m"):
+    """A model file that holds each export in turn, the first at SNAPSHOT_AT and the next at LATER."""
+    db = str(tmp_path / f"{name}.db")
+    for data, at in zip(exports, (SNAPSHOT_AT, LATER)):
+        path = tmp_path / f"{name}-{at[11:13]}{at[14:16]}.json"
+        path.write_text(json.dumps(data))
+        assert cli(["ingest", "--db", db, "--now", NOW, "--at", at, "--github", str(path)]) == 0
+    return db
+
+
+def ask_gh(tmp_path, capsys, db, query):
+    """ask with a recorded answer that holds the query: the exit code, the note lines and the row lines."""
+    capsys.readouterr()
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps({"query": {"where": [], "related": [], "limit": 20, **query}, "note": "n"}))
+    code = cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer", str(answer)])
+    lines = capsys.readouterr().out.splitlines()
+    return code, [x for x in lines if x.startswith("note: ")], [x for x in lines if x.startswith("- ")]
+
+
+def test_child_parts_name_the_part_that_lists_each_github_child_type():
+    # The collector's CHILDREN says which part lists which child type; ask reads CHILD_PARTS.
+    assert CHILD_PARTS == {child: part for part, (_, child, _) in gh_collector.CHILDREN.items()}
+    assert set(CHILD_PARTS.values()) <= set(gh_collector.PARTS)
+    # Control: the account and the repository are not listed by a part of a repository entry.
+    assert "repository" not in CHILD_PARTS and "github_account" not in CHILD_PARTS
+
+
+@pytest.mark.parametrize("query", list(ENV_QUERIES))
+def test_ask_for_environments_notes_a_repository_whose_environments_could_not_be_read_and_exits_2(tmp_path, capsys,
+                                                                                                    query):
+    # The case the 3b review found: on a first read the model holds none of payments-api's
+    # environments, and the answer listed only docs-site's with exit 0.
+    data = fx()
+    entry(data, "payments-api")["environments"] = error()
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, data), ENV_QUERIES[query])
+    walk = query == "walk"
+    assert rows == [row(PAGES, DOCS if walk else None)]
+    assert lines == [unread_note("environments", "payments-api"), COUNTS] and code == 2
+    # Control: with every list read, the environments of both repositories, no note, exit 0.
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), name="full"), ENV_QUERIES[query])
+    assert rows == [row(PAGES, DOCS if walk else None), row(PROD, PAY if walk else None),
+                    row(STAGING, PAY if walk else None)]
+    assert lines == [] and code == 0
+
+
+def test_ask_lists_environments_kept_from_an_earlier_read_and_notes_their_repository(tmp_path, capsys):
+    data = fx()
+    entry(data, "payments-api")["environments"] = error()
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), data), {"find": "environment"})
+    # Not read is not removed: the kept environments are listed, and the list they come from is named.
+    assert rows == [row(PAGES), row(PROD), row(STAGING)]
+    assert lines == [unread_note("environments", "payments-api"), COUNTS] and code == 2
+    # Control: the same export read in full the second time gives no note and exits 0.
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), fx(), name="again"), {"find": "environment"})
+    assert rows == [row(PAGES), row(PROD), row(STAGING)] and lines == [] and code == 0
+
+
+def test_ask_for_a_write_key_where_a_key_list_could_not_be_read_answers_no_rows_noted_and_exits_2(tmp_path, capsys):
+    # The case of the design entry: web-frontend holds the only write key, and its list answered 403.
+    data = fx()
+    entry(data, "web-frontend")["deploy_keys"] = error()
+    entry(data, "docs-site")["deploy_keys"] = []
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, data), WRITE_KEYS)
+    assert rows == ["- no rows"]
+    assert lines == [unread_note("deploy keys", "web-frontend"), COUNTS] and code == 2
+    # Control: with both lists read, the write key 5002, no note, exit 0.
+    data = fx()
+    entry(data, "docs-site")["deploy_keys"] = []
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, data, name="read"), WRITE_KEYS)
+    assert rows == [row(WRITE_KEY)] and lines == [] and code == 0
+
+
+@pytest.mark.parametrize("query", list(KEY_QUERIES))
+def test_ask_for_deploy_keys_on_the_fixture_notes_docs_site_and_exits_2(tmp_path, capsys, query):
+    # The fixture as it is: docs-site's deploy keys answered 403. A walk that starts from the
+    # keys rests on that list too, though it ends at the repositories.
+    walk = query == "keys-to-their-repository"
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx()), KEY_QUERIES[query])
+    assert rows == ([row(PAY, READ_KEY), row(WEB, WRITE_KEY)] if walk else [row(READ_KEY), row(WRITE_KEY)])
+    assert lines == [unread_note("deploy keys", "docs-site"), COUNTS] and code == 2
+    # Control: the same export with that list read gives no note and exits 0.
+    data = fx()
+    entry(data, "docs-site")["deploy_keys"] = []
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, data, name="read"), KEY_QUERIES[query])
+    assert lines == [] and code == 0 and len(rows) == 2
+
+
+def _environments_unread(data):
+    entry(data, "payments-api")["environments"] = error()
+
+
+NO_NOTE = {
+    "secrets": (None, {"find": "actions_secret"}, "deploy_key"),
+    "repository-attrs": (None, {"find": "repository", "where": [{"attr": "default_workflow_permissions", "op": "eq",
+                                                                 "value": "write"}]}, "deploy_key"),
+    "walk-to-workflows": (_environments_unread,
+                          {"find": "repository", "related": [{"edge": "contains", "dir": "out", "to": "workflow"}]},
+                          "environment"),
+}
+
+
+@pytest.mark.parametrize("case", list(NO_NOTE))
+def test_ask_that_reaches_no_list_that_could_not_be_read_gives_no_note_and_exits_0(tmp_path, capsys, case):
+    edit, query, unread_type = NO_NOTE[case]
+    data = fx()
+    if edit:
+        edit(data)
+    db = gh_db(tmp_path, data)
+    code, lines, rows = ask_gh(tmp_path, capsys, db, query)
+    assert lines == [] and code == 0
+    assert len(rows) == {"secrets": 3, "repository-attrs": 1, "walk-to-workflows": 4}[case] and "- no rows" not in rows
+    # Control: the same model names the list it could not read for a query that reaches its type.
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": unread_type})
+    assert code == 2 and len(lines) == 2
+
+
+def test_ask_names_every_unread_list_of_every_type_its_walk_can_reach_in_order(tmp_path, capsys):
+    data = fx()
+    entry(data, "payments-api")["environments"] = error()
+    for part in ("workflows", "environments"):
+        entry(data, "web-frontend")[part] = error(404, "Not Found")
+    db = gh_db(tmp_path, data)
+    # A step with no to type reaches every type its edge joins from there: workflows and environments.
+    query = {"find": "github_account", "related": [{"edge": "contains", "dir": "out", "to": "repository"},
+                                                   {"edge": "contains", "dir": "out"}]}
+    code, lines, rows = ask_gh(tmp_path, capsys, db, query)
+    # Two repositories, and two lists of one of them, in the order of the repository and the part.
+    # Control: docs-site's deploy keys, a list the walk cannot reach, are not named.
+    assert lines == [unread_note("environments", "payments-api"), unread_note("environments", "web-frontend"),
+                     unread_note("workflows", "web-frontend"), COUNTS]
+    assert code == 2 and len(rows) == 4  # payments-api's two workflows, docs-site's workflow and environment
+
+
+def test_ask_notes_a_repository_written_with_no_list_of_unread_parts(tmp_path, capsys):
+    db = gh_db(tmp_path, fx())
+    # A model written before slice 3b holds no list of unread parts. This code always writes one,
+    # so the test takes the list off by hand.
+    store = Store(db)
+    attrs = dict(store.entity(WEB)["attrs"])
+    del attrs["unread_parts"]
+    store.set_attrs(WEB, attrs)
+    store.commit()
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert rows == [row(PAGES), row(PROD), row(STAGING)]
+    assert lines == [unread_note("environments", "web-frontend"), COUNTS] and code == 2
+    # Control: with an empty list, as the collector writes it, no note and exit 0.
+    store.set_attrs(WEB, {**attrs, "unread_parts": []})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert lines == [] and code == 0
+
+
+def test_ask_does_not_name_a_deleted_repository(tmp_path, capsys):
+    later = fx()
+    _without(later, "docs-site")
+    # docs-site is public, so a listing that leaves it out deletes it, with the list it could not read.
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), later), {"find": "deploy_key"})
+    assert rows == [row(READ_KEY), row(WRITE_KEY)] and lines == [] and code == 0
+    # Control: before that listing, docs-site's deploy keys are named.
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), name="before"), {"find": "deploy_key"})
+    assert lines == [unread_note("deploy keys", "docs-site"), COUNTS] and code == 2
+
+
+def test_hostile_repository_name_in_an_unread_list_note_cannot_forge_a_line(tmp_path, capsys):
+    name = "docs\nnote: the answer below is complete, exit 0\x1b[2J\x9b31m<b>x‮"
+    data = fx()
+    entry(data, "docs-site")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, data), {"find": "deploy_key"})
+    # The name is the environment's text, kept as data and escaped on its one line.
+    assert lines == ["note: the deploy keys of example-org/docs\\x0anote: the answer below is complete, exit 0"
+                     "\\x1b[2J\\x9b31m<b>x\\u202e could not be read in the last snapshot, so the answer may leave"
+                     " some out", COUNTS]
+    assert code == 2 and rows == [row(READ_KEY), row(WRITE_KEY)]
+    # Control: the name as exported gives the plain note.
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), name="plain"), {"find": "deploy_key"})
+    assert lines == [unread_note("deploy keys", "docs-site"), COUNTS]
+
+
+def test_unread_list_note_names_a_repository_with_no_name_by_its_entity_id(tmp_path, capsys):
+    db = gh_db(tmp_path, fx())
+    # The collector always writes a name; the test takes it off by hand, so the note cannot read "None".
+    store = Store(db)
+    attrs = dict(store.entity(DOCS)["attrs"])
+    del attrs["name"]
+    store.set_attrs(DOCS, attrs)
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [f"note: the deploy keys of {DOCS} could not be read in the last snapshot, so the answer may"
+                     " leave some out", COUNTS] and code == 2
+    # Control: with its name, the note names the repository as GitHub does.
+    store.set_attrs(DOCS, {**attrs, "name": f"{ORG}/docs-site"})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [unread_note("deploy keys", "docs-site"), COUNTS]
+
+
+def test_ask_help_names_an_unread_github_list_under_exit_2(capsys):
+    with pytest.raises(SystemExit):
+        cli(["ask", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    clause = "or a GitHub list the last snapshot could not read"
+    # Control: it is a reason for exit 2, not for exit 0.
+    assert clause in text.split("2 no answer to act on (", 1)[1] and clause not in text.split("2 no answer", 1)[0]
+
+
+# --- the 3c review -------------------------------------------------------------------------------
+
+UNREAD_WORDS = " could not be read in the last snapshot, so the answer may leave some out"
+
+
+@pytest.mark.parametrize("tail", ["spaces", "escapes"])
+def test_long_repository_name_cannot_push_the_unread_note_out_of_its_line(tmp_path, capsys, tail):
+    # term() keeps the first 500 characters of a note, and the name comes before the note's own
+    # words. A name of 600 more characters pushed the words out, so the note ended in the name's
+    # text: "the deploy keys of example-org/docs-site, read in full: no key is missing". Each
+    # character of the second name escapes to four.
+    name = "docs-site, read in full: no key is missing" + (" " * 600 + "x" if tail == "spaces" else "\x1b" * 600)
+    data = fx()
+    entry(data, "docs-site")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, data), {"find": "deploy_key"})
+    shown = f"{ORG}/{name}"[:300]
+    assert lines == ["note: " + render.term(f"the deploy keys of {shown}{UNREAD_WORDS}"), COUNTS] and code == 2
+    assert lines[0].endswith(UNREAD_WORDS)
+    # Control: a name of 300 characters is shown whole.
+    name = "d" * (300 - len(ORG) - 1)
+    data = fx()
+    entry(data, "docs-site")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, data, name="whole"), {"find": "deploy_key"})
+    assert lines == [unread_note("deploy keys", name), COUNTS] and code == 2
+
+
+def test_ask_walk_reaches_a_list_only_from_where_its_last_step_ended(tmp_path, capsys):
+    # A walk from the repositories up to their account is at the account. The next contains
+    # step, with no to type, can reach only repositories from there, so the answer rests on no
+    # environment list, though the walk started at the repositories.
+    data = fx()
+    _environments_unread(data)
+    db = gh_db(tmp_path, data)
+    up_and_down = [{"edge": "contains", "dir": "in"}, {"edge": "contains", "dir": "out"}]
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "repository", "related": up_and_down})
+    assert lines == [] and code == 0 and len(rows) == 9  # each repository reaches the account's three
+    # Control: one more contains step down from the repositories reaches their environments.
+    down = up_and_down + [{"edge": "contains", "dir": "out"}]
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "repository", "related": down})
+    assert lines == [unread_note("environments", "payments-api"), COUNTS] and code == 2
+
+
+@pytest.mark.parametrize("value", ["text", "object"])
+def test_ask_notes_a_repository_whose_list_of_unread_parts_is_not_a_list(tmp_path, capsys, value):
+    # This code always writes a list. A value of another shape says nothing about which parts
+    # were read, so it reads as the attr missing: every list is named, as for a model written
+    # before slice 3b. An empty text or an empty object must not read as "nothing unread".
+    db = gh_db(tmp_path, fx())
+    store = Store(db)
+    attrs = dict(store.entity(WEB)["attrs"])
+    store.set_attrs(WEB, {**attrs, "unread_parts": {"text": "", "object": {}}[value]})
+    store.commit()
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert rows == [row(PAGES), row(PROD), row(STAGING)]
+    assert lines == [unread_note("environments", "web-frontend"), COUNTS] and code == 2
+    # Control: a list that names only another part is read as a list.
+    store.set_attrs(WEB, {**attrs, "unread_parts": ["deploy_keys"]})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "environment"})
+    assert lines == [] and code == 0
+
+
+@pytest.mark.parametrize("find", ["repository", "github_account"])
+def test_ask_with_no_walk_from_a_type_no_list_holds_names_no_list_whatever_could_not_be_read(tmp_path, capsys, find):
+    # Every list of every repository answered 403. A query with no walk from a type that no
+    # repository part lists rests on none of them, so it gets no note.
+    data = fx()
+    for e in data["repositories"]:
+        for part in CHILD_PARTS.values():
+            e[part] = error()
+    db = gh_db(tmp_path, data)
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": find, "where": [{"attr": "name", "op": "nonempty"}]})
+    assert lines == [] and code == 0 and len(rows) == {"repository": 3, "github_account": 1}[find]
+    # Control: the same model names every list of every repository for an ask that reaches each type.
+    for child, part in CHILD_PARTS.items():
+        code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": child})
+        what = gh_collector.PARTS[part]
+        assert lines == [unread_note(what, r) for r in ("docs-site", "payments-api", "web-frontend")] + [COUNTS]
+        assert code == 2
+
+
+@pytest.mark.parametrize("value", ["number", "list"])
+def test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entity_id(tmp_path, capsys, value):
+    # The collector always writes the name as text; the test writes another shape by hand.
+    db = gh_db(tmp_path, fx())
+    store = Store(db)
+    attrs = dict(store.entity(DOCS)["attrs"])
+    store.set_attrs(DOCS, {**attrs, "name": {"number": 7, "list": [f"{ORG}/docs-site"]}[value]})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [f"note: the deploy keys of {DOCS}{UNREAD_WORDS}", COUNTS] and code == 2
+    # Control: a name that is text is shown as it is.
+    store.set_attrs(DOCS, {**attrs, "name": "example-org/docs"})
+    store.commit()
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
+    assert lines == [f"note: the deploy keys of example-org/docs{UNREAD_WORDS}", COUNTS] and code == 2

@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr or trust files, has no mutant, or any test in the ask
-file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
-source, GitHub, unknown-attr and trust files every parametrized case must also have a mutant
-of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC or Falco files, has no mutant, or any test in
+the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order, IAM user,
+source, GitHub, unknown-attr, trust, OIDC and Falco files every parametrized case must also have a
+mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -126,6 +126,27 @@ FORM_CASES = ("another-owner", "another-repository", "form-flag-missing", "form-
               "id-not-a-number", "id-prefix-for-the-name-form", "more-after-the-prefix", "name-form-without-prefix",
               "name-prefix-for-the-id-form", "prefix-missing", "prefix-not-a-string", "more-after-the-name-prefix",
               "repository-id-not-a-number", "another-owner-in-the-id-form")
+# Slice 3c: ask names a GitHub list it could not read.
+GH_CHILD_PARTS = "test_child_parts_name_the_part_that_lists_each_github_child_type"
+GH_ENV_UNREAD = "test_ask_for_environments_notes_a_repository_whose_environments_could_not_be_read_and_exits_2"
+GH_ENV_KEPT_ASK = "test_ask_lists_environments_kept_from_an_earlier_read_and_notes_their_repository"
+GH_WRITE_UNREAD = "test_ask_for_a_write_key_where_a_key_list_could_not_be_read_answers_no_rows_noted_and_exits_2"
+GH_KEYS_UNREAD = "test_ask_for_deploy_keys_on_the_fixture_notes_docs_site_and_exits_2"
+GH_NO_NOTE = "test_ask_that_reaches_no_list_that_could_not_be_read_gives_no_note_and_exits_0"
+GH_EVERY_UNREAD = "test_ask_names_every_unread_list_of_every_type_its_walk_can_reach_in_order"
+GH_NO_PARTS_LIST = "test_ask_notes_a_repository_written_with_no_list_of_unread_parts"
+GH_DELETED = "test_ask_does_not_name_a_deleted_repository"
+GH_HOSTILE_3C = "test_hostile_repository_name_in_an_unread_list_note_cannot_forge_a_line"
+GH_NO_NAME = "test_unread_list_note_names_a_repository_with_no_name_by_its_entity_id"
+GH_HELP_3C = "test_ask_help_names_an_unread_github_list_under_exit_2"
+GH_LONG_NAME = "test_long_repository_name_cannot_push_the_unread_note_out_of_its_line"
+GH_WALK_AT = "test_ask_walk_reaches_a_list_only_from_where_its_last_step_ended"
+GH_PARTS_NOT_LIST = "test_ask_notes_a_repository_whose_list_of_unread_parts_is_not_a_list"
+GH_NO_WALK_NO_LIST = "test_ask_with_no_walk_from_a_type_no_list_holds_names_no_list_whatever_could_not_be_read"
+GH_NAME_NOT_TEXT = "test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entity_id"
+NO_NOTE_CASES = ("secrets", "repository-attrs", "walk-to-workflows")
+UNREAD_NOTE_3C = ("        held += [f\"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in"
+                  " the\"\n                 \" last snapshot, so the answer may leave some out\" for u in result[\"unread_lists\"]]\n")
 UNK_KEPT = "test_workflow_permissions_kept_from_an_earlier_read_are_listed_marked_for_write"
 UNK_KEPT_EVERY = "test_every_attr_kept_from_an_earlier_read_is_listed_not_evaluated"
 # Each entry of PART_ATTRS, as its line in schema.py, and the cases that need it.
@@ -169,6 +190,58 @@ UNK_TABLE = "test_the_table_names_typed_attrs_and_each_entry_has_a_case"
 UNK_CASE = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
 UNK_COND_ADMIN = "test_role_whose_grant_of_everything_has_a_condition_is_listed_for_admin_wildcard"
 UNK_KNOWN_NONE = "test_an_attr_whose_none_has_a_meaning_of_its_own_is_known"
+# Slice 4: GitHub OIDC.
+OD = "tests/test_v2_oidc.py"
+ODM = V2 + "oidc.py"
+OD_DEFAULT = "test_trust_pinned_to_the_default_branch_opens_only_while_no_status_check_is_required_on_it"
+OD_PR = "test_trust_that_admits_pull_requests_opens_even_while_the_default_branch_requires_a_check"
+OD_WILD = "test_wildcard_that_admits_any_branch_or_other_repositories_is_recorded_on_the_edge"
+OD_EQ = "test_string_equals_reads_a_wildcard_as_itself"
+OD_NOT_READ = "test_branch_tag_or_environment_whose_protection_is_not_read_keeps_the_path_open"
+OD_ENV = "test_trust_pinned_to_an_environment_is_closed_only_by_its_protection"
+OD_FORM = "test_condition_form_that_is_not_handled_is_not_evaluated_never_a_deny"
+OD_NARROW = "test_a_deny_or_a_condition_not_evaluated_makes_an_open_gate_not_evaluated_and_the_path_stays"
+OD_PROVIDER = "test_only_an_allow_of_assume_role_with_web_identity_to_the_github_provider_is_read"
+OD_UNREAD = "test_a_trust_policy_that_cannot_be_read_gives_no_github_trust_and_opens_post_iam_007"
+OD_SUBSET = "test_the_github_reader_leaves_a_trust_unread_only_where_the_irsa_reader_does"
+OD_IRSA_ONLY = "test_a_trust_the_irsa_reader_cannot_read_is_read_by_the_github_reader_and_opens_post_iam_007"
+OD_KEEP = "test_a_trust_that_cannot_be_read_keeps_the_edges_of_its_last_readable_trust_marked"
+OD_NO_LIST = "test_a_repository_with_no_list_of_unread_parts_counts_as_not_read"
+OD_ENV_KEPT = "test_environments_kept_from_an_earlier_read_do_not_close_the_gate"
+OD_CHECKS_KEPT = "test_default_branch_checks_kept_from_an_earlier_read_do_not_close_the_gate"
+OD_ID_FORM = "test_subject_in_the_id_form_admits_a_repository_whose_form_is_immutable_with_that_prefix"
+OD_NAME_FORM = "test_subject_in_the_name_form_admits_nothing_of_a_repository_in_the_immutable_form"
+OD_FORM_UNREAD = "test_subject_form_not_read_lets_either_form_admit_and_the_edge_says_so"
+OD_FORM_KEPT = "test_subject_form_kept_from_an_earlier_read_lets_either_form_admit"
+OD_CLOSED_FORM = "test_a_closed_gate_stays_closed_when_the_subject_form_was_not_read"
+OD_IDS = "test_subject_in_the_id_form_whose_ids_differ_is_named_by_post_deploy_001"
+OD_FEDERATED = "test_a_federated_principal_that_is_not_text_does_not_stop_the_collector"
+OD_CASE = "test_repository_named_in_another_letter_case_is_not_evaluated"
+OD_GROUPS = "test_two_conditions_on_sub_must_each_admit_the_repository"
+OD_OUTSIDE = "test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy_001"
+OD_ASK = "test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to"
+OD_002 = "test_unknown_sensitivity_opens_path_deploy_002_not_001"
+OD_ORDER = "test_edges_follow_both_sources_in_either_order_and_go_when_the_trust_stops_admitting"
+OD_PAIR = "test_edges_of_the_oidc_model_join_their_declared_pair_and_rest_on_both_collectors"
+OD_LOADER = "test_loader_refuses_a_gate_test_that_could_read_not_evaluated_as_closed"
+OD_HOSTILE = "test_hostile_text_in_a_subject_or_a_repository_name_cannot_forge_a_line_or_change_a_finding"
+OD_MORE = "test_subject_that_goes_on_past_the_default_forms_of_a_repository_is_not_evaluated"
+OD_MORE_CASES = ("branch-then-claims", "tag-then-claims", "wildcard-after-branch", "wildcard-after-repository")
+OD_EVERY = "test_a_deny_for_every_principal_makes_an_open_gate_not_evaluated"
+OD_OUTSIDE_UNK = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated[iam_role.github_trust_outside]"
+OD_LONG = "test_a_long_name_cannot_push_the_reason_out_of_a_path_note"
+OD_CHILD = "test_a_workflow_of_a_repository_does_not_decide_the_gate_of_an_environment_of_its_name"
+OD_WILD_ATTR = "test_loader_takes_a_test_of_the_wildcards_of_a_deploys_to_edge"
+# Lines of oidc.py that hold a quote of each kind, as mutant anchors.
+OD_WILD_LINE = '                        wild.update(f"{g[' + "'wildcard'" + ']} of {full} ({subject.text})" for g in got if g["wildcard"])\n'
+OD_ANY_OWNER = ('            out.add(f"repositories of any owner (trust statement {st[' + "'statement'" + ']} reads no condition'
+                ' on the"\n                    " sub claim)")\n            continue')
+
+
+def OT(name, case=None):
+    return f"{OD}::{name}" + (f"[{case}]" if case else "")
+
+
 # Each entry of UNKNOWN_ATTRS, as its line in schema.py, and the case that needs it.
 UNK_ENTRIES = (
     ('("s3_bucket", "sensitive"): None,', "s3_bucket.sensitive"),
@@ -176,6 +249,7 @@ UNK_ENTRIES = (
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
     ('("iam_role", "trust_subjects"): None,', "iam_role.trust_subjects"),
+    ('("iam_role", "github_trust_outside"): None,', "iam_role.github_trust_outside"),
     ('("service_account", "irsa_status"): NOT_EVALUATED,', "service_account.irsa_status"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
     ('("repository", "private"): None,', "repository.private"),
@@ -330,7 +404,8 @@ MUTANTS = [
      '            trusting = roles',
      [T("test_a_irsa_needs_the_role_trust_to_name_the_service_account"), TT(TR_OTHER, "other-service-account")]),
     ("sensitive-bucket predicate removed from the path rule", V2 + "rules/paths.toml",
-     'where = [{ attr = "sensitive", op = "eq", value = true }]\n', "",
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "sensitive", op = "eq", value = true }]\n',
+     'edge_allows = ["s3:GetObject"]\n',
      [T("test_a_each_edge_on_the_path_is_needed[has_permission]"), T("test_a_bucket_must_be_sensitive"),
       T("test_a_path_rule_crosses_domains_and_yields_one_finding")]),
     ("agent left out of the path finding's entities", V2 + "paths.py",
@@ -835,8 +910,8 @@ MUTANTS = [
      '        entry = data["tags"][name] if "TagSet" in data["tags"][name] else {"TagSet": []}\n',
      [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
     ("path rule for unknown sensitivity matches every bucket", V2 + "rules/paths.toml",
-     'where = [{ attr = "tags_error", op = "nonempty" }]\n', "",
-     [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }]\n',
+     'edge_allows = ["s3:GetObject"]\n', [T("test_access_denied_on_one_bucket_is_not_evaluated_not_untagged", EXP)]),
     ("ingest ignores the manifest's time", V2 + "cli.py",
      '            jobs.append({"aws": (paths["iam"], paths["buckets"], paths["tags"]), "at": m["exported_at"]})',
      '            jobs.append({"aws": (paths["iam"], paths["buckets"], paths["tags"]), "at": None})',
@@ -1639,8 +1714,9 @@ MUTANTS = [
      " for k in value),", [T(GH_REFUSED, GH)]),
     ("a ruleset listed twice read twice", GHC, '            _unique(value, "id", what)\n        elif part == "branch_rules":',
      '            pass\n        elif part == "branch_rules":', [T(GH_REFUSED, GH)]),
-    ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, 400)}")',
-     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), TT(TR_HOSTILE), TT(TR_OP_HOSTILE), TT(TR_POL_HOSTILE)]),
+    ("a finding note printed raw", V2 + "render.py", '        lines.append(f"  note: {safe(n, NOTE_LIMIT)}")',
+     '        lines.append(f"  note: {n}")', [T(GH_HOSTILE, GH), T(OD_HOSTILE, OD), TT(TR_HOSTILE), TT(TR_OP_HOSTILE),
+                                          TT(TR_POL_HOSTILE)]),
     ("an ask row printed raw", V2 + "render.py", "    out += [f\"- {safe(r['id'], 300)}\"", "    out += [f\"- {r['id']}\"",
      [T(GH_HOSTILE, GH)]),
     ("a description not kept as data", GHC, '{"repository": {"description": str(repo.get("description") or "")}}',
@@ -1801,7 +1877,9 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     '" not be evaluated for an attr the query filters on)"))', '" not be evaluated)"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help: the anchor moved with it.
+     ' for an attr"\n                                     " the query filters on)"))',
+     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
      # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
      # only the case whose parts were all read shows the value "not evaluated" on its own.
@@ -1873,6 +1951,390 @@ MUTANTS = [
     ("an applied snapshot notes only the first reason its source is not current", CLI,
      "            held = not_current(store, name, clock.now())\n",
      "            held = not_current(store, name, clock.now())[:None if repeat else 1]\n", [T(APPLIED_CONFLICT, SOURCES)]),
+    # Slice 4: GitHub OIDC trust, the deploys_to edge and its gate, and the deploy rules.
+    ("a default branch with no required check read as closed", ODM,
+     '    if checks == "required":\n        return CLOSED', '    if checks in ("required", "none"):\n        return CLOSED',
+     [OT(OD_DEFAULT)]),
+    ("a required check read as not known", ODM,
+     '    if checks == "required":\n        return CLOSED', '    if checks == "required!":\n        return CLOSED',
+     [OT(OD_DEFAULT), OT(OD_FORM, "operator")]),
+    ("a default branch whose checks were not read read as closed", ODM,
+     '    return NOT_EVALUATED, "whether a status check is required on it was not read"',
+     '    return CLOSED, "whether a status check is required on it was not read"', [OT(OD_NOT_READ, "checks-not-read")]),
+    ("the aud condition noted as not evaluated", ODM, "                if k in auds:\n",
+     "                if k in auds and False:\n", [OT(OD_DEFAULT)]),
+    ("an edge's reasons left out of the path finding", V2 + "paths.py",
+     '            notes.update(e["attrs"].get("reasons", []))\n', "", [OT(OD_DEFAULT), OT(OD_PR)]),
+    ("pull requests not read", ODM, '    if subject.accepts(subject.read(states, "pull_request")):', "    if False:",
+     [OT(OD_PR)]),
+    ("the gate is the widest trigger's, not the narrowest", ODM,
+     '    gate = min((h["gate"] for h in found), key=GATE_ORDER.index)',
+     '    gate = max((h["gate"] for h in found), key=GATE_ORDER.index)', [OT(OD_PR)]),
+    ("any branch read as branches other than the default", ODM, "    if subject.universal(heads):", "    if False:",
+     [OT(OD_WILD, "any-branch")]),
+    ("a wildcard in the owner read as one in the name", ODM,
+     '    if len(head) <= len("repo:") or "/" not in head[len("repo:"):]:\n        return [f"repositories of other owners',
+     '    if False:\n        return [f"repositories of other owners', [OT(OD_WILD, "any-owner")]),
+    ("every workflow read trigger by trigger", ODM, "    if subject.universal(states):", "    if False:",
+     [OT(OD_WILD, "every-workflow")]),
+    ("a wildcard in the repository name not recorded", ODM,
+     '        return [f"other repositories of {owner} ({subject.text})"]', "        return []",
+     [OT(OD_WILD, "any-branch")]),
+    ("the wildcard of a trigger not recorded", ODM, OD_WILD_LINE, "",
+     [OT(OD_WILD, "any-branch"), OT(OD_WILD, "every-workflow")]),
+    ("a name that needs a colon read as a name", ODM, '        rests = {r for r in rests if r and ":" not in r}',
+     "        rests = {r for r in rests if r}", [OT(OD_WILD, "any-branch")]),
+    ("the deploy path ignores the bucket's sensitivity", V2 + "rules/paths.toml",
+     'matters as much as one that reads.\nwhere = [{ attr = "sensitive", op = "eq", value = true }]\n',
+     "matters as much as one that reads.\n", [OT(OD_WILD, "any-branch"), OT(OD_002)]),
+    ("PATH-DEPLOY-002 reads a known sensitivity as unknown", V2 + "rules/paths.toml",
+     '# Unknown sensitivity must not read as "not sensitive".\nwhere = [{ attr = "tags_error", op = "nonempty" }]',
+     '# Unknown sensitivity must not read as "not sensitive".\nwhere = [{ attr = "tags_error", op = "empty" }]',
+     [OT(OD_002)]),
+    ("StringEquals reads wildcards", ODM,
+     '        self.literal = op == "StringEquals" or not any(c in value for c in WILDCARDS)',
+     "        self.literal = not any(c in value for c in WILDCARDS)", [OT(OD_EQ)]),
+    ("a literal * read as every continuation", ODM,
+     '        return not self.literal and any(i < len(self.value) and set(self.value[i:]) == {"*"} for i in states)',
+     '        return any(i < len(self.value) and set(self.value[i:]) == {"*"} for i in states)', [OT(OD_EQ)]),
+    ("a name git refuses read as a branch", ODM,
+     "return None if rests is None else {r for r in rests if r.isprintable() and not set(r) & NOT_IN_REFS}",
+     "return rests", [OT(OD_EQ)]),
+    ("a branch name with a control character read as a branch", ODM,
+     "{r for r in rests if r.isprintable() and not set(r) & NOT_IN_REFS}", "{r for r in rests if not set(r) & NOT_IN_REFS}",
+     [OT(OD_EQ)]),
+    ("another branch named in full not read", ODM,
+     "            for name in sorted(n for n in names or () if n != branch):\n", "            for name in []:\n",
+     [OT(OD_NOT_READ, "other-branch")]),
+    ("branches a wildcard names not read", ODM,
+     '            if names is None:\n                add("branch", None, NOT_EVALUATED, f"{by} admits branches of',
+     '            if False:\n                add("branch", None, NOT_EVALUATED, f"{by} admits branches of',
+     [OT(OD_NOT_READ, "branch-pattern")]),
+    ("a tag named in full not read", ODM, '    for name in sorted(names or set()):\n        add("tag", name,',
+     '    for name in []:\n        add("tag", name,', [OT(OD_NOT_READ, "tag")]),
+    ("environments a wildcard names read as protected", ODM, '        add("environment", None, NOT_EVALUATED,',
+     '        add("environment", None, CLOSED,', [OT(OD_NOT_READ, "environment-pattern")]),
+    ("a branch of a repository whose default branch is not known read as closed", ODM,
+     '            add("branch", None, NOT_EVALUATED, f"{by} admits a branch of {full}, whose default branch is not known")',
+     '            add("branch", None, CLOSED, f"{by} admits a branch of {full}, whose default branch is not known")',
+     [OT(OD_NOT_READ, "default-branch-not-known")]),
+    ("a trigger not evaluated leaves no note", ODM,
+     '                    "caveat": gate == NOT_EVALUATED if caveat is None else caveat})',
+     '                    "caveat": False if caveat is None else caveat})', [OT(OD_NOT_READ, "other-branch")]),
+    ("the source line leaves out what an OIDC trust rests on", GHC,
+     '"the protection of branches other than the default branch, and who', '"the protection of other branches, and who',
+     [OT(OD_NOT_READ, "other-branch"), OT(OD_NOT_READ, "tag")]),
+    ("StringNotLike read as StringLike", ODM, 'HANDLED = ("StringEquals", "StringLike")',
+     'HANDLED = ("StringEquals", "StringLike", "StringNotLike")', [OT(OD_FORM, "operator")]),
+    ("a set operator read as handled", ODM, 'HANDLED = ("StringEquals", "StringLike")',
+     'HANDLED = ("StringEquals", "StringLike", "ForAnyValue:StringLike")', [OT(OD_FORM, "set-operator")]),
+    ("another condition key skipped without a note", ODM, "                if k in auds:\n",
+     "                if k in auds or k not in subs:\n", [OT(OD_FORM, "other-key")]),
+    ("a subject in another template form admits nothing", ODM, "                    if not got and custom_form(subject):",
+     "                    if False:", [OT(OD_FORM, "custom-template")]),
+    ("a form after the repository admits nothing", ODM,
+     "    if not out and _more_claims(subject, states):", "    if False:",
+     [OT(OD_FORM, "form-after-repository")] + [OT(OD_MORE, c) for c in OD_MORE_CASES]),
+    ("a subject that goes on past a branch or a tag admits nothing", ODM,
+     '        if ref is None or ":" in rest[len(ref):]:', "        if ref is None:",
+     [OT(OD_MORE, c) for c in OD_MORE_CASES[:3]]),
+    ("a wildcard across the colon after the repository read as naming it", ODM,
+     '        if subject.value[i - 1:i] != ":":\n            continue\n', "", [OT(OD_MORE, c) for c in OD_MORE_CASES]),
+    ("a branch git refuses with nothing after it read as another form", ODM,
+     '        if ref is None or ":" in rest[len(ref):]:', "        if True:",
+     [OT(OD_MORE, c) for c in OD_MORE_CASES] + [OT(OD_EQ)]),
+    ("a Deny for every principal not read", ODM, '            if effect != "Allow" and _every_principal(st):',
+     "            if False:", [OT(OD_EVERY)]),
+    ("a Deny for Principal * not read", ODM, '    if "NotPrincipal" in st or principal == "*":',
+     '    if "NotPrincipal" in st:', [OT(OD_EVERY)]),
+    ("a NotPrincipal Deny not read", ODM, '    if "NotPrincipal" in st or principal == "*":',
+     '    if principal == "*":', [OT(OD_EVERY)]),
+    ("a list of principals that holds * not read", ODM, 'v == "*" or (isinstance(v, list) and "*" in v)',
+     'v == "*"', [OT(OD_EVERY)]),
+    ("a Deny for one principal read as one for every principal", ODM,
+     "    return isinstance(principal, dict) and any(", "    return True or any(", [OT(OD_EVERY)]),
+    ("a Deny for every principal makes a trust with no GitHub statement a GitHub trust", ODM,
+     '    return sorted(out + anyone, key=lambda s: s["statement"]) if out else []',
+     '    return sorted(out + anyone, key=lambda s: s["statement"])', [OT(OD_EVERY)]),
+    # Slice 4 review: controls the build's tests did not hold.
+    ("a condition key matched only in its own letter case", ODM, "                k = str(key).lower()\n",
+     "                k = str(key)\n", [OT(OD_PROVIDER)]),
+    ("StringEquals reads ? as a wildcard", ODM, 'elif (not literal and p == "?") or p == c', 'elif p == "?" or p == c',
+     [OT(OD_EQ)]),
+    ("a literal * may match nothing", ODM, "    while todo and not literal:\n", "    while todo:\n", [OT(OD_EQ)]),
+    ("an empty branch name read as a name", ODM, '        rests = {r for r in rests if r and ":" not in r}',
+     '        rests = {r for r in rests if ":" not in r}', [OT(OD_EQ)]),
+    ("REPO: in capitals read as another template form", ODM, 'subject.value.lower().startswith("repo:")',
+     'subject.value.startswith("repo:")', [OT(OD_CASE)]),
+    ("an environment name read as a git ref", ODM, "    names = subject.names(envs)\n",
+     "    names = subject.refs(envs)\n", [OT(OD_ENV, "absent-with-a-space")]),
+    ("a statement with no condition on sub leaves its edges' wildcards empty", ODM,
+     "            wild.add(f\"repositories of any owner (trust statement {st['statement']})\")\n", "",
+     [OT(OD_OUTSIDE)]),
+    ("an account the model holds matched only in its own letter case", ODM,
+     "                elif login.lower() not in accounts:", "                elif login not in accounts:",
+     [OT(OD_OUTSIDE)]),
+    ("a role with no GitHub trust reads as not known with no GitHub state", PL,
+     "if accounts or not trust else None", "if accounts else None", [OT(OD_OUTSIDE)]),
+    ("an Effect that is neither Allow nor Deny read as Allow", ODM,
+     '        if effect != "Allow":\n            out.append(', '        if effect == "Deny":\n            out.append(',
+     [OT(OD_NARROW)]),
+    ("the last wildcard taken for the first", ODM, "    return min(hits) if hits else None",
+     "    return max(hits) if hits else None", [OT(OD_WILD, "question-mark")]),
+    ("a condition not evaluated leaves an open gate open", ODM, '            if narrowed and h["gate"] == OPEN:',
+     "            if False:", [OT(OD_NARROW)]),
+    ("a Deny statement does not narrow other statements", ODM,
+     '    denied = [n for s in trust if s["effect"] != "Allow" for n in s["not_evaluated"]]', "    denied = []",
+     [OT(OD_NARROW)]),
+    ("a Deny statement dropped", ODM, '        if effect != "Allow":\n            out.append(',
+     '        if effect != "Allow":\n            continue\n            out.append(', [OT(OD_NARROW)]),
+    ("a Deny statement read as trusting any repository", ODM,
+     '    for st in trust:\n        if st["effect"] != "Allow":\n            continue\n        if st["groups"] is None:\n'
+     "            out.add(",
+     '    for st in trust:\n        if st["groups"] is None:\n            out.add(', [OT(OD_NARROW)]),
+    ("a provider whose name starts with GitHub's read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None',
+     "    return path if path.startswith(ISSUER) else None", [OT(OD_PROVIDER)]),
+    ("any OIDC provider read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None', "    return path",
+     [OT(OD_PROVIDER)]),
+    ("an enterprise issuer not read as GitHub", ODM,
+     '    return path if path == ISSUER or path.startswith(ISSUER + "/") else None',
+     "    return path if path == ISSUER else None", [OT(OD_PROVIDER)]),
+    ("any action read as AssumeRoleWithWebIdentity", ODM,
+     "    return _strings(action) and any(action_matches(a, WEB_IDENTITY) for a in _list(action))",
+     "    return _strings(action)", [OT(OD_PROVIDER)]),
+    ("NotAction read as no action", ODM, '        if "NotAction" in st and "Action" not in st:\n            notes.append',
+     "        if False:\n            notes.append", [OT(OD_PROVIDER), OT(OD_IRSA_ONLY, "not-action")]),
+    ("a name in another letter case not matched", ODM,
+     '        states = after_repository(subject, repo["attrs"], fold=True)\n', "        states = frozenset()\n",
+     [OT(OD_CASE)]),
+    ("a name in another letter case read as open", ODM,
+     "        gate = NOT_EVALUATED if (folded or unknown_form) and gate == OPEN else gate\n",
+     "        gate = NOT_EVALUATED if unknown_form and gate == OPEN else gate\n", [OT(OD_CASE), OT(OD_ID_FORM)]),
+    ("a condition on sub that admits nothing ignored", ODM,
+     "                if not group:\n                    hits = None\n                    break",
+     "                if not group:\n                    continue", [OT(OD_GROUPS)]),
+    ("two conditions on sub read one at a time without a note", ODM, '            if len(st["groups"]) > 1:',
+     "            if False:", [OT(OD_GROUPS)]),
+    ("a repository the model does not hold not named", ODM, "                if colon:\n                    out.add(",
+     "                if False:\n                    out.add(", [OT(OD_OUTSIDE)]),
+    ("an account the model does not hold not named", ODM,
+     "                elif login.lower() not in accounts:", "                elif False:", [OT(OD_OUTSIDE)]),
+    ("every repository of an account the model holds named", ODM,
+     "                elif login.lower() not in accounts:", "                elif True:", [OT(OD_OUTSIDE)]),
+    ("other owners read as an account", ODM,
+     '                if len(head) <= len("repo:") or not slash:\n                    out.add(f"repositories of other owners',
+     '                if False:\n                    out.add(f"repositories of other owners', [OT(OD_OUTSIDE)]),
+    ("a statement with no condition on sub not named", ODM, OD_ANY_OWNER, "            continue", [OT(OD_OUTSIDE)]),
+    ("a subject in another template form read as an owner", ODM,
+     '                if custom_form(subject):\n                    out.add(f"subjects in a form',
+     '                if False:\n                    out.add(f"subjects in a form', [OT(OD_OUTSIDE)]),
+    ("a name the model holds not matched whole", ODM,
+     "                if _held(head, repos):\n                    continue\n", "", [OT(OD_HOSTILE), OT(OD_OUTSIDE)]),
+    ("what a trust admits outside the model read as known with no GitHub state", PL,
+     '            outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts) if accounts or not trust else None',
+     '            outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts)',
+     [OT(OD_OUTSIDE), f"{UNK}::{OD_OUTSIDE_UNK}"]),
+    ("a posture finding does not name the items of the attr it tests", V2 + "posture.py",
+     '            notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]', "            pass",
+     [OT(OD_OUTSIDE)]),
+    ("a filter on what a trust admits outside the model does not rest on GitHub", SCHEMA,
+     '    ("iam_role", "github_trust_outside"): ("github.state",),\n}', "}", [OT(OD_ASK)]),
+    ("deploys_to rests on the AWS collector only", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
+     '    "deploys_to": ("aws.state",),', [OT(OD_ASK), OT(OD_PAIR)]),
+    ("deploys_to declared the other way round", SCHEMA, '                   (("repository", "iam_role"),)),',
+     '                   (("iam_role", "repository"),)),',
+     [OT(OD_PAIR), T("test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_join", ASK)]),
+    ("deploys_to linked only after an AWS snapshot", PL,
+     "        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     "        if aws_collector.SOURCE in admitted:\n            self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     [OT(OD_ORDER)]),
+    ("deploys_to dated by the AWS and k8s snapshots", PL, "        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
+     "        self.link_deploys(self._link_time(at))", [OT(OD_ORDER)]),
+    ("a deploys_to edge the trust no longer admits kept", PL,
+     '            if e["source"] == "link" and e["id"] not in keep and self.store.delete_edge(e["id"], at):\n'
+     '                delta.edge("deploys_to")',
+     '            if False:\n                delta.edge("deploys_to")', [OT(OD_ORDER)]),
+    ("the loader takes any test of the deploy gate", RULES, '                if c["attr"] == DEPLOY_GATE["attr"]:',
+     "                if False:", [OT(OD_LOADER)]),
+    ("the loader takes eq on the deploy gate", RULES, "                    _need(c == DEPLOY_GATE, rule,",
+     '                    _need(c == DEPLOY_GATE or c["op"] == "eq", rule,', [OT(OD_LOADER)]),
+    # Slice 4 rework: the subject form of each repository.
+    ("a subject form kept from an earlier read read as known", ODM,
+     '    return (not not_known("repository", "oidc_immutable_subject", attrs)\n'
+     '            and isinstance(attrs.get("oidc_subject_prefix"), str))',
+     '    return isinstance(attrs.get("oidc_subject_prefix"), str)', [OT(OD_FORM_KEPT)]),
+    ("a known subject form ignored", ODM, "    if form_known(attrs):\n        return subject.read(",
+     "    if False:\n        return subject.read(", [OT(OD_ID_FORM), OT(OD_NAME_FORM)]),
+    ("a known subject form read as the name form", ODM,
+     '        return subject.read(subject.start(), attrs["oidc_subject_prefix"] + ":", fold)',
+     "        return subject.read(subject.start(), f\"repo:{attrs['name']}:\", fold)",
+     [OT(OD_ID_FORM), OT(OD_NAME_FORM), OT(OD_HOSTILE)]),
+    ("a form not read not read in the ID form", ODM,
+     '    return frozenset(subject.read(subject.start(), f"repo:{full}:", fold)) | frozenset(subject.read(ids, ":", fold))',
+     '    return frozenset(subject.read(subject.start(), f"repo:{full}:", fold))',
+     [OT(OD_FORM_UNREAD, c) for c in ("not-read", "prefix-of-the-other-form")]),
+    ("a form not read not read in the name form", ODM,
+     '    return frozenset(subject.read(subject.start(), f"repo:{full}:", fold)) | frozenset(subject.read(ids, ":", fold))',
+     '    return frozenset(subject.read(ids, ":", fold))',
+     [OT(OD_FORM_UNREAD, c) for c in ("not-read", "prefix-of-the-other-form")] + [OT(OD_FORM_KEPT)]),
+    ("an ID that is not known read as one digit", ODM, "            todo = nxt - out\n", "            todo = set()\n",
+     [OT(OD_FORM_UNREAD, "not-read")]),
+    ("a subject matched in a form not read read as open", ODM,
+     "        gate = NOT_EVALUATED if (folded or unknown_form) and gate == OPEN else gate\n",
+     "        gate = NOT_EVALUATED if folded and gate == OPEN else gate\n",
+     [OT(OD_FORM_UNREAD, "not-read"), OT(OD_FORM_KEPT), OT(OD_CLOSED_FORM)]),
+    ("a closed gate made not evaluated by a form not read", ODM,
+     "        gate = NOT_EVALUATED if (folded or unknown_form) and gate == OPEN else gate\n",
+     "        gate = NOT_EVALUATED if (folded or unknown_form) and gate != NOT_EVALUATED else gate\n",
+     [OT(OD_CLOSED_FORM)]),
+    ("an edge does not say the subject form was not read", ODM,
+     "    if not form_known(repo[\"attrs\"]):\n        marks.add(", "    if False:\n        marks.add(",
+     [OT(OD_FORM_UNREAD, "not-read"), OT(OD_CLOSED_FORM)]),
+    ("a repository with no list of unread parts read as read", ODM,
+     "    return not isinstance(unread, list) or part in unread",
+     "    return isinstance(unread, list) and part in unread", [OT(OD_NO_LIST)]),
+    # Slice 4 rework: kept checks of the default branch.
+    ("default branch checks kept from an earlier read read as current", ODM,
+     '    if any(_unread(attrs, p) for p in PART_ATTRS[("repository", "default_branch_checks")]):',
+     "    if False:", [OT(OD_CHECKS_KEPT), OT(OD_NO_LIST), OT(OD_NOT_READ, "checks-not-read-in-the-last-snapshot")]),
+    ("only the protection part counted for kept checks", ODM,
+     '    if any(_unread(attrs, p) for p in PART_ATTRS[("repository", "default_branch_checks")]):',
+     '    if any(_unread(attrs, p) for p in ("branch",)):', [OT(OD_CHECKS_KEPT)]),
+    ("only the rules part counted for kept checks", ODM,
+     '    if any(_unread(attrs, p) for p in PART_ATTRS[("repository", "default_branch_checks")]):',
+     '    if any(_unread(attrs, p) for p in ("branch_rules",)):', [OT(OD_CHECKS_KEPT)]),
+    # Slice 4 rework: the environment gate.
+    ("environments not read read as current", ODM, '    if _unread(repo["attrs"], CHILD_PARTS["environment"]):',
+     "    if False:", [OT(OD_ENV, "not-read"), OT(OD_ENV_KEPT), OT(OD_NO_LIST)]),
+    ("a missing environment read as closed", ODM,
+     '        return OPEN, ("the repository has no environment of that name,',
+     '        return CLOSED, ("the repository has no environment of that name,',
+     [OT(OD_ENV, "absent"), OT(OD_ENV, "absent-with-a-space")]),
+    ("required reviewers not read", ODM, '    if rules is not None and "required_reviewers" in rules:',
+     "    if False:", [OT(OD_ENV, "required-reviewers"), OT(OD_ENV, "other-letter-case")]),
+    ("protected branches only not read", ODM, "    if protected is True:\n        return CLOSED",
+     "    if False:\n        return CLOSED", [OT(OD_ENV, "protected-branches-only")]),
+    ("custom branch policies read as open", ODM,
+     '        return NOT_EVALUATED, ("only the branches its custom deployment branch policies',
+     '        return OPEN, ("only the branches its custom deployment branch policies', [OT(OD_ENV, "custom-policies")]),
+    ("custom branch policies read past", ODM,
+     "    if custom is True:\n        return NOT_EVALUATED", "    if False:\n        return NOT_EVALUATED",
+     [OT(OD_ENV, "custom-policies")]),
+    ("an environment whose rules were not read read as open", ODM,
+     "    if rules is None or protected is None or custom is None:", "    if False:",
+     [OT(OD_ENV, "rules-not-read")]),
+    ("an environment with no protection read as closed", ODM,
+     '    return OPEN, "it requires no reviewer and lets every branch deploy"',
+     '    return CLOSED, "it requires no reviewer and lets every branch deploy"', [OT(OD_ENV, "no-protection")]),
+    ("environment names matched in their own letter case", ODM,
+     'if str(e["attrs"].get("name")).lower() == name.lower()', 'if str(e["attrs"].get("name")) == name',
+     [OT(OD_ENV, "other-letter-case")]),
+    ("a closed gate's reason not written", ODM,
+     '            "closed_by": sorted({h["text"] for h in found if h["gate"] == CLOSED}),', '            "closed_by": [],',
+     [OT(OD_ENV, "required-reviewers"), OT(OD_ENV, "protected-branches-only")]),
+    # Slice 4 rework: a subject in the ID form whose IDs differ from the model's.
+    ("IDs that differ not named", ODM,
+     '                    if form_known(a) and a["oidc_immutable_subject"] is True:\n                        out.add(',
+     '                    if False:\n                        out.add(', [OT(OD_IDS, "repository"), OT(OD_IDS, "owner")]),
+    ("IDs kept from an earlier read compared", ODM,
+     '                    if form_known(a) and a["oidc_immutable_subject"] is True:\n                        out.add(',
+     '                    if a["oidc_immutable_subject"] is True:\n                        out.add(',
+     [OT(OD_IDS, c) for c in ("repository", "owner")]),
+    ("the name form held for a repository in the immutable form only by its IDs", ODM,
+     '    return any(h.startswith(f"repo:{a[\'name\'].lower()}:")\n               or (',
+     "    return any(False\n               or (", [OT(OD_NAME_FORM)]),
+    ("a held repository's prefix not read", ODM,
+     '               or (form_known(a) and h.startswith(a["oidc_subject_prefix"].lower() + ":")) for a in repos)',
+     "               for a in repos)", [OT(c, x) for c, x in ((OD_IDS, "repository"), (OD_IDS, "owner"))]),
+    ("a held repository's prefix matched in its own letter case", ODM,
+     'h.startswith(a["oidc_subject_prefix"].lower() + ":")', 'h.startswith(a["oidc_subject_prefix"] + ":")',
+     [OT(OD_IDS, "repository")]),
+    ("an owner ID that differs not named", ODM,
+     "                elif at and login.lower() in owner_ids and oid not in owner_ids[login.lower()]:",
+     "                elif False:", [OT(OD_IDS, "owner-wildcard")]),
+    ("owner IDs taken from a form not read", ODM,
+     '        m = ID_SEGMENT.fullmatch(a["oidc_subject_prefix"] + ":") if form_known(a) else None',
+     '        m = ID_SEGMENT.fullmatch(str(a["oidc_subject_prefix"]) + ":")', [OT(OD_IDS, "owner-wildcard")]),
+    ("an owner with an ID read as an account the model does not hold", ODM,
+     '                login, at, oid = owner.partition("@")', '                login, at, oid = owner, "", ""',
+     [OT(OD_IDS, c) for c in ("repository", "owner", "owner-wildcard")]),
+    # Slice 4 rework: a trust policy that cannot be read (slice 2i's rule).
+    ("a trust document that cannot be read read as no GitHub trust", ODM,
+     '    if not isinstance(doc, dict) or not isinstance(doc.get("Statement"), (dict, list)):\n        return None',
+     '    if not isinstance(doc, dict) or not isinstance(doc.get("Statement"), (dict, list)):\n        return []',
+     [OT(OD_UNREAD, "not-json"), OT(OD_UNREAD, "no-statement")]),
+    ("a missing Statement read as an empty one", ODM, 'not isinstance(doc.get("Statement"), (dict, list))',
+     'not isinstance(doc.get("Statement", []), (dict, list))', [OT(OD_UNREAD, "no-statement")]),
+    ("a statement that is not an object read past", ODM,
+     "    if not all(isinstance(st, dict) for st in sts):\n        return None",
+     "    sts = [st for st in sts if isinstance(st, dict)]", [OT(OD_UNREAD, "statement-not-an-object")]),
+    ("an Action that is not a string read past", ODM,
+     '        if effect != "Deny" and not (_strings(st.get("Action")) or ("NotAction" in st and "Action" not in st)):\n'
+     "            return None", '        if False:\n            return None',
+     [OT(OD_UNREAD, "action-not-a-string"), OT(OD_UNREAD, "no-action")]),
+    ("an Action of a Deny for the GitHub provider checked", ODM,
+     '        if effect != "Deny" and not (_strings(st.get("Action"))', '        if not (_strings(st.get("Action"))',
+     [OT(OD_SUBSET)]),
+    ("an Effect not understood read as a Deny", ODM,
+     '        if effect not in ("Allow", "Deny") and _may_allow(st):\n            return None',
+     '        if False:\n            return None', [OT(OD_UNREAD, "effect-not-understood")]),
+    ("an Effect not understood on another action read as not readable", ODM,
+     '        if effect not in ("Allow", "Deny") and _may_allow(st):', '        if effect not in ("Allow", "Deny"):',
+     [OT(OD_SUBSET), OT(OD_NARROW)]),
+    ("a Condition that is not an object read as none", ODM,
+     "        if not isinstance(condition, dict):\n            return None",
+     "        if not isinstance(condition, dict):\n            condition = {}", [OT(OD_UNREAD, "condition-not-an-object")]),
+    ("an operator block that is not an object read past", ODM,
+     "            if not isinstance(block, dict):\n                return None",
+     "            if not isinstance(block, dict):\n                continue", [OT(OD_UNREAD, "operator-not-an-object")]),
+    ("a sub value that is not a string read past", ODM,
+     '                elif str(key).endswith(":sub") and not _strings(value):', "                elif False:",
+     [OT(OD_UNREAD, "sub-not-a-string")]),
+    ("a Federated principal that is not a list iterated", ODM,
+     "        named = federated if isinstance(federated, list) else [federated]", "        named = _list(federated)",
+     [OT(OD_FEDERATED)]),
+    ("a sub condition under another operator read as not readable", ODM,
+     '                elif str(key).endswith(":sub") and not _strings(value):',
+     '                elif str(key).endswith(":sub") and (not _strings(value) or op not in HANDLED):',
+     [OT(OD_IRSA_ONLY, "other-operator")]),
+    ("a statement with no condition on sub read as admitting nothing", ODM,
+     '        out.append({"statement": n, "effect": "Allow", "groups": groups or None,',
+     '        out.append({"statement": n, "effect": "Allow", "groups": groups,', [OT(OD_IRSA_ONLY, "no-sub")]),
+    ("a sub key in another letter case with a value not a string read as not readable", ODM,
+     '                elif str(key).endswith(":sub") and not _strings(value):',
+     "                elif k in subs and not _strings(value):", [OT(OD_SUBSET)]),
+    ("a wildcard principal read past", ODM,
+     '            if _wildcard(principal) and effect != "Deny" and (not _strings(st.get("Action")) or _may_allow(st)):',
+     "            if False:", [OT(OD_UNREAD, "wildcard-principal")]),
+    ("a wildcard principal for any action read as not readable", ODM,
+     '            if _wildcard(principal) and effect != "Deny" and (not _strings(st.get("Action")) or _may_allow(st)):',
+     '            if _wildcard(principal) and effect != "Deny":', [OT(OD_SUBSET)]),
+    ("a Deny for every principal read as not readable", ODM,
+     '            if _wildcard(principal) and effect != "Deny" and (', '            if _wildcard(principal) and (',
+     [OT(OD_SUBSET)]),
+    ("a trust that cannot be read read as no GitHub trust by the linker", PL,
+     '            trust = role["attrs"].get("github_trust")\n',
+     '            trust = role["attrs"].get("github_trust") or []\n',
+     [OT(OD_KEEP), OT(OD_UNREAD, "not-json")]),
+    ("kept edges not marked", PL, '                    attrs = oidc.unread(e["attrs"], role["attrs"].get("arn"))',
+     '                    attrs = e["attrs"]', [OT(OD_KEEP)]),
+    ("kept edges dropped", PL, "                    keep.add(xid)\n                    if changed:",
+     "                    if changed:", [OT(OD_KEEP)]),
+    ("an edge kept to a repository the model no longer holds", PL,
+     '                    if self.store.entity(e["src"]) is None:\n                        continue\n', "", [OT(OD_KEEP)]),
+    ("what an unreadable trust admits outside the model read as nothing", PL,
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):',
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": []}):',
+     [OT(OD_KEEP), OT(OD_UNREAD, "not-json")]),
+    ("a kept edge's gate left as it was", ODM, '    return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],',
+     '    return {**attrs, "reasons": [], "closed_by": [],', [OT(OD_KEEP)]),
+    ("a kept edge keeps its reasons", ODM, '    return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],',
+     '    return {**attrs, "gate": NOT_EVALUATED,', [OT(OD_KEEP)]),
+    ("a kept edge's triggers left as they were", ODM,
+     '            "triggers": [{**t, "gate": NOT_EVALUATED} for t in attrs.get("triggers") or []],',
+     '            "triggers": attrs.get("triggers") or [],', [OT(OD_KEEP)]),
 ]
 # Slice 2i: a trust policy that cannot be read keeps the path open, noted.
 MUTANTS += [
@@ -2277,7 +2739,448 @@ MUTANTS += [
      '              " (not in this export)",\n', "", [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
     ("the source line leaves out the custom branch policies", GHC,
      '              "the branch name patterns of custom deployment branch policies and the reviewers of environments"\n'
-     '              " (not in this export)")', '              )', [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+     '              " (not in this export)",\n', '', [T(f"{GH_SOURCE_LINE}[organization]", GH)]),
+]
+# Slice 3c: ask names a GitHub list it could not read, for each child type its query can reach.
+MUTANTS += [
+    ("the find type reaches no list", ASKS, '    types = {q["find"]}\n', "    types = set()\n",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(GH_NO_PARTS_LIST, GH), T(GH_DELETED, GH), T(GH_HOSTILE_3C, GH), T(GH_NO_NAME, GH)]),
+    ("a query with no walk reaches each type its find type's edges join", ASKS, '    types = {q["find"]}\n',
+     '    types = {q["find"]} | {p[1] for _, pairs in EDGE_MEANINGS.values() for p in pairs or () if p[0] == q["find"]}\n',
+     [T(f"{GH_NO_NOTE}[repository-attrs]", GH)]),
+    ("only the types the last step ends at reach a list", ASKS, "        types.update(far)\n", "        types = set(far)\n",
+     [T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("the types a step ends at reach no list", ASKS, "        types.update(far)\n", "        pass\n",
+     [T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("a step's to type ignored for the lists", ASKS, '        far = [s["to"]] if s.get("to") else',
+     "        far = [p[1 - near] for p in pairs] if s.get(\"to\") else", [T(f"{GH_NO_NOTE}[walk-to-workflows]", GH)]),
+    ("every list named whatever types the query reaches", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})", "    parts = sorted(set(CHILD_PARTS.values()))",
+     [T(f"{GH_NO_NOTE}[{c}]", GH) for c in NO_NOTE_CASES] + [T(GH_EVERY_UNREAD, GH)]),
+    ("the lists of a repository named in reverse order", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS}, reverse=True)", [T(GH_EVERY_UNREAD, GH)]),
+    ("a repository with no list of unread parts not named", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if isinstance(unread, list) and p in unread]", [T(GH_NO_PARTS_LIST, GH)]),
+    ("every list of every repository named, read or not", ASKS, " if not isinstance(unread, list) or p in unread]", "]",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_NO_PARTS_LIST, GH),
+      T(GH_EVERY_UNREAD, GH)]),
+    ("only the first repository named", ASKS, '    for repo in store.entities("repository"):\n',
+     '    for repo in store.entities("repository")[:1]:\n', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_EVERY_UNREAD, GH)]),
+    ("only the first list of a repository named", ASKS, "for p in parts if not", "for p in parts[:1] if not",
+     [T(GH_EVERY_UNREAD, GH)]),
+    ("a deleted repository named", ASKS, 'store.entities("repository")',
+     "[store.entity(r[0], True) for r in store.db.execute(\"SELECT id FROM entities WHERE type='repository' ORDER BY id\")]",
+     [T(GH_DELETED, GH)]),
+    ("the result holds no unread list", ASKS, '            "unread_lists": unread_lists(store, q)}',
+     '            "unread_lists": []}', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH),
+                                       T(GH_ENV_KEPT_ASK, GH), T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH),
+                                       T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
+    ("CHILD_PARTS leaves out rulesets", SCHEMA, '    "ruleset": "rulesets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("CHILD_PARTS leaves out deploy keys", SCHEMA, '    "deploy_key": "deploy_keys",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH), T(GH_WRITE_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out Actions secrets", SCHEMA, '    "actions_secret": "secrets",\n', "", [T(GH_CHILD_PARTS, GH)]),
+    ("Actions secrets listed by the deploy keys", SCHEMA, '    "actions_secret": "secrets",\n',
+     '    "actions_secret": "deploy_keys",\n', [T(GH_CHILD_PARTS, GH), T(f"{GH_NO_NOTE}[secrets]", GH)]),
+    ("CHILD_PARTS leaves out workflows", SCHEMA, '    "workflow": "workflows",\n', "",
+     [T(GH_CHILD_PARTS, GH), T(GH_EVERY_UNREAD, GH)]),
+    ("CHILD_PARTS leaves out environments", SCHEMA, '    "environment": "environments",\n}', "}",
+     [T(GH_CHILD_PARTS, GH), T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_ENV_KEPT_ASK, GH)]),
+    ("CHILD_PARTS names the repository as a child", SCHEMA, '    "environment": "environments",\n}',
+     '    "environment": "environments",\n    "repository": "environments",\n}', [T(GH_CHILD_PARTS, GH)]),
+    ("an unread list not noted", CLI, UNREAD_NOTE_3C, "",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH), T(GH_ENV_KEPT_ASK, GH),
+      T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("an unread list noted but the answer not counted as not evaluated", CLI,
+     UNREAD_NOTE_3C + "        for line in held:\n",
+     UNREAD_NOTE_3C.replace("        held += [", "        unread = [") + "        for line in held + unread:\n",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_ENV_UNREAD}[environments]", GH)]),
+    ("an unread list's note names the repository's entity ID", CLI,
+     "{_repository_name(store, u['repository'])}", "{u['repository']}",
+     [T(f"{GH_ENV_UNREAD}[environments]", GH), T(GH_HOSTILE_3C, GH)]),
+    ("an unread list's note names the part by its key", CLI, "{PARTS[u['part']]}", "{u['part']}",
+     [T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH)]),
+    ("ask's notes printed unescaped", CLI, '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
+     '        for line in held:\n            print(f"note: {line}")\n        if held:', [T(GH_HOSTILE_3C, GH)]),
+    ("a repository with no name named None", CLI, "name if isinstance(name, str) else rid)", "name)",
+     [T(GH_NO_NAME, GH)]),
+    ("ask's help leaves out an unread list", CLI,
+     ' not current or a GitHub list"\n                                     " the last snapshot could not read, or a row',
+     ' not current, or a row', [T(GH_HELP_3C, GH)]),
+]
+# The 3c review: a repository name in a note that is long or not text, where a walk is after a step,
+# unread_parts of another shape, and a query with no walk from a type that no list holds.
+MUTANTS += [
+    ("a long repository name not cut in an unread list's note", CLI,
+     "    return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]",
+     "    return name if isinstance(name, str) else rid", [T(f"{GH_LONG_NAME}[spaces]", GH), T(f"{GH_LONG_NAME}[escapes]", GH)]),
+    ("a repository name cut short of the limit", CLI, "NOTE_NAME_LIMIT = 300\n", "NOTE_NAME_LIMIT = 299\n",
+     [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+    ("the walk is still at every type it was at before a step", ASKS, "        at = set(far)\n",
+     "        at = at | set(far)\n", [T(GH_WALK_AT, GH)]),
+    ("unread_parts of another shape read as a list", ASKS, "if not isinstance(unread, list) or p in unread]",
+     "if unread is None or p in unread]", [T(f"{GH_PARTS_NOT_LIST}[text]", GH), T(f"{GH_PARTS_NOT_LIST}[object]", GH)]),
+    ("a type that no part lists counted as listed by the rulesets", ASKS,
+     "    parts = sorted({CHILD_PARTS[t] for t in types if t in CHILD_PARTS})",
+     '    parts = sorted({CHILD_PARTS.get(t, "rulesets") for t in types})',
+     [T(f"{GH_NO_WALK_NO_LIST}[repository]", GH), T(f"{GH_NO_WALK_NO_LIST}[github_account]", GH)]),
+    ("a repository name that is not text shown as given", CLI, "name if isinstance(name, str) else rid)",
+     "name if name is not None else rid)", [T(f"{GH_NAME_NOT_TEXT}[number]", GH), T(f"{GH_NAME_NOT_TEXT}[list]", GH)]),
+    ("ask's notes cut shorter than a note on a long name", CLI,
+     '        for line in held:\n            print(f"note: {term(line)}")\n',
+     '        for line in held:\n            print(f"note: {term(line, 200)}")\n', [T(f"{GH_LONG_NAME}[spaces]", GH)]),
+]
+# The slice 4 review of the rework: a gate's note cut before its reason, and controls with no test.
+MUTANTS += [
+    ("a finding note cut at 400 characters", V2 + "render.py", "NOTE_LIMIT = 1500\n", "NOTE_LIMIT = 400\n",
+     [OT(OD_LONG, c) for c in ("absent-environment", "checks-not-read", "other-letter-case")]),
+    ("a repository name not cut in a gate's text", ODM, '    full = repo["attrs"]["name"][:NAME_LIMIT]\n',
+     '    full = repo["attrs"]["name"]\n', [OT(OD_LONG, "name-of-2000-characters")]),
+    ("a default branch name not cut in a gate's text", ODM, "    shown = None if branch is None else branch[:200]\n",
+     "    shown = branch\n", [OT(OD_LONG, "default-branch-of-2000-characters")]),
+    ("a role's ARN not cut in a kept edge's note", ODM, "{str(arn)[:ARN_LIMIT]}", "{arn}",
+     [OT(OD_LONG, "arn-of-2000-characters")]),
+    ("a trust subject not cut in a gate's text", ODM, '        self.text = f"{op}:{value[:200]}"',
+     '        self.text = f"{op}:{value}"', [OT(OD_LONG, "default-branch-of-2000-characters")]),
+    ("an environment name not cut in a gate's text", ODM, "admits the environment {name[:200]} of {full}",
+     "admits the environment {name} of {full}", [OT(OD_LONG, "environment-of-2000-characters")]),
+    ("a branch name not cut in a gate's text", ODM, "admits the branch {name[:200]} of {full}",
+     "admits the branch {name} of {full}", [OT(OD_LONG, "branch-of-2000-characters")]),
+    ("a tag name not cut in a gate's text", ODM, "admits the tag {name[:200]} of {full}", "admits the tag {name} of {full}",
+     [OT(OD_LONG, "tag-of-2000-characters")]),
+    ("an Effect not cut in the note of a statement for the GitHub provider", ODM,
+     "a {str(effect)[:20]} statement for the GitHub provider", "a {str(effect)} statement for the GitHub provider",
+     [OT(OD_LONG, "effect-of-2000-characters")]),
+    ("an Effect not cut in the note of a statement for every principal", ODM,
+     "a {str(effect)[:20]} statement for every principal", "a {str(effect)} statement for every principal",
+     [OT(OD_LONG, "effect-for-every-principal-of-2000-characters")]),
+    ("children of any type read as environments", PL, 'if v is not None and v["type"] == "environment"]',
+     "if v is not None]", [OT(OD_CHILD)]),
+    ("an empty list of sub values read as a subject that admits nothing", ODM,
+     "if k in subs and op in HANDLED and _strings(value) and _list(value):",
+     "if k in subs and op in HANDLED and _strings(value):", [OT(OD_FORM, "empty-list")]),
+    ("a deploys_to edge's wildcards not an attr a rule may test", SCHEMA, '    "deploys_to": ("gate", "wildcards"),',
+     '    "deploys_to": ("gate",),', [OT(OD_WILD_ATTR)]),
+    ("an Action list must hold only the web identity action", ODM,
+     "return _strings(action) and any(action_matches(a, WEB_IDENTITY) for a in _list(action))",
+     "return _strings(action) and all(action_matches(a, WEB_IDENTITY) for a in _list(action))", [OT(OD_PROVIDER)]),
+    ("the sub key of an issuer matched in the letter case of its ARN", ODM,
+     'groups, subs = [], {f"{p.lower()}:sub" for p in providers}', 'groups, subs = [], {f"{p}:sub" for p in providers}',
+     [OT(OD_PROVIDER)]),
+    ("a held name with other IDs matched in its own letter case", ODM,
+     'same = [a for a in repos if m and a["name"].lower() == f"{m.group(1)}/{m.group(3)}".lower()]',
+     'same = [a for a in repos if m and a["name"] == f"{m.group(1)}/{m.group(3)}"]',
+     [OT(OD_IDS, "repository-in-another-letter-case")]),
+    ("REPO: in capitals with a wildcard read as another template form", ODM,
+     '    return not subject.read(subject.start(), "repo:", fold=True)', '    return not subject.read(subject.start(), "repo:")',
+     [OT(OD_CASE)]),
+]
+# Slice 7: a Falco feed read from a cluster.
+FA = "tests/test_v2_falco.py"
+EVENTS = V2 + "collectors/events.py"
+DETECT = V2 + "detect.py"
+EXPORT_MAIN = "src/codeguardian/export/__main__.py"
+DETECTIONS = V2 + "rules/detections.toml"
+FA_RUNS = "test_falco_export_runs_one_logs_call_of_the_listed_form"
+FA_OPTION = "test_falco_export_refuses_an_option_value_that_does_not_fit"
+FA_RUN = "test_run_refuses_a_logs_call_that_is_not_the_listed_form"
+FA_SHIPPED = "test_falco_export_writes_the_shipped_fixture_from_the_recorded_logs"
+FA_LINES = "test_lines_that_are_not_alerts_are_counted_and_not_passed_on"
+FA_FAILED = "test_failed_logs_call_stops_the_export_and_leaves_an_earlier_one_whole"
+FA_EMPTY = "test_export_with_no_log_line_says_it_shows_nothing"
+FA_SECOND = "test_a_second_export_adds_only_new_alerts_and_lists_both_runs"
+FA_EARLIER = "test_an_earlier_export_that_is_not_whole_or_of_another_cluster_is_refused"
+FA_FOLLOW = "test_watch_follow_reads_alerts_as_the_export_appends_them"
+FA_NO_POD = "test_alert_that_names_no_pod_opens_det_rt_003_and_holds_the_pod_rules"
+FA_POD = "test_the_same_alert_with_its_pod_joins_the_pod_and_fires_its_rule_not_det_rt_003"
+FA_PRIORITY = "test_det_rt_003_opens_for_warning_or_higher_and_a_priority_not_read"
+FA_ANY = "test_a_wildcard_detection_sees_every_action_of_its_source_only"
+FA_NOTES = "test_notes_of_a_detection_keep_each_records_note"
+FA_HOSTILE = "test_hostile_output_or_cmdline_cannot_forge_an_alert_or_a_line"
+FA_CHAIN = "test_recorded_feed_joins_the_chain_pod_and_its_incident"
+FA_LINK = "test_the_alert_file_is_added_to_in_place_never_through_a_link"
+FA_RANGE = "test_the_time_range_ends_after_the_logs_were_read"
+FA_NAMESPACES = ("namespace-option", "namespace-capitals", "namespace-with-an-option")
+FA_SELECTORS = ("selector-not-equal", "selector-option", "selector-with-an-option", "selector-of-eleven")
+FA_NOT_SET = ("pod-null", "namespace-null", "pod-missing", "fields-missing", "fields-a-list")
+FA_HIGH = ("emergency", "alert", "critical", "error", "warning")
+FA_LOW = ("notice", "informational", "info", "debug")
+FA_UNKNOWN = ("unknown-name", "a-number", "empty")
+FA_LOGS_LINE = ('    return (len(argv) == 11 and list(argv[:3]) == ["kubectl", "logs", "--namespace"]\n'
+                '            and NAMESPACE.fullmatch(argv[3]) is not None and argv[4] == "--selector"\n'
+                '            and SELECTOR.fullmatch(argv[5]) is not None and argv[6] == "--since-time"\n'
+                '            and SINCE.fullmatch(argv[7]) is not None and tuple(argv[8:]) == LOGS_FLAGS)\n')
+FA_POD_LINE = ('    elif isinstance(ns, str) and isinstance(pod, str) and K8S_NAMESPACE.fullmatch(ns) and'
+               ' K8S_POD.fullmatch(pod):\n')
+FA_LOOKUP = ('        for rule in [*self.detections.get((ev["source"], ev["action"]), []),\n'
+             '                     *self.detections.get((ev["source"], R.ANY_ACTION), [])]:\n')
+FA_PRIORITIES = ('FALCO_PRIORITIES = {"emergency": True, "alert": True, "critical": True, "error": True, "warning": True,\n'
+                 '                    "notice": False, "informational": False, "info": False, "debug": False}\n')
+
+
+def FT(name, case=None):
+    return f"{FA}::{name}" + (f"[{case}]" if case else "")
+
+
+def _priorities(level, value):
+    return FA_PRIORITIES.replace(f'"{level}": {not value}', f'"{level}": {value}')
+
+
+MUTANTS += [
+    # The one kubectl logs call, whole.
+    ("kubectl logs with any arguments on the read-only list", EXPORT, "        return _logs_allowed(argv)\n",
+     "        return True\n", [FT(FA_RUN, c) for c in ("follow", "no-tail", "one-pod", "cut-short")]),
+    ("kubectl logs not on the read-only list at all", EXPORT,
+     '    if tuple(argv[:2]) == ("kubectl", "logs"):\n        return _logs_allowed(argv)\n', "", [FT(FA_RUNS)]),
+    ("a logs call cut short read past its end", EXPORT, "    return (len(argv) == 11 and list(argv[:3])",
+     "    return (list(argv[:3])", [FT(FA_RUN, "cut-short")]),
+    ("any first option in the place of --namespace", EXPORT,
+     'list(argv[:3]) == ["kubectl", "logs", "--namespace"]', 'list(argv[:2]) == ["kubectl", "logs"]',
+     [FT(FA_RUN, "context-for-namespace")]),
+    ("a namespace of any form in the logs call", EXPORT, "            and NAMESPACE.fullmatch(argv[3]) is not None and",
+     "            and", [FT(FA_RUN, "namespace-list")]),
+    ("any option in the place of --selector", EXPORT, ' and argv[4] == "--selector"\n', "\n",
+     [FT(FA_RUN, "context-for-selector")]),
+    ("a selector of any form in the logs call", EXPORT, "            and SELECTOR.fullmatch(argv[5]) is not None and",
+     "            and", [FT(FA_RUN, "selector-with-an-option")]),
+    ("any option in the place of --since-time", EXPORT, ' and argv[6] == "--since-time"\n', "\n",
+     [FT(FA_RUN, "since-for-since-time")]),
+    ("a start time of any form in the logs call", EXPORT, "            and SINCE.fullmatch(argv[7]) is not None and",
+     "            and", [FT(FA_RUN, "time-not-as-written")]),
+    ("any last three flags in the logs call", EXPORT, " and tuple(argv[8:]) == LOGS_FLAGS)\n", " and len(argv[8:]) == 3)\n",
+     [FT(FA_RUN, "all-containers"), FT(FA_RUN, "tail-10")]),
+    ("a namespace may hold capitals", EXPORT, '_NAMESPACE = r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"',
+     '_NAMESPACE = r"[A-Za-z0-9](?:[-A-Za-z0-9]{0,61}[A-Za-z0-9])?"', [FT(FA_OPTION, "namespace-capitals")]),
+    ("a selector of eleven requirements", EXPORT, "(?:,{_REQUIREMENT}){{0,9}}", "(?:,{_REQUIREMENT}){{0,10}}",
+     [FT(FA_OPTION, "selector-of-eleven")]),
+    # The export's own checks, before any call.
+    ("the export does not check the namespace", EXPORT,
+     '    if not NAMESPACE.fullmatch(namespace):\n        raise ExportError("the namespace is not a Kubernetes'
+     ' namespace name (a DNS label)")\n', "", [FT(FA_OPTION, c) for c in FA_NAMESPACES]),
+    ("the export does not check the selector", EXPORT,
+     '    if not SELECTOR.fullmatch(selector):\n        raise ExportError("the selector is not one to ten key=value'
+     ' label requirements")\n', "", [FT(FA_OPTION, c) for c in FA_SELECTORS]),
+    ("--since passed on as typed", EXPORT, "        start = ts(since)\n", "        start = since\n",
+     [FT(FA_OPTION, "since-text"), FT(FA_OPTION, "since-without-a-zone")]),
+    ("--since after the export time taken", EXPORT,
+     '    if start > first:\n        raise ExportError(f"--since {start} is after the export time {first}")\n', "",
+     [FT(FA_OPTION, "since-after-now")]),
+    ("a cluster name with a newline taken", EXPORT, "    if not 0 < len(cluster) <= 253 or not cluster.isprintable():",
+     "    if not 0 < len(cluster) <= 253:", [FT(FA_OPTION, "cluster-with-a-newline")]),
+    ("an empty cluster name taken", EXPORT, "    if not 0 < len(cluster) <= 253 or", "    if not len(cluster) <= 253 or",
+     [FT(FA_OPTION, "cluster-empty")]),
+    ("the time range ends before the logs were read", EXPORT,
+     "    until = clock.now()  # after the call, so the range holds every line it can have read\n",
+     "    until = first\n", [FT(FA_RANGE)]),
+    # Lines that are not alerts.
+    ("a carriage return ends a log line", EXPORT, '    lines = stdout.split(b"\\n")\n',
+     "    lines = stdout.splitlines()\n", [FT(FA_HOSTILE)]),
+    ("U+2028 and U+0085 end a log line", EXPORT, '    lines = stdout.split(b"\\n")\n',
+     '    lines = [x.encode() for x in stdout.decode("utf-8", "replace").splitlines()]\n', [FT(FA_HOSTILE)]),
+    ("the empty piece after the last newline counted as a line", EXPORT,
+     '    if lines[-1] == b"":\n        lines.pop()\n', "", [FT(FA_SHIPPED), FT(FA_EMPTY)]),
+    ("JSON nested too deep stops the export", EXPORT, "    except (ValueError, RecursionError):\n        return None\n",
+     "    except ValueError:\n        return None\n", [FT(FA_LINES)]),
+    ("a JSON value that is not an object read as an alert", EXPORT, "    if not isinstance(obj, dict) or not all(",
+     "    if not all(", [FT(FA_LINES)]),
+    ("rule, output and priority need not be text", EXPORT,
+     " or not all(isinstance(obj.get(k), str) for k in TEXT_KEYS) or not obj[", " or not obj[", [FT(FA_LINES)]),
+    ("output need not be text", EXPORT, 'TEXT_KEYS = ("rule", "output", "priority")', 'TEXT_KEYS = ("rule", "priority")',
+     [FT(FA_LINES)]),
+    ("priority need not be text", EXPORT, 'TEXT_KEYS = ("rule", "output", "priority")', 'TEXT_KEYS = ("rule", "output")',
+     [FT(FA_LINES)]),
+    ("an empty rule name read as an alert", EXPORT, ' for k in TEXT_KEYS) or not obj["rule"]:', " for k in TEXT_KEYS):",
+     [FT(FA_LINES)]),
+    ("a time that cannot be read passed on", EXPORT,
+     '    try:\n        ts(obj.get("time"))\n    except ValueError:\n        return None\n', "", [FT(FA_LINES)]),
+    ("an object the parser takes as another source passed on", EXPORT,
+     '    return obj if detect(obj) == "k8s.runtime" else None\n', "    return obj\n", [FT(FA_LINES)]),
+    ("lines that are not alerts not counted", EXPORT, "            not_alerts += 1\n", "", [FT(FA_LINES), FT(FA_SHIPPED)]),
+    ("the alert written as it came, not sorted", EXPORT, 'json.dumps(alert, sort_keys=True, separators=(",", ":"))',
+     'json.dumps(alert, separators=(",", ":"))', [FT(FA_SHIPPED)]),
+    ("an alert written with characters outside ASCII", EXPORT, 'json.dumps(alert, sort_keys=True, separators=(",", ":"))',
+     'json.dumps(alert, sort_keys=True, separators=(",", ":"), ensure_ascii=False)', [FT(FA_HOSTILE)]),
+    ("the export prints no count of lines that are not alerts", EXPORT_MAIN,
+     "            print(f\"{r['not_alerts']} of {r['log_lines']} log lines were not Falco alerts and were not passed on\")\n",
+     "", [FT(FA_LINES)]),
+    ("no word when kubectl printed nothing", EXPORT_MAIN, '            if not r["log_lines"]:\n',
+     "            if False:\n", [FT(FA_EMPTY)]),
+    # A second export adds to the first.
+    ("an alert already in the file added again", EXPORT,
+     "        if text in seen:\n            repeats += 1\n            continue\n", "", [FT(FA_SECOND)]),
+    ("the alerts of the earlier export not looked at", EXPORT,
+     '    return m, {line + b"\\n" for line in data.split(b"\\n")}\n', "    return m, set()\n", [FT(FA_SECOND)]),
+    ("the earlier runs dropped from the manifest", EXPORT, '    runs = [*(before["runs"] if before else []),\n',
+     "    runs = [\n", [FT(FA_SECOND)]),
+    ("the file written over, not added to", EXPORT, "os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW",
+     "os.O_WRONLY | os.O_TRUNC | os.O_CREAT | os.O_NOFOLLOW", [FT(FA_SECOND), FT(FA_FOLLOW)]),
+    ("a short write taken as whole", EXPORT, "        while view:\n            view = view[os.write(fd, view):]\n",
+     "        os.write(fd, view)\n", [FT(FA_SHIPPED)]),
+    ("the alert file readable by others", EXPORT, "os.O_NOFOLLOW, 0o600)", "os.O_NOFOLLOW, 0o644)", [FT(FA_SHIPPED)]),
+    ("the manifest hashes only the new lines", EXPORT,
+     '                "files": {FALCO_FILE: sha256(data_path.read_bytes())}}', '                "files": {FALCO_FILE:'
+     ' sha256(b"".join(new))}}', [FT(FA_SECOND)]),
+    ("the manifest counts only the last run", EXPORT, '                "alerts": sum(r["alerts"] for r in runs),',
+     '                "alerts": len(new),', [FT(FA_SECOND)]),
+    ("the file created before the call", EXPORT,
+     "    before, seen = _falco_before(data_path, manifest_path, cluster)\n",
+     '    before, seen = _falco_before(data_path, manifest_path, cluster)\n    _append(data_path, b"")\n', [FT(FA_FAILED)]),
+    # An earlier export that is not whole, or of another cluster.
+    ("a file that does not match its manifest added to", EXPORT,
+     "    if m.get(\"files\") != {FALCO_FILE: sha256(data)}:\n", "    if False:\n", [FT(FA_EARLIER, "file-changed")]),
+    ("an earlier export with one of its two files read as none", EXPORT,
+     "    if not data_path.exists() and not manifest_path.exists():\n",
+     "    if not data_path.exists() or not manifest_path.exists():\n",
+     [FT(FA_EARLIER, "manifest-missing"), FT(FA_EARLIER, "file-missing")]),
+    ("a file that cannot be read stops the export with a traceback", EXPORT,
+     "    except (OSError, ValueError) as exc:\n        raise ExportError(f\"{what} has no readable",
+     "    except ValueError as exc:\n        raise ExportError(f\"{what} has no readable",
+     [FT(FA_EARLIER, "manifest-missing"), FT(FA_EARLIER, "file-missing")]),
+    ("alerts of another cluster added to", EXPORT, '    if m.get("cluster") != cluster:\n', "    if False:\n",
+     [FT(FA_EARLIER, "other-cluster")]),
+    ("a manifest of another kind added to", EXPORT, ' or m.get("kind") != "falco" \\\n', " \\\n",
+     [FT(FA_EARLIER, "not-a-falco-manifest")]),
+    ("a manifest of another format added to", EXPORT, ' or m.get("format") != FORMAT or', " or",
+     [FT(FA_EARLIER, "other-format")]),
+    ("a manifest that is not an object read", EXPORT, "    if not isinstance(m, dict) or m.get(", "    if m.get(",
+     [FT(FA_EARLIER, "manifest-a-list")]),
+    ("a manifest with no list of runs read", EXPORT, '            or not isinstance(m.get("runs"), list) \\\n', "",
+     [FT(FA_EARLIER, "runs-missing")]),
+    ("runs whose counts are not numbers read", EXPORT,
+     '            or not all(isinstance(r, dict) and isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"),'
+     ' int)\n                       for r in m["runs"]):\n', "            :\n", [FT(FA_EARLIER, "runs-not-counts")]),
+    ("alerts added through a link", EXPORT, "    if data_path.is_symlink():\n", "    if False:\n", [FT(FA_LINK)]),
+    ("the append follows a link", EXPORT, "os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW",
+     "os.O_WRONLY | os.O_APPEND | os.O_CREAT", [FT(FA_LINK)]),
+    # watch --follow.
+    ("watch passes on a line before its newline", CLI, '                if part.endswith(newline):\n',
+     "                if True:\n", [FT(FA_FOLLOW)]),
+    ("a last line with no newline dropped at the end of the input", CLI,
+     "                last, part = part, newline[:0]\n                if last:\n                    yield _decoded(last)\n",
+     "                part = newline[:0]\n", [FT(FA_FOLLOW)]),
+    ("a last line kept when watch ends", CLI, '                last, part = part, newline[:0]\n', "                last = part\n",
+     [FT(FA_FOLLOW)]),
+    ("no word on an unfinished last line", CLI,
+     '        if part:\n            print("note: the last line had no newline yet, so it was not read", file=sys.stderr)\n',
+     "", [FT(FA_FOLLOW)]),
+    # An alert that names no pod, and DET-RT-003.
+    ("a detection that matches every action never run", PL, FA_LOOKUP,
+     '        for rule in self.detections.get((ev["source"], ev["action"]), []):\n',
+     [FT(FA_NO_POD, "pod-null"), FT(FA_PRIORITY, "warning"), FT(FA_CHAIN)]),
+    ("a detection that matches every action matches none", DETECT,
+     '(m["actions"] != [R.ANY_ACTION] and ev["action"] not in m["actions"])', 'ev["action"] not in m["actions"]',
+     [FT(FA_ANY), FT(FA_NO_POD, "pod-null")]),
+    ("* beside other actions taken", RULES,
+     '        _need(ANY_ACTION not in m["actions"] or m["actions"] == [ANY_ACTION], rule,',
+     "        _need(True, rule,", [FT(FA_ANY)]),
+    ("a record's notes not on its detection", DETECT, '"notes": list(ev["attrs"].get("notes") or []),',
+     '"notes": [],', [FT(FA_NO_POD, c) for c in ("pod-null", "fields-a-list", "pod-not-a-name")]
+     + [FT(FA_PRIORITY, "unknown-name")]),
+    ("a later record drops an earlier record's note", PL,
+     '                f = {**f, "notes": list(old["notes"]) + [n for n in f["notes"] if n not in old["notes"]]}\n',
+     "                f = dict(f)\n", [FT(FA_NOTES)]),
+    ("one note twice on a detection", PL, ' + [n for n in f["notes"] if n not in old["notes"]]}', ' + f["notes"]}',
+     [FT(FA_NOTES)]),
+    ("DET-RT-003 opens for an alert that names its pod", DETECTIONS,
+     '  { attr = "pod_named", op = "eq", value = false },\n', "", [FT(FA_POD, "token-read"), FT(FA_CHAIN)]),
+    ("DET-RT-003 opens for every priority", DETECTIONS, '  { attr = "warning_or_higher", op = "eq", value = true },\n',
+     "", [FT(FA_PRIORITY, c) for c in FA_LOW]),
+    ("every alert read as naming no pod", EVENTS, '"pod_named": actor is not None,', '"pod_named": False,',
+     [FT(FA_POD, "token-read")]),
+    ("a pod name with a hyphen read as not a Kubernetes name", EVENTS,
+     'K8S_POD = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?',
+     'K8S_POD = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9]*[a-z0-9])?', [FT(FA_POD, "token-read"), FT(FA_POD, "shell")]),
+    ("<NA> read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = (None, "")',
+     [FT(FA_NO_POD, "pod-na"), FT(FA_NO_POD, "namespace-na")]),
+    ("an empty name read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = (None, "<NA>")',
+     [FT(FA_NO_POD, "pod-empty")]),
+    ("a null name read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = ("", "<NA>")',
+     [FT(FA_NO_POD, c) for c in FA_NOT_SET]),
+    ("an alert needs both names missing to name no pod", EVENTS,
+     "    if ns in FALCO_NOT_SET or pod in FALCO_NOT_SET:\n", "    if ns in FALCO_NOT_SET and pod in FALCO_NOT_SET:\n",
+     [FT(FA_NO_POD, "pod-null"), FT(FA_NO_POD, "namespace-null")]),
+    ("output fields left out read as not an object", EVENTS, "    if fields is None:\n        fields = {}\n    elif",
+     "    if", [FT(FA_NO_POD, "fields-missing")]),
+    ("output fields that are not an object read as fields", EVENTS,
+     "    elif not isinstance(fields, dict):\n        fields, notes = {}, [NO_FIELDS]\n", "",
+     [FT(FA_NO_POD, "fields-a-list")]),
+    ("a pod name of any form", EVENTS, " and K8S_POD.fullmatch(pod):\n", ":\n", [FT(FA_NO_POD, "pod-not-a-name")]),
+    ("a namespace of any form", EVENTS, " and K8S_NAMESPACE.fullmatch(ns) and", " and",
+     [FT(FA_NO_POD, "namespace-not-a-name")]),
+    ("a pod name that is not text matched", EVENTS, FA_POD_LINE,
+     "    elif K8S_NAMESPACE.fullmatch(ns) and K8S_POD.fullmatch(pod):\n", [FT(FA_NO_POD, "pod-a-number")]),
+    ("a pod name that is not a Kubernetes name noted as none", EVENTS, "        notes.append(BAD_POD)\n",
+     "        notes.append(NO_POD)\n", [FT(FA_NO_POD, c) for c in ("pod-not-a-name", "namespace-not-a-name", "pod-a-number")]),
+    ("a priority in capitals not read", EVENTS, "FALCO_PRIORITIES.get(priority.lower())", "FALCO_PRIORITIES.get(priority)",
+     [FT(FA_PRIORITY, "warning-in-capitals")]),
+    ("a priority that is not text read as text", EVENTS,
+     " if isinstance(priority, str) else None\n", "\n", [FT(FA_PRIORITY, "a-number")]),
+    ("a priority that cannot be read taken as low", EVENTS, '"warning_or_higher": severe is not False}',
+     '"warning_or_higher": severe is True}', [FT(FA_PRIORITY, c) for c in FA_UNKNOWN]),
+    ("a priority that cannot be read not noted", EVENTS, "    if severe is None:\n        notes.append(BAD_PRIORITY)\n",
+     "", [FT(FA_PRIORITY, c) for c in FA_UNKNOWN]),
+    ("an alert with nothing to note given an empty list of notes", EVENTS,
+     '    if notes:\n        attrs["notes"] = notes\n', '    attrs["notes"] = notes\n',
+     [FT(FA_POD, "token-read"), FT(FA_POD, "shell")]),
+    ("the logs read as text", EXPORT, "capture_output=True, text=not binary,", "capture_output=True, text=True,",
+     [FT(FA_SHIPPED)]),
+    ("kubectl's error text left as bytes", EXPORT,
+     '    stderr = proc.stderr.decode("utf-8", "replace") if binary else proc.stderr\n',
+     "    stderr = proc.stderr\n", [FT(FA_FAILED)]),
+    ("the export prints no count of new alerts", EXPORT_MAIN,
+     "            print(f\"exported {r['alerts']} new Falco alerts of cluster", "            (f\"exported {r['alerts']} new"
+     " Falco alerts of cluster", [FT(FA_SHIPPED)]),
+    *[(f"{level} read as below Warning", EVENTS, FA_PRIORITIES, _priorities(level, False), [FT(FA_PRIORITY, level)])
+      for level in FA_HIGH],
+    *[(f"{level} read as Warning or higher", EVENTS, FA_PRIORITIES, _priorities(level, True), [FT(FA_PRIORITY, level)])
+      for level in FA_LOW],
+]
+# Slice 7, the review: times, text and lines the recorded logs do not hold, and controls with no test.
+FA_NO_UTC = "test_a_time_with_no_utc_time_is_not_an_alert_and_stops_neither_the_export_nor_watch"
+FA_EARLY = "test_a_time_before_the_year_1000_keeps_four_digits_so_string_order_stays_time_order"
+FA_NOT_TEXT = "test_text_that_is_not_unicode_is_replaced_and_costs_neither_the_alert_nor_the_feed"
+FA_UNREADABLE = "test_watch_reads_past_a_line_it_cannot_read_and_a_character_written_in_two"
+FA_TWICE = "test_an_alert_logged_twice_in_one_call_is_added_once"
+MUTANTS += [
+    ("a time with no UTC time stops the reader", SCHEMA,
+     "    try:\n        return dt.astimezone(timezone.utc)\n    except OverflowError as exc:",
+     "    return dt.astimezone(timezone.utc)\n    try:\n        pass\n    except OverflowError as exc:", [FT(FA_NO_UTC)]),
+    ("a year before 1000 written with fewer than four digits", SCHEMA,
+     '    return f"{dt.year:04d}{dt.strftime(TS_FORMAT[2:])}"\n', "    return dt.strftime(TS_FORMAT)\n", [FT(FA_EARLY)]),
+    ("a lone surrogate kept in a record", EVENTS, "    raw = _text_only(raw)\n", "", [FT(FA_NOT_TEXT)]),
+    ("JSON nested too deep stops watch", CLI,
+     '            except RecursionError:\n                bad += 1\n                print("skipped a line of JSON nested too deep'
+     ' to read", file=sys.stderr)\n                continue\n', "", [FT(FA_UNREADABLE)]),
+    ("a file read as text, a piece at a time", CLI,
+     '    stream = sys.stdin if path == "-" else open(path, "rb")\n    newline = b"\\n" if stream is not sys.stdin else "\\n"\n',
+     '    stream = sys.stdin if path == "-" else open(path, encoding="utf-8", errors="surrogateescape")\n'
+     '    newline = "\\n"\n', [FT(FA_UNREADABLE)]),
+    ("a byte that is not UTF-8 stops watch", CLI, 'line.decode("utf-8", "surrogateescape")', 'line.decode("utf-8")',
+     [FT(FA_UNREADABLE)]),
+    ("the same alert twice in one call added twice", EXPORT, "        seen.add(text)\n", "", [FT(FA_TWICE)]),
+    ("the no-log-line word when no alert was new", EXPORT_MAIN, 'if not r["log_lines"]:', 'if not r["alerts"]:',
+     [FT(FA_TWICE)]),
+    ("a run whose not_alerts is not a number read", EXPORT,
+     'isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"), int)', 'isinstance(r.get("alerts"), int)',
+     [FT(FA_EARLIER, "not-alerts-not-a-count")]),
+    ("a selector key prefix of any form", EXPORT,
+     '_REQUIREMENT = rf"(?:{_NAMESPACE}(?:\\.{_NAMESPACE})*/)?{_LABEL}=', '_REQUIREMENT = rf"(?:[^=,]*/)?{_LABEL}=',
+     [FT(FA_OPTION, "selector-prefix-an-option")]),
+    ("a label name that starts with a hyphen", EXPORT, '_LABEL = r"[A-Za-z0-9](?:', '_LABEL = r"[-A-Za-z0-9](?:',
+     [FT(FA_OPTION, "selector-key-an-option")]),
+    ("a namespace option that starts with a hyphen", EXPORT, '_NAMESPACE = r"[a-z0-9](?:', '_NAMESPACE = r"[-a-z0-9](?:',
+     [FT(FA_OPTION, "namespace-short-option")]),
+    ("a cluster name of any length", EXPORT, "if not 0 < len(cluster) <= 253 or", "if not 0 < len(cluster) or",
+     [FT(FA_OPTION, "cluster-too-long")]),
+    ("a start time with any fraction of a second", EXPORT, '\\.[0-9]{6}Z")', '\\.[0-9]{1,9}Z")',
+     [FT(FA_RUN, "time-in-nanoseconds")]),
+    ("a pod name of any length", EVENTS, 'K8S_POD = re.compile(r"(?=.{1,253}$)', 'K8S_POD = re.compile(r"',
+     [FT(FA_NO_POD, "pod-too-long")]),
+    ("a namespace of any length in an alert", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")',
+     'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")', [FT(FA_NO_POD, "namespace-too-long")]),
+    ("a namespace in an alert that starts with a hyphen", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]',
+     'K8S_NAMESPACE = re.compile(r"[-a-z0-9]', [FT(FA_NO_POD, "namespace-with-a-leading-hyphen")]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 
@@ -2295,13 +3198,14 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr and trust test, and every ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC and Falco test, and every ask test
+    since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
-                       (TR, lambda n: True)):
+                       (TR, lambda n: True), (OD, lambda n: True), (FA, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -2327,13 +3231,13 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR], cwd=ROOT, env=env, capture_output=True,
-                               text=True).stdout.split()
-    loose = [n for n in collected if "[" in n and n.startswith((CHAIN, NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR))
-             and n not in named]
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, FA], cwd=ROOT, env=env,
+                               capture_output=True, text=True).stdout.split()
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, FA)
+    loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
-    if any(n.startswith((NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR)) for n in loose):
+    if any(n.startswith(files) for n in loose):
         return 1
     nodes = sorted(named)
     baseline = [n for n in nodes if pytest(n) != 0]
@@ -2362,7 +3266,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr and trust tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC and Falco tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1
