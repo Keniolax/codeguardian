@@ -1002,6 +1002,22 @@ saved answers are written by hand.
 - 843 tests pass (107 for v1, 736 for v2, of which 9 are new for this change). The mutation
   run removes 1010 controls one at a time, the reviewer's included: 1548 mutant-test pairs,
   all caught.
+- A review on 2026-12-06 found one fault, with a name that the fixtures do not hold. A
+  repository name of 2000 characters, more than an export from GitHub holds, cut the words at
+  the end of two notes on a deploy edge. One is the note that the subject form was not read,
+  which every repository the listing left out now gives. The other is the note on a trust
+  statement that reads no condition on the sub claim. Both put the whole name before their own
+  words, and `findings` keeps 1500 characters of a note. Now each note holds the first 300
+  characters of the name, as the other notes of a gate do. A test of each fails without the
+  fix.
+- The review also gave a test to four controls that had none. The mark replaces what the last
+  read left: a repository whose list entry did not say whether it is private, and one whose
+  Actions secrets the last read could not read, each get all nine parts. The mark keeps the
+  notes of that read, so the second keeps its `POST-GH-005`. A user's own listing and a public
+  listing mark the repository as an organisation's listing does.
+- After the review, at commit `cedd9dd`, 850 tests pass (107 for v1, 743 for v2; the review
+  added 6). The mutation run removes 1018 controls one at a time, the reviewer's included:
+  1557 mutant-test pairs, all caught.
 
 A role's trust policy can let GitHub Actions take the role through GitHub's OpenID Connect
 (OIDC) provider. When the model holds an AWS export and a GitHub export, it joins the two.
@@ -1500,6 +1516,10 @@ What was learned:
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same
   repository. Only a test with a hostile name showed it.
+- A limit set in one function does not cover the function beside it. The review of the deploy
+  gate cut the repository name in each note that `admitted()` writes. The two notes that
+  `edge()` writes kept the whole name, so a long name cut their last words. A repository that
+  the listing left out made one of them common.
 - A reader of a live feed must not stop on one line. A Falco time at year 1 with an offset,
   half a surrogate pair in a rule name, a line nested too deep, a byte that is not UTF-8, and
   half a character each stopped the export or `watch` with a traceback. With `--follow`, every
