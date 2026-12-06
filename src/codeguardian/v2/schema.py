@@ -273,7 +273,9 @@ UNKNOWN_ATTRS = {
     ("service_principal", "app_id"): None,
     ("service_principal", "service_principal_type"): None,
     ("service_principal", "account_enabled"): None,
-    # Not known when its roles_unread says the list may not be whole (ROLES_ATTRS).
+    # Not known when its roles_unread says the list may not be whole (ROLES_ATTRS). An
+    # application's is also None when it holds none and may be the application of a service
+    # principal whose appId could not be read (collectors/entra.py).
     ("entra_user", "privileged_roles"): None,
     ("entra_group", "privileged_roles"): None,
     ("entra_application", "privileged_roles"): None,

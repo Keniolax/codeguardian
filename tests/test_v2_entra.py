@@ -467,7 +467,9 @@ def test_objects_whose_app_id_could_not_be_read_are_not_joined(tmp_path, change)
     docs = store.entity(DOCS_APP)["attrs"]
     assert docs["app_id"] == (G("e3") if change == "service-principal" else None)
     assert store.entity(DOCS_SP)["attrs"]["app_id"] == (G("e3") if change == "application" else None)
-    assert docs["privileged_roles"] == [] and store.edges(DOCS_APP, "represents", "in") == []
+    # Not joined, so the application takes none of the roles; but the service principal it
+    # cannot be joined to holds one, so it is not known to hold none (the 2026-12-06 review).
+    assert docs["privileged_roles"] is None and store.edges(DOCS_APP, "represents", "in") == []
 
 
 @pytest.mark.parametrize("end,opens", [("2028-06-01T00:00:00Z", True), ("2027-11-14T09:55:01Z", True),
@@ -1578,12 +1580,19 @@ REACH_ASKS = {
     "a-walk-to-groups": ({"find": "directory_role", "related": [{"edge": "assigned_role", "dir": "in", "to": "entra_group"}]},
                          True),
     "a-walk-with-no-to": ({"find": "directory_role", "related": [{"edge": "assigned_role", "dir": "in"}]}, True),
+    # Groups in the middle of the walk: the roles it ends at are reached through them (the
+    # 2026-12-06 review).
+    "a-walk-through-groups": ({"find": "directory_role", "related": [
+        {"edge": "assigned_role", "dir": "in", "to": "entra_group"},
+        {"edge": "assigned_role", "dir": "out", "to": "directory_role"}]}, True),
     "applications-to-their-service-principals": (
         {"find": "entra_application", "related": [{"edge": "represents", "dir": "in"}]}, True),
-    # Controls: queries that reach no such type.
+    # An application holds the roles of its service principals, which a member list holds (the
+    # 2026-12-06 review; the build had it as a control).
+    "applications": ({"find": "entra_application"}, True),
+    # Controls: queries that reach no type whose roles a member list can leave short.
     "the-tenant": ({"find": "entra_tenant"}, False),
     "roles": ({"find": "directory_role"}, False),
-    "applications": ({"find": "entra_application"}, False),
 }
 
 
@@ -1628,3 +1637,211 @@ def test_the_marks_ask_reads_match_what_the_collector_writes():
     # Every type that holds privileged roles names why they may not be whole.
     assert {t for t, _ in ROLES_ATTRS} == {t for t, v in ENTITY_TYPES.items() if "privileged_roles" in v[2]}
     assert all("roles_unread" in ENTITY_TYPES[t][2] for t, _ in ROLES_ATTRS)
+
+
+# --- the review of 2026-12-06: what an application's roles rest on ------------------------------------
+
+APP_EMPTY = {"find": "entra_application", "where": [{"attr": "privileged_roles", "op": "empty"}]}
+
+
+def _ci_runner_app(data):
+    """An application for ci-runner, whose service principal holds its role through tier0-admins."""
+    data["applications"].append({"application": {"id": G("d4"), "appId": G("e4"), "displayName": "ci-runner-app",
+                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": []})
+
+
+def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_query_for_applications(
+        tmp_path, capsys):
+    # The 403 export alone, with an application for ci-runner. ci-runner may hold its role
+    # through tier0-admins, whose members could not be read, so its application may too: a
+    # query for applications that hold no privileged role names the group and exits 2, as the
+    # same query for service principals does.
+    data = json.loads(ENTRA_403.read_text())
+    _ci_runner_app(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), APP_EMPTY)
+    assert rows == [ask_row(f"entra:entra_application:{G('d4')}")]
+    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    # Control: the full export with the same application, read whole: no note, exit 0, and the
+    # application holds ci-runner's role, so no application holds none.
+    data = fx()
+    _ci_runner_app(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT), name="full"), APP_EMPTY)
+    assert lines == [] and code == 0 and rows == ["- no rows"]
+
+
+def _unused_app(data):
+    """An application that no service principal in the snapshot joins: it holds no role."""
+    data["applications"].append({"application": {"id": G("d9"), "appId": G("e9"), "displayName": "unused-app",
+                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": []})
+
+
+UNUSED_APP = f"entra:entra_application:{G('d9')}"
+# case -> (the change to the full export with unused-app, whether unused-app's empty list is
+# not known)
+LOOSE_CASES = {
+    # Its own appId could not be read: ci-runner and helpdesk-tool, which no application joins,
+    # may be its own, and ci-runner holds a role.
+    "its-own-app-id-not-read": (lambda d: app(d, "unused-app")["application"].update(appId="unused-app"), True),
+    "a-service-principal-that-holds-a-role-and-whose-app-id-is-not-read": (
+        lambda d: sp(d, "docs-sync")["service_principal"].update(appId=None), True),
+    # ci-runner holds no role it found, but the walk stopped past five levels.
+    "a-service-principal-whose-roles-may-not-be-whole-and-whose-app-id-is-not-read": (
+        lambda d: (_chain(d, 6), sp(d, "ci-runner")["service_principal"].update(appId=None)), True),
+    # Controls: helpdesk-tool, read whole, holds no privileged role; its own appId not read, but
+    # only service principals no other application joins may be its own, and they hold no role
+    # (ci-runner out of tier0-admins); and every appId read.
+    "a-service-principal-that-holds-no-role-and-whose-app-id-is-not-read": (
+        lambda d: sp(d, "helpdesk-tool")["service_principal"].update(appId=None), False),
+    "its-own-app-id-not-read-and-no-service-principal-it-may-be-holds-a-role": (
+        lambda d: (app(d, "unused-app")["application"].update(appId="unused-app"),
+                   group(d, "tier0-admins").update(members=[ref("user", "b1")])), False),
+    "every-app-id-read": (lambda d: None, False),
+}
+
+
+@pytest.mark.parametrize("case", list(LOOSE_CASES))
+def test_an_application_that_may_hold_the_roles_of_a_service_principal_it_cannot_be_joined_to_is_not_known(
+        tmp_path, case):
+    change, unknown = LOOSE_CASES[case]
+
+    def edit(data):
+        _unused_app(data)
+        change(data)
+
+    store, _ = built(tmp_path, edit)
+    assert store.entity(UNUSED_APP)["attrs"]["privileged_roles"] == (None if unknown else [])
+    assert marked(store, APP_EMPTY)[UNUSED_APP] == (["privileged_roles"] if unknown else [])
+    # Control: an application that holds a role through its own service principal keeps its
+    # list, read in this snapshot.
+    assert store.entity(DEPLOY_APP)["attrs"]["privileged_roles"] == ["Application Administrator"]
+    assert DEPLOY_APP not in marked(store, APP_EMPTY)
+
+
+def test_a_membership_kept_further_up_the_chain_marks_the_principal(tmp_path, capsys):
+    # ci-runner is a member of nest-1, which is a member of tier0-admins. When the members of
+    # tier0-admins could not be read, nest-1's membership of it is kept, and so ci-runner's role
+    # rests on it, two levels up.
+    data = fx()
+    _chain(data, 2)
+    later = copy.deepcopy(data)
+    group(later, "tier0-admins")["members"] = error()
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == []
+    snap(tmp_path, pipe, later, at=LATER, name="later.json")
+    attrs = store.entity(CI_SP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([PAA], ["kept membership"])
+    assert marked(store, SP_ROLES)[CI_SP] == ["privileged_roles"]
+    # Control: nest-1's own members were read, and it holds no role, so it is not unread.
+    assert store.entity(f"entra:entra_group:{G('c10')}")["attrs"]["members_unread"] is False
+
+
+def test_a_member_list_read_with_a_member_the_collector_does_not_read_is_not_unread(tmp_path, capsys):
+    # tier0-admins lists a member of a type the collector does not read and one the snapshot does
+    # not hold. Its list was read, so ask names no group, though the group notes both.
+    data = json.loads(ENTRA_403.read_text())
+    group(data, "tier0-admins")["members"] = [ref("user", "b1"), ref("user", "b8"),
+                                               {"@odata.type": "#microsoft.graph.contoso", "id": G("98")}]
+    data["conditional_access"] = fx()["conditional_access"]
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    store = Store(db)
+    t0 = store.entity(TIER0)["attrs"]
+    store.close()
+    assert t0["members_unread"] is False and len([n for n in t0["not_evaluated"] if n.startswith("its member ")]) == 2
+    code, lines, rows = ask_entra(tmp_path, capsys, db, SP_EMPTY)
+    assert lines == [] and code == 0 and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+
+
+# case -> the later snapshot's change to the full export: an answer could not be read, and a
+# readable one shows that multi-factor sign-in is required.
+REQUIRED_CASES = {
+    "security-defaults-not-read-and-a-policy-requires-it": lambda d: (
+        d.update(security_defaults=error()), _policy(d, ALL_USERS).update(state="enabled")),
+    "conditional-access-not-read-and-security-defaults-on": lambda d: d.update(
+        security_defaults={"isEnabled": True}, conditional_access=error()),
+}
+
+
+@pytest.mark.parametrize("case", list(REQUIRED_CASES))
+def test_a_readable_answer_that_requires_mfa_decides_though_another_could_not_be_read(tmp_path, case):
+    # The model holds "not required"; the next snapshot shows it required. Nothing is kept, and
+    # POST-ENTRA-003 resolves.
+    store, pipe = built(tmp_path)
+    assert opened(store, "POST-ENTRA-003") == [TENANT]
+    data = fx()
+    REQUIRED_CASES[case](data)
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    t = tenant(store)
+    assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("required", False)
+    assert opened(store, "POST-ENTRA-003") == []
+    assert not any("is kept from an earlier read, as" in n for n in t["not_evaluated"])
+
+
+@pytest.mark.parametrize("depth", [6, 5], ids=["six-levels", "five-levels"])
+def test_an_application_takes_its_service_principals_mark_past_five_levels(tmp_path, depth):
+    # ci-runner's walk to tier0-admins stops past five levels, so its empty list is not known,
+    # and nor is that of its application.
+    store, _ = built(tmp_path, lambda d: (_chain(d, depth), _ci_runner_app(d)))
+    attrs = store.entity(f"entra:entra_application:{G('d4')}")["attrs"]
+    if depth == 6:
+        assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([], ["deeper than 5 levels"])
+        assert marked(store, APP_EMPTY) == {f"entra:entra_application:{G('d4')}": ["privileged_roles"]}
+    else:
+        # Control: within five levels the application holds ci-runner's role, read whole.
+        assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([PAA], [])
+        assert marked(store, APP_EMPTY) == {}
+
+
+SD_FALSE = {"find": "entra_tenant", "where": [{"attr": "security_defaults", "op": "eq", "value": False}]}
+
+
+@pytest.mark.parametrize("case", ["security-defaults-not-read", "conditional-access-not-read"])
+def test_a_kept_answer_keeps_no_security_defaults_value(tmp_path, case):
+    # Only "not required" is kept. Security defaults that could not be read are not known, so ask
+    # marks the tenant for a filter on them, though the earlier read had them off.
+    store, pipe = built(tmp_path)
+    data = fx()
+    if case == "security-defaults-not-read":
+        data["security_defaults"] = error()
+    else:
+        data["conditional_access"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    t = tenant(store)
+    assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not required", True)
+    if case == "security-defaults-not-read":
+        assert t["security_defaults"] is None and marked(store, SD_FALSE) == {TENANT: ["security_defaults"]}
+    else:
+        # Control: security defaults read in this snapshot, off.
+        assert t["security_defaults"] is False and marked(store, SD_FALSE) == {TENANT: []}
+
+
+def test_a_kept_membership_makes_a_list_past_five_levels_not_known_though_it_names_a_role(tmp_path):
+    # ci-runner holds Application Administrator through nest-2, and its walk stops past five
+    # levels. Once the members of nest-1 could not be read, that role rests on a kept membership.
+    def chain(data):
+        _chain(data, 6)
+        data["role_assignments"].append({"principalId": G("c20"), "roleDefinitionId": APP_ADMIN, "directoryScopeId": "/"})
+
+    store, pipe = built(tmp_path, chain)
+    # Control: past five levels alone, a list that names a role is known.
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == ["deeper than 5 levels"]
+    assert marked(store, SP_ROLES)[CI_SP] == []
+    data = fx()
+    chain(data)
+    group(data, "nest-1")["members"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    attrs = store.entity(CI_SP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (["Application Administrator"],
+                                                                  ["deeper than 5 levels", "kept membership"])
+    assert marked(store, SP_ROLES)[CI_SP] == ["privileged_roles"]
+
+
+def test_a_group_whose_members_could_not_be_read_is_marked_whether_or_not_it_holds_a_role(tmp_path):
+    # all-staff holds no privileged role, so ask adds no note for it, but its member list could not
+    # be read, and a query on members_unread finds it.
+    store, _ = built(tmp_path, lambda d: group(d, "all-staff").update(members=error()))
+    assert store.entity(STAFF)["attrs"]["members_unread"] is True
+    assert marked(store, {"find": "entra_group", "where": [{"attr": "members_unread", "op": "eq", "value": True}]}) == {
+        STAFF: []}
+    # Control: tier0-admins, whose members were read.
+    assert store.entity(TIER0)["attrs"]["members_unread"] is False

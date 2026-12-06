@@ -3852,9 +3852,11 @@ R_HELP = "test_ask_help_names_an_entra_group_whose_members_could_not_be_read_und
 R_TABLES = "test_the_marks_ask_reads_match_what_the_collector_writes"
 R_KEPT_CASES = ("service-principals", "users")
 R_REACHED = ("users", "groups", "service-principals", "a-walk-to-groups", "a-walk-with-no-to",
-             "applications-to-their-service-principals")
-R_WALKS = ("a-walk-to-groups", "a-walk-with-no-to", "applications-to-their-service-principals")
-R_NOT_REACHED = ("the-tenant", "roles", "applications")
+             "applications-to-their-service-principals", "applications", "a-walk-through-groups")
+# An application's own type reaches a member list since the review of 2026-12-06, so a walk from
+# applications to their service principals no longer tests the walk.
+R_WALKS = ("a-walk-to-groups", "a-walk-with-no-to", "a-walk-through-groups")
+R_NOT_REACHED = ("the-tenant", "roles")
 R_ROLE_CASES = tuple(f"{t}.privileged_roles" for t in ("entra_user", "entra_group", "entra_application",
                                                          "service_principal"))
 R_NAMES = ("hostile", "escapes", "long")
@@ -3971,9 +3973,9 @@ MUTANTS += [
     ("the result holds no unread member list", ASKS, '"unread_members": unread_members(store, q)}',
      '"unread_members": []}', [ET(R_GROUP_NOTE), ET(R_TWO)] + [ET(R_REACH, c) for c in R_REACHED]),
     ("every query names the groups whose members could not be read", ASKS,
-     "    if reach.isdisjoint(MEMBER_TYPES):\n        return []\n", "", [ET(R_REACH, c) for c in R_NOT_REACHED]),
+     "    if reach.isdisjoint(ROLE_HOLDERS):\n        return []\n", "", [ET(R_REACH, c) for c in R_NOT_REACHED]),
     ("the find type reaches no member list", ASKS, '    reach = {q["find"]}.union(', "    reach = set().union(",
-     [ET(R_GROUP_NOTE)] + [ET(R_REACH, c) for c in ("users", "groups", "service-principals")]),
+     [ET(R_GROUP_NOTE)] + [ET(R_REACH, c) for c in ("users", "groups", "service-principals", "applications")]),
     ("the types a walk ends at reach no member list", ASKS, ".union(*(far for _, _, far in _steps(q)))", ".union()",
      [ET(R_REACH, c) for c in R_WALKS]),
     ("a member list holds no user", ASKS, R_MEMBER_TYPES, _member_types_without("entra_user"),
@@ -4009,6 +4011,88 @@ MUTANTS += [
      '                                     " the last snapshot could not read, or a row',
      '" the last snapshot could not read, or a row', [ET(R_HELP)]),
 ]
+
+# The review of 2026-12-06 of slice 5's rework. Its two faults: an application whose roles a
+# member list that could not be read may leave short, and one that may hold the roles of a service
+# principal it cannot be joined to. Its controls that had no test: a walk through groups, a
+# membership kept further up a chain, an application that takes its service principal's mark past
+# five levels, a member list read with a member the collector does not read, a readable answer that
+# requires multi-factor sign-in beside one that could not be read, security defaults beside a kept
+# answer, both marks on a list that names a role, and a group whose members could not be read that
+# holds no role.
+V_APPS_NOTE = "test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_query_for_applications"
+V_LOOSE = "test_an_application_that_may_hold_the_roles_of_a_service_principal_it_cannot_be_joined_to_is_not_known"
+V_UP = "test_a_membership_kept_further_up_the_chain_marks_the_principal"
+V_READ = "test_a_member_list_read_with_a_member_the_collector_does_not_read_is_not_unread"
+V_NOT_JOINED = "test_objects_whose_app_id_could_not_be_read_are_not_joined"
+V_REQUIRED = "test_a_readable_answer_that_requires_mfa_decides_though_another_could_not_be_read"
+V_APP_DEEPER = "test_an_application_takes_its_service_principals_mark_past_five_levels"
+V_SD = "test_a_kept_answer_keeps_no_security_defaults_value"
+V_BOTH_KNOWN = "test_a_kept_membership_makes_a_list_past_five_levels_not_known_though_it_names_a_role"
+V_NO_ROLE_UNREAD = "test_a_group_whose_members_could_not_be_read_is_marked_whether_or_not_it_holds_a_role"
+L_OWN = "its-own-app-id-not-read"
+L_SP_ROLE = "a-service-principal-that-holds-a-role-and-whose-app-id-is-not-read"
+L_SP_MARK = "a-service-principal-whose-roles-may-not-be-whole-and-whose-app-id-is-not-read"
+L_SP_NONE = "a-service-principal-that-holds-no-role-and-whose-app-id-is-not-read"
+L_OWN_NONE = "its-own-app-id-not-read-and-no-service-principal-it-may-be-holds-a-role"
+L_ALL = "every-app-id-read"
+V_LOOSE_IF = '        loose = [sid for sid, _ in sps if attrs[sid]["app_id"] is None\n'
+V_LOOSE_ANY = 'any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]'
+
+MUTANTS += [
+    ("an application reaches no member list", ASKS, 'ROLE_HOLDERS = MEMBER_TYPES + ("entra_application",)',
+     "ROLE_HOLDERS = MEMBER_TYPES", [ET(R_REACH, "applications"), ET(V_APPS_NOTE)]),
+    ("an application that may hold a loose service principal's roles read as holding none", ENC,
+     '            attrs[aid]["privileged_roles"] = None\n', "            pass\n",
+     [ET(V_NOT_JOINED, c) for c in ("application", "service-principal", "both")]
+     + [ET(V_LOOSE, c) for c in (L_OWN, L_SP_ROLE, L_SP_MARK)]),
+    ("an application whose own appId is not read takes no loose service principal but one whose appId is not read",
+     ENC, '\n                 or (own is None and attrs[sid]["app_id"] not in app_ids)]', "]",
+     [ET(V_LOOSE, L_OWN), ET(V_NOT_JOINED, "application")]),
+    ("only an application whose own appId is not read takes a loose service principal", ENC,
+     V_LOOSE_IF + "                 or (own is None", "        loose = [sid for sid, _ in sps if (own is None",
+     [ET(V_LOOSE, L_SP_ROLE), ET(V_LOOSE, L_SP_MARK), ET(V_NOT_JOINED, "service-principal")]),
+    ("a loose service principal whose roles may not be whole read as holding none", ENC, V_LOOSE_ANY,
+     'any(attrs[s]["privileged_roles"]', [ET(V_LOOSE, L_SP_MARK)]),
+    ("a loose service principal counts whatever it holds", ENC, V_LOOSE_ANY, 'any(True or attrs[s]["roles_unread"]',
+     [ET(V_LOOSE, L_SP_NONE), ET(V_LOOSE, L_OWN_NONE)]),
+    ("an application that holds a role made not known too", ENC, 'if not attrs[aid]["privileged_roles"] and any(',
+     "if any(", [ET(V_LOOSE, L_SP_ROLE)]),
+    ("every service principal loose", ENC, V_LOOSE_IF,
+     '        loose = [sid for sid, _ in sps if True or attrs[sid]["app_id"] is None\n',
+     [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]),
+    ("a service principal another application joins loose for an application whose appId is not read", ENC,
+     'attrs[sid]["app_id"] not in app_ids)]', "True)]", [ET(V_LOOSE, L_OWN_NONE)]),
+    ("a membership kept further up a chain not marked", ENC, "                    why.add(KEPT_MEMBERSHIP)\n",
+     "                    why.add(KEPT_MEMBERSHIP) if g in parents.get(eid, ()) else None\n", [ET(V_UP)]),
+    ("only the last step of a walk reaches a member list", ASKS,
+     '    reach = {q["find"]}.union(*(far for _, _, far in _steps(q)))\n',
+     '    reach = {q["find"]}.union(*([far for _, _, far in _steps(q)][-1:]))\n', [ET(R_REACH, "a-walk-through-groups")]),
+    ("a readable answer that requires it passes on the answers not read", ENC,
+     '        return defaults, "required", []\n', '        return defaults, "required", errors\n',
+     [ET(V_REQUIRED, c) for c in ("security-defaults-not-read-and-a-policy-requires-it",
+                                  "conditional-access-not-read-and-security-defaults-on")]),
+    ("an application takes only its service principals' kept-membership mark", ENC,
+     'for w in attrs[sid]["roles_unread"]})', 'for w in attrs[sid]["roles_unread"] if w == KEPT_MEMBERSHIP})',
+     [ET(V_APP_DEEPER, "six-levels")]),
+    ("an application takes its service principals' marks past five levels whatever they hold", ENC,
+     'for w in attrs[sid]["roles_unread"]})', 'for w in attrs[sid]["roles_unread"] + [DEEPER]})',
+     [ET(V_APP_DEEPER, "five-levels")]),
+    ("security defaults kept with the kept answer", ENC, '        mfa = "not required"\n',
+     '        mfa = "not required"\n        defaults = before["attrs"].get("security_defaults")\n',
+     [ET(V_SD, "security-defaults-not-read")]),
+    ("security defaults read as not known whenever the answer is kept", ENC, '        mfa = "not required"\n',
+     '        mfa = "not required"\n        defaults = None\n', [ET(V_SD, "conditional-access-not-read")]),
+    ("a list that rests on a kept membership and goes past five levels read as known when it names a role", SCHEMA,
+     " or KEPT_MEMBERSHIP in why or ", " or why == [KEPT_MEMBERSHIP] or ", [ET(V_BOTH_KNOWN)]),
+    ("members_unread only for a group that holds a role", ENC, '        attrs[gid]["members_unread"] = gid in kept\n',
+     '        attrs[gid]["members_unread"] = gid in kept and bool(attrs[gid]["privileged_roles"])\n',
+     [ET(V_NO_ROLE_UNREAD)]),
+    ("a member list read with a member noted marked unread", ENC,
+     '        attrs[gid]["members_unread"] = gid in kept\n',
+     '        attrs[gid]["members_unread"] = gid in kept or bool(notes[gid])\n', [ET(V_READ)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

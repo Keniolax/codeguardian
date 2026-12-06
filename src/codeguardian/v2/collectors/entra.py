@@ -30,7 +30,9 @@ What a principal's privileged roles rest on is marked for `ask` (the rework of 2
 each user, group and service principal names in roles_unread why its list may not be whole
 (a membership kept from an earlier read, or groups past MAX_DEPTH levels), an application
 those of its service principals, and each group says in members_unread whether its member
-list could not be read in this snapshot.
+list could not be read in this snapshot. An application that holds no role, and that may be
+the application of a service principal whose appId could not be read and that holds a role
+or may hold one, has privileged_roles None: not known.
 
 When multi-factor sign-in is "not evaluated" only because security defaults or the
 Conditional Access policies answered an error, and the tenant in the model holds "not
@@ -503,6 +505,20 @@ def apply(store, data, at):
                                                  for r in attrs[sid]["privileged_roles"]})
         attrs[aid]["roles_unread"] = sorted({w for sid, _ in sps
                                              if app and attrs[sid]["app_id"] == app for w in attrs[sid]["roles_unread"]})
+    # An appId that could not be read joins nothing, so an application may hold the roles of a
+    # service principal the collector could not join to it: one whose appId could not be read,
+    # or, when its own could not be read, any that no application joins. When such a service
+    # principal holds a privileged role, or its list may not be whole, an application that
+    # holds none is not known to hold none (None, which ask marks); one that holds a role keeps
+    # its list, read in this snapshot.
+    app_ids = {attrs[aid]["app_id"] for aid, _ in apps} - {None}
+    for aid, _ in apps:
+        own = attrs[aid]["app_id"]
+        loose = [sid for sid, _ in sps if attrs[sid]["app_id"] is None
+                 or (own is None and attrs[sid]["app_id"] not in app_ids)]
+        if not attrs[aid]["privileged_roles"] and any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]
+                                                      for s in loose):
+            attrs[aid]["privileged_roles"] = None
     for gid, e in groups:
         attrs[gid]["members_unread"] = gid in kept
         held = attrs[gid]["privileged_roles"]
