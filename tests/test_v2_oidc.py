@@ -1365,3 +1365,46 @@ def test_a_workflow_of_a_repository_does_not_decide_the_gate_of_an_environment_o
     assert deploys(store)[("payments-api", "payments-release")]["reasons"] == [
         f"the trust subject StringEquals:{PAY}:environment:staging admits the environment staging of {ORG}/payments-api,"
         " and it requires no reviewer and lets every branch deploy"]
+
+
+# --- a repository the last listing left out (slice 3d) ---------------------------------------------
+
+LEFT_OUT = GITHUB.parent / "export-left-out.json"
+LEFT_OUT_FORM = (f"the repository's subject form was not read, so each trust subject was matched against both forms of"
+                 f" {ORG}/payments-api, with any IDs")
+
+
+def test_repository_the_listing_left_out_keeps_no_gate_closed(tmp_path):
+    # The case of the design entry of 2026-12-04: the OIDC model, then the GitHub fixture without
+    # the private payments-api. The model keeps its checks, environments and subject form, but the
+    # last snapshot read none of them.
+    store, pipe = oidc_model(tmp_path)
+    pipe.snapshot(github=LEFT_OUT, at=LATER)
+    edges = deploys(store)
+    assert edges[("payments-api", "payments-deploy")]["triggers"] == [
+        {"trigger": "branch", "ref": "main", "gate": "not evaluated"}]
+    assert edges[("payments-api", "payments-deploy")]["not_evaluated"] == [
+        LEFT_OUT_FORM, f"the trust subject StringEquals:{PAY}:ref:refs/heads/main admits main, the default branch of"
+        f" {ORG}/payments-api, and its ruleset rules or branch protection could not be read in the last snapshot, so"
+        " whether a status check is required on it was not read"]
+    assert edges[("payments-api", "payments-release")]["triggers"] == [
+        {"trigger": "environment", "ref": "production", "gate": "not evaluated"}]
+    assert edges[("payments-api", "payments-release")]["not_evaluated"] == [
+        LEFT_OUT_FORM, f"the trust subject StringEquals:{PAY}:environment:production admits the environment production"
+        f" of {ORG}/payments-api, and the environments of the repository could not be read in the last snapshot"]
+    assert all(edges[("payments-api", r)]["closed_by"] == [] for r in ("payments-deploy", "payments-release"))
+    # Missing knowledge does not read as safe: both paths open, each with its gate's note.
+    assert [p for p in paths(store) if p[0] == "payments-api"] == [
+        ("payments-api", "payments-deploy", "example-finance-records"),
+        ("payments-api", "payments-release", "example-finance-records")]
+    assert edges[("payments-api", "payments-release")]["not_evaluated"][1] in notes(store, "payments-api",
+                                                                                    "payments-release")
+    # The kept form is not current, so the name-form subject of org-assets may admit it too.
+    assert edges[("payments-api", "org-assets")]["gate"] == "not evaluated"
+    assert edges[("payments-api", "org-assets")]["not_evaluated"][0] == LEFT_OUT_FORM
+    # Control: with payments-api listed, both stay closed, no path opens, and org-assets admits it not.
+    store, pipe = oidc_model(tmp_path)
+    pipe.snapshot(github=GITHUB, at=LATER)
+    edges = deploys(store)
+    assert [edges[("payments-api", r)]["gate"] for r in ("payments-deploy", "payments-release")] == ["closed"] * 2
+    assert [p for p in paths(store) if p[0] == "payments-api"] == [] and ("payments-api", "org-assets") not in edges
