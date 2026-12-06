@@ -23,7 +23,10 @@ from codeguardian.v2.collectors import CollectorError
 from codeguardian.v2.collectors import entra as entra_collector
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
-from codeguardian.v2.schema import EDGE_MEANINGS, ENTITY_TYPES, FixedClock, edge_sources
+from codeguardian.v2.ask import MEMBER_TYPES
+from codeguardian.v2.ask import run as ask_run
+from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, ROLES_ATTRS, UNKNOWN_ATTRS, FixedClock,
+                                    edge_sources)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, NOW, SNAPSHOT_AT, decisions
@@ -1270,3 +1273,358 @@ def test_loader_takes_a_list_of_types_only_when_each_is_known_and_has_the_attr(n
                                                                  "edge_where": [{"attr": "ingress_from_outside",
                                                                                  "op": "ne", "value": "denied"}]}]}
     assert shadow(validate(gated))["start_where"] == []
+
+
+# --- the rework of 2026-12-06: what ask cannot read as whole, and a kept answer --------------------
+
+ENTRA_403 = ENTRA.parent / "export-403.json"
+ASK_COUNTS = "note: the answer below rests on facts that may not hold now, so it counts as not evaluated"
+PAA = "Privileged Authentication Administrator"
+TIER0_NOTE = (f"note: the members of the group \"tier0-admins\" ({G('c1')}) could not be read in the last snapshot, and"
+              f" it holds {PAA}, so the answer may leave out who holds them through it")
+SP_EMPTY = {"find": "service_principal", "where": [{"attr": "privileged_roles", "op": "empty"}]}
+SP_ROLES = {"find": "service_principal", "where": [{"attr": "privileged_roles", "op": "nonempty"}]}
+MFA_ASK = {"find": "entra_tenant", "where": [{"attr": "mfa_tenant_wide", "op": "eq", "value": "not required"}]}
+KEPT_LINE = "multi-factor sign-in: \"not required\" is kept from an earlier read, as {} could not be read"
+
+
+def entra_db(tmp_path, *snapshots, name="entra"):
+    """A model file that holds each (export, time) in turn, through ingest. An export is a
+    fixture's path, or data to write."""
+    db = str(tmp_path / f"{name}.db")
+    for i, (data, at) in enumerate(snapshots):
+        path = data
+        if isinstance(data, dict):
+            path = tmp_path / f"{name}-{i}.json"
+            path.write_text(json.dumps(data))
+        assert cli(["ingest", "--db", db, "--now", NOW, "--at", at, "--entra", str(path)]) == 0
+    return db
+
+
+def ask_entra(tmp_path, capsys, db, query):
+    """ask with a recorded answer that holds the query: the exit code, the note lines and the row lines."""
+    capsys.readouterr()
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps({"query": {"where": [], "related": [], "limit": 20, **query}, "note": "n"}))
+    code = cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer", str(answer)])
+    lines = capsys.readouterr().out.splitlines()
+    return code, [x for x in lines if x.startswith("note: ")], [x for x in lines if x.startswith("- ")]
+
+
+def ask_row(eid, *attrs):
+    return f"- {render.safe(eid, 300)}" + (f" (not evaluated: {', '.join(attrs)})" if attrs else "")
+
+
+def held_line(n, etype, attr):
+    return (f"note: {n} {etype} {'entity' if n == 1 else 'entities'} could not be evaluated for {attr}, so the answer"
+            " counts as not evaluated")
+
+
+def marked(store, query):
+    """The rows of a query run on the model: entity ID -> the attrs its row is marked with."""
+    return {r["id"]: r["not_evaluated"] for r in ask_run(store, {"where": [], "related": [], **query})["rows"]}
+
+
+def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_and_exits_2(tmp_path, capsys):
+    # The first case of the entry of 2026-12-05: the 403 export alone. The members of tier0-admins,
+    # which holds a privileged role, could not be read, so ci-runner, a member the model has never
+    # read, lists as holding none.
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA_403, SNAPSHOT_AT)), SP_EMPTY)
+    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    assert rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    # Control: the same query on the full export alone gives no note and exits 0.
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), name="full"), SP_EMPTY)
+    assert lines == [] and code == 0 and rows == [ask_row(HELPDESK_SP)]
+
+
+# query -> (its rows after the full export and then the 403 export, the type it finds)
+KEPT_ASKS = {
+    "service-principals": (SP_ROLES, [ask_row(DEPLOY_SP), ask_row(REPORTS_SP), ask_row(DOCS_SP),
+                                      ask_row(CI_SP, "privileged_roles")], "service_principal"),
+    # alice holds Global Administrator herself too: a list that rests in part on a kept
+    # membership is not known, whatever it holds.
+    "users": ({"find": "entra_user", "where": [{"attr": "privileged_roles", "op": "nonempty"}]},
+              [ask_row(ALICE, "privileged_roles"), ask_row(CAROL), ask_row(DAVE)], "entra_user"),
+}
+
+
+@pytest.mark.parametrize("case", list(KEPT_ASKS))
+def test_ask_marks_privileged_roles_that_rest_on_a_kept_membership(tmp_path, capsys, case):
+    # The second case of the entry: the full export, then the 403 export. The model keeps
+    # ci-runner's and alice's membership of tier0-admins from the first read.
+    query, rows_kept, etype = KEPT_ASKS[case]
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), (ENTRA_403, LATER))
+    code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+    assert rows == rows_kept and lines == [TIER0_NOTE, ASK_COUNTS, held_line(1, etype, "privileged_roles")]
+    assert code == 2
+    # Control: the full export ingested twice lists the same rows unmarked, with no note, and exits 0.
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), (ENTRA, LATER), name="twice")
+    code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+    assert rows == [r.split(" (not evaluated")[0] for r in rows_kept] and lines == [] and code == 0
+
+
+# case -> (the depth of ci-runner's chain to tier0-admins, a role for nest-2, ci-runner's roles,
+# its roles_unread)
+DEPTH_CASES = {
+    "six-levels-none-found": (6, None, [], ["deeper than 5 levels"]),
+    "six-levels-a-role-within-five": (6, APP_ADMIN, ["Application Administrator"], ["deeper than 5 levels"]),
+    "five-levels": (5, None, [PAA], []),
+}
+
+
+@pytest.mark.parametrize("case", list(DEPTH_CASES))
+def test_roles_past_five_levels_are_not_known_only_when_none_was_found(tmp_path, case):
+    depth, role, roles, why = DEPTH_CASES[case]
+
+    def edit(data):
+        _chain(data, depth)
+        if role:
+            data["role_assignments"].append({"principalId": G("c20"), "roleDefinitionId": role, "directoryScopeId": "/"})
+
+    store, _ = built(tmp_path, edit)
+    attrs = store.entity(CI_SP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, why)
+    empty, nonempty = marked(store, SP_EMPTY), marked(store, SP_ROLES)
+    if case == "six-levels-none-found":
+        # An empty list from a walk that stopped with groups left says nothing: listed, marked,
+        # for either filter.
+        assert empty[CI_SP] == nonempty[CI_SP] == ["privileged_roles"]
+    else:
+        # Control: a role found within five levels was read in this snapshot, so it is held.
+        assert CI_SP not in empty and nonempty[CI_SP] == []
+    # Control: helpdesk-tool, read whole, holds none.
+    assert empty[HELPDESK_SP] == [] and HELPDESK_SP not in nonempty
+
+
+def test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_replaces_it(tmp_path):
+    def more(data):
+        # deploy-bot's service principal is a member of tier0-admins too; docs-sync's application
+        # and its service principal have an appId the collector cannot read.
+        group(data, "tier0-admins")["members"] += [ref("servicePrincipal", "f1"), ref("servicePrincipal", "f3")]
+        app(data, "docs-sync")["application"]["appId"] = "docs-sync"
+        sp(data, "docs-sync")["service_principal"].pop("appId")
+
+    every = (ALICE, BOB, TIER0, STAFF, DEPLOY_APP, REPORTS_APP, DOCS_APP, DEPLOY_SP, DOCS_SP, CI_SP)
+
+    def marks():
+        return {e: store.entity(e)["attrs"]["roles_unread"] for e in every}
+
+    store, pipe = built(tmp_path, more)
+    assert marks() == dict.fromkeys(every, [])
+    assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
+    data = fx()
+    more(data)
+    group(data, "tier0-admins")["members"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    kept = ["kept membership"]
+    # The members tier0-admins last listed, and deploy-bot's application through its service
+    # principal. An application whose appId could not be read joins no service principal.
+    assert marks() == {**dict.fromkeys(every, []), ALICE: kept, DEPLOY_SP: kept, DOCS_SP: kept, CI_SP: kept,
+                       DEPLOY_APP: kept}
+    assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [True, False]
+    # Control: the list read again replaces both marks.
+    again = fx()
+    more(again)
+    snap(tmp_path, pipe, again, at="2026-11-14T10:05:00Z", name="again.json")
+    assert marks() == dict.fromkeys(every, [])
+    assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
+
+
+def test_a_kept_membership_and_a_chain_past_five_levels_are_both_named_in_order(tmp_path):
+    store, pipe = built(tmp_path, lambda d: _chain(d, 6))
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == ["deeper than 5 levels"]
+    data = fx()
+    _chain(data, 6)
+    group(data, "nest-1")["members"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == ["deeper than 5 levels", "kept membership"]
+    assert marked(store, SP_ROLES)[CI_SP] == ["privileged_roles"]
+
+
+def test_mfa_not_required_is_kept_through_an_answer_that_could_not_be_read_and_marked(tmp_path, capsys):
+    # The kept result of the entry: the full export, the 403 export five minutes later and again,
+    # then the full export. POST-ENTRA-003 stays open throughout, one finding.
+    db = str(tmp_path / "mfa.db")
+    first = None
+    steps = ((ENTRA, SNAPSHOT_AT, False), (ENTRA_403, LATER, True), (ENTRA_403, "2026-11-14T10:05:00Z", True),
+             (ENTRA, "2026-11-14T10:10:00Z", False))
+    for path, at, kept in steps:
+        assert cli(["ingest", "--db", db, "--now", NOW, "--at", at, "--entra", str(path)]) == 0
+        store = Store(db)
+        attrs = store.entity(TENANT)["attrs"]
+        (finding,) = store.findings(rule_id="POST-ENTRA-003")
+        store.close()
+        first = first or finding["finding_id"]
+        assert (attrs["mfa_tenant_wide"], attrs["mfa_kept"]) == ("not required", kept)
+        assert finding["status"] == "open" and finding["finding_id"] == first
+        line = KEPT_LINE.format("Conditional Access policies")
+        assert (line in attrs["not_evaluated"]) is kept and (line in finding["notes"]) is kept
+        code, lines, rows = ask_entra(tmp_path, capsys, db, MFA_ASK)
+        if kept:
+            assert rows == [ask_row(TENANT, "mfa_tenant_wide")] and code == 2
+            assert lines == [held_line(1, "entra_tenant", "mfa_tenant_wide")]
+        else:
+            assert rows == [ask_row(TENANT)] and lines == [] and code == 0
+
+
+# case -> (what the later snapshot changes in the full export, what the kept note names; None
+# when nothing is kept)
+KEPT_MFA_CASES = {
+    "security-defaults-not-read": (lambda d: d.update(security_defaults=error()), "security defaults"),
+    "conditional-access-not-read": (lambda d: d.update(conditional_access=error()), "Conditional Access policies"),
+    "both-not-read": (lambda d: d.update(security_defaults=error(), conditional_access=error()),
+                      "security defaults and Conditional Access policies"),
+    # Controls: a form the collector does not read is a current answer, so nothing is kept.
+    "a-policy-of-a-form-not-read": (lambda d: _policy(d, ALL_USERS).update(state=None), None),
+    "security-defaults-of-a-form-not-read-and-conditional-access-not-read": (
+        lambda d: d.update(security_defaults={"isEnabled": "no"}, conditional_access=error()), None),
+    "security-defaults-not-read-and-a-policy-of-a-form-not-read": (
+        lambda d: (d.update(security_defaults=error()), _policy(d, ALL_USERS).update(state=None)), None),
+}
+
+
+@pytest.mark.parametrize("case", list(KEPT_MFA_CASES))
+def test_only_an_answer_that_could_not_be_read_keeps_not_required(tmp_path, case):
+    edit, what = KEPT_MFA_CASES[case]
+    store, pipe = built(tmp_path)
+    data = fx()
+    edit(data)
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    t = tenant(store)
+    kept = [n for n in t["not_evaluated"] if "is kept from an earlier read, as" in n]
+    if what:
+        assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not required", True)
+        assert kept == [KEPT_LINE.format(what)] and opened(store, "POST-ENTRA-003") == [TENANT]
+        assert KEPT_LINE.format(what) in notes(store, "POST-ENTRA-003", TENANT)
+    else:
+        assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not evaluated", False)
+        assert kept == [] and opened(store, "POST-ENTRA-003") == []
+
+
+def _other_tenant(data):
+    data["organization"]["id"] = G("a2")
+
+
+# case -> the snapshots before the 403 export
+NOT_KEPT_CASES = {
+    "first-read": [],
+    "required-before": [lambda d: d["security_defaults"].update(isEnabled=True)],
+    "not-evaluated-before": ["403"],
+    # The tenant is deleted when the next snapshot is of another tenant.
+    "another-tenant-between": [None, _other_tenant],
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_KEPT_CASES))
+def test_an_answer_that_could_not_be_read_keeps_nothing_unless_the_model_holds_not_required(tmp_path, case):
+    store, pipe = model()
+    times = ["2026-11-14T09:45:00Z", "2026-11-14T09:50:00Z"]
+    for i, edit in enumerate(NOT_KEPT_CASES[case]):
+        data = json.loads(ENTRA_403.read_text()) if edit == "403" else fx()
+        if callable(edit):
+            edit(data)
+        snap(tmp_path, pipe, data, at=times[i], name=f"before-{i}.json")
+    snap(tmp_path, pipe, json.loads(ENTRA_403.read_text()), at=SNAPSHOT_AT, name="403.json")
+    t = tenant(store)
+    assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not evaluated", False)
+    assert opened(store, "POST-ENTRA-003") == []
+    assert not any("is kept from an earlier read, as" in n for n in t["not_evaluated"])
+
+
+@pytest.mark.parametrize("name", [HOSTILE, "\x9b" * 2000, "x" * 2000], ids=["hostile", "escapes", "long"])
+def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_ask_note(tmp_path, capsys, name):
+    data = json.loads(ENTRA_403.read_text())
+    group(data, "tier0-admins")["group"]["displayName"] = name
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
+    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    head = "note: the members of the group "
+    tail = (f" ({G('c1')}) could not be read in the last snapshot, and it holds {PAA}, so the answer may leave out who"
+            " holds them through it")
+    (line,) = lines[:1]
+    assert line.startswith(head) and line.endswith(tail)
+    # The name is quoted and cut, so it stays one value and the note keeps its own words.
+    shown = line[len(head):-len(tail)]
+    assert name.startswith(json.loads(shown)) and len(shown) <= 120 and shown.isascii() and shown.isprintable()
+
+
+def test_each_role_holding_group_whose_members_could_not_be_read_is_named_with_its_roles(tmp_path, capsys):
+    def edit(data):
+        for g in ("tier0-admins", "all-staff"):
+            group(data, g)["members"] = error()
+        data["role_assignments"] += [{"principalId": G("c1"), "roleDefinitionId": GA, "directoryScopeId": "/"},
+                                     {"principalId": G("c2"), "roleDefinitionId": APP_ADMIN, "directoryScopeId": "/"}]
+
+    data = fx()
+    edit(data)
+    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), {"find": "entra_user"})
+    assert lines == [
+        TIER0_NOTE.replace(f"holds {PAA}", f"holds Global Administrator, {PAA}"),
+        f"note: the members of the group \"all-staff\" ({G('c2')}) could not be read in the last snapshot, and it holds"
+        " Application Administrator, so the answer may leave out who holds them through it", ASK_COUNTS]
+    assert code == 2
+    # Control: a group whose members could not be read and that holds no privileged role.
+    data = fx()
+    group(data, "all-staff")["members"] = error()
+    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT), name="staff"),
+                               {"find": "entra_user"})
+    assert lines == [] and code == 0
+
+
+# query -> whether it can reach a type a member list holds
+REACH_ASKS = {
+    "users": ({"find": "entra_user"}, True),
+    "groups": ({"find": "entra_group"}, True),
+    "service-principals": ({"find": "service_principal"}, True),
+    "a-walk-to-groups": ({"find": "directory_role", "related": [{"edge": "assigned_role", "dir": "in", "to": "entra_group"}]},
+                         True),
+    "a-walk-with-no-to": ({"find": "directory_role", "related": [{"edge": "assigned_role", "dir": "in"}]}, True),
+    "applications-to-their-service-principals": (
+        {"find": "entra_application", "related": [{"edge": "represents", "dir": "in"}]}, True),
+    # Controls: queries that reach no such type.
+    "the-tenant": ({"find": "entra_tenant"}, False),
+    "roles": ({"find": "directory_role"}, False),
+    "applications": ({"find": "entra_application"}, False),
+}
+
+
+@pytest.mark.parametrize("case", list(REACH_ASKS))
+def test_a_query_that_can_reach_a_type_a_member_list_holds_names_the_group(tmp_path, case):
+    query, named = REACH_ASKS[case]
+    store, _ = built(tmp_path, lambda d: group(d, "tier0-admins").update(members=error()))
+    result = ask_run(store, {"where": [], "related": [], **query})
+    assert result["unread_members"] == ([{"group": TIER0, "name": "tier0-admins", "roles": [PAA]}] if named else [])
+
+
+def test_entities_written_before_the_rework_are_not_read_whole_but_a_tenant_is_read(tmp_path):
+    # No order of input reaches this: the state is built by hand, as the model of an earlier
+    # version holds it, with no roles_unread, no members_unread and no mfa_kept.
+    store, _ = built(tmp_path)
+    for eid in (CI_SP, TIER0, TENANT):
+        attrs = {k: v for k, v in store.entity(eid)["attrs"].items()
+                 if k not in ("roles_unread", "members_unread", "mfa_kept")}
+        store.set_attrs(eid, attrs)
+    # That code kept memberships it could not read again, so the list may rest on one.
+    assert marked(store, SP_ROLES) == {DEPLOY_SP: [], REPORTS_SP: [], DOCS_SP: [], CI_SP: ["privileged_roles"]}
+    assert ask_run(store, {"find": "entra_user", "where": [], "related": []})["unread_members"] == [
+        {"group": TIER0, "name": "tier0-admins", "roles": [PAA]}]
+    # Control: that code never kept the multi-factor answer, so the tenant's was read.
+    assert marked(store, MFA_ASK) == {TENANT: []}
+
+
+def test_ask_help_names_an_entra_group_whose_members_could_not_be_read_under_exit_2(capsys):
+    with pytest.raises(SystemExit):
+        cli(["ask", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    clause = "a note names an Entra ID group whose members the last snapshot could not read"
+    # Control: it is a reason for exit 2, not for exit 0.
+    assert clause in text.split("2 no answer to act on (", 1)[1] and clause not in text.split("2 no answer", 1)[0]
+
+
+def test_the_marks_ask_reads_match_what_the_collector_writes():
+    assert set(MEMBER_TYPES) == set(entra_collector.MEMBER_TYPES.values())
+    assert DEEPER == f"deeper than {entra_collector.MAX_DEPTH} levels"
+    assert set(KEPT_ATTRS) | set(ROLES_ATTRS) <= set(UNKNOWN_ATTRS)
+    assert all(mark in ENTITY_TYPES[t][2] for (t, _), mark in KEPT_ATTRS.items())
+    # Every type that holds privileged roles names why they may not be whole.
+    assert {t for t, _ in ROLES_ATTRS} == {t for t, v in ENTITY_TYPES.items() if "privileged_roles" in v[2]}
+    assert all("roles_unread" in ENTITY_TYPES[t][2] for t, _ in ROLES_ATTRS)

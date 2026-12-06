@@ -26,6 +26,17 @@ tenant name it, POST-ENTRA-005 opens, and the model keeps the member and owner e
 read for it, so a list it could not read again does not read as emptied. A failed top-level
 list stops the export, so a snapshot without one is refused.
 
+What a principal's privileged roles rest on is marked for `ask` (the rework of 2026-12-06):
+each user, group and service principal names in roles_unread why its list may not be whole
+(a membership kept from an earlier read, or groups past MAX_DEPTH levels), an application
+those of its service principals, and each group says in members_unread whether its member
+list could not be read in this snapshot.
+
+When multi-factor sign-in is "not evaluated" only because security defaults or the
+Conditional Access policies answered an error, and the tenant in the model holds "not
+required", that answer is kept and marked (mfa_kept), so a 403 does not resolve POST-ENTRA-003.
+"Required" is never kept, and an answer of a form the collector does not read keeps nothing.
+
 A credential of an application is metadata only: keyId, displayName, endDateTime and type.
 The export keeps no hint, no key and no other value.
 
@@ -39,7 +50,7 @@ edge, noted on the principal, and does not count.
 import json
 import re
 
-from ..schema import entity_id, seconds_between, ts
+from ..schema import DEEPER, KEPT_MEMBERSHIP, entity_id, seconds_between, ts
 from . import Delta, need, read_json
 from .github import _shown
 
@@ -291,26 +302,32 @@ def _policy(p, tenant_notes):
 
 
 def _mfa(data, tenant_notes):
-    """Security defaults (True, False or None) and whether multi-factor sign-in is required
-    tenant-wide: required, not required, or not evaluated. A readable answer that shows it is
+    """Security defaults (True, False or None), whether multi-factor sign-in is required
+    tenant-wide (required, not required, or not evaluated), and the answers that could not be
+    read when they are the only reason it is not evaluated. A readable answer that shows it is
     required decides; else an answer that could not be read leaves it not evaluated."""
     sd = data["security_defaults"]
+    errors = []
     if _error(sd):
         tenant_notes.append(f"security defaults: not read ({_code(sd)})")
         defaults = None
+        errors.append("security defaults")
     else:
         defaults = _bool(sd, "isEnabled", "security defaults: isEnabled", tenant_notes)
     ca = data["conditional_access"]
     if _error(ca):
         tenant_notes.append(f"Conditional Access policies: not read ({_code(ca)})")
         answers = None
+        errors.append("Conditional Access policies")
     else:
         answers = [_policy(p, tenant_notes) for p in ca]
     if defaults is True or "required" in (answers or []):
-        return defaults, "required"
+        return defaults, "required", []
     if defaults is None or answers is None or "unread" in answers:
-        return defaults, "not evaluated"
-    return defaults, "not required"
+        # A form the collector does not read is a current answer: it is not an error.
+        only_errors = (defaults is not None or _error(sd)) and "unread" not in (answers or [])
+        return defaults, "not evaluated", errors if only_errors else []
+    return defaults, "not required", []
 
 
 def apply(store, data, at):
@@ -459,12 +476,13 @@ def apply(store, data, at):
                 continue
             owners.append((entity_id(etype, oid), target))
 
-    # The privileged roles each principal holds tenant-wide, directly or through its groups.
+    # The privileged roles each principal holds tenant-wide, directly or through its groups, and
+    # why that list may not be whole (roles_unread, which ask reads).
     for eid in attrs:
         if kinds[eid.split(":", 2)[2]] == "entra_application":
             continue
         # Groups that are members of each other end in a frontier the walk has passed.
-        held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
+        held, frontier, passed, why = set(direct.get(eid, ())), {eid}, set(), set()
         for _ in range(MAX_DEPTH):
             frontier = {g for x in frontier for g in parents.get(x, ())}
             passed |= frontier
@@ -472,15 +490,21 @@ def apply(store, data, at):
                 held |= direct.get(g, set())
                 if g in kept:
                     notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
+                    why.add(KEPT_MEMBERSHIP)
         if any(g not in passed for x in frontier for g in parents.get(x, ())):
             notes[eid].append(f"group membership deeper than {MAX_DEPTH} levels is not evaluated, so it may hold more"
                               " roles")
+            why.add(DEEPER)
         attrs[eid]["privileged_roles"] = sorted(held)
+        attrs[eid]["roles_unread"] = sorted(why)
     for aid, _ in apps:
         app = attrs[aid]["app_id"]
         attrs[aid]["privileged_roles"] = sorted({r for sid, _ in sps if app and attrs[sid]["app_id"] == app
                                                  for r in attrs[sid]["privileged_roles"]})
+        attrs[aid]["roles_unread"] = sorted({w for sid, _ in sps
+                                             if app and attrs[sid]["app_id"] == app for w in attrs[sid]["roles_unread"]})
     for gid, e in groups:
+        attrs[gid]["members_unread"] = gid in kept
         held = attrs[gid]["privileged_roles"]
         if held and gid in kept:
             tenant_notes.append(f"group {names[gid]}: its members could not be read, and it holds {', '.join(held)},"
@@ -507,10 +531,19 @@ def apply(store, data, at):
         for aid, _ in apps:
             if app and attrs[aid]["app_id"] == app:
                 edge("represents", sid, aid)
-    defaults, mfa = _mfa(data, tenant_notes)
-    ent(entity_id("entra_tenant", tid), "entra_tenant",
+    defaults, mfa, errors = _mfa(data, tenant_notes)
+    tenant = entity_id("entra_tenant", tid)
+    # Not evaluated only because an answer could not be read: "not required", read or kept
+    # before, stays, marked, so a 403 does not resolve POST-ENTRA-003. "Required" is not kept.
+    before = store.entity(tenant)
+    kept_mfa = bool(errors) and before is not None and before["attrs"].get("mfa_tenant_wide") == "not required"
+    if kept_mfa:
+        mfa = "not required"
+        tenant_notes.append(f"multi-factor sign-in: \"not required\" is kept from an earlier read, as"
+                            f" {' and '.join(errors)} could not be read")
+    ent(tenant, "entra_tenant",
         {"name": _name(org), "tenant_id": tid, "security_defaults": defaults, "mfa_tenant_wide": mfa,
-         "not_evaluated": sorted(set(tenant_notes))})
+         "mfa_kept": kept_mfa, "not_evaluated": sorted(set(tenant_notes))})
     store.set_setting(f"unread:{SOURCE}", json.dumps(list(NEVER_READ)))
     gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)
     for eid, etype in gone_e:

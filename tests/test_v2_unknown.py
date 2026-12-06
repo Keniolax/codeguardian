@@ -19,17 +19,20 @@ from codeguardian.v2.render import answer, safe
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.schema import ENTITY_TYPES, PART_ATTRS, UNKNOWN_ATTRS, FixedClock, not_known
 from codeguardian.v2.store import Store
-from test_v2_entra import CAROL, DEPLOY_APP, DEPLOY_SP, TENANT, TIER0, G
+from test_v2_entra import ALICE, CAROL, CI_SP, DEPLOY_APP, DEPLOY_SP, STAFF, TENANT, TIER0, G
+from test_v2_entra import LATER as ENTRA_LATER
 from test_v2_entra import app as entra_app
 from test_v2_entra import built as entra_built
 from test_v2_entra import error as entra_error
 from test_v2_entra import group as entra_group
+from test_v2_entra import ref as entra_ref
+from test_v2_entra import snap as entra_snap
 from test_v2_entra import sp as entra_sp
 from test_v2_entra import user as entra_user
 from test_v2_github import DOCS, LATER, ORG, PAY, PROD, WEB, built, entry, error, fx, snap
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
-from v2_helpers import ACCT, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, oidc_model, role_entry
+from v2_helpers import ACCT, ENTRA, FINANCE, FX, GITHUB, KB, NOW, ROLE, SA, SNAPSHOT_AT, build, oidc_model, role_entry
 
 WEB_ASSETS = "aws:s3_bucket:arn:aws:s3:::example-web-assets"
 FINANCE_REPORTS = f"aws:iam_role:arn:aws:iam::{ACCT}:role/finance-reports"
@@ -541,6 +544,24 @@ def _entra(edit):
     return apply
 
 
+def _entra_kept(edit):
+    """The Entra fixture, then the same export with the members of tier0-admins a 403: the model
+    keeps each membership of tier0-admins it read first (slice 5's rework)."""
+    def apply(tmp_path):
+        store, pipe = entra_built(tmp_path, edit)
+        data = json.loads(ENTRA.read_text())
+        if edit:
+            edit(data)
+        entra_group(data, "tier0-admins")["members"] = entra_error()
+        entra_snap(tmp_path, pipe, data, at=ENTRA_LATER, name="later.json")
+        return store
+    return apply
+
+
+def _in_tier0(kind, tail):
+    return lambda d: entra_group(d, "tier0-admins")["members"].append(entra_ref(kind, tail))
+
+
 # (type, attr) -> (the model as recorded, the model with that attr not read, the entity,
 # a condition the recorded entity matches)
 CASES = {
@@ -626,6 +647,15 @@ CASES = {
     ("service_principal", "account_enabled"): (
         _entra(None), _entra(lambda d: entra_sp(d, "deploy-bot")["service_principal"].update(accountEnabled=None)),
         DEPLOY_SP, cond("account_enabled", "eq", True)),
+    # Slice 5's rework: a role list that rests on a membership kept from an earlier read is not
+    # known, whatever it holds. alice holds Global Administrator herself too.
+    ("entra_user", "privileged_roles"): (_entra(None), _entra_kept(None), ALICE, cond("privileged_roles", "nonempty")),
+    ("entra_group", "privileged_roles"): (_entra(_in_tier0("group", "c2")), _entra_kept(_in_tier0("group", "c2")), STAFF,
+                                          cond("privileged_roles", "nonempty")),
+    ("entra_application", "privileged_roles"): (_entra(_in_tier0("servicePrincipal", "f1")),
+                                                _entra_kept(_in_tier0("servicePrincipal", "f1")), DEPLOY_APP,
+                                                cond("privileged_roles", "nonempty")),
+    ("service_principal", "privileged_roles"): (_entra(None), _entra_kept(None), CI_SP, cond("privileged_roles", "nonempty")),
 }
 
 

@@ -186,7 +186,9 @@ entity = "entra_user"
 where = [{ attr = "account_enabled", op = "ne", value = false }, { attr = "user_type", op = "ne", value = "Member" },
          { attr = "privileged_roles", op = "nonempty" }]
 
-# "not evaluated" when an answer it needs could not be read; POST-ENTRA-005 names it.
+# "not evaluated" when an answer it needs could not be read; POST-ENTRA-005 names it. When the
+# only cause is an answer that failed (a 403, say) and the model held "not required", the
+# collector keeps "not required" and marks it (mfa_kept), so this finding stays open.
 [[rule]]
 id = "POST-ENTRA-003"
 version = 1

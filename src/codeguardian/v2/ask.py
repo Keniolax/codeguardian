@@ -22,6 +22,9 @@ collector could not read (UNKNOWN_ATTRS in schema.py) neither matches nor drops 
 its rows are listed, marked with that attr, so the answer counts as not evaluated. A GitHub
 list that could not be read (a repository's deploy keys answered 403) holds no entity to mark,
 so `unread_lists` names the repository and the list, and the answer counts as not evaluated.
+An Entra ID group whose member list could not be read in the last snapshot may hold members
+the model does not know, so `unread_members` names each such group that holds a privileged
+role, for a query that can reach a type a member list holds.
 """
 
 import json
@@ -31,6 +34,8 @@ from .schema import (ATTR_SOURCES, CHILD_PARTS, EDGE_MEANINGS, EDGE_SOURCES, EDG
                      TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known)
 
 MAX_LIMIT = 100
+# The entity types an Entra ID group's member list holds (MEMBER_TYPES in collectors/entra.py).
+MEMBER_TYPES = ("entra_user", "entra_group", "service_principal")
 KEYS = {"find", "where", "related", "limit"}
 
 QUERY_SCHEMA = {
@@ -158,7 +163,7 @@ def run(store, q):
     if not rows and q["related"]:
         gap = cannot_match(store, q)
     return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows),
-            "unread_lists": unread_lists(store, q)}
+            "unread_lists": unread_lists(store, q), "unread_members": unread_members(store, q)}
 
 
 def cannot_match(store, q):
@@ -238,6 +243,23 @@ def unread_lists(store, q):
         unread = repo["attrs"].get("unread_parts")
         out += [{"repository": repo["id"], "part": p} for p in parts if not isinstance(unread, list) or p in unread]
     return out
+
+
+def unread_members(store, q):
+    """The Entra ID groups whose members an answer to a checked query may leave out, as a list
+    of {"group", "name", "roles"} in the order of the group's entity ID. The query can reach its "find"
+    type and each type a step can end at, as `unread_lists` works it out. When one of them is
+    a type a member list holds, every group the model holds whose member list could not be read
+    in the last snapshot (members_unread), and that holds a privileged role, is named: who holds
+    the role through it may be missing from the answer. A group with no members_unread (written
+    before the rework of 2026-12-06) counts as not read, as unread_lists counts a repository with
+    no list of unread parts. The filter does not narrow this."""
+    reach = {q["find"]}.union(*(far for _, _, far in _steps(q)))
+    if reach.isdisjoint(MEMBER_TYPES):
+        return []
+    return [{"group": g["id"], "name": g["attrs"].get("name"), "roles": g["attrs"]["privileged_roles"]}
+            for g in store.entities("entra_group")
+            if g["attrs"].get("members_unread") is not False and g["attrs"].get("privileged_roles")]
 
 
 def ask(store, question, provider):

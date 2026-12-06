@@ -1,0 +1,1 @@
+{"query": {"find": "entra_tenant", "where": [{"attr": "mfa_tenant_wide", "op": "eq", "value": "not required"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: tenants where multi-factor sign-in is not required tenant-wide."}

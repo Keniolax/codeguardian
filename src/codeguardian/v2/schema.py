@@ -52,17 +52,20 @@ ENTITY_TYPES = {
     # Microsoft Entra ID (slice 5). privileged_roles names the roles of the privileged list
     # (collectors/entra.py) a principal holds tenant-wide, directly or through its groups; an
     # application holds those of its service principals. not_evaluated says what the
-    # collector could not read about the entity; the tenant's names every such item.
+    # collector could not read about the entity; the tenant's names every such item. Since the
+    # rework of 2026-12-06: roles_unread says why privileged_roles may not be whole (ROLES_ATTRS
+    # below), members_unread whether a group's member list could not be read in the last
+    # snapshot, and mfa_kept whether mfa_tenant_wide is kept from an earlier read.
     "entra_tenant": ("entra", "identity", ("name", "tenant_id", "security_defaults", "mfa_tenant_wide",
-                                           "not_evaluated")),
+                                           "mfa_kept", "not_evaluated")),
     "entra_user": ("entra", "identity", ("name", "user_principal_name", "account_enabled", "user_type",
-                                         "privileged_roles", "not_evaluated")),
+                                         "privileged_roles", "roles_unread", "not_evaluated")),
     "entra_group": ("entra", "identity", ("name", "security_enabled", "assignable_to_role", "privileged_roles",
-                                          "not_evaluated")),
+                                          "roles_unread", "members_unread", "not_evaluated")),
     "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "privileged_roles",
-                                                "not_evaluated")),
+                                                "roles_unread", "not_evaluated")),
     "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
-                                                "privileged_roles", "not_evaluated")),
+                                                "privileged_roles", "roles_unread", "not_evaluated")),
     "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
 }
 
@@ -270,7 +273,27 @@ UNKNOWN_ATTRS = {
     ("service_principal", "app_id"): None,
     ("service_principal", "service_principal_type"): None,
     ("service_principal", "account_enabled"): None,
+    # Not known when its roles_unread says the list may not be whole (ROLES_ATTRS).
+    ("entra_user", "privileged_roles"): None,
+    ("entra_group", "privileged_roles"): None,
+    ("entra_application", "privileged_roles"): None,
+    ("service_principal", "privileged_roles"): None,
 }
+
+# (entity type, attr) -> the attr that is True while the value is kept from an earlier read
+# (slice 5's rework). Such a value is not current, so it is not known. A tenant written before
+# the rework has no mark: that code never kept the answer, so its value was read.
+KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
+
+# Why a principal's privileged_roles may not be whole, as its roles_unread names it (slice 5's
+# rework). KEPT_MEMBERSHIP: a group membership the walk passed is kept from an earlier read, so
+# the list is not current, whatever it holds. DEEPER: the walk stopped at five levels with groups
+# left (MAX_DEPTH in collectors/entra.py); what it found was read in this snapshot, so a list that
+# names a role is known and an empty one is not. An entity with no roles_unread list (written
+# before the rework) may hold kept memberships, so its list is not known.
+KEPT_MEMBERSHIP = "kept membership"
+DEEPER = "deeper than 5 levels"
+ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
 
 
 # (entity type, attr) -> the parts of a GitHub export the attr comes from. When the last
@@ -321,6 +344,12 @@ def not_known(etype, attr, attrs):
     """Whether an entity of etype, with these attrs, holds no known value of attr."""
     if (etype, attr) not in UNKNOWN_ATTRS:
         return False
+    if (etype, attr) in KEPT_ATTRS and attrs.get(KEPT_ATTRS[(etype, attr)]) is True:
+        return True
+    if (etype, attr) in ROLES_ATTRS:
+        why = attrs.get("roles_unread")
+        if not isinstance(why, list) or KEPT_MEMBERSHIP in why or (DEEPER in why and not attrs.get(attr)):
+            return True
     if (etype, attr) in PART_ATTRS:
         # An entity with no list of unread parts (written before slice 3b) may hold kept values.
         unread = attrs.get("unread_parts")

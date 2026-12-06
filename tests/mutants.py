@@ -281,6 +281,10 @@ UNK_ENTRIES = (
     ('("service_principal", "app_id"): None,', "service_principal.app_id"),
     ('("service_principal", "service_principal_type"): None,', "service_principal.service_principal_type"),
     ('("service_principal", "account_enabled"): None,', "service_principal.account_enabled"),
+    ('("entra_user", "privileged_roles"): None,', "entra_user.privileged_roles"),
+    ('("entra_group", "privileged_roles"): None,', "entra_group.privileged_roles"),
+    ('("entra_application", "privileged_roles"): None,', "entra_application.privileged_roles"),
+    ('("service_principal", "privileged_roles"): None,', "service_principal.privileged_roles"),
 )
 
 
@@ -1906,8 +1910,8 @@ MUTANTS = [
     ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
      'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
      [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
-    ("the table names an attr its type does not have", SCHEMA, '    ("service_principal", "account_enabled"): None,\n}',
-     '    ("service_principal", "account_enabled"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
+    ("the table names an attr its type does not have", SCHEMA, '    ("service_principal", "privileged_roles"): None,\n}',
+     '    ("service_principal", "privileged_roles"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
     *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
       for line, case in UNK_ENTRIES),
     # Review of 2g: a Condition on a grant of every action on every resource is not evaluated.
@@ -2784,8 +2788,8 @@ MUTANTS += [
     ("a deleted repository named", ASKS, 'store.entities("repository")',
      "[store.entity(r[0], True) for r in store.db.execute(\"SELECT id FROM entities WHERE type='repository' ORDER BY id\")]",
      [T(GH_DELETED, GH)]),
-    ("the result holds no unread list", ASKS, '            "unread_lists": unread_lists(store, q)}',
-     '            "unread_lists": []}', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH),
+    ("the result holds no unread list", ASKS, '            "unread_lists": unread_lists(store, q),',
+     '            "unread_lists": [],', [T(f"{GH_ENV_UNREAD}[environments]", GH), T(f"{GH_ENV_UNREAD}[walk]", GH),
                                        T(GH_ENV_KEPT_ASK, GH), T(GH_WRITE_UNREAD, GH), T(f"{GH_KEYS_UNREAD}[keys]", GH),
                                        T(f"{GH_KEYS_UNREAD}[keys-to-their-repository]", GH)]),
     ("CHILD_PARTS leaves out rulesets", SCHEMA, '    "ruleset": "rulesets",\n', "", [T(GH_CHILD_PARTS, GH)]),
@@ -2817,8 +2821,8 @@ MUTANTS += [
     ("a repository with no name named None", CLI, "name if isinstance(name, str) else rid)", "name)",
      [T(GH_NO_NAME, GH)]),
     ("ask's help leaves out an unread list", CLI,
-     ' not current or a GitHub list"\n                                     " the last snapshot could not read, or a row',
-     ' not current, or a row', [T(GH_HELP_3C, GH)]),
+     ' not current or a GitHub list"\n                                     " the last snapshot could not read, a note',
+     ' not current, a note', [T(GH_HELP_3C, GH)]),
 ]
 # The 3c review: a repository name in a note that is long or not text, where a walk is after a step,
 # unread_parts of another shape, and a query with no walk from a type that no list holds.
@@ -3829,6 +3833,181 @@ MUTANTS += [
      "forms of {full}, with any IDs", [OT(OD_LONG, "form-not-read-name-of-2000-characters")]),
     ("the note on a trust with no condition on sub holds the whole repository name", ODM, "{cut_name} included",
      "{full} included", [OT(OD_LONG, "no-sub-condition-name-of-2000-characters")]),
+]
+# Slice 5's rework (2026-12-06): what ask cannot read as whole about privileged roles, and a
+# multi-factor answer kept through an answer that could not be read.
+R_GROUP_NOTE = "test_ask_names_a_role_holding_group_whose_members_could_not_be_read_and_exits_2"
+R_KEPT_ASK = "test_ask_marks_privileged_roles_that_rest_on_a_kept_membership"
+R_DEPTH = "test_roles_past_five_levels_are_not_known_only_when_none_was_found"
+R_MARKS = "test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_replaces_it"
+R_BOTH = "test_a_kept_membership_and_a_chain_past_five_levels_are_both_named_in_order"
+R_MFA = "test_mfa_not_required_is_kept_through_an_answer_that_could_not_be_read_and_marked"
+R_MFA_WHAT = "test_only_an_answer_that_could_not_be_read_keeps_not_required"
+R_MFA_BEFORE = "test_an_answer_that_could_not_be_read_keeps_nothing_unless_the_model_holds_not_required"
+R_HOSTILE = "test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_ask_note"
+R_TWO = "test_each_role_holding_group_whose_members_could_not_be_read_is_named_with_its_roles"
+R_REACH = "test_a_query_that_can_reach_a_type_a_member_list_holds_names_the_group"
+R_BEFORE = "test_entities_written_before_the_rework_are_not_read_whole_but_a_tenant_is_read"
+R_HELP = "test_ask_help_names_an_entra_group_whose_members_could_not_be_read_under_exit_2"
+R_TABLES = "test_the_marks_ask_reads_match_what_the_collector_writes"
+R_KEPT_CASES = ("service-principals", "users")
+R_REACHED = ("users", "groups", "service-principals", "a-walk-to-groups", "a-walk-with-no-to",
+             "applications-to-their-service-principals")
+R_WALKS = ("a-walk-to-groups", "a-walk-with-no-to", "applications-to-their-service-principals")
+R_NOT_REACHED = ("the-tenant", "roles", "applications")
+R_ROLE_CASES = tuple(f"{t}.privileged_roles" for t in ("entra_user", "entra_group", "entra_application",
+                                                         "service_principal"))
+R_NAMES = ("hostile", "escapes", "long")
+R_ROLES_LINE = ('ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application",'
+                ' "service_principal")}')
+R_MEMBER_TYPES = 'MEMBER_TYPES = ("entra_user", "entra_group", "service_principal")'
+R_GROUP_LINES = ('        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot,"\n'
+                 '                 f" and it holds {\', \'.join(u[\'roles\'])}, so the answer may leave out who holds them'
+                 ' through it"\n                 for u in result["unread_members"]]\n')
+R_KEPT_TEST = "                                             if app and attrs[sid][\"app_id\"] == app for w in"
+R_KEPT_IF = '    kept_mfa = bool(errors) and before is not None and before["attrs"].get("mfa_tenant_wide") == "not required"'
+
+
+def _roles_attrs_without(t):
+    return R_ROLES_LINE.replace(f'"{t}", ', "").replace(f', "{t}"', "")
+
+
+def _member_types_without(t):
+    return R_MEMBER_TYPES.replace(f'"{t}", ', "").replace(f', "{t}"', "")
+
+
+MUTANTS += [
+    # The collector: roles_unread and members_unread.
+    ("a kept membership not named in roles_unread", ENC, "                    why.add(KEPT_MEMBERSHIP)\n", "",
+     [ET(R_MARKS), ET(R_BOTH)] + [ET(R_KEPT_ASK, c) for c in R_KEPT_CASES] + [T(f"{UNK_EVERY}[{c}]", UNK)
+                                                                             for c in R_ROLE_CASES]),
+    ("a chain past five levels not named in roles_unread", ENC, "            why.add(DEEPER)\n", "",
+     [ET(R_DEPTH, "six-levels-none-found"), ET(R_DEPTH, "six-levels-a-role-within-five"), ET(R_BOTH)]),
+    ("every principal marked as past five levels", ENC, '        attrs[eid]["roles_unread"] = sorted(why)',
+     '        attrs[eid]["roles_unread"] = sorted(why | {DEEPER})', [ET(R_DEPTH, "five-levels"), ET(R_MARKS)]),
+    ("a principal's marks in reverse order", ENC, '        attrs[eid]["roles_unread"] = sorted(why)',
+     '        attrs[eid]["roles_unread"] = sorted(why, reverse=True)', [ET(R_BOTH)]),
+    ("an application names none of its service principals' marks", ENC,
+     '        attrs[aid]["roles_unread"] = sorted({w for sid, _ in sps\n',
+     '        attrs[aid]["roles_unread"] = sorted(set() and {w for sid, _ in sps\n',
+     [ET(R_MARKS), T(f"{UNK_EVERY}[entra_application.privileged_roles]", UNK)]),
+    ("an application takes the marks of every service principal", ENC, R_KEPT_TEST,
+     "                                             if app for w in", [ET(R_MARKS)]),
+    ("an application whose appId is not read takes the marks of a service principal whose appId is not read", ENC,
+     R_KEPT_TEST, "                                             if attrs[sid][\"app_id\"] == app for w in", [ET(R_MARKS)]),
+    ("no group's members marked unread", ENC, '        attrs[gid]["members_unread"] = gid in kept',
+     '        attrs[gid]["members_unread"] = False',
+     [ET(R_GROUP_NOTE), ET(R_MARKS), ET(R_TWO)] + [ET(R_HOSTILE, c) for c in R_NAMES]
+     + [ET(R_REACH, c) for c in R_REACHED]),
+    ("every group's members marked unread", ENC, '        attrs[gid]["members_unread"] = gid in kept',
+     '        attrs[gid]["members_unread"] = True', [ET(R_GROUP_NOTE), ET(R_MARKS), ET(R_TWO)]),
+    # The collector: a multi-factor answer kept.
+    ("security defaults not read not named as a cause", ENC, '        errors.append("security defaults")\n', "",
+     [ET(R_MFA_WHAT, "security-defaults-not-read"), ET(R_MFA_WHAT, "both-not-read")]),
+    ("Conditional Access not read not named as a cause", ENC, '        errors.append("Conditional Access policies")\n',
+     "", [ET(R_MFA_WHAT, "conditional-access-not-read"), ET(R_MFA)]),
+    ("the causes of a kept answer joined with a comma", ENC, "{' and '.join(errors)}", "{', '.join(errors)}",
+     [ET(R_MFA_WHAT, "both-not-read")]),
+    ("security defaults of a form not read count as an answer that could not be read", ENC,
+     "(defaults is not None or _error(sd)) and ", "",
+     [ET(R_MFA_WHAT, "security-defaults-of-a-form-not-read-and-conditional-access-not-read")]),
+    ("a policy of a form not read counts as an answer that could not be read", ENC,
+     ' and "unread" not in (answers or [])', "",
+     [ET(R_MFA_WHAT, "security-defaults-not-read-and-a-policy-of-a-form-not-read")]),
+    ("the answers that could not be read named whatever else was not read", ENC, "errors if only_errors else []",
+     "errors", [ET(R_MFA_WHAT, "security-defaults-of-a-form-not-read-and-conditional-access-not-read"),
+                ET(R_MFA_WHAT, "security-defaults-not-read-and-a-policy-of-a-form-not-read")]),
+    ("a first read keeps not required", ENC,
+     'before is not None and before["attrs"].get("mfa_tenant_wide") == "not required"',
+     '(before is None or before["attrs"].get("mfa_tenant_wide") == "not required")',
+     [ET(R_MFA_BEFORE, "first-read")]),
+    ("required is kept", ENC, 'before["attrs"].get("mfa_tenant_wide") == "not required"',
+     'before["attrs"].get("mfa_tenant_wide") in ("not required", "required")', [ET(R_MFA_BEFORE, "required-before")]),
+    ("not evaluated is kept", ENC, 'before["attrs"].get("mfa_tenant_wide") == "not required"',
+     'before["attrs"].get("mfa_tenant_wide") != "required"', [ET(R_MFA_BEFORE, "not-evaluated-before")]),
+    ("a deleted tenant's answer is kept", ENC, "    before = store.entity(tenant)\n",
+     "    before = store.entity(tenant, include_deleted=True)\n", [ET(R_MFA_BEFORE, "another-tenant-between")]),
+    # With no answer an error, nothing is kept, whatever else was not read.
+    ("an answer read whole is marked kept", ENC, R_KEPT_IF, R_KEPT_IF.replace("bool(errors) and ", ""),
+     [ET(R_MFA), ET(R_MFA_WHAT, "a-policy-of-a-form-not-read")]),
+    ("the kept answer not set", ENC, '        mfa = "not required"\n', "",
+     [ET(R_MFA), ET(R_MFA_WHAT, "security-defaults-not-read")]),
+    ("the kept answer not noted", ENC, '        tenant_notes.append(f"multi-factor sign-in: ',
+     '        str(f"multi-factor sign-in: ', [ET(R_MFA), ET(R_MFA_WHAT, "conditional-access-not-read")]),
+    ("the kept mark never set", ENC, '"mfa_kept": kept_mfa,', '"mfa_kept": False,', [ET(R_MFA)]),
+    # not_known.
+    ("a kept value read as known", SCHEMA,
+     "    if (etype, attr) in KEPT_ATTRS and attrs.get(KEPT_ATTRS[(etype, attr)]) is True:\n        return True\n", "",
+     [ET(R_MFA)]),
+    ("a tenant written before the rework read as kept", SCHEMA, "attrs.get(KEPT_ATTRS[(etype, attr)]) is True",
+     "attrs.get(KEPT_ATTRS[(etype, attr)]) is not False", [ET(R_BEFORE)]),
+    ("a principal written before the rework read as whole", SCHEMA, '        why = attrs.get("roles_unread")\n',
+     '        why = attrs.get("roles_unread") or []\n', [ET(R_BEFORE)]),
+    ("a role list that rests on a kept membership read as known", SCHEMA, " or KEPT_MEMBERSHIP in why", "",
+     [ET(R_KEPT_ASK, c) for c in R_KEPT_CASES] + [T(f"{UNK_EVERY}[{c}]", UNK) for c in R_ROLE_CASES]),
+    ("an empty list past five levels read as known", SCHEMA, " or (DEEPER in why and not attrs.get(attr))", "",
+     [ET(R_DEPTH, "six-levels-none-found")]),
+    ("a list past five levels not known whatever it holds", SCHEMA, "(DEEPER in why and not attrs.get(attr))",
+     "(DEEPER in why)", [ET(R_DEPTH, "six-levels-a-role-within-five")]),
+    ("ROLES_ATTRS leaves out users", SCHEMA, R_ROLES_LINE, _roles_attrs_without("entra_user"),
+     [ET(R_KEPT_ASK, "users"), ET(R_TABLES), T(f"{UNK_EVERY}[entra_user.privileged_roles]", UNK)]),
+    ("ROLES_ATTRS leaves out groups", SCHEMA, R_ROLES_LINE, _roles_attrs_without("entra_group"),
+     [ET(R_TABLES), T(f"{UNK_EVERY}[entra_group.privileged_roles]", UNK)]),
+    ("ROLES_ATTRS leaves out applications", SCHEMA, R_ROLES_LINE, _roles_attrs_without("entra_application"),
+     [ET(R_TABLES), T(f"{UNK_EVERY}[entra_application.privileged_roles]", UNK)]),
+    ("ROLES_ATTRS leaves out service principals", SCHEMA, R_ROLES_LINE, _roles_attrs_without("service_principal"),
+     [ET(R_KEPT_ASK, "service-principals"), ET(R_TABLES), T(f"{UNK_EVERY}[service_principal.privileged_roles]", UNK)]),
+    ("the mark past five levels in other words", SCHEMA, 'DEEPER = "deeper than 5 levels"',
+     'DEEPER = "deeper than five levels"', [ET(R_TABLES), ET(R_DEPTH, "six-levels-none-found")]),
+    ("the kept membership mark in other words", SCHEMA, 'KEPT_MEMBERSHIP = "kept membership"',
+     'KEPT_MEMBERSHIP = "kept"', [ET(R_MARKS)]),
+    ("the tenant's kept mark not a typed attr", SCHEMA, '"mfa_tenant_wide",\n                                           "mfa_kept", ',
+     '"mfa_tenant_wide",\n                                           ', [ET(R_TABLES)]),
+    ("a service principal's marks not a typed attr", SCHEMA, '"account_enabled",\n'
+     '                                                "privileged_roles", "roles_unread", "not_evaluated")),',
+     '"account_enabled",\n                                                "privileged_roles", "not_evaluated")),',
+     [ET(R_TABLES)]),
+    # ask.
+    ("the result holds no unread member list", ASKS, '"unread_members": unread_members(store, q)}',
+     '"unread_members": []}', [ET(R_GROUP_NOTE), ET(R_TWO)] + [ET(R_REACH, c) for c in R_REACHED]),
+    ("every query names the groups whose members could not be read", ASKS,
+     "    if reach.isdisjoint(MEMBER_TYPES):\n        return []\n", "", [ET(R_REACH, c) for c in R_NOT_REACHED]),
+    ("the find type reaches no member list", ASKS, '    reach = {q["find"]}.union(', "    reach = set().union(",
+     [ET(R_GROUP_NOTE)] + [ET(R_REACH, c) for c in ("users", "groups", "service-principals")]),
+    ("the types a walk ends at reach no member list", ASKS, ".union(*(far for _, _, far in _steps(q)))", ".union()",
+     [ET(R_REACH, c) for c in R_WALKS]),
+    ("a member list holds no user", ASKS, R_MEMBER_TYPES, _member_types_without("entra_user"),
+     [ET(R_REACH, "users"), ET(R_TABLES)]),
+    ("a member list holds no group", ASKS, R_MEMBER_TYPES, _member_types_without("entra_group"),
+     [ET(R_REACH, "groups"), ET(R_TABLES)]),
+    ("a member list holds no service principal", ASKS, R_MEMBER_TYPES, _member_types_without("service_principal"),
+     [ET(R_REACH, "service-principals"), ET(R_TABLES), ET(R_GROUP_NOTE)]),
+    ("a group written before the rework not named", ASKS, 'members_unread") is not False',
+     'members_unread") is True', [ET(R_BEFORE)]),
+    ("a group that holds no privileged role named", ASKS, ' and g["attrs"].get("privileged_roles")]', "]",
+     [ET(R_TWO)]),
+    ("only the first group named", ASKS, '            for g in store.entities("entra_group")\n',
+     '            for g in store.entities("entra_group")[:1]\n', [ET(R_TWO)]),
+    ("the groups named in reverse order", ASKS, '            for g in store.entities("entra_group")\n',
+     '            for g in reversed(store.entities("entra_group"))\n', [ET(R_TWO)]),
+    # The command line.
+    ("a group whose members could not be read not noted", CLI, R_GROUP_LINES, "",
+     [ET(R_GROUP_NOTE), ET(R_TWO)] + [ET(R_HOSTILE, c) for c in R_NAMES]),
+    ("a group noted but the answer not counted as not evaluated", CLI,
+     R_GROUP_LINES + UNREAD_NOTE_3C + "        for line in held:\n",
+     R_GROUP_LINES.replace("        held += [", "        members = [") + UNREAD_NOTE_3C
+     + "        for line in members + held:\n", [ET(R_GROUP_NOTE)]),
+    ("a group noted by its entity ID", CLI, "{_group_name(u)}", "{u['group']}",
+     [ET(R_GROUP_NOTE)] + [ET(R_HOSTILE, c) for c in R_NAMES]),
+    ("a group's name in the note not quoted or cut", CLI, "    return f\"{_shown(u['name'])} (",
+     "    return f\"{u['name']} (", [ET(R_HOSTILE, c) for c in R_NAMES]),
+    ("a group's name cut to more than the note can hold", CLI, "{_shown(u['name'])}", "{_shown(u['name'], 400)}",
+     [ET(R_HOSTILE, "escapes"), ET(R_HOSTILE, "long")]),
+    ("a group's note names one of its roles", CLI, "{', '.join(u['roles'])}", "{u['roles'][0]}", [ET(R_TWO)]),
+    ("ask's help leaves out a group whose members could not be read", CLI,
+     '" the last snapshot could not read, a note names an Entra ID group whose members"\n'
+     '                                     " the last snapshot could not read, or a row',
+     '" the last snapshot could not read, or a row', [ET(R_HELP)]),
 ]
 MUTANTS += REVIEWER_MUTANTS
 

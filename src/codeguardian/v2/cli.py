@@ -71,6 +71,7 @@ def add_subcommands(sub):
                               epilog="exit status: 0 an answer from sources that are current, 2 no answer to act on"
                                      " (the model call failed, the query was refused or cannot match anything, a"
                                      " note names a source the answer rests on that is not current or a GitHub list"
+                                     " the last snapshot could not read, a note names an Entra ID group whose members"
                                      " the last snapshot could not read, or a row could not be evaluated for an attr"
                                      " the query filters on)"))
     p.add_argument("--question", required=True)
@@ -195,6 +196,9 @@ def run(a):
         # collector that never ran would read as "none". Nor is one from a GitHub list that could
         # not be read: the model holds none of its entries to mark.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
+        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot,"
+                 f" and it holds {', '.join(u['roles'])}, so the answer may leave out who holds them through it"
+                 for u in result["unread_members"]]
         held += [f"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in the"
                  " last snapshot, so the answer may leave some out" for u in result["unread_lists"]]
         for line in held:
@@ -221,6 +225,15 @@ def _repository_name(store, rid):
     e = store.entity(rid)
     name = e["attrs"].get("name") if e else None
     return (name if isinstance(name, str) else rid)[:NOTE_NAME_LIMIT]
+
+
+def _group_name(u):
+    """An Entra ID group for a note: its name quoted and cut (a display name need not be unique,
+    and may hold anything), then its ID, as the collector names it on the tenant. The note puts
+    the name before its own words, so a long name is cut to keep them. The caller escapes it."""
+    from .collectors.github import _shown
+
+    return f"{_shown(u['name'])} ({u['group'].split(':', 2)[2]})"
 
 
 def _ingest(a, store, pipe, clock):
