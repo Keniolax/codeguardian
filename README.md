@@ -1442,6 +1442,36 @@ commit `978c1e7`, the same branch before the rework.
 - 1099 tests pass (107 for v1, 992 for v2; 39 are new in the rework). The mutation run
   removes 1268 controls one at a time: 2042 mutant-test pairs, all caught.
 
+A review on 2026-12-06 found two faults in what an application's roles rest on. Each showed with
+input that the fixtures do not hold.
+
+- An application holds the roles of its service principals. But `ask` gave the note on a group
+  whose members could not be read only to a query that reaches a user, a group or a service
+  principal. With an application added for `ci-runner`, the export with the 403s alone, and a
+  query for applications that hold no privileged role, `ask` listed that application as a
+  plain row and exited 0. The same query for service principals named `tier0-admins` and
+  exited 2. Now a query that reaches an application gets the note too.
+- An `appId` that could not be read joins nothing. So an application whose `appId` could not
+  be read, or whose service principal's `appId` could not be read, read as holding no
+  privileged role, and `ask` listed it as a plain row. Now such an application's
+  `privileged_roles` is not known when a service principal it cannot be joined to holds a
+  role or may hold one, and `ask` marks the row. An application that holds a role keeps its
+  list.
+- The review wrote twelve mutations of its own. Eight left every test green, so each was a
+  control with no test: a walk through groups, a membership kept two levels up, an
+  application that takes its service principal's mark past five levels, a member list that
+  was read but holds a member the collector does not read, a readable answer that requires
+  multi-factor sign-in beside one that could not be read, security defaults beside a kept
+  answer, both marks on a list that names a role, and a group whose members could not be
+  read that holds no role. Each now has a test and a mutant.
+- One question stays open. A list of roles from a walk that stopped past five levels stays
+  known when it names a role. That decides `nonempty` and `empty`, but not `eq` or `ne`
+  against a list of roles: `ne ["Application Administrator"]` leaves out a principal that
+  holds that role within five levels and Global Administrator past them.
+- After the review, at commit `3237b5a`, 1117 tests pass (107 for v1, 1010 for v2; 18 are
+  new). The mutation run removes 1287 controls one at a time: 2077 mutant-test pairs, all
+  caught.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
@@ -1752,3 +1782,8 @@ What was learned:
   at a carriage return, U+2028 and U+0085, and JSON allows the last two inside a string. With
   it in the Falco export, a command line that held one cut its alert in two, and a forged alert
   after a carriage return passed as real.
+- A value that one type takes from another needs the guards of the other. An application
+  holds the roles of its service principals, but the note on a group whose members could not
+  be read went only to queries for the types that a member list holds. A review found the
+  application left out. It also found that an application whose service principal could not be
+  joined to it read as holding no role.
