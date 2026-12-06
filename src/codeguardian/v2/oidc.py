@@ -463,6 +463,9 @@ def edge(trust, repo, environments=()):
     repository's environment entities."""
     full = repo["attrs"]["name"]
     owner = full.split("/", 1)[0]
+    # A text that puts the name before its own words cuts the name, as admitted() does, so the
+    # words stay inside the note that findings shows (render.NOTE_LIMIT).
+    cut_name = full[:NAME_LIMIT]
     found, subjects, marks, wild = [], set(), set(), set()
     denied = [n for s in trust if s["effect"] != "Allow" for n in s["not_evaluated"]]
     for st in trust:
@@ -471,7 +474,7 @@ def edge(trust, repo, environments=()):
         if st["groups"] is None:
             hits = [{"trigger": "any", "ref": None, "gate": OPEN, "wildcard": None, "caveat": False,
                      "text": f"trust statement {st['statement']} reads no condition on the sub claim, so it admits"
-                             f" every workflow of every repository, {full} included"}]
+                             f" every workflow of every repository, {cut_name} included"}]
             subjects.add(f"trust statement {st['statement']}")
             wild.add(f"repositories of any owner (trust statement {st['statement']})")
         else:
@@ -513,7 +516,7 @@ def edge(trust, repo, environments=()):
         return None
     if not form_known(repo["attrs"]):
         marks.add(f"the repository's subject form was not read, so each trust subject was matched against both"
-                  f" forms of {full}, with any IDs")
+                  f" forms of {cut_name}, with any IDs")
     gate = min((h["gate"] for h in found), key=GATE_ORDER.index)
     return {"via": "github-oidc", "gate": gate, "subjects": sorted(subjects), "wildcards": sorted(wild),
             "triggers": [{"trigger": t, "ref": r or None, "gate": g}

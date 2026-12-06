@@ -1838,3 +1838,54 @@ def test_hostile_name_of_a_repository_the_listing_left_out_cannot_forge_a_line(t
     # Control: while the listing names it, the same name gives no note.
     code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, first, first, name="listed"), {"find": "environment"})
     assert lines == [] and code == 0
+
+
+def _privacy_not_said(data):
+    entry(data, "payments-api")["repository"].pop("private")
+
+
+def _secrets_unread(data):
+    entry(data, "payments-api")["secrets"] = error()
+
+
+# case -> (an edit of the first export, an edit of the export that leaves payments-api out, and
+# the parts the first read could not read)
+LEFT_OUT_BEFORE = {
+    "privacy-not-said": (_privacy_not_said, None, []),
+    "read-in-part-before": (_secrets_unread, None, ["secrets"]),
+    "owner-listing": (lambda d: _as_user(d, "owner"), lambda d: _as_user(d, "owner"), []),
+    "public-listing": (lambda d: _as_user(d, "owner"), lambda d: _as_user(d, "public"), []),
+}
+
+
+@pytest.mark.parametrize("case", list(LEFT_OUT_BEFORE))
+def test_repository_the_listing_left_out_is_marked_whatever_its_last_read_held_and_whichever_listing(tmp_path, capsys,
+                                                                                                    case):
+    # The mark does not rest on what the last read left: a list entry that did not say whether
+    # the repository is private, or a read that could not read one part, is still followed by
+    # nine unread parts. Nor on which listing left it out.
+    first_edit, second_edit, first_unread = LEFT_OUT_BEFORE[case]
+    first, second = fx(), left_out()
+    for data, edit in ((first, first_edit), (second, second_edit)):
+        if edit:
+            edit(data)
+    before = Store(gh_db_at(tmp_path, (first, SNAPSHOT_AT))).entity(PAY)["attrs"]
+    assert before["unread_parts"] == first_unread
+    db_left = gh_db_at(tmp_path, (first, SNAPSHOT_AT), (second, LATER), name="left")
+    store = Store(db_left)
+    assert store.entity(PAY)["attrs"] == {**before, "unread_parts": EVERY_PART}
+    assert [store.entity(e)["attrs"]["unread_parts"] for e in (PROD, STAGING)] == [["environments"]] * 2
+    # The notes of the last read stay with what it kept: a part it could not read still opens
+    # POST-GH-005.
+    assert (PAY in opened(store, "POST-GH-005")) == bool(first_unread)
+    code, lines, rows = ask_gh(tmp_path, capsys, db_left, PROTECTED_ONLY)
+    assert rows == [not_known_row(PROD, "protected_branches_only"), not_known_row(STAGING, "protected_branches_only")]
+    assert lines == [unread_note("environments", "payments-api"), COUNTS,
+                     held_note(1, "environment", "protected_branches_only").replace("1 environment entity",
+                                                                                   "2 environment entities")]
+    assert code == 2
+    # Control: the same first read, then a listing that names payments-api again: no note.
+    db_listed = gh_db_at(tmp_path, (first, SNAPSHOT_AT), (first, LATER), name="listed")
+    assert Store(db_listed).entity(PAY)["attrs"]["unread_parts"] == first_unread
+    code, lines, rows = ask_gh(tmp_path, capsys, db_listed, PROTECTED_ONLY)
+    assert rows == [row(PROD)] and lines == [] and code == 0

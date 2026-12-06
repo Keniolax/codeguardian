@@ -3231,6 +3231,27 @@ MUTANTS += [
      '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
      '        for line in held:\n            print(f"note: {line}")\n        if held:', [GT(GH_HOSTILE_3D)]),
 ]
+# The review of slice 3d: controls with no test, and a long name that cut a note's words.
+GH_LEFT_BEFORE = "test_repository_the_listing_left_out_is_marked_whatever_its_last_read_held_and_whichever_listing"
+MUTANTS += [
+    ("a repository the listing left out marked only when its entry said it is private", GHC, LEFT_OUT_MARK,
+     '            if r["attrs"].get("private") is True:\n    ' + LEFT_OUT_MARK, [GT(GH_LEFT_BEFORE, "privacy-not-said")]),
+    ("the mark of an earlier read kept on a repository the listing left out", GHC, '"unread_parts": sorted(PARTS)})',
+     '"unread_parts": r["attrs"].get("unread_parts") or sorted(PARTS)})', [GT(GH_LEFT_BEFORE, "read-in-part-before")]),
+    ("the kept environments of a repository the listing left out marked only when no part was unread", GHC,
+     '            mark_kept(r["id"])\n', '            if not r["attrs"].get("unread_parts"):\n                mark_kept(r["id"])\n',
+     [GT(GH_LEFT_BEFORE, "read-in-part-before")]),
+    ("the mark clears the notes of the last read of a repository the listing left out", GHC,
+     '{**r["attrs"], "unread_parts": sorted(PARTS)}', '{**r["attrs"], "not_evaluated": [], "unread_parts": sorted(PARTS)}',
+     [GT(GH_LEFT_BEFORE, "read-in-part-before")]),
+    ("a repository a user's listing left out not marked", GHC, LEFT_OUT_MARK,
+     '            if data["listing"] == "organization":\n    ' + LEFT_OUT_MARK,
+     [GT(GH_LEFT_BEFORE, c) for c in ("owner-listing", "public-listing")]),
+    ("the note on a subject form not read holds the whole repository name", ODM, "forms of {cut_name}, with any IDs",
+     "forms of {full}, with any IDs", [OT(OD_LONG, "form-not-read-name-of-2000-characters")]),
+    ("the note on a trust with no condition on sub holds the whole repository name", ODM, "{cut_name} included",
+     "{full} included", [OT(OD_LONG, "no-sub-condition-name-of-2000-characters")]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 

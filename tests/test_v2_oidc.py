@@ -1252,6 +1252,28 @@ def _checks_unread(t, name):
                       edit_github=_renamed(name, unread))[0]
 
 
+def _left_out_of_listing(t, name):
+    """payments-api renamed, then the GitHub export that leaves it out (slice 3d): its subject
+    form is kept from the earlier read, so the edge notes that the form was not read."""
+    store, pipe = oidc_model(t, edit_iam=subject("payments-deploy", f"repo:{ORG}@9001/{name}@7001:ref:refs/heads/main"),
+                             edit_github=_renamed(name))
+    pipe.snapshot(github=GITHUB.parent / "export-left-out.json", at=LATER)
+    return store
+
+
+def _no_sub_condition(t, name):
+    """payments-deploy's trust with no condition on the sub claim, and payments-api, renamed,
+    the only repository of the GitHub export."""
+    def iam(data):
+        st = statement(data, "payments-deploy")
+        st["Condition"] = {o: {k: v for k, v in block.items() if k != SUB} for o, block in st["Condition"].items()}
+
+    def only(data):
+        data["repositories"] = [e for e in data["repositories"] if e["repository"]["full_name"] == f"{ORG}/payments-api"]
+
+    return oidc_model(t, edit_iam=iam, edit_github=_renamed(name, only))[0]
+
+
 def _other_case(t, name):
     return oidc_model(t, edit_iam=subject("payments-deploy", f"repo:Example-Org@9001/{name.upper()}@7001:pull_request"),
                       edit_github=_renamed(name))[0]
@@ -1308,6 +1330,11 @@ GATE_TEXT = {
                           "and whether GitHub's sub claim matches it was not evaluated", None),
     "name-of-2000-characters": (_environment_canary, HUGE, "payments-api", "payments-release",
                                 "creates it with no protection rules", f"{ORG}/{HUGE}"[:300]),
+    # The note on a subject form not read, which a repository the listing left out gives.
+    "form-not-read-name-of-2000-characters": (_left_out_of_listing, HUGE, "payments-api", "payments-deploy",
+                                              "with any IDs", f"{ORG}/{HUGE}"[:300]),
+    "no-sub-condition-name-of-2000-characters": (_no_sub_condition, HUGE, "payments-api", "payments-deploy",
+                                                 "included", f"{ORG}/{HUGE}"[:300]),
     "default-branch-of-2000-characters": (_default_branch, "main" + X, "main", "web-deploy",
                                           "and no ruleset or branch protection requires a status check on it",
                                           ("main" + X)[:200]),
