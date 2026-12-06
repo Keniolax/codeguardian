@@ -22,6 +22,9 @@ from .schema import EDGE_ATTRS, EDGE_TYPES, ENTITY_TYPES, EVENT_SOURCES, OUTCOME
 RULES_DIR = Path(__file__).parent / "rules"
 MAX_HOPS = 10
 OPS = ("eq", "ne", "nonempty", "empty", "in", "prefix")
+# A detection whose match.actions is ["*"] sees every action of its source (DET-RT-003 sees
+# every Falco rule). An action is "<prefix>:<name>", so no real action is "*".
+ANY_ACTION = "*"
 KINDS = ("posture", "path", "detection")
 
 
@@ -149,6 +152,8 @@ def validate(rule):
         _keys(m, ("source", "actions", "outcome", "actor_type", "attrs"), rule, "match")
         _need(_is(m.get("source"), EVENT_SOURCES), rule, f"unknown source {m.get('source')!r}")
         _need(isinstance(m.get("actions"), list) and m["actions"], rule, "match.actions must be a non-empty list")
+        _need(ANY_ACTION not in m["actions"] or m["actions"] == [ANY_ACTION], rule,
+              f"{ANY_ACTION!r} stands for every action of the source and goes alone")
         if "outcome" in m:
             _need(_is(m["outcome"], OUTCOMES), rule, f"unknown outcome {m['outcome']!r}")
         if "actor_type" in m:

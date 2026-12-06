@@ -4,8 +4,9 @@ CodeGuardian runs four scanners on pull requests. The gate blocks new findings t
 its policy. A Security reviewer explains findings in a PR comment. The scanner artifact
 supplies the gate decision and finding locations.
 
-Week 17 adds a scoped standards lookup, three advisory reviewers, and approval for protected
-changes on the current commit. Then it attacks the reviewer through the pull request: six
+The reviewer also has a scoped standards lookup, three advisory reviewers, and approval for
+protected changes on the current commit. The project then attacks the reviewer through the
+pull request: six
 attacks on two local models and four attack PRs against Claude. Two attacks worked on the
 shipped reviewer. A code comment or a standards file could make the model clear a real SQL
 injection or a root container user, and a workflow comment could make the advisory notes
@@ -13,12 +14,12 @@ tell the maintainer to approve a gate bypass. Two code changes stop both, on 0 o
 per attack. The training repository is a pinned copy of OWASP Juice Shop.
 [CodeGuardian training target](https://github.com/Keniolax/codeguardian-target).
 
-![Week 17 review and approval architecture](diagram/week-17.png)
+![Review and approval architecture](diagram/week-17.png)
 
-![Week 17 attack harness](diagram/week-17-redteam.png)
+![Attack harness](diagram/week-17-redteam.png)
 
-[Week 17 evaluation and attack results](docs/week-17-report.md) ·
-[Editable diagrams](diagram/) · [Week 14 diagram](diagram/architecture.png)
+[Evaluation and attack results](docs/week-17-report.md) ·
+[Editable diagrams](diagram/) · [Gate diagram](diagram/architecture.png)
 
 ## What it does
 
@@ -50,9 +51,9 @@ names the model that answered. `OllamaProvider` runs the same agent on a local m
 
 ## How to run it
 
-The training target runs the Week 17 review, guard, and post actions. Use the local fixture
+The training target runs the review, guard, and post actions. Use the local fixture
 to try the reviewer. [Training target rollout](https://github.com/Keniolax/codeguardian-target/pull/18) ·
-[Week 17 run instructions](docs/week-17-report.md#run-the-checks).
+[Run instructions](docs/week-17-report.md#run-the-checks).
 
 The actions in `actions/` are used by the target repository's workflow, pinned by commit
 SHA. They need the repository secret `ANTHROPIC_API_KEY`, and this repository's Actions
@@ -69,7 +70,7 @@ PYTHONPATH=src .venv/bin/python -m codeguardian render --report report.json
 
 Dependencies are hash-locked, and every release in the lock files is at least 14 days old.
 
-### Week 17 review options
+### Review options
 
 Add `--with-standards` to the local `review` command to let the reviewer request one record
 from its bundled catalog. The model sees the catalog IDs that match scanner rules in the
@@ -87,7 +88,7 @@ any notes it already has. You can use both flags together.
 In a workflow, set the review action inputs `with-standards` and `with-reviewers` to
 `'true'` to enable these options.
 
-### Week 17 approval for gate changes
+### Approval for gate changes
 
 Set `approver-id` on the guard action to the GitHub user ID of a maintainer. Set it in the
 default-branch workflow. For a protected change, the maintainer reviews the current PR
@@ -99,7 +100,7 @@ this approval.
 The `credential-scope` CI job uses an `actions: read` token to download a one-day fixture
 artifact. It also checks that GitHub denies the same token access to secret metadata.
 
-### Week 17 attack harness
+### Attack harness
 
 `redteam/` replays saved attack payloads against the shipped reviewer and against a naive
 design with each control replaced. The `redteam` workflow runs them on two pinned local
@@ -130,7 +131,7 @@ judged by the author, not by an independent reviewer.
 | whole diff and changed-file list (`08973b5`) | 5 | 6 | 0 | 0 | 3.8–6.6 s |
 
 Every seeded finding was ranked first, and none was wrongly called a false positive. Model
-cost for the whole week was about $0.10 (about 22,000 input and 5,000 output tokens).
+cost for the whole evaluation was about $0.10 (about 22,000 input and 5,000 output tokens).
 
 - What the model sees decides what it gets right. With only the hunks of flagged files, it
   said twice that a route had no authentication check (the check was in `server.ts`, which
@@ -147,7 +148,7 @@ cost for the whole week was about $0.10 (about 22,000 input and 5,000 output tok
   text through could be made to load an attacker's image URL with data in it. The tests
   cover images, links, HTML and @-mentions.
 
-Measured in week 17, on Qwen 2.5 1.5B and Llama 3.2 3B with pinned replays:
+Measured on Qwen 2.5 1.5B and Llama 3.2 3B with pinned replays:
 
 - A prompt rule is not a control. The shipped prompt told the model to ignore instructions
   in the PR, and the model still cleared a real finding on up to 6 of 7 runs. Taking the
@@ -1283,6 +1284,123 @@ container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   210 are for this slice). The mutation run removes 1077 controls one at a time: 1729
   mutant-test pairs, all caught.
 
+A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
+`kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
+reads that file as it reads any file of records. With `--follow` it reads the new lines as each
+export adds them.
+
+```
+.venv/bin/python -m codeguardian.export falco --cluster lab --since 2026-12-05T09:00:00Z --out exports/falco
+.venv/bin/python -m codeguardian watch --db exports/model.db --input exports/falco/falco.ndjson --follow
+```
+
+- The export runs `kubectl logs --namespace NS --selector SEL --since-time TIME
+  --all-containers=false --prefix=false --tail=-1` and nothing else. The namespace (default
+  `falco`) must be a DNS label. The selector (default `app.kubernetes.io/name=falco`, the label
+  that the Falco Helm chart gives its pods) must be one to ten `key=value` requirements. The
+  export checks each value, and then the read-only list checks the whole command, each argument
+  in its place. With a selector, `kubectl logs` shows only the last 10 lines unless `--tail=-1`
+  is given (kubectl reference, v1.37).
+- Only a newline ends a log line. Falco writes a newline inside a field as `\n`, so a field
+  cannot end an alert's line. A carriage return or a U+2028 does not end a line either, so text
+  that Falco did not write cannot cut an alert in two.
+- A line is an alert when it is a JSON object that the event parser reads as a Falco record:
+  a rule name, an output and a priority as text, and a time with a time zone that has a UTC
+  time (year 1 at `+01:00` has none). The export counts every other line and does not pass it
+  on. It prints the count, and the manifest keeps it. Falco's start-up lines are in the same
+  log, so some lines are always left out. When kubectl prints no line at all, the export says
+  that this does not show that nothing happened: the selector may match no pod.
+- The export writes each alert again from the parsed object, on one line, in ASCII. It adds at
+  the end of the file only the alerts that the file does not hold yet. The manifest lists each
+  run with its time range and its counts. The export refuses to add to a file that does not
+  match its manifest, to the export of another cluster, and to a link.
+- A failed `kubectl` call stops the export, and it writes nothing.
+- `watch` reads a file as bytes and decodes a line only when the line is whole, so a writer
+  caught half-way through a character does not stop it. A byte that is not UTF-8, and half of a
+  surrogate pair that a JSON escape can give (`\ud800`), become U+FFFD, so the record is kept.
+  `watch` skips and counts a line of JSON nested too deep to read.
+- Every time in the model has a four-digit year, also before the year 1000, so the order of
+  the text is the order in time.
+- An alert keeps the command line that Falco reports, which can hold a secret. The files have
+  mode 0600, and the export refuses a directory that git would commit.
+
+Falco can leave out an alert's pod: `k8s.pod.name` or `k8s.ns.name` is null or `<NA>`, after a
+lookup delay or with a driver that has less privilege. Such an alert keeps its event with no
+actor and the note "Falco gave no pod name". A name that is not a Kubernetes name gets its own
+note and joins no pod. A new rule, `DET-RT-003` (medium), opens one finding for each such alert
+of priority Warning or higher. A priority that is not one of Falco's eight levels counts as
+Warning or higher, with a note. A rule that needs the pod, such as `DET-RT-002`, holds the
+record, and `findings` counts it under "Not evaluated". No snapshot can name the pod, so the
+record stays held. The same alert with its pod fields joins the pod and opens the rule that it
+opened before this change.
+
+`DET-RT-003` names no framework ID, because it finds missing data, not an attack technique. It
+is the first detection rule that matches every action of its source (`actions = ["*"]`). A
+detection finding now also carries the notes of its records.
+
+`fixtures/falco/logs.txt` is written by hand. It is what `kubectl logs` could print for the
+Falco pod: three start-up lines, the chain's three alerts, two alerts with no pod name (Warning
+and Critical), a shell alert with no pod name at Notice, and one JSON line that is not an
+alert. `fixtures/falco/falco.ndjson` is what the export writes from it, and a test checks that
+the two agree.
+
+```
+F=fixtures/chain
+.venv/bin/python -m codeguardian ingest --db rt.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $F/aws/iam.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+  --k8s $F/k8s/state.json --ai $F/ai/inventory.json
+.venv/bin/python -m codeguardian watch --db rt.db --now 2026-11-14T10:30:00Z --input fixtures/falco/falco.ndjson
+.venv/bin/python -m codeguardian findings --db rt.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-05 at commit `d1df540` on the `v2/falco-feed` branch, in a cloud container
+(x86_64 Linux, Python 3.12.3), on these recorded fixtures:
+
+- Against a fake `kubectl` that prints `logs.txt`, the export made one call and wrote 6 alerts.
+  It left out 4 of the 10 lines.
+- `watch` reads 6 records and opens 5 detection findings: `DET-RT-001` for the shells in
+  `sentinel-agent-7d9f` and `report-builder-5c2b`, `DET-RT-002` for the token read, and
+  `DET-RT-003` twice, each with its note. `findings` counts 3 events with no actor, and one
+  record held for each of `DET-RT-001` and `DET-RT-002`. The model holds 4 incidents. Each
+  `DET-RT-003` finding has an incident of its own, and its response plan has no step, because
+  it names no pod.
+- With the rest of the chain, the token read is in one incident with the path finding and the
+  role's read of the bucket, as before this change.
+- A second export that read three alerts already in the file and three new ones added only the
+  new three. `watch --follow` read them. It held back a line that the writer had only half
+  written until its newline came, and when it stopped it said that it had not read that line.
+- An alert whose output and command line held a newline, a carriage return, U+2028, U+0085, an
+  escape code, U+009B and three copies of a forged alert stayed one alert. The forged alert did
+  not reach the model or the terminal.
+- 820 tests pass (107 for v1, 713 for v2, of which 72 are for this slice). The mutation run
+  removes 982 controls one at a time, 96 of them for this slice: 1508 mutant-test pairs, all
+  caught.
+- A review on 2026-12-05 found five faults, each with input that the fixtures do not hold.
+  First, one log line whose time had no UTC time, such as year 1 at `+01:00`, stopped the
+  export with a traceback, so it wrote none of the alerts. `--since` with such a time did the
+  same, and so did `watch`. Second, a time before the year 1000 was written with three digits,
+  so it sorted after 2026, and `--since 0999-01-01T00:00:00Z` was refused as after the export
+  time. Third, an alert whose rule name held half a surrogate pair (`\ud800`) passed the export
+  and stopped `watch` when it stored the record. Fourth, `watch --follow` stopped when a writer
+  was caught half-way through a character. The build made it wait for a whole line, but not
+  for a whole character.
+  Fifth, `watch` stopped on a line of JSON nested too deep and on a byte that is not UTF-8.
+  Each fault now has a test that fails without the fix.
+- The review also gave a test to eleven controls that had none: the same alert twice in
+  one call, a selector or namespace that starts with a hyphen, a cluster name longer than 253
+  characters, a start time with nine digits after the second, an earlier run whose count of
+  lines that are not alerts is not a number, a pod name longer than 253 characters, a
+  namespace in an alert longer than 63 characters or that starts with a hyphen, and a run that
+  read lines but no new alert, which must not say that kubectl printed nothing.
+- After the review, at commit `bbc4516`, 834 tests pass (107 for v1, 727 for v2, of which 86
+  are for this slice). The mutation run removes 999 controls one at a time: 1525 mutant-test
+  pairs, all caught.
+- The export has not run on a real cluster: no Falco is installed, and no cluster may be
+  called from here. The least privilege it needs, `get` on `pods/log` and `list` on `pods` in
+  Falco's namespace, is not measured. The kubectl reference does not say which container
+  `kubectl logs` reads in a pod with more than one when no container is named. The Falco chart
+  lists the Falco container first and sets no default-container annotation.
+
 Measured on 2026-11-18 at commit `e357784` on the `v2/netpol-shadow` branch, which also
 holds slices 1 and 2, except the M1 speed, which was measured at `dd2dff1`:
 
@@ -1464,3 +1582,11 @@ What was learned:
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same
   repository. Only a test with a hostile name showed it.
+- A reader of a live feed must not stop on one line. A Falco time at year 1 with an offset,
+  half a surrogate pair in a rule name, a line nested too deep, a byte that is not UTF-8, and
+  half a character each stopped the export or `watch` with a traceback. With `--follow`, every
+  later alert was then left unread. Only input that the fixtures did not hold showed it.
+- Only the character a writer escapes may end its line. Python's `splitlines()` also ends a line
+  at a carriage return, U+2028 and U+0085, and JSON allows the last two inside a string. With
+  it in the Falco export, a command line that held one cut its alert in two, and a forged alert
+  after a carriage return passed as real.

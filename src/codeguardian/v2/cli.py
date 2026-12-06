@@ -382,18 +382,39 @@ def _ts(value):
     return ts(value)
 
 
+def _decoded(line):
+    """A whole line of a file as text. A byte that is not UTF-8 is kept as an escape, which
+    the event parser replaces, so one such byte costs neither the record nor the feed."""
+    return line.decode("utf-8", "surrogateescape") if isinstance(line, bytes) else line
+
+
 def _lines(path, follow):
-    stream = sys.stdin if path == "-" else open(path, encoding="utf-8")
+    """Each line of the input. A line is passed on once its newline is there, as a writer
+    can be caught half-way through one when watch follows a file; a last line with no
+    newline is passed on at the end of an input that is not followed. A file is read as
+    bytes and decoded a whole line at a time, as the writer can also be caught half-way
+    through a character."""
+    stream = sys.stdin if path == "-" else open(path, "rb")
+    newline = b"\n" if stream is not sys.stdin else "\n"
+    part = newline[:0]
     try:
         while True:
             line = stream.readline()
             if line:
-                yield line
+                part += line
+                if part.endswith(newline):
+                    whole, part = part, newline[:0]
+                    yield _decoded(whole)
             elif follow and path != "-":
                 time.sleep(0.5)
             else:
+                last, part = part, newline[:0]
+                if last:
+                    yield _decoded(last)
                 return
     finally:
+        if part:
+            print("note: the last line had no newline yet, so it was not read", file=sys.stderr)
         if stream is not sys.stdin:
             stream.close()
 
@@ -411,6 +432,10 @@ def _watch(a, store, pipe):
             except json.JSONDecodeError as exc:
                 bad += 1
                 print(f"skipped a line that is not JSON: {exc}", file=sys.stderr)
+                continue
+            except RecursionError:
+                bad += 1
+                print("skipped a line of JSON nested too deep to read", file=sys.stderr)
                 continue
             r = pipe.process(raw)
             seen += 1

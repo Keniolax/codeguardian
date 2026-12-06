@@ -393,6 +393,9 @@ class Pipeline:
                     times = self.store.event_times(events)
                     events.sort(key=key)
             first = min(first, at)
+            if old:
+                # A detection's notes are about its records: a later record keeps an earlier one's.
+                f = {**f, "notes": list(old["notes"]) + [n for n in f["notes"] if n not in old["notes"]]}
         f = {**f, "events": events, "status": "open", "first_seen": first,
              "last_seen": max(at, old["last_seen"]) if old else at}
         self.store.put_finding(f)
@@ -517,7 +520,8 @@ class Pipeline:
             self.cause = ev["event_id"]
             changes = self.apply_change_record(ev, change)
         alerts = []
-        for rule in self.detections.get((ev["source"], ev["action"]), []):
+        for rule in [*self.detections.get((ev["source"], ev["action"]), []),
+                     *self.detections.get((ev["source"], R.ANY_ACTION), [])]:
             self.evals[rule["id"]] += 1
             f = detect.evaluate(self.store, rule, ev)
             if f == detect.UNEVALUABLE:

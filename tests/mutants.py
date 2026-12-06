@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC or Entra ID files, has no mutant, or any
-test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC and Entra ID files every parametrized case
-must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID or Falco files, has no mutant, or
+any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP,
+order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco files every
+parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -3454,6 +3454,314 @@ MUTANTS += [
     ("the code of an owner list not read put in a note as it is", ENC,
      "not read ({_code(e['owners'])})", "not read ({e['owners']['Error']['Code']})", [ET(E_CODE, "long")]),
 ]
+# Slice 7: a Falco feed read from a cluster.
+FA = "tests/test_v2_falco.py"
+EVENTS = V2 + "collectors/events.py"
+DETECT = V2 + "detect.py"
+EXPORT_MAIN = "src/codeguardian/export/__main__.py"
+DETECTIONS = V2 + "rules/detections.toml"
+FA_RUNS = "test_falco_export_runs_one_logs_call_of_the_listed_form"
+FA_OPTION = "test_falco_export_refuses_an_option_value_that_does_not_fit"
+FA_RUN = "test_run_refuses_a_logs_call_that_is_not_the_listed_form"
+FA_SHIPPED = "test_falco_export_writes_the_shipped_fixture_from_the_recorded_logs"
+FA_LINES = "test_lines_that_are_not_alerts_are_counted_and_not_passed_on"
+FA_FAILED = "test_failed_logs_call_stops_the_export_and_leaves_an_earlier_one_whole"
+FA_EMPTY = "test_export_with_no_log_line_says_it_shows_nothing"
+FA_SECOND = "test_a_second_export_adds_only_new_alerts_and_lists_both_runs"
+FA_EARLIER = "test_an_earlier_export_that_is_not_whole_or_of_another_cluster_is_refused"
+FA_FOLLOW = "test_watch_follow_reads_alerts_as_the_export_appends_them"
+FA_NO_POD = "test_alert_that_names_no_pod_opens_det_rt_003_and_holds_the_pod_rules"
+FA_POD = "test_the_same_alert_with_its_pod_joins_the_pod_and_fires_its_rule_not_det_rt_003"
+FA_PRIORITY = "test_det_rt_003_opens_for_warning_or_higher_and_a_priority_not_read"
+FA_ANY = "test_a_wildcard_detection_sees_every_action_of_its_source_only"
+FA_NOTES = "test_notes_of_a_detection_keep_each_records_note"
+FA_HOSTILE = "test_hostile_output_or_cmdline_cannot_forge_an_alert_or_a_line"
+FA_CHAIN = "test_recorded_feed_joins_the_chain_pod_and_its_incident"
+FA_LINK = "test_the_alert_file_is_added_to_in_place_never_through_a_link"
+FA_RANGE = "test_the_time_range_ends_after_the_logs_were_read"
+FA_NAMESPACES = ("namespace-option", "namespace-capitals", "namespace-with-an-option")
+FA_SELECTORS = ("selector-not-equal", "selector-option", "selector-with-an-option", "selector-of-eleven")
+FA_NOT_SET = ("pod-null", "namespace-null", "pod-missing", "fields-missing", "fields-a-list")
+FA_HIGH = ("emergency", "alert", "critical", "error", "warning")
+FA_LOW = ("notice", "informational", "info", "debug")
+FA_UNKNOWN = ("unknown-name", "a-number", "empty")
+FA_LOGS_LINE = ('    return (len(argv) == 11 and list(argv[:3]) == ["kubectl", "logs", "--namespace"]\n'
+                '            and NAMESPACE.fullmatch(argv[3]) is not None and argv[4] == "--selector"\n'
+                '            and SELECTOR.fullmatch(argv[5]) is not None and argv[6] == "--since-time"\n'
+                '            and SINCE.fullmatch(argv[7]) is not None and tuple(argv[8:]) == LOGS_FLAGS)\n')
+FA_POD_LINE = ('    elif isinstance(ns, str) and isinstance(pod, str) and K8S_NAMESPACE.fullmatch(ns) and'
+               ' K8S_POD.fullmatch(pod):\n')
+FA_LOOKUP = ('        for rule in [*self.detections.get((ev["source"], ev["action"]), []),\n'
+             '                     *self.detections.get((ev["source"], R.ANY_ACTION), [])]:\n')
+FA_PRIORITIES = ('FALCO_PRIORITIES = {"emergency": True, "alert": True, "critical": True, "error": True, "warning": True,\n'
+                 '                    "notice": False, "informational": False, "info": False, "debug": False}\n')
+
+
+def FT(name, case=None):
+    return f"{FA}::{name}" + (f"[{case}]" if case else "")
+
+
+def _priorities(level, value):
+    return FA_PRIORITIES.replace(f'"{level}": {not value}', f'"{level}": {value}')
+
+
+MUTANTS += [
+    # The one kubectl logs call, whole.
+    ("kubectl logs with any arguments on the read-only list", EXPORT, "        return _logs_allowed(argv)\n",
+     "        return True\n", [FT(FA_RUN, c) for c in ("follow", "no-tail", "one-pod", "cut-short")]),
+    ("kubectl logs not on the read-only list at all", EXPORT,
+     '    if tuple(argv[:2]) == ("kubectl", "logs"):\n        return _logs_allowed(argv)\n', "", [FT(FA_RUNS)]),
+    ("a logs call cut short read past its end", EXPORT, "    return (len(argv) == 11 and list(argv[:3])",
+     "    return (list(argv[:3])", [FT(FA_RUN, "cut-short")]),
+    ("any first option in the place of --namespace", EXPORT,
+     'list(argv[:3]) == ["kubectl", "logs", "--namespace"]', 'list(argv[:2]) == ["kubectl", "logs"]',
+     [FT(FA_RUN, "context-for-namespace")]),
+    ("a namespace of any form in the logs call", EXPORT, "            and NAMESPACE.fullmatch(argv[3]) is not None and",
+     "            and", [FT(FA_RUN, "namespace-list")]),
+    ("any option in the place of --selector", EXPORT, ' and argv[4] == "--selector"\n', "\n",
+     [FT(FA_RUN, "context-for-selector")]),
+    ("a selector of any form in the logs call", EXPORT, "            and SELECTOR.fullmatch(argv[5]) is not None and",
+     "            and", [FT(FA_RUN, "selector-with-an-option")]),
+    ("any option in the place of --since-time", EXPORT, ' and argv[6] == "--since-time"\n', "\n",
+     [FT(FA_RUN, "since-for-since-time")]),
+    ("a start time of any form in the logs call", EXPORT, "            and SINCE.fullmatch(argv[7]) is not None and",
+     "            and", [FT(FA_RUN, "time-not-as-written")]),
+    ("any last three flags in the logs call", EXPORT, " and tuple(argv[8:]) == LOGS_FLAGS)\n", " and len(argv[8:]) == 3)\n",
+     [FT(FA_RUN, "all-containers"), FT(FA_RUN, "tail-10")]),
+    ("a namespace may hold capitals", EXPORT, '_NAMESPACE = r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"',
+     '_NAMESPACE = r"[A-Za-z0-9](?:[-A-Za-z0-9]{0,61}[A-Za-z0-9])?"', [FT(FA_OPTION, "namespace-capitals")]),
+    ("a selector of eleven requirements", EXPORT, "(?:,{_REQUIREMENT}){{0,9}}", "(?:,{_REQUIREMENT}){{0,10}}",
+     [FT(FA_OPTION, "selector-of-eleven")]),
+    # The export's own checks, before any call.
+    ("the export does not check the namespace", EXPORT,
+     '    if not NAMESPACE.fullmatch(namespace):\n        raise ExportError("the namespace is not a Kubernetes'
+     ' namespace name (a DNS label)")\n', "", [FT(FA_OPTION, c) for c in FA_NAMESPACES]),
+    ("the export does not check the selector", EXPORT,
+     '    if not SELECTOR.fullmatch(selector):\n        raise ExportError("the selector is not one to ten key=value'
+     ' label requirements")\n', "", [FT(FA_OPTION, c) for c in FA_SELECTORS]),
+    ("--since passed on as typed", EXPORT, "        start = ts(since)\n", "        start = since\n",
+     [FT(FA_OPTION, "since-text"), FT(FA_OPTION, "since-without-a-zone")]),
+    ("--since after the export time taken", EXPORT,
+     '    if start > first:\n        raise ExportError(f"--since {start} is after the export time {first}")\n', "",
+     [FT(FA_OPTION, "since-after-now")]),
+    ("a cluster name with a newline taken", EXPORT, "    if not 0 < len(cluster) <= 253 or not cluster.isprintable():",
+     "    if not 0 < len(cluster) <= 253:", [FT(FA_OPTION, "cluster-with-a-newline")]),
+    ("an empty cluster name taken", EXPORT, "    if not 0 < len(cluster) <= 253 or", "    if not len(cluster) <= 253 or",
+     [FT(FA_OPTION, "cluster-empty")]),
+    ("the time range ends before the logs were read", EXPORT,
+     "    until = clock.now()  # after the call, so the range holds every line it can have read\n",
+     "    until = first\n", [FT(FA_RANGE)]),
+    # Lines that are not alerts.
+    ("a carriage return ends a log line", EXPORT, '    lines = stdout.split(b"\\n")\n',
+     "    lines = stdout.splitlines()\n", [FT(FA_HOSTILE)]),
+    ("U+2028 and U+0085 end a log line", EXPORT, '    lines = stdout.split(b"\\n")\n',
+     '    lines = [x.encode() for x in stdout.decode("utf-8", "replace").splitlines()]\n', [FT(FA_HOSTILE)]),
+    ("the empty piece after the last newline counted as a line", EXPORT,
+     '    if lines[-1] == b"":\n        lines.pop()\n', "", [FT(FA_SHIPPED), FT(FA_EMPTY)]),
+    ("JSON nested too deep stops the export", EXPORT, "    except (ValueError, RecursionError):\n        return None\n",
+     "    except ValueError:\n        return None\n", [FT(FA_LINES)]),
+    ("a JSON value that is not an object read as an alert", EXPORT, "    if not isinstance(obj, dict) or not all(",
+     "    if not all(", [FT(FA_LINES)]),
+    ("rule, output and priority need not be text", EXPORT,
+     " or not all(isinstance(obj.get(k), str) for k in TEXT_KEYS) or not obj[", " or not obj[", [FT(FA_LINES)]),
+    ("output need not be text", EXPORT, 'TEXT_KEYS = ("rule", "output", "priority")', 'TEXT_KEYS = ("rule", "priority")',
+     [FT(FA_LINES)]),
+    ("priority need not be text", EXPORT, 'TEXT_KEYS = ("rule", "output", "priority")', 'TEXT_KEYS = ("rule", "output")',
+     [FT(FA_LINES)]),
+    ("an empty rule name read as an alert", EXPORT, ' for k in TEXT_KEYS) or not obj["rule"]:', " for k in TEXT_KEYS):",
+     [FT(FA_LINES)]),
+    ("a time that cannot be read passed on", EXPORT,
+     '    try:\n        ts(obj.get("time"))\n    except ValueError:\n        return None\n', "", [FT(FA_LINES)]),
+    ("an object the parser takes as another source passed on", EXPORT,
+     '    return obj if detect(obj) == "k8s.runtime" else None\n', "    return obj\n", [FT(FA_LINES)]),
+    ("lines that are not alerts not counted", EXPORT, "            not_alerts += 1\n", "", [FT(FA_LINES), FT(FA_SHIPPED)]),
+    ("the alert written as it came, not sorted", EXPORT, 'json.dumps(alert, sort_keys=True, separators=(",", ":"))',
+     'json.dumps(alert, separators=(",", ":"))', [FT(FA_SHIPPED)]),
+    ("an alert written with characters outside ASCII", EXPORT, 'json.dumps(alert, sort_keys=True, separators=(",", ":"))',
+     'json.dumps(alert, sort_keys=True, separators=(",", ":"), ensure_ascii=False)', [FT(FA_HOSTILE)]),
+    ("the export prints no count of lines that are not alerts", EXPORT_MAIN,
+     "            print(f\"{r['not_alerts']} of {r['log_lines']} log lines were not Falco alerts and were not passed on\")\n",
+     "", [FT(FA_LINES)]),
+    ("no word when kubectl printed nothing", EXPORT_MAIN, '            if not r["log_lines"]:\n',
+     "            if False:\n", [FT(FA_EMPTY)]),
+    # A second export adds to the first.
+    ("an alert already in the file added again", EXPORT,
+     "        if text in seen:\n            repeats += 1\n            continue\n", "", [FT(FA_SECOND)]),
+    ("the alerts of the earlier export not looked at", EXPORT,
+     '    return m, {line + b"\\n" for line in data.split(b"\\n")}\n', "    return m, set()\n", [FT(FA_SECOND)]),
+    ("the earlier runs dropped from the manifest", EXPORT, '    runs = [*(before["runs"] if before else []),\n',
+     "    runs = [\n", [FT(FA_SECOND)]),
+    ("the file written over, not added to", EXPORT, "os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW",
+     "os.O_WRONLY | os.O_TRUNC | os.O_CREAT | os.O_NOFOLLOW", [FT(FA_SECOND), FT(FA_FOLLOW)]),
+    ("a short write taken as whole", EXPORT, "        while view:\n            view = view[os.write(fd, view):]\n",
+     "        os.write(fd, view)\n", [FT(FA_SHIPPED)]),
+    ("the alert file readable by others", EXPORT, "os.O_NOFOLLOW, 0o600)", "os.O_NOFOLLOW, 0o644)", [FT(FA_SHIPPED)]),
+    ("the manifest hashes only the new lines", EXPORT,
+     '                "files": {FALCO_FILE: sha256(data_path.read_bytes())}}', '                "files": {FALCO_FILE:'
+     ' sha256(b"".join(new))}}', [FT(FA_SECOND)]),
+    ("the manifest counts only the last run", EXPORT, '                "alerts": sum(r["alerts"] for r in runs),',
+     '                "alerts": len(new),', [FT(FA_SECOND)]),
+    ("the file created before the call", EXPORT,
+     "    before, seen = _falco_before(data_path, manifest_path, cluster)\n",
+     '    before, seen = _falco_before(data_path, manifest_path, cluster)\n    _append(data_path, b"")\n', [FT(FA_FAILED)]),
+    # An earlier export that is not whole, or of another cluster.
+    ("a file that does not match its manifest added to", EXPORT,
+     "    if m.get(\"files\") != {FALCO_FILE: sha256(data)}:\n", "    if False:\n", [FT(FA_EARLIER, "file-changed")]),
+    ("an earlier export with one of its two files read as none", EXPORT,
+     "    if not data_path.exists() and not manifest_path.exists():\n",
+     "    if not data_path.exists() or not manifest_path.exists():\n",
+     [FT(FA_EARLIER, "manifest-missing"), FT(FA_EARLIER, "file-missing")]),
+    ("a file that cannot be read stops the export with a traceback", EXPORT,
+     "    except (OSError, ValueError) as exc:\n        raise ExportError(f\"{what} has no readable",
+     "    except ValueError as exc:\n        raise ExportError(f\"{what} has no readable",
+     [FT(FA_EARLIER, "manifest-missing"), FT(FA_EARLIER, "file-missing")]),
+    ("alerts of another cluster added to", EXPORT, '    if m.get("cluster") != cluster:\n', "    if False:\n",
+     [FT(FA_EARLIER, "other-cluster")]),
+    ("a manifest of another kind added to", EXPORT, ' or m.get("kind") != "falco" \\\n', " \\\n",
+     [FT(FA_EARLIER, "not-a-falco-manifest")]),
+    ("a manifest of another format added to", EXPORT, ' or m.get("format") != FORMAT or', " or",
+     [FT(FA_EARLIER, "other-format")]),
+    ("a manifest that is not an object read", EXPORT, "    if not isinstance(m, dict) or m.get(", "    if m.get(",
+     [FT(FA_EARLIER, "manifest-a-list")]),
+    ("a manifest with no list of runs read", EXPORT, '            or not isinstance(m.get("runs"), list) \\\n', "",
+     [FT(FA_EARLIER, "runs-missing")]),
+    ("runs whose counts are not numbers read", EXPORT,
+     '            or not all(isinstance(r, dict) and isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"),'
+     ' int)\n                       for r in m["runs"]):\n', "            :\n", [FT(FA_EARLIER, "runs-not-counts")]),
+    ("alerts added through a link", EXPORT, "    if data_path.is_symlink():\n", "    if False:\n", [FT(FA_LINK)]),
+    ("the append follows a link", EXPORT, "os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW",
+     "os.O_WRONLY | os.O_APPEND | os.O_CREAT", [FT(FA_LINK)]),
+    # watch --follow.
+    ("watch passes on a line before its newline", CLI, '                if part.endswith(newline):\n',
+     "                if True:\n", [FT(FA_FOLLOW)]),
+    ("a last line with no newline dropped at the end of the input", CLI,
+     "                last, part = part, newline[:0]\n                if last:\n                    yield _decoded(last)\n",
+     "                part = newline[:0]\n", [FT(FA_FOLLOW)]),
+    ("a last line kept when watch ends", CLI, '                last, part = part, newline[:0]\n', "                last = part\n",
+     [FT(FA_FOLLOW)]),
+    ("no word on an unfinished last line", CLI,
+     '        if part:\n            print("note: the last line had no newline yet, so it was not read", file=sys.stderr)\n',
+     "", [FT(FA_FOLLOW)]),
+    # An alert that names no pod, and DET-RT-003.
+    ("a detection that matches every action never run", PL, FA_LOOKUP,
+     '        for rule in self.detections.get((ev["source"], ev["action"]), []):\n',
+     [FT(FA_NO_POD, "pod-null"), FT(FA_PRIORITY, "warning"), FT(FA_CHAIN)]),
+    ("a detection that matches every action matches none", DETECT,
+     '(m["actions"] != [R.ANY_ACTION] and ev["action"] not in m["actions"])', 'ev["action"] not in m["actions"]',
+     [FT(FA_ANY), FT(FA_NO_POD, "pod-null")]),
+    ("* beside other actions taken", RULES,
+     '        _need(ANY_ACTION not in m["actions"] or m["actions"] == [ANY_ACTION], rule,',
+     "        _need(True, rule,", [FT(FA_ANY)]),
+    ("a record's notes not on its detection", DETECT, '"notes": list(ev["attrs"].get("notes") or []),',
+     '"notes": [],', [FT(FA_NO_POD, c) for c in ("pod-null", "fields-a-list", "pod-not-a-name")]
+     + [FT(FA_PRIORITY, "unknown-name")]),
+    ("a later record drops an earlier record's note", PL,
+     '                f = {**f, "notes": list(old["notes"]) + [n for n in f["notes"] if n not in old["notes"]]}\n',
+     "                f = dict(f)\n", [FT(FA_NOTES)]),
+    ("one note twice on a detection", PL, ' + [n for n in f["notes"] if n not in old["notes"]]}', ' + f["notes"]}',
+     [FT(FA_NOTES)]),
+    ("DET-RT-003 opens for an alert that names its pod", DETECTIONS,
+     '  { attr = "pod_named", op = "eq", value = false },\n', "", [FT(FA_POD, "token-read"), FT(FA_CHAIN)]),
+    ("DET-RT-003 opens for every priority", DETECTIONS, '  { attr = "warning_or_higher", op = "eq", value = true },\n',
+     "", [FT(FA_PRIORITY, c) for c in FA_LOW]),
+    ("every alert read as naming no pod", EVENTS, '"pod_named": actor is not None,', '"pod_named": False,',
+     [FT(FA_POD, "token-read")]),
+    ("a pod name with a hyphen read as not a Kubernetes name", EVENTS,
+     'K8S_POD = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?',
+     'K8S_POD = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9]*[a-z0-9])?', [FT(FA_POD, "token-read"), FT(FA_POD, "shell")]),
+    ("<NA> read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = (None, "")',
+     [FT(FA_NO_POD, "pod-na"), FT(FA_NO_POD, "namespace-na")]),
+    ("an empty name read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = (None, "<NA>")',
+     [FT(FA_NO_POD, "pod-empty")]),
+    ("a null name read as a name", EVENTS, 'FALCO_NOT_SET = (None, "", "<NA>")', 'FALCO_NOT_SET = ("", "<NA>")',
+     [FT(FA_NO_POD, c) for c in FA_NOT_SET]),
+    ("an alert needs both names missing to name no pod", EVENTS,
+     "    if ns in FALCO_NOT_SET or pod in FALCO_NOT_SET:\n", "    if ns in FALCO_NOT_SET and pod in FALCO_NOT_SET:\n",
+     [FT(FA_NO_POD, "pod-null"), FT(FA_NO_POD, "namespace-null")]),
+    ("output fields left out read as not an object", EVENTS, "    if fields is None:\n        fields = {}\n    elif",
+     "    if", [FT(FA_NO_POD, "fields-missing")]),
+    ("output fields that are not an object read as fields", EVENTS,
+     "    elif not isinstance(fields, dict):\n        fields, notes = {}, [NO_FIELDS]\n", "",
+     [FT(FA_NO_POD, "fields-a-list")]),
+    ("a pod name of any form", EVENTS, " and K8S_POD.fullmatch(pod):\n", ":\n", [FT(FA_NO_POD, "pod-not-a-name")]),
+    ("a namespace of any form", EVENTS, " and K8S_NAMESPACE.fullmatch(ns) and", " and",
+     [FT(FA_NO_POD, "namespace-not-a-name")]),
+    ("a pod name that is not text matched", EVENTS, FA_POD_LINE,
+     "    elif K8S_NAMESPACE.fullmatch(ns) and K8S_POD.fullmatch(pod):\n", [FT(FA_NO_POD, "pod-a-number")]),
+    ("a pod name that is not a Kubernetes name noted as none", EVENTS, "        notes.append(BAD_POD)\n",
+     "        notes.append(NO_POD)\n", [FT(FA_NO_POD, c) for c in ("pod-not-a-name", "namespace-not-a-name", "pod-a-number")]),
+    ("a priority in capitals not read", EVENTS, "FALCO_PRIORITIES.get(priority.lower())", "FALCO_PRIORITIES.get(priority)",
+     [FT(FA_PRIORITY, "warning-in-capitals")]),
+    ("a priority that is not text read as text", EVENTS,
+     " if isinstance(priority, str) else None\n", "\n", [FT(FA_PRIORITY, "a-number")]),
+    ("a priority that cannot be read taken as low", EVENTS, '"warning_or_higher": severe is not False}',
+     '"warning_or_higher": severe is True}', [FT(FA_PRIORITY, c) for c in FA_UNKNOWN]),
+    ("a priority that cannot be read not noted", EVENTS, "    if severe is None:\n        notes.append(BAD_PRIORITY)\n",
+     "", [FT(FA_PRIORITY, c) for c in FA_UNKNOWN]),
+    ("an alert with nothing to note given an empty list of notes", EVENTS,
+     '    if notes:\n        attrs["notes"] = notes\n', '    attrs["notes"] = notes\n',
+     [FT(FA_POD, "token-read"), FT(FA_POD, "shell")]),
+    ("the logs read as text", EXPORT, "capture_output=True, text=not binary,", "capture_output=True, text=True,",
+     [FT(FA_SHIPPED)]),
+    ("kubectl's error text left as bytes", EXPORT,
+     '    stderr = proc.stderr.decode("utf-8", "replace") if binary else proc.stderr\n',
+     "    stderr = proc.stderr\n", [FT(FA_FAILED)]),
+    ("the export prints no count of new alerts", EXPORT_MAIN,
+     "            print(f\"exported {r['alerts']} new Falco alerts of cluster", "            (f\"exported {r['alerts']} new"
+     " Falco alerts of cluster", [FT(FA_SHIPPED)]),
+    *[(f"{level} read as below Warning", EVENTS, FA_PRIORITIES, _priorities(level, False), [FT(FA_PRIORITY, level)])
+      for level in FA_HIGH],
+    *[(f"{level} read as Warning or higher", EVENTS, FA_PRIORITIES, _priorities(level, True), [FT(FA_PRIORITY, level)])
+      for level in FA_LOW],
+]
+# Slice 7, the review: times, text and lines the recorded logs do not hold, and controls with no test.
+FA_NO_UTC = "test_a_time_with_no_utc_time_is_not_an_alert_and_stops_neither_the_export_nor_watch"
+FA_EARLY = "test_a_time_before_the_year_1000_keeps_four_digits_so_string_order_stays_time_order"
+FA_NOT_TEXT = "test_text_that_is_not_unicode_is_replaced_and_costs_neither_the_alert_nor_the_feed"
+FA_UNREADABLE = "test_watch_reads_past_a_line_it_cannot_read_and_a_character_written_in_two"
+FA_TWICE = "test_an_alert_logged_twice_in_one_call_is_added_once"
+MUTANTS += [
+    ("a time with no UTC time stops the reader", SCHEMA,
+     "    try:\n        return dt.astimezone(timezone.utc)\n    except OverflowError as exc:",
+     "    return dt.astimezone(timezone.utc)\n    try:\n        pass\n    except OverflowError as exc:", [FT(FA_NO_UTC)]),
+    ("a year before 1000 written with fewer than four digits", SCHEMA,
+     '    return f"{dt.year:04d}{dt.strftime(TS_FORMAT[2:])}"\n', "    return dt.strftime(TS_FORMAT)\n", [FT(FA_EARLY)]),
+    ("a lone surrogate kept in a record", EVENTS, "    raw = _text_only(raw)\n", "", [FT(FA_NOT_TEXT)]),
+    ("JSON nested too deep stops watch", CLI,
+     '            except RecursionError:\n                bad += 1\n                print("skipped a line of JSON nested too deep'
+     ' to read", file=sys.stderr)\n                continue\n', "", [FT(FA_UNREADABLE)]),
+    ("a file read as text, a piece at a time", CLI,
+     '    stream = sys.stdin if path == "-" else open(path, "rb")\n    newline = b"\\n" if stream is not sys.stdin else "\\n"\n',
+     '    stream = sys.stdin if path == "-" else open(path, encoding="utf-8", errors="surrogateescape")\n'
+     '    newline = "\\n"\n', [FT(FA_UNREADABLE)]),
+    ("a byte that is not UTF-8 stops watch", CLI, 'line.decode("utf-8", "surrogateescape")', 'line.decode("utf-8")',
+     [FT(FA_UNREADABLE)]),
+    ("the same alert twice in one call added twice", EXPORT, "        seen.add(text)\n", "", [FT(FA_TWICE)]),
+    ("the no-log-line word when no alert was new", EXPORT_MAIN, 'if not r["log_lines"]:', 'if not r["alerts"]:',
+     [FT(FA_TWICE)]),
+    ("a run whose not_alerts is not a number read", EXPORT,
+     'isinstance(r.get("alerts"), int) and isinstance(r.get("not_alerts"), int)', 'isinstance(r.get("alerts"), int)',
+     [FT(FA_EARLIER, "not-alerts-not-a-count")]),
+    ("a selector key prefix of any form", EXPORT,
+     '_REQUIREMENT = rf"(?:{_NAMESPACE}(?:\\.{_NAMESPACE})*/)?{_LABEL}=', '_REQUIREMENT = rf"(?:[^=,]*/)?{_LABEL}=',
+     [FT(FA_OPTION, "selector-prefix-an-option")]),
+    ("a label name that starts with a hyphen", EXPORT, '_LABEL = r"[A-Za-z0-9](?:', '_LABEL = r"[-A-Za-z0-9](?:',
+     [FT(FA_OPTION, "selector-key-an-option")]),
+    ("a namespace option that starts with a hyphen", EXPORT, '_NAMESPACE = r"[a-z0-9](?:', '_NAMESPACE = r"[-a-z0-9](?:',
+     [FT(FA_OPTION, "namespace-short-option")]),
+    ("a cluster name of any length", EXPORT, "if not 0 < len(cluster) <= 253 or", "if not 0 < len(cluster) or",
+     [FT(FA_OPTION, "cluster-too-long")]),
+    ("a start time with any fraction of a second", EXPORT, '\\.[0-9]{6}Z")', '\\.[0-9]{1,9}Z")',
+     [FT(FA_RUN, "time-in-nanoseconds")]),
+    ("a start time with text after it in the logs call", EXPORT, "            and SINCE.fullmatch(argv[7]) is not None and",
+     "            and SINCE.match(argv[7]) is not None and", [FT(FA_RUN, "time-with-an-option")]),
+    ("a pod name of any length", EVENTS, 'K8S_POD = re.compile(r"(?=.{1,253}$)', 'K8S_POD = re.compile(r"',
+     [FT(FA_NO_POD, "pod-too-long")]),
+    ("a namespace of any length in an alert", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")',
+     'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")', [FT(FA_NO_POD, "namespace-too-long")]),
+    ("a namespace in an alert that starts with a hyphen", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]',
+     'K8S_NAMESPACE = re.compile(r"[-a-z0-9]', [FT(FA_NO_POD, "namespace-with-a-leading-hyphen")]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -3470,14 +3778,15 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust and OIDC test, and every ask test since
-    slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco test, and every
+    ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
-                       (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True)):
+                       (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
+                       (FA, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -3503,9 +3812,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -3538,7 +3847,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC and Entra ID tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco tests, all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

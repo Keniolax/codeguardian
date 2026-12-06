@@ -66,6 +66,21 @@ match = { source = "k8s.runtime", actions = ["falco:Read service account token"]
 ] }
 
 [[rule]]
+id = "DET-RT-003"
+version = 1
+kind = "detection"
+severity = "medium"
+title = "A runtime alert of priority Warning or higher names no pod"
+frameworks = []
+# Falco gave no pod name (a lookup delay, a driver with less privilege), so the alert cannot
+# join a pod, and the rules that need its pod cannot decide it. A priority that cannot be
+# read counts as Warning or higher. One finding per alert.
+match = { source = "k8s.runtime", actions = ["*"], attrs = [
+  { attr = "pod_named", op = "eq", value = false },
+  { attr = "warning_or_higher", op = "eq", value = true },
+] }
+
+[[rule]]
 id = "DET-K8S-001"
 version = 1
 kind = "detection"
