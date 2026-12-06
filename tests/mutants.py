@@ -3175,6 +3175,8 @@ MUTANTS += [
      [FT(FA_OPTION, "cluster-too-long")]),
     ("a start time with any fraction of a second", EXPORT, '\\.[0-9]{6}Z")', '\\.[0-9]{1,9}Z")',
      [FT(FA_RUN, "time-in-nanoseconds")]),
+    ("a start time with text after it in the logs call", EXPORT, "            and SINCE.fullmatch(argv[7]) is not None and",
+     "            and SINCE.match(argv[7]) is not None and", [FT(FA_RUN, "time-with-an-option")]),
     ("a pod name of any length", EVENTS, 'K8S_POD = re.compile(r"(?=.{1,253}$)', 'K8S_POD = re.compile(r"',
      [FT(FA_NO_POD, "pod-too-long")]),
     ("a namespace of any length in an alert", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")',

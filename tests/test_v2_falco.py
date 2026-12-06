@@ -169,11 +169,12 @@ def test_falco_export_refuses_an_option_value_that_does_not_fit(tmp_path, kubect
     DEFAULT_LOGS[:6] + ["--since"] + DEFAULT_LOGS[7:],
     DEFAULT_LOGS[:7] + ["2026-11-14T09:55:00Z"] + DEFAULT_LOGS[8:],
     DEFAULT_LOGS[:7] + ["2026-11-14T09:55:00.000000000Z"] + DEFAULT_LOGS[8:],
+    DEFAULT_LOGS[:7] + [SINCE_TS + " --all-namespaces"] + DEFAULT_LOGS[8:],
     ["kubectl", "logs", "pod/falco-x"],
     DEFAULT_LOGS[:4],
 ], ids=["follow", "no-tail", "all-containers", "tail-10", "context-for-namespace", "namespace-list",
         "context-for-selector", "selector-with-an-option", "since-for-since-time", "time-not-as-written",
-        "time-in-nanoseconds", "one-pod", "cut-short"])
+        "time-in-nanoseconds", "time-with-an-option", "one-pod", "cut-short"])
 def test_run_refuses_a_logs_call_that_is_not_the_listed_form(kubectl, argv):
     kubectl()
     assert export.allowed(DEFAULT_LOGS)  # control: the listed form
