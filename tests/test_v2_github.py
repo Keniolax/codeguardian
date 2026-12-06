@@ -818,11 +818,11 @@ def test_failed_account_or_repository_list_stops_the_export_and_writes_nothing(t
 
 def test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on(tmp_path, fake_gh, monkeypatch,
                                                                                capsys):
-    monkeypatch.setattr(export, "GH_TIMEOUT", 1)
+    monkeypatch.setattr(export, "GH_TIMEOUT", 5)  # wide: a fake gh can be slow to start on a busy machine
     plan = gh_plan(fx())
     base = f"gh api repos/{ORG}/payments-api/"
     plan[base + PATHS["deploy_keys"]] = {"code": 1, "stderr": "gh: Not Found (HTTP 404)\n"}
-    plan[base + PATHS["secrets"]] = {"sleep": 3, "stdout": "{}"}
+    plan[base + PATHS["secrets"]] = {"sleep": 15, "stdout": "{}"}
     plan[base + PATHS["workflows"]] = {"stdout": '{"total_count": 2, "workflows": [{"path": ".github'}
     plan[base + PATHS["rulesets"]] = {"code": 1, "stderr": "gh: HTTP 502\n"}
     plan[base + PATHS["workflow_permissions"]] = {"stdout": "[]"}
