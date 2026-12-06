@@ -3182,6 +3182,53 @@ MUTANTS += [
     ("a namespace in an alert that starts with a hyphen", EVENTS, 'K8S_NAMESPACE = re.compile(r"[a-z0-9]',
      'K8S_NAMESPACE = re.compile(r"[-a-z0-9]', [FT(FA_NO_POD, "namespace-with-a-leading-hyphen")]),
 ]
+# Slice 3d: a repository the last listing left out reads as unread in every part.
+GH_LEFT_ASK = "test_ask_on_a_repository_the_listing_left_out_notes_its_lists_marks_its_kept_values_and_exits_2"
+GH_LEFT_ASK_CASES = ("environments", "secrets", "workflow-permissions", "environment-attrs")
+GH_LEFT_MARK = "test_repository_the_listing_left_out_is_unread_in_every_part_and_not_confirmed"
+GH_READ_AGAIN = "test_repository_listed_and_read_again_keeps_only_the_marks_of_that_read"
+GH_PUBLIC_NO_NOTE = "test_public_repository_the_listing_left_out_is_deleted_and_gives_no_note"
+GH_HOSTILE_3D = "test_hostile_name_of_a_repository_the_listing_left_out_cannot_forge_a_line"
+OD_LEFT_OUT = "test_repository_the_listing_left_out_keeps_no_gate_closed"
+LEFT_OUT_MARK = '            store.set_attrs(r["id"], {**r["attrs"], "unread_parts": sorted(PARTS)})\n'
+
+
+def GT(name, case=None):
+    return f"{GH}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("a repository the listing left out not marked", GHC, LEFT_OUT_MARK, "",
+     [GT(GH_LEFT_ASK, c) for c in GH_LEFT_ASK_CASES] + [GT(GH_LEFT_MARK), GT(GH_PUBLIC_NO_NOTE), GT(GH_HOSTILE_3D),
+                                                         OT(OD_LEFT_OUT)]),
+    ("a repository the listing left out marked only for its child lists", GHC, '"unread_parts": sorted(PARTS)})',
+     '"unread_parts": sorted(CHILDREN)})', [GT(GH_LEFT_ASK, "workflow-permissions"), GT(GH_LEFT_MARK), OT(OD_LEFT_OUT)]),
+    ("a repository the listing left out marked only for its environments", GHC, '"unread_parts": sorted(PARTS)})',
+     '"unread_parts": ["environments"]})', [GT(GH_LEFT_ASK, "secrets"), OT(OD_LEFT_OUT)]),
+    ("the parts of a repository the listing left out in the order of PARTS", GHC, '"unread_parts": sorted(PARTS)})',
+     '"unread_parts": list(PARTS)})', [GT(GH_LEFT_MARK)]),
+    ("the mark confirms a repository the listing left out", GHC, LEFT_OUT_MARK,
+     '            store.upsert_entity(r["id"], "repository", {**r["attrs"], "unread_parts": sorted(PARTS)}, r["labels"],'
+     ' SOURCE, at)\n', [GT(GH_LEFT_MARK)]),
+    ("the mark drops the other attrs of a repository the listing left out", GHC,
+     '{**r["attrs"], "unread_parts": sorted(PARTS)}', '{"unread_parts": sorted(PARTS)}', [GT(GH_LEFT_MARK)]),
+    ("the kept environments of a repository the listing left out not marked", GHC, '            mark_kept(r["id"])\n', "",
+     [GT(GH_LEFT_ASK, "environment-attrs"), GT(GH_LEFT_MARK), GT(GH_PRIVATE_ENV)]),
+    ("the mark of a listing that left a repository out kept after a read", GHC,
+     '    attrs["unread_parts"] = sorted(p for p in PARTS if _error(entry[p]))\n',
+     '    attrs["unread_parts"] = sorted(set(old.get("unread_parts") or []) | {p for p in PARTS if _error(entry[p])})\n',
+     [GT(GH_READ_AGAIN)]),
+    ("an environment read again keeps the mark it was kept with", GHC,
+     '            ent(vid, "environment", {**env, "repository": full, "unread_parts": []})',
+     '            ent(vid, "environment", {**env, "repository": full,'
+     ' "unread_parts": ((store.entity(vid) or {}).get("attrs") or {}).get("unread_parts", [])})', [GT(GH_READ_AGAIN)]),
+    ("a listing keeps and marks a public repository it leaves out", GHC,
+     ' and r["id"] not in listed and r["attrs"].get("private") is not False:', ' and r["id"] not in listed:',
+     [GT(GH_PUBLIC_NO_NOTE)]),
+    ("ask's note on a repository the listing left out printed unescaped", CLI,
+     '        for line in held:\n            print(f"note: {term(line)}")\n        if held:',
+     '        for line in held:\n            print(f"note: {line}")\n        if held:', [GT(GH_HOSTILE_3D)]),
+]
 MUTANTS += REVIEWER_MUTANTS
 
 
