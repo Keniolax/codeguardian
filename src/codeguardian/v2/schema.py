@@ -276,8 +276,9 @@ UNKNOWN_ATTRS = {
 # (entity type, attr) -> the parts of a GitHub export the attr comes from. When the last
 # snapshot could not read one of them, the collector keeps the value it read before, and the
 # entity's unread_parts names the part: the repository's own, and each environment the model
-# kept when the repository's environments could not be read. Such a value is not current, so
-# it is not known.
+# kept when the repository's environments could not be read. A repository the last listing
+# left out names every part, and its environments name theirs (slice 3d). Such a value is not
+# current, so it is not known.
 PART_ATTRS = {
     ("repository", "ruleset_checks"): ("branch_rules",),
     ("repository", "protection_checks"): ("branch",),

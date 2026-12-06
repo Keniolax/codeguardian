@@ -376,7 +376,8 @@ def apply(store, data, at):
                 seen_e.add(other["id"])
 
     def mark_kept(rid):
-        """The environments kept from an earlier read: their attrs are not current, so each
+        """The environments kept from an earlier read, when the environments could not be
+        read or the listing left the repository out: their attrs are not current, so each
         names the part that could not be read (PART_ATTRS in schema.py). No rule reads an
         environment, so the mark changes no finding; ask reads it."""
         for e in store.edges(rid, "contains", "out"):
@@ -442,6 +443,11 @@ def apply(store, data, at):
             seen_e.add(r["id"])
             for part in CHILDREN:
                 keep(r["id"], part)
+            # This snapshot read none of its parts, so every value and list the model keeps for
+            # it is from an earlier read (slice 3d): ask and the OIDC gate read the mark. The
+            # mark does not confirm it, so it still goes stale.
+            store.set_attrs(r["id"], {**r["attrs"], "unread_parts": sorted(PARTS)})
+            mark_kept(r["id"])
     store.set_setting(f"unread:{SOURCE}", json.dumps(unread(data)))
     gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)
     for eid, etype in gone_e:

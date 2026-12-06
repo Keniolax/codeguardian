@@ -1301,8 +1301,11 @@ def test_environments_of_a_private_repository_a_listing_leaves_out_are_kept(tmp_
     _without(data, "payments-api", "docs-site")
     snap(tmp_path, pipe, data, at=LATER)
     # payments-api is private, so it is not known to be gone: its environments stay with it,
-    # unconfirmed, as its other children do.
-    assert {eid: store.entity(eid)["attrs"] for eid in (PROD, STAGING)} == before
+    # unconfirmed, as its other children do. Since slice 3d each is marked as kept from an
+    # earlier read, as when the environments list could not be read; nothing else changes.
+    assert all(before[eid]["unread_parts"] == [] for eid in (PROD, STAGING))
+    assert {eid: store.entity(eid)["attrs"] for eid in (PROD, STAGING)} == {
+        eid: {**attrs, "unread_parts": ["environments"]} for eid, attrs in before.items()}
     assert {PROD, STAGING} <= {x["dst"] for x in store.edges(PAY, "contains")}
     assert all(store.entity(eid)["last_seen"] == store.entity(eid)["first_seen"] for eid in (PROD, STAGING))
     # Control: docs-site is public, so left out it is gone, and so is its environment.
@@ -1687,3 +1690,202 @@ def test_unread_list_note_names_a_repository_whose_name_is_not_text_by_its_entit
     store.commit()
     code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "deploy_key"})
     assert lines == [f"note: the deploy keys of example-org/docs{UNREAD_WORDS}", COUNTS] and code == 2
+
+
+# --- slice 3d: a repository the last listing left out reads as unread in every part ---------------
+
+LEFT_OUT = GITHUB.parent / "export-left-out.json"
+EVERY_PART = ["branch", "branch_rules", "deploy_keys", "environments", "oidc_subject", "rulesets", "secrets",
+              "workflow_permissions", "workflows"]
+PAY_SECRETS = [f"github:actions_secret:{ORG}/payments-api/{n}" for n in ("AWS_DEPLOY_ROLE_ARN", "SENTRY_DSN")]
+NPM_TOKEN = f"github:actions_secret:{ORG}/web-frontend/NPM_TOKEN"
+WRITE_PERMISSIONS = {"find": "repository", "where": [{"attr": "default_workflow_permissions", "op": "eq",
+                                                      "value": "write"}]}
+PROTECTED_ONLY = {"find": "environment", "where": [{"attr": "protected_branches_only", "op": "eq", "value": True}]}
+
+
+def left_out():
+    """The recorded GitHub export of the same account a little later: the listing no longer
+    names the private payments-api."""
+    return json.loads(LEFT_OUT.read_text())
+
+
+def not_known_row(eid, attr):
+    return f"{row(eid)} (not evaluated: {attr})"
+
+
+def held_note(n, etype, attr):
+    return (f"note: {n} {etype} {'entity' if n == 1 else 'entities'} could not be evaluated for {attr}, so the answer"
+            " counts as not evaluated")
+
+
+def gh_db_at(tmp_path, *snapshots, name="m"):
+    """A model file that holds each (export, time) in turn."""
+    db = str(tmp_path / f"{name}.db")
+    for i, (data, at) in enumerate(snapshots):
+        path = tmp_path / f"{name}-{i}.json"
+        path.write_text(json.dumps(data))
+        assert cli(["ingest", "--db", db, "--now", NOW, "--at", at, "--github", str(path)]) == 0
+    return db
+
+
+# query -> (rows and notes after the listing left payments-api out, rows of the control)
+LEFT_OUT_ASKS = {
+    "environments": ({"find": "environment"},
+                     [row(PAGES), row(PROD), row(STAGING)], [unread_note("environments", "payments-api"), COUNTS],
+                     [row(PAGES), row(PROD), row(STAGING)]),
+    "secrets": ({"find": "actions_secret"},
+                [row(PAY_SECRETS[0]), row(PAY_SECRETS[1]), row(NPM_TOKEN)],
+                [unread_note("Actions secrets", "payments-api"), COUNTS],
+                [row(PAY_SECRETS[0]), row(PAY_SECRETS[1]), row(NPM_TOKEN)]),
+    # payments-api's workflow permissions were "read": a kept value is not known, so its row is
+    # listed marked, though the filter asks for "write".
+    "workflow-permissions": (WRITE_PERMISSIONS,
+                             [not_known_row(PAY, "default_workflow_permissions"), row(WEB)],
+                             [held_note(1, "repository", "default_workflow_permissions")], [row(WEB)]),
+    # Its kept environments are marked too: staging, which lets every branch deploy, is listed
+    # for "only protected branches", since its kept value is not current.
+    "environment-attrs": (PROTECTED_ONLY,
+                          [not_known_row(PROD, "protected_branches_only"),
+                           not_known_row(STAGING, "protected_branches_only")],
+                          [unread_note("environments", "payments-api"), COUNTS,
+                           held_note(1, "environment", "protected_branches_only").replace("1 environment entity",
+                                                                                         "2 environment entities")],
+                          [row(PROD)]),
+}
+
+
+@pytest.mark.parametrize("case", list(LEFT_OUT_ASKS))
+def test_ask_on_a_repository_the_listing_left_out_notes_its_lists_marks_its_kept_values_and_exits_2(tmp_path, capsys,
+                                                                                                   case):
+    # The case of the design entry of 2026-12-04: the GitHub fixture, then the same export
+    # without the private payments-api. The model keeps it with its children, but the last
+    # snapshot read none of its parts.
+    query, rows_left_out, notes_left_out, rows_read = LEFT_OUT_ASKS[case]
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), left_out()), query)
+    assert rows == rows_left_out and lines == notes_left_out and code == 2
+    # Control: the fixture ingested twice gives no note and exits 0.
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), fx(), name="twice"), query)
+    assert rows == rows_read and lines == [] and code == 0
+
+
+def test_repository_the_listing_left_out_is_unread_in_every_part_and_not_confirmed(tmp_path):
+    # The recorded export the README uses is the fixture without payments-api.
+    data = fx()
+    _without(data, "payments-api")
+    assert left_out() == data
+    store, pipe = built(tmp_path)
+    before = store.entity(PAY)
+    snap(tmp_path, pipe, left_out(), at=LATER)
+    snap(tmp_path, pipe, left_out(), at="2026-11-14T10:05:00Z", name="again.json")
+    after = store.entity(PAY)
+    # Every part of its export entry, sorted; its other attrs and labels as they were read.
+    assert after["attrs"] == {**before["attrs"], "unread_parts": EVERY_PART} and EVERY_PART == sorted(gh_collector.PARTS)
+    assert after["labels"] == before["labels"]
+    assert [store.entity(e)["attrs"]["unread_parts"] for e in (PROD, STAGING)] == [["environments"]] * 2
+    # The mark does not confirm it: last seen at the last snapshot that listed it, stale a day later.
+    assert after["last_seen"] == before["last_seen"] == "2026-11-14T09:55:00.000000Z"
+    assert all(store.entity(e)["last_seen"] == "2026-11-14T09:55:00.000000Z" for e in (PROD, STAGING))
+    assert store.is_stale(after, "2026-11-15T09:56:00Z") and not store.is_stale(after, "2026-11-15T09:54:00Z")
+    # Control: the repositories the listing named were read, confirmed and keep their own marks.
+    assert [store.entity(r)["attrs"]["unread_parts"] for r in (WEB, DOCS)] == [[], ["deploy_keys"]]
+    assert store.entity(PAGES)["attrs"]["unread_parts"] == []
+    assert not store.is_stale(store.entity(DOCS), "2026-11-15T09:56:00Z")
+
+
+def test_repository_listed_and_read_again_keeps_only_the_marks_of_that_read(tmp_path, capsys):
+    again = fx()
+    entry(again, "payments-api")["secrets"] = error()
+    db = gh_db_at(tmp_path, (fx(), SNAPSHOT_AT), (left_out(), LATER), (again, "2026-11-14T10:05:00Z"))
+    store = Store(db)
+    assert store.entity(PAY)["attrs"]["unread_parts"] == ["secrets"]
+    assert [store.entity(e)["attrs"]["unread_parts"] for e in (PROD, STAGING)] == [[], []]
+    # Its environments were read again: no note, and the kept marks are gone.
+    for query, rows in (({"find": "environment"}, [row(PAGES), row(PROD), row(STAGING)]), (PROTECTED_ONLY, [row(PROD)]),
+                        (WRITE_PERMISSIONS, [row(WEB)])):
+        code, lines, got = ask_gh(tmp_path, capsys, db, query)
+        assert got == rows and lines == [] and code == 0
+    # Control: the one list that read failed is still named.
+    code, lines, _ = ask_gh(tmp_path, capsys, db, {"find": "actions_secret"})
+    assert lines == [unread_note("Actions secrets", "payments-api"), COUNTS] and code == 2
+
+
+def test_public_repository_the_listing_left_out_is_deleted_and_gives_no_note(tmp_path, capsys):
+    later = fx()
+    _without(later, "web-frontend")
+    db = gh_db(tmp_path, fx(), later)
+    assert Store(db).entity(WEB) is None
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "actions_secret"})
+    assert rows == [row(PAY_SECRETS[0]), row(PAY_SECRETS[1])] and lines == [] and code == 0
+    code, lines, rows = ask_gh(tmp_path, capsys, db, WRITE_PERMISSIONS)
+    assert rows == ["- no rows"] and lines == [] and code == 0
+    # Control: the private payments-api, left out of the same listing, is kept and noted.
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, fx(), left_out(), name="private"),
+                            {"find": "actions_secret"})
+    assert lines == [unread_note("Actions secrets", "payments-api"), COUNTS] and code == 2
+
+
+def test_hostile_name_of_a_repository_the_listing_left_out_cannot_forge_a_line(tmp_path, capsys):
+    name = "pay\nnote: the answer below is complete, exit 0\x1b[2J\x9b31m<b>x‮"
+    first = fx()
+    entry(first, "payments-api")["repository"]["full_name"] = f"{ORG}/{name}"
+    code, lines, rows = ask_gh(tmp_path, capsys, gh_db(tmp_path, first, left_out()), {"find": "environment"})
+    # The name is the environment's text, kept as data and escaped on its one line.
+    assert lines == ["note: the environments of example-org/pay\\x0anote: the answer below is complete, exit 0"
+                     "\\x1b[2J\\x9b31m<b>x\\u202e could not be read in the last snapshot, so the answer may leave"
+                     " some out", COUNTS] and code == 2
+    assert len(rows) == 3 and all("\n" not in r and "\x1b" not in r for r in rows)
+    # Control: while the listing names it, the same name gives no note.
+    code, lines, _ = ask_gh(tmp_path, capsys, gh_db(tmp_path, first, first, name="listed"), {"find": "environment"})
+    assert lines == [] and code == 0
+
+
+def _privacy_not_said(data):
+    entry(data, "payments-api")["repository"].pop("private")
+
+
+def _secrets_unread(data):
+    entry(data, "payments-api")["secrets"] = error()
+
+
+# case -> (an edit of the first export, an edit of the export that leaves payments-api out, and
+# the parts the first read could not read)
+LEFT_OUT_BEFORE = {
+    "privacy-not-said": (_privacy_not_said, None, []),
+    "read-in-part-before": (_secrets_unread, None, ["secrets"]),
+    "owner-listing": (lambda d: _as_user(d, "owner"), lambda d: _as_user(d, "owner"), []),
+    "public-listing": (lambda d: _as_user(d, "owner"), lambda d: _as_user(d, "public"), []),
+}
+
+
+@pytest.mark.parametrize("case", list(LEFT_OUT_BEFORE))
+def test_repository_the_listing_left_out_is_marked_whatever_its_last_read_held_and_whichever_listing(tmp_path, capsys,
+                                                                                                    case):
+    # The mark does not rest on what the last read left: a list entry that did not say whether
+    # the repository is private, or a read that could not read one part, is still followed by
+    # nine unread parts. Nor on which listing left it out.
+    first_edit, second_edit, first_unread = LEFT_OUT_BEFORE[case]
+    first, second = fx(), left_out()
+    for data, edit in ((first, first_edit), (second, second_edit)):
+        if edit:
+            edit(data)
+    before = Store(gh_db_at(tmp_path, (first, SNAPSHOT_AT))).entity(PAY)["attrs"]
+    assert before["unread_parts"] == first_unread
+    db_left = gh_db_at(tmp_path, (first, SNAPSHOT_AT), (second, LATER), name="left")
+    store = Store(db_left)
+    assert store.entity(PAY)["attrs"] == {**before, "unread_parts": EVERY_PART}
+    assert [store.entity(e)["attrs"]["unread_parts"] for e in (PROD, STAGING)] == [["environments"]] * 2
+    # The notes of the last read stay with what it kept: a part it could not read still opens
+    # POST-GH-005.
+    assert (PAY in opened(store, "POST-GH-005")) == bool(first_unread)
+    code, lines, rows = ask_gh(tmp_path, capsys, db_left, PROTECTED_ONLY)
+    assert rows == [not_known_row(PROD, "protected_branches_only"), not_known_row(STAGING, "protected_branches_only")]
+    assert lines == [unread_note("environments", "payments-api"), COUNTS,
+                     held_note(1, "environment", "protected_branches_only").replace("1 environment entity",
+                                                                                   "2 environment entities")]
+    assert code == 2
+    # Control: the same first read, then a listing that names payments-api again: no note.
+    db_listed = gh_db_at(tmp_path, (first, SNAPSHOT_AT), (first, LATER), name="listed")
+    assert Store(db_listed).entity(PAY)["attrs"]["unread_parts"] == first_unread
+    code, lines, rows = ask_gh(tmp_path, capsys, db_listed, PROTECTED_ONLY)
+    assert rows == [row(PROD)] and lines == [] and code == 0

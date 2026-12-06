@@ -961,6 +961,64 @@ kind of container:
 - 660 tests pass (107 for v1, 553 for v2, of which 25 are for this change). The mutation run
   removes 731 controls one at a time: 1165 mutant-test pairs, all caught.
 
+A repository that the last listing left out now reads as unread in every part. Any listing can
+leave out a private repository, so the model keeps one that a listing no longer names, with its
+children. Before this change its `unread_parts` still held what the read before could not
+read, often nothing. So `ask` answered from its kept lists and values with no note, and the
+OIDC gate below read its kept checks and environments as current. Now the collector puts all
+nine parts of the export in its `unread_parts`, and marks each kept environment as it does when
+the list of environments cannot be read. The mark does not confirm the repository: it still
+goes stale 24 hours after the last listing that named it. A public repository that a listing
+leaves out is deleted, as before. When a later listing names the repository again, its marks
+are those of that read. `fixtures/github/export-left-out.json` is the GitHub fixture without
+the private `payments-api`:
+
+```
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db left.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --github $G/export.json
+.venv/bin/python -m codeguardian ingest --db left.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --github $G/export-left-out.json
+.venv/bin/python -m codeguardian ask --db left.db --now 2026-11-14T10:30:00Z \
+  --question "Which environments are there?" --provider recorded \
+  --answer $G/ask-answer-environments.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db left.db --now 2026-11-14T10:30:00Z \
+  --question "Which repositories give workflows write permissions by default?" --provider recorded \
+  --answer $G/ask-answer-write.json; echo "exit $?"
+```
+
+Measured on 2026-12-06 at commit `18c30e8` on the `v2/left-out-unread` branch, in a cloud
+container (x86_64 Linux, Python 3.12.3), on the recorded fixtures. The export files and the
+saved answers are written by hand.
+
+- Both `ingest` commands exit 0, and the second opens no finding.
+- At commit `cbf5937`, before this change, the first `ask` listed the three environments,
+  `production` and `staging` of `payments-api` among them, with no note, and exited 0. The
+  second listed `web-frontend` and exited 0. On this branch the first `ask` lists the same
+  rows, notes that the environments of `example-org/payments-api` could not be read in the last
+  snapshot, and exits 2. The second also lists `payments-api` with
+  `(not evaluated: default_workflow_permissions)`, though its kept value is `read`, and exits 2.
+- With the fixture ingested twice, both `ask` commands give no note and exit 0.
+- 843 tests pass (107 for v1, 736 for v2, of which 9 are new for this change). The mutation
+  run removes 1010 controls one at a time, the reviewer's included: 1548 mutant-test pairs,
+  all caught.
+- A review on 2026-12-06 found one fault, with a name that the fixtures do not hold. A
+  repository name of 2000 characters, more than an export from GitHub holds, cut the words at
+  the end of two notes on a deploy edge. One is the note that the subject form was not read,
+  which every repository the listing left out now gives. The other is the note on a trust
+  statement that reads no condition on the sub claim. Both put the whole name before their own
+  words, and `findings` keeps 1500 characters of a note. Now each note holds the first 300
+  characters of the name, as the other notes of a gate do. A test of each fails without the
+  fix.
+- The review also gave a test to four controls that had none. The mark replaces what the last
+  read left: a repository whose list entry did not say whether it is private, and one whose
+  Actions secrets the last read could not read, each get all nine parts. The mark keeps the
+  notes of that read, so the second keeps its `POST-GH-005`. A user's own listing and a public
+  listing mark the repository as an organisation's listing does.
+- After the review, at commit `cedd9dd`, 850 tests pass (107 for v1, 743 for v2; the review
+  added 6). The mutation run removes 1018 controls one at a time, the reviewer's included:
+  1557 mutant-test pairs, all caught.
+
 A role's trust policy can let GitHub Actions take the role through GitHub's OpenID Connect
 (OIDC) provider. When the model holds an AWS export and a GitHub export, it joins the two.
 It reads each Allow statement that names the provider `token.actions.githubusercontent.com`
@@ -1131,6 +1189,34 @@ a cloud container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
 - After the review, at commit `2722fb5`, 748 tests pass (107 for v1, 641 for v2, of which
   88 are for this slice). The mutation run removes 886 controls one at a time: 1373
   mutant-test pairs, all caught.
+
+A repository that the last GitHub listing left out keeps no gate closed. The model keeps its
+checks, environments and subject form from the earlier read, but they are not current, so each
+of its edges is not evaluated. The IAM fixture, the chain's buckets and the GitHub fixture
+first, then the export without `payments-api`:
+
+```
+.venv/bin/python -m codeguardian ingest --db oidc-left.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/oidc/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian ingest --db oidc-left.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --github fixtures/github/export-left-out.json
+.venv/bin/python -m codeguardian findings --db oidc-left.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-06 at commit `18c30e8` on the `v2/left-out-unread` branch, in the same kind
+of container:
+
+- At commit `cbf5937`, before this change, the second `ingest` opened no finding. The gates of
+  `payments-deploy` and `payments-release` stayed closed, and `findings` listed 8 open findings.
+  On this branch it opens 2, `PATH-DEPLOY-001` for each of the two roles, and `findings` lists
+  10. Each note says that the subject form was not read, and why the gate is not evaluated: the
+  rules and protection of `main`, or the environments, could not be read in the last snapshot.
+- The subject form is a kept value too, so a subject may match either form. The subject of
+  `org-assets`, `repo:example-org/*:ref:refs/heads/*`, is in the name form, and it now gives an
+  edge from `payments-api` that is not evaluated. That role has S3 permissions only on a bucket
+  that is not sensitive, so no path opens. The model holds 32 edges, 6 of them `deploys_to`
+  (31 and 5 before).
 
 Microsoft Entra ID is the identity provider of stage 3. `python -m codeguardian.export entra
 --out DIR` runs the person's own `az`, signed in with `az login`. It runs only
@@ -1582,6 +1668,10 @@ What was learned:
   name whole, and the list of what a trust admits outside the model cut it at a colon. So a
   path finding and a finding that the model did not hold the repository opened for the same
   repository. Only a test with a hostile name showed it.
+- A limit set in one function does not cover the function beside it. The review of the deploy
+  gate cut the repository name in each note that `admitted()` writes. The two notes that
+  `edge()` writes kept the whole name, so a long name cut their last words. A repository that
+  the listing left out made one of them common.
 - A reader of a live feed must not stop on one line. A Falco time at year 1 with an offset,
   half a surrogate pair in a rule name, a line nested too deep, a byte that is not UTF-8, and
   half a character each stopped the export or `watch` with a traceback. With `--follow`, every

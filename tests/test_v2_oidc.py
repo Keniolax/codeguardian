@@ -1252,6 +1252,28 @@ def _checks_unread(t, name):
                       edit_github=_renamed(name, unread))[0]
 
 
+def _left_out_of_listing(t, name):
+    """payments-api renamed, then the GitHub export that leaves it out (slice 3d): its subject
+    form is kept from the earlier read, so the edge notes that the form was not read."""
+    store, pipe = oidc_model(t, edit_iam=subject("payments-deploy", f"repo:{ORG}@9001/{name}@7001:ref:refs/heads/main"),
+                             edit_github=_renamed(name))
+    pipe.snapshot(github=GITHUB.parent / "export-left-out.json", at=LATER)
+    return store
+
+
+def _no_sub_condition(t, name):
+    """payments-deploy's trust with no condition on the sub claim, and payments-api, renamed,
+    the only repository of the GitHub export."""
+    def iam(data):
+        st = statement(data, "payments-deploy")
+        st["Condition"] = {o: {k: v for k, v in block.items() if k != SUB} for o, block in st["Condition"].items()}
+
+    def only(data):
+        data["repositories"] = [e for e in data["repositories"] if e["repository"]["full_name"] == f"{ORG}/payments-api"]
+
+    return oidc_model(t, edit_iam=iam, edit_github=_renamed(name, only))[0]
+
+
 def _other_case(t, name):
     return oidc_model(t, edit_iam=subject("payments-deploy", f"repo:Example-Org@9001/{name.upper()}@7001:pull_request"),
                       edit_github=_renamed(name))[0]
@@ -1308,6 +1330,11 @@ GATE_TEXT = {
                           "and whether GitHub's sub claim matches it was not evaluated", None),
     "name-of-2000-characters": (_environment_canary, HUGE, "payments-api", "payments-release",
                                 "creates it with no protection rules", f"{ORG}/{HUGE}"[:300]),
+    # The note on a subject form not read, which a repository the listing left out gives.
+    "form-not-read-name-of-2000-characters": (_left_out_of_listing, HUGE, "payments-api", "payments-deploy",
+                                              "with any IDs", f"{ORG}/{HUGE}"[:300]),
+    "no-sub-condition-name-of-2000-characters": (_no_sub_condition, HUGE, "payments-api", "payments-deploy",
+                                                 "included", f"{ORG}/{HUGE}"[:300]),
     "default-branch-of-2000-characters": (_default_branch, "main" + X, "main", "web-deploy",
                                           "and no ruleset or branch protection requires a status check on it",
                                           ("main" + X)[:200]),
@@ -1365,3 +1392,46 @@ def test_a_workflow_of_a_repository_does_not_decide_the_gate_of_an_environment_o
     assert deploys(store)[("payments-api", "payments-release")]["reasons"] == [
         f"the trust subject StringEquals:{PAY}:environment:staging admits the environment staging of {ORG}/payments-api,"
         " and it requires no reviewer and lets every branch deploy"]
+
+
+# --- a repository the last listing left out (slice 3d) ---------------------------------------------
+
+LEFT_OUT = GITHUB.parent / "export-left-out.json"
+LEFT_OUT_FORM = (f"the repository's subject form was not read, so each trust subject was matched against both forms of"
+                 f" {ORG}/payments-api, with any IDs")
+
+
+def test_repository_the_listing_left_out_keeps_no_gate_closed(tmp_path):
+    # The case of the design entry of 2026-12-04: the OIDC model, then the GitHub fixture without
+    # the private payments-api. The model keeps its checks, environments and subject form, but the
+    # last snapshot read none of them.
+    store, pipe = oidc_model(tmp_path)
+    pipe.snapshot(github=LEFT_OUT, at=LATER)
+    edges = deploys(store)
+    assert edges[("payments-api", "payments-deploy")]["triggers"] == [
+        {"trigger": "branch", "ref": "main", "gate": "not evaluated"}]
+    assert edges[("payments-api", "payments-deploy")]["not_evaluated"] == [
+        LEFT_OUT_FORM, f"the trust subject StringEquals:{PAY}:ref:refs/heads/main admits main, the default branch of"
+        f" {ORG}/payments-api, and its ruleset rules or branch protection could not be read in the last snapshot, so"
+        " whether a status check is required on it was not read"]
+    assert edges[("payments-api", "payments-release")]["triggers"] == [
+        {"trigger": "environment", "ref": "production", "gate": "not evaluated"}]
+    assert edges[("payments-api", "payments-release")]["not_evaluated"] == [
+        LEFT_OUT_FORM, f"the trust subject StringEquals:{PAY}:environment:production admits the environment production"
+        f" of {ORG}/payments-api, and the environments of the repository could not be read in the last snapshot"]
+    assert all(edges[("payments-api", r)]["closed_by"] == [] for r in ("payments-deploy", "payments-release"))
+    # Missing knowledge does not read as safe: both paths open, each with its gate's note.
+    assert [p for p in paths(store) if p[0] == "payments-api"] == [
+        ("payments-api", "payments-deploy", "example-finance-records"),
+        ("payments-api", "payments-release", "example-finance-records")]
+    assert edges[("payments-api", "payments-release")]["not_evaluated"][1] in notes(store, "payments-api",
+                                                                                    "payments-release")
+    # The kept form is not current, so the name-form subject of org-assets may admit it too.
+    assert edges[("payments-api", "org-assets")]["gate"] == "not evaluated"
+    assert edges[("payments-api", "org-assets")]["not_evaluated"][0] == LEFT_OUT_FORM
+    # Control: with payments-api listed, both stay closed, no path opens, and org-assets admits it not.
+    store, pipe = oidc_model(tmp_path)
+    pipe.snapshot(github=GITHUB, at=LATER)
+    edges = deploys(store)
+    assert [edges[("payments-api", r)]["gate"] for r in ("payments-deploy", "payments-release")] == ["closed"] * 2
+    assert [p for p in paths(store) if p[0] == "payments-api"] == [] and ("payments-api", "org-assets") not in edges
