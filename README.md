@@ -1233,6 +1233,7 @@ the query, is not followed: that list is not evaluated.
 | `users` | `id`, `userPrincipalName`, `displayName`, `accountEnabled`, `userType` | `User.ReadBasic.All`, `User.Read.All` |
 | `groups` | `id`, `displayName`, `securityEnabled`, `isAssignableToRole` | see below |
 | `groups/{id}/members` | `id`, `@odata.type` | `GroupMember.ReadBasic.All`, the same |
+| `groups/{id}/members/microsoft.graph.servicePrincipal` (since slice 5d) | `id`, written with the type `#microsoft.graph.servicePrincipal` | `GroupMember.ReadBasic.All`, the same: the List group members page, read on 2026-12-07, names no other for a cast |
 | `applications` | `id`, `appId`, `displayName`, `passwordCredentials`, `keyCredentials` | `Application.Read.All`, the same |
 | `applications/{id}/owners` | `id`, `@odata.type` | `Application.Read.All`, the same |
 | `servicePrincipals` | `id`, `appId`, `displayName`, `servicePrincipalType`, `accountEnabled` | `Application.Read.All`, the same |
@@ -1298,21 +1299,24 @@ Administrator, Application Administrator and Cloud Application Administrator.
 - The client secret rule uses the snapshot's time, never the clock. When an application's
   list of client secrets, or the end date of one, could not be read, and no secret that was
   read ends more than a year out, `long_lived_secrets` is not known. `ask` marks it.
-- The Graph v1.0 reference for group members has a known issue: the list may leave out
-  service principals. The source line says so, and `POST-ENTRA-005` names each group that
-  holds a privileged role.
+- The Graph v1.0 reference for group members has a known issue: the list leaves out service
+  principals. Since slice 5d the export reads them with a second call, and its file is a v2
+  file (see below). For a v1 file, written before that, the source line says that member lists
+  may leave them out, and `POST-ENTRA-005` names each group that holds a privileged role.
 - A member or owner list that could not be read keeps the edges the model last read,
   unconfirmed, and the group, the application and the tenant say so.
 - The source line names what the export does not read: Azure RBAC role assignments, eligible
   role assignments (Privileged Identity Management), sign-in and audit logs, each user's
   authentication methods, administrative unit membership, and the permissions of custom
   roles.
-- The export has run only against a fake `az` that replays answers written by hand from the
-  reference. It has not run against a real tenant.
+- The tests run the export only against a fake `az` that replays answers written by hand from
+  the reference. Until 2026-12-07 it had not run against a real tenant. Slice 5d, below, says
+  what the first runs on one showed.
 
 `fixtures/entra/export.json` holds one tenant, written by hand with example GUIDs; only the
 five role template IDs are Microsoft's. `fixtures/entra/export-403.json` is the same tenant
-with a 403 on the members of `tier0-admins` and on the Conditional Access policies:
+with a 403 on the members of `tier0-admins` and on the Conditional Access policies. Since
+slice 5d both are v2 files, and two figures below differ; that slice gives the new ones:
 
 ```
 .venv/bin/python -m codeguardian ingest --db entra.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
@@ -1616,6 +1620,101 @@ one older case that needs a choice.
 - After the review, at commit `b39afc9`, 1188 tests pass (107 for v1, 1081 for v2; 4 are
   new). The mutation run removes 1334 controls one at a time: 2239 mutant-test pairs, all
   caught.
+
+Slice 5d fixes two faults that only a real tenant showed. On 2026-12-07 the export ran
+against a real tenant for the first time: a small test tenant, signed in through `az login`
+as an administrator. It ran three times: twice with the code of `main` at `d6fea81`, and once
+with this slice. Before the second run a security group was added to the tenant, with a
+service principal as its only member.
+
+The first two runs showed four things.
+
+- The export read every top-level list. The tenant has more than one page of service
+  principals. The next page link was the same call with a `$skiptoken`, and the export
+  followed it.
+- The security defaults call answered 403 with the code `AccessDenied`: the token that `az`
+  gets lacks the permission that call needs. The Conditional Access call answered an empty
+  list, on a tenant without a Conditional Access licence. Multi-factor sign-in read "not
+  evaluated", and `POST-ENTRA-005` named the answer that could not be read.
+- `groups/{id}/members` named no member of the new group. The same call with the cast
+  `microsoft.graph.servicePrincipal` named the service principal, in an entry with no
+  `@odata.type`. Two calls made by hand agree: `transitiveMembers` on v1.0 named no member,
+  and the member list on `beta` named it. So the known issue of the reference holds on this
+  tenant: the v1.0 list did not name the service principal. One that held a role through a
+  group would not have been seen.
+- Graph gave `isAssignableToRole: null` for that group, which was made without the property.
+  The collector read only `true` or `false`, so the group carried a note and `POST-ENTRA-005`
+  named it.
+
+The slice changes three things, and no rule.
+
+- The export makes one more call for each group, after its member list:
+  `groups/{id}/members/microsoft.graph.servicePrincipal`. The call is on the read-only list
+  under the rules of the others. No other cast passes: `run` refuses `microsoft.graph.user`,
+  any text after the cast, and the same call on `beta`. The export writes the entries of both
+  answers into the group's `members`. An entry of the second answer keeps its `id` alone and
+  gets the type `#microsoft.graph.servicePrincipal`. An ID that both answers hold is written
+  once. If either call fails, `members` is that group's error, and the group reads as it did
+  when its one member list could not be read.
+- The file says that it holds both answers: its format is `codeguardian.entra-export/v2`.
+  The collector reads both formats. In a v2 file, a member list that was read is whole as far
+  as the export can tell. So the tenant no longer names each group that holds a privileged
+  role, and the source line no longer says that member lists may leave out service
+  principals. For a v1 file both stay. Nothing else differs between the two.
+- An `isAssignableToRole` that is `null`, or that the entry lacks, reads as not
+  role-assignable, with no note. Graph gives `true` only for a group made role-assignable,
+  and that cannot be changed later. Any other value that is not `true` or `false` stays not
+  known, and is noted.
+
+The fixtures under `fixtures/entra/` are now v2 files. `export-v1.json` is `export.json` as
+the v1 file it was.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-v2.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export.json
+.venv/bin/python -m codeguardian ingest --db entra-v1.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-v1.json
+.venv/bin/python -m codeguardian findings --db entra-v1.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-07 at commit `187d94c` on the `v2/entra-real-tenant` branch, on a Mac
+(arm64, Python 3.12.14), on these recorded fixtures. The "before" figures are from commit
+`9a79127`, the same commands on `main`.
+
+- The first `ingest` opens 9 findings; before, it opened 10. `POST-ENTRA-005` no longer
+  opens. Its one note named `tier0-admins`, whose member list might have left out service
+  principals. The other nine findings are the same.
+- The second `ingest` opens 10, as before. `findings` shows `POST-ENTRA-005` with that note,
+  and the source line says that member lists may leave out service principals.
+- Two figures of the first replay of this section change. Its first `ingest` now opens 9. Its
+  second, the export with the two 403s, opens 1: `POST-ENTRA-005`, which names the two answers
+  that could not be read. Every `ask` replay of this section prints what it printed before,
+  and the exports of slices 5b and 5c still open 10 findings each.
+- 1210 tests pass (107 for v1, 1103 for v2; 21 are new). `tests/mutants.py` holds 1356
+  mutants in 2294 mutant-test pairs; 21 mutants are new, and 5 older ones changed. Before
+  this commit each of those 26 ran against the tests it names, and each was caught. CI runs
+  the whole mutation run on Linux.
+- The third run on the real tenant used this slice. The file is a v2 file, and the `members`
+  of the new group holds the service principal, typed. After `ingest`, the model holds its
+  `member_of` edge, the group reads as not role-assignable, and its note is gone.
+  `POST-ENTRA-005` still names the security defaults answer, a 403.
+
+Four things are not known.
+
+- The export has run against one tenant only, as an administrator. Whether the second call
+  answers under `GroupMember.ReadBasic.All` alone was not measured.
+- The List group members page of the reference (read on 2026-12-07) says that a cast needs
+  the header `ConsistencyLevel: eventual` and `$count`. On this tenant the call answered
+  without them. The export sends no header.
+- The same page says that a cast for a member type the group cannot hold answers 400 with
+  the code `Request_UnsupportedQuery`. Its example is `microsoft.graph.group` on a Microsoft
+  365 group. The tenant has no Microsoft 365 group, so the second call on one was not
+  measured. If Graph refuses it, the export writes that group's members as an error, and the
+  model shows them as not evaluated. That would be noise on each such group. It would not be
+  a member that goes missing with no word.
+- A v1 file cannot say which service principals it left out. Take a new snapshot to get a v2
+  file.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
