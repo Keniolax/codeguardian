@@ -166,6 +166,10 @@ def load(path):
              "role_assignments: an entry lacks a principalId, a roleDefinitionId or a directoryScopeId")
     need(_error(data["security_defaults"]) or isinstance(data["security_defaults"], dict), "entra",
          "security_defaults must be an object or an error")
+    # An answer that could not be read is {"Error": {...}} and nothing more (_error). The export
+    # writes no other object with an Error key, and an isEnabled beside one would read as on.
+    need(_error(data["security_defaults"]) or "Error" not in data["security_defaults"], "entra",
+         "security_defaults holds an Error beside another key")
     need(_error(data["conditional_access"]) or isinstance(data["conditional_access"], list), "entra",
          "conditional_access must be a list or an error")
     return data

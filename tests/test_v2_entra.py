@@ -756,6 +756,9 @@ MALFORMED = {
         lambda d: app(d, "deploy-bot").update(owners={**error(), "value": []}),
     "service-principal-owners-an-error-with-another-key":
         lambda d: sp(d, "ci-runner").update(owners={**error(), "value": []}),
+    # Security defaults too: an isEnabled beside an Error would read as on, so "required".
+    "security-defaults-an-error-with-another-key": lambda d: d.update(security_defaults={**error(), "isEnabled": True}),
+    "security-defaults-an-error-not-an-object": lambda d: d.update(security_defaults={"Error": "denied"}),
 }
 
 
@@ -1952,6 +1955,55 @@ def test_a_list_read_whole_is_known_to_every_filter(tmp_path, capsys, case):
     assert rows == rows_expected and lines == [] and code == 0
 
 
+def _deep_from_nest(depth):
+    """ci-runner at the bottom of a chain of depth groups, and nest-1 holds Application
+    Administrator itself: past five levels, the lists of ci-runner and nest-1 name it and may be
+    short. Within five levels they also hold Privileged Authentication Administrator."""
+    def edit(data):
+        _chain(data, depth)
+        data["role_assignments"].append({"principalId": G("c10"), "roleDefinitionId": APP_ADMIN,
+                                         "directoryScopeId": "/"})
+    return edit
+
+
+def _deep_app(depth):
+    """deploy-bot's service principal, which holds Application Administrator itself, at the bottom of
+    a chain of depth groups in place of ci-runner. deploy-bot's application holds its roles."""
+    def edit(data):
+        _chain(data, depth)
+        group(data, "nest-1")["members"] = [ref("servicePrincipal", "f1")]
+    return edit
+
+
+# case -> (the change to the full export, the type asked for, the rows of privileged_roles eq
+# ["Application Administrator"]). Each type that holds privileged roles reads a list that may be
+# short as a user's is read, not only a user (the review of slice 5b).
+OTHER_HOLDERS = {
+    "service-principal": (_deep_from_nest(7), "service_principal",
+                          [ask_row(DEPLOY_SP), ask_row(DOCS_SP), ask_row(CI_SP, "privileged_roles")]),
+    "group": (_deep_from_nest(7), "entra_group", [ask_row(f"entra:entra_group:{G('c10')}", "privileged_roles")]),
+    "application": (_deep_app(7), "entra_application", [ask_row(DEPLOY_APP, "privileged_roles"), ask_row(DOCS_APP)]),
+    # Controls: the same chains within five levels. Each list is whole, holds both roles, and eq
+    # drops it.
+    "service-principal-within-five-levels": (_deep_from_nest(5), "service_principal",
+                                             [ask_row(DEPLOY_SP), ask_row(DOCS_SP)]),
+    "group-within-five-levels": (_deep_from_nest(5), "entra_group", ["- no rows"]),
+    "application-within-five-levels": (_deep_app(5), "entra_application", [ask_row(DOCS_APP)]),
+}
+
+
+@pytest.mark.parametrize("case", list(OTHER_HOLDERS))
+def test_a_list_that_may_be_short_is_read_alike_for_every_type_that_holds_roles(tmp_path, capsys, case):
+    edit, etype, rows_expected = OTHER_HOLDERS[case]
+    data = fx()
+    edit(data)
+    query = {"find": etype, "where": [{"attr": "privileged_roles", "op": "eq", "value": [AA]}]}
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), query)
+    short = any("not evaluated" in r for r in rows)
+    assert rows == rows_expected
+    assert lines == ([held_line(1, etype, "privileged_roles")] if short else []) and code == (2 if short else 0)
+
+
 def test_a_filter_on_another_attr_that_fails_drops_a_row_whose_roles_may_be_short(tmp_path):
     store, pipe = model()
     pipe.snapshot(entra=DEEP, at=SNAPSHOT_AT)
@@ -2027,6 +2079,27 @@ def test_long_lived_secrets_that_may_be_short_are_known_only_to_a_filter_that_wh
         code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), _apps_query(op, value))
         assert code == (2 if any(rows.values()) else 0)
         assert lines == ([held_line(1, "entra_application", "long_lived_secrets")] if any(rows.values()) else [])
+
+
+def test_long_lived_secrets_are_listed_in_one_order_whatever_the_order_of_the_export(tmp_path):
+    # The review of slice 5b: eq and ne compare the whole list, so its order must not follow the
+    # order in which Graph lists the secrets.
+    def two(data):
+        app(data, "deploy-bot")["application"]["passwordCredentials"].append(
+            {"keyId": G("1d0"), "displayName": "second", "endDateTime": "2029-01-01T00:00:00Z"})
+
+    store, _ = built(tmp_path, two)
+    second = (f"client secret \"{G('1d0')}\", which ends 2029-01-01T00:00:00.000000Z, more than 365 days after the"
+              " snapshot")
+    assert store.entity(DEPLOY_APP)["attrs"]["long_lived_secrets"] == [second, DEPLOY_SECRET]
+    assert marked(store, _apps_query("eq", [second, DEPLOY_SECRET])) == {DEPLOY_APP: []}
+
+    def reversed_order(data):
+        two(data)
+        app(data, "deploy-bot")["application"]["passwordCredentials"].reverse()
+
+    store, _ = built(tmp_path, reversed_order)
+    assert store.entity(DEPLOY_APP)["attrs"]["long_lived_secrets"] == [second, DEPLOY_SECRET]
 
 
 # case -> (the change to the full export, the application, its long_lived_secrets and secrets_unread)

@@ -3247,6 +3247,10 @@ MUTANTS += [
       ET(E_MALFORMED, "members-an-error-with-another-key"),
       ET(E_MALFORMED, "application-owners-an-error-with-another-key"),
       ET(E_MALFORMED, "service-principal-owners-an-error-with-another-key")]),
+    ("security defaults that hold an Error beside another key read", ENC,
+     '    need(_error(data["security_defaults"]) or "Error" not in data["security_defaults"], "entra",',
+     '    need(True, "entra",', [ET(E_MALFORMED, "security-defaults-an-error-with-another-key"),
+                                ET(E_MALFORMED, "security-defaults-an-error-not-an-object")]),
     # Hostile text in notes: each name is quoted and cut.
     ("a member's type not quoted in its note", ENC, '({_shown(mtype, 60)}) {why}', "({mtype}) {why}", [ET(E_HOSTILE)]),
     ("an entity's name not quoted in a note", ENC, 'names[eid] = f"{_shown(_name(obj))} ({oid})"',
@@ -4124,6 +4128,8 @@ S_SHORT_SECRETS = ("eq-its-list", "ne-its-list", "written-before-5b")
 S_UNDECIDED_LINE = ("    return not_known(etype, attr, attrs) or (may_be_short(etype, attr, attrs) and not"
                     " decides_short(cond))")
 S_ROLES_SHORT = "        return isinstance(marks, list) and DEEPER in marks\n"
+S_HOLDERS = "test_a_list_that_may_be_short_is_read_alike_for_every_type_that_holds_roles"
+S_HOLDER_CONTROLS = ("service-principal-within-five-levels", "group-within-five-levels", "application-within-five-levels")
 S_OPS = '    if cond["op"] in ("empty", "nonempty"):\n'
 S_EQ_NE = '    return cond["op"] in ("eq", "ne") and isinstance(value, list) and not value\n'
 S_GROUP_ROLES = ('        roles = None if not_known("entra_group", "privileged_roles", g["attrs"]) else'
@@ -4135,7 +4141,17 @@ MUTANTS += [
     ("a list of roles past five levels never short", SCHEMA, S_ROLES_SHORT, "        return False\n",
      [ET(S_UNDECIDED, c) for c in S_ROLE_CASES]),
     ("a list of roles read whole may be short", SCHEMA, S_ROLES_SHORT, "        return isinstance(marks, list)\n",
-     [ET(S_WHOLE, c) for c in ("eq-one-role", "in", "prefix")]),
+     [ET(S_WHOLE, c) for c in ("eq-one-role", "in", "prefix")] + [ET(S_HOLDERS, c) for c in S_HOLDER_CONTROLS]),
+    # The review of slice 5b: each type that holds roles, not only a user.
+    ("a service principal's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
+     '        return isinstance(marks, list) and DEEPER in marks and etype != "service_principal"\n',
+     [ET(S_HOLDERS, "service-principal")]),
+    ("a group's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
+     '        return isinstance(marks, list) and DEEPER in marks and etype != "entra_group"\n',
+     [ET(S_HOLDERS, "group")]),
+    ("an application's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
+     '        return isinstance(marks, list) and DEEPER in marks and etype != "entra_application"\n',
+     [ET(S_HOLDERS, "application")]),
     ("a list of secrets never short", SCHEMA, '    return attrs.get("secrets_unread") is not False\n',
      "    return False\n", [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]),
     ("a list of secrets written before slice 5b read as whole", SCHEMA,
@@ -4184,6 +4200,9 @@ MUTANTS += [
     ("no application says an end date could not be read", ENC, "    return secrets, unread\n",
      "    return secrets, False\n", [ET(S_SECRETS_UNREAD, c) for c in ("an-end-not-read-beside-a-long-lived-one",
                                                                      "an-end-not-read-alone")]),
+    ("long-lived secrets listed in the order of the export", ENC,
+     "    secrets = sorted(out) if out or not unread else None\n", "    secrets = out if out or not unread else None\n",
+     [ET("test_long_lived_secrets_are_listed_in_one_order_whatever_the_order_of_the_export")]),
     ("secrets that could not be read say every end date was read", ENC, "        return None, True\n",
      "        return None, False\n", [ET(S_SECRETS_UNREAD, "secrets-not-read")]),
     ("secrets_unread not a typed attr", SCHEMA, '"long_lived_secrets", "secrets_unread",', '"long_lived_secrets",',
