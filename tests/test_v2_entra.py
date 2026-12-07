@@ -1905,6 +1905,8 @@ UNDECIDED = {
     "prefix": ([{"op": "prefix", "value": "Application"}], [ask_row(ZED, "privileged_roles")]),
     # Only [] is a value that what was read decides.
     "eq-another-empty-value": ([{"op": "eq", "value": ""}], [ask_row(ZED, "privileged_roles")]),
+    # [] decides eq and ne only. prefix never matches a list, but the table marks every prefix.
+    "prefix-empty-list": ([{"op": "prefix", "value": []}], [ask_row(ZED, "privileged_roles")]),
     # Two conditions on the attr, one decided and one not: the row is marked, in either order,
     # and whether or not the decided one holds.
     "nonempty-and-eq-one-role": ([{"op": "nonempty"}, {"op": "eq", "value": [AA]}], [ask_row(ZED, "privileged_roles")]),
