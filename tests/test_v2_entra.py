@@ -747,6 +747,15 @@ MALFORMED = {
     "an-assignment-with-an-empty-scope": lambda d: d["role_assignments"][0].update(directoryScopeId=""),
     "security-defaults-a-list": lambda d: d.update(security_defaults=[]),
     "conditional-access-an-object": lambda d: d.update(conditional_access={"value": []}),
+    # An answer that could not be read is {"Error": {...}} and nothing more. An object that holds
+    # an Error beside another key is not one the export writes, so it is refused, not taken as
+    # "not read".
+    "conditional-access-an-error-with-another-key": lambda d: d.update(conditional_access={**error(), "value": []}),
+    "members-an-error-with-another-key": lambda d: group(d, "tier0-admins").update(members={**error(), "value": []}),
+    "application-owners-an-error-with-another-key":
+        lambda d: app(d, "deploy-bot").update(owners={**error(), "value": []}),
+    "service-principal-owners-an-error-with-another-key":
+        lambda d: sp(d, "ci-runner").update(owners={**error(), "value": []}),
 }
 
 

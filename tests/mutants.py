@@ -3238,6 +3238,13 @@ MUTANTS += [
     ("Conditional Access of another form read", ENC,
      '    need(_error(data["conditional_access"]) or isinstance(data["conditional_access"], list), "entra",',
      '    need(True, "entra",', [ET(E_MALFORMED, "conditional-access-an-object")]),
+    ("an object that holds an Error beside another key taken as an answer that could not be read", ENC,
+     '    return isinstance(part, dict) and set(part) == {"Error"} and isinstance(part["Error"], dict) \\\n',
+     '    return isinstance(part, dict) and "Error" in part and isinstance(part["Error"], dict) \\\n',
+     [ET(E_MALFORMED, "conditional-access-an-error-with-another-key"),
+      ET(E_MALFORMED, "members-an-error-with-another-key"),
+      ET(E_MALFORMED, "application-owners-an-error-with-another-key"),
+      ET(E_MALFORMED, "service-principal-owners-an-error-with-another-key")]),
     # Hostile text in notes: each name is quoted and cut.
     ("a member's type not quoted in its note", ENC, '({_shown(mtype, 60)}) {why}', "({mtype}) {why}", [ET(E_HOSTILE)]),
     ("an entity's name not quoted in a note", ENC, 'names[eid] = f"{_shown(_name(obj))} ({oid})"',
