@@ -3162,7 +3162,7 @@ MUTANTS += [
      'NODE_NOTES = ("iam_role",)', [ET(E_OWNERS_KEPT)]),
     ("an Entra finding drops what was not read", V2 + "posture.py",
      'NOTED += ("entra_tenant", "entra_user", "entra_group", "entra_application", "service_principal")\n', "",
-     [ET(E_FIXTURE), ET(E_GUEST, "enabled-not-read")]),
+     [ET(E_V1), ET(E_GUEST, "enabled-not-read")]),
     ("a list of types with an unknown type", RULES,
      " and all(_is(v, ENTITY_TYPES) for v in value) and len(set(value)) == len(value))",
      " and len(set(map(str, value))) == len(value))", [ET(E_LOADER, "an-unknown-type-in-a-list")]),
