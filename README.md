@@ -1518,11 +1518,11 @@ are from commit `475674b`, the same fixtures on the `v2/entra` branch.
   before: `zed` holds a role, whatever else it holds.
 - 1155 tests pass (107 for v1, 1048 for v2; 38 are new). The mutation run removes 1315
   controls one at a time: 2162 mutant-test pairs, all caught.
-- One case stays open. An application that holds a role keeps its list when a service
-  principal it cannot be joined to holds another role. With the `appId` of `ci-runner` not
-  read, a query for applications with `privileged_roles eq ["Application Administrator"]`
-  lists `deploy-bot` and `docs-sync` as plain rows and exits 0. Either may be the
-  application of `ci-runner`, which holds Privileged Authentication Administrator.
+- One case was left for slice 5c (below). An application that holds a role kept its list
+  when a service principal it cannot be joined to held another role. With the `appId` of
+  `ci-runner` not read, a query for applications with `privileged_roles eq ["Application
+  Administrator"]` listed `deploy-bot` and `docs-sync` as plain rows and exited 0. Either may
+  be the application of `ci-runner`, which holds Privileged Authentication Administrator.
 
 A review on 2026-12-07 first merged `main` into the branch. It made one fix that a local
 re-check had asked for, and it found four controls with no test.
@@ -1548,6 +1548,51 @@ re-check had asked for, and it found four controls with no test.
 - After the review, at commit `d79a57f`, 1168 tests pass (107 for v1, 1061 for v2; 9 are
   new). The mutation run removes 1321 controls one at a time: 2175 mutant-test pairs, all
   caught.
+
+Slice 5c settles the case that slice 5b left. An application holds the roles of its service
+principals, and the collector joins the two by `appId`. A service principal whose `appId`
+could not be read joins no application, but it may belong to any of them.
+
+- When such a service principal holds a privileged role, or its own list may not be whole,
+  the collector adds a third mark, `unjoined service principal`, to the `roles_unread` of
+  each application that holds a role. `ask` reads this mark as it reads `deeper than 5
+  levels`. The roles the list names were read in this snapshot, so `empty`, `nonempty`,
+  `eq []` and `ne []` still decide it. For any other filter `ask` marks the row and exits 2.
+- Some cases do not change. An application that holds no role in this case is not known,
+  whatever the filter. A list that also rests on a kept membership is not known either. A
+  service principal that cannot be joined, holds no privileged role and has no mark adds no
+  mark.
+- No rule changes. `findings` lists the same 10 open findings, with the same notes, on the
+  export below before and after the slice.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-unjoined.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-unjoined.json
+.venv/bin/python -m codeguardian ask --db entra-unjoined.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold Application Administrator and no other privileged role?" \
+  --provider recorded --answer $E/ask-answer-app-one-role.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db entra-unjoined.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold a privileged role?" --provider recorded \
+  --answer $E/ask-answer-app-roles.json; echo "exit $?"
+```
+
+`fixtures/entra/export-unjoined.json` is the full export with the `appId` of `ci-runner` set
+to null by hand. `ci-runner` holds Privileged Authentication Administrator through
+`tier0-admins`. The two saved answers are written by hand.
+
+Measured on 2026-12-07 at commit `025fcad` on the `v2/unjoined-roles` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures
+are from commit `1af8e18`, the same fixtures on the `v2/ask-short-lists` branch.
+
+- Before, the first `ask` listed `deploy-bot` and `docs-sync` as plain rows and exited 0.
+  Now it lists the three applications that hold a role, each ending in `(not evaluated:
+  privileged_roles)`, and exits 2. `reports-app` holds Cloud Application Administrator, so
+  no added role can make its list equal the value. Slice 5b's table still marks it: only
+  `[]` decides `eq` on a list that may be short.
+- The second `ask` lists the same three applications as plain rows and exits 0, as before.
+- 1184 tests pass (107 for v1, 1077 for v2; 16 are new). The mutation run removes 1330
+  controls one at a time: 2231 mutant-test pairs, all caught.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
