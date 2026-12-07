@@ -293,19 +293,25 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # rework). KEPT_MEMBERSHIP: a group membership the walk passed is kept from an earlier read, so
 # the list is not current, whatever it holds. DEEPER: the walk stopped at five levels with groups
 # left (MAX_DEPTH in collectors/entra.py); what it found was read in this snapshot, so a list that
-# names a role is known and an empty one is not. An entity with no roles_unread list (written
-# before the rework) may hold kept memberships, so its list is not known.
+# names a role is known and an empty one is not. UNJOINED (slice 5c), on an application only: its
+# list names a role, and a service principal it cannot be joined to (an appId that could not be
+# read) holds a privileged role or has a mark of its own, so the application may hold more; what
+# the list names was read through its own service principals in this snapshot. SHORT_MARKS are
+# read alike. An entity with no roles_unread list (written before the rework) may hold kept
+# memberships, so its list is not known.
 KEPT_MEMBERSHIP = "kept membership"
 DEEPER = "deeper than 5 levels"
+UNJOINED = "unjoined service principal"
+SHORT_MARKS = (DEEPER, UNJOINED)
 ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
 
 # A list read in this snapshot that may be short (slice 5b): it holds at least what it names,
-# and maybe more that was not read. A principal's privileged_roles that names a role after a walk
-# that stopped past five levels (DEEPER, and no KEPT_MEMBERSHIP), and an application's
-# long_lived_secrets that names a secret while the end date of another could not be read
-# (secrets_unread; an application with no secrets_unread, written before slice 5b, counts as
-# True). An empty one is not known whatever the filter (not_known). Such a list is known only to
-# a filter that what was read decides (decides_short).
+# and maybe more that was not read. A principal's privileged_roles that names a role and has a
+# mark of SHORT_MARKS (past five levels, or since slice 5c an unjoined service principal) and no
+# KEPT_MEMBERSHIP, and an application's long_lived_secrets that names a secret while the end date
+# of another could not be read (secrets_unread; an application with no secrets_unread, written
+# before slice 5b, counts as True). An empty one is not known whatever the filter (not_known).
+# Such a list is known only to a filter that what was read decides (decides_short).
 SHORT_ATTRS = ROLES_ATTRS | {("entra_application", "long_lived_secrets")}
 
 
@@ -316,7 +322,7 @@ def may_be_short(etype, attr, attrs):
         return False
     if (etype, attr) in ROLES_ATTRS:
         marks = attrs.get("roles_unread")
-        return isinstance(marks, list) and DEEPER in marks
+        return isinstance(marks, list) and any(mark in marks for mark in SHORT_MARKS)
     return attrs.get("secrets_unread") is not False
 
 
@@ -389,7 +395,8 @@ def not_known(etype, attr, attrs):
         return True
     if (etype, attr) in ROLES_ATTRS:
         why = attrs.get("roles_unread")
-        if not isinstance(why, list) or KEPT_MEMBERSHIP in why or (DEEPER in why and not attrs.get(attr)):
+        short = isinstance(why, list) and any(mark in why for mark in SHORT_MARKS)
+        if not isinstance(why, list) or KEPT_MEMBERSHIP in why or (short and not attrs.get(attr)):
             return True
     if (etype, attr) in PART_ATTRS:
         # An entity with no list of unread parts (written before slice 3b) may hold kept values.

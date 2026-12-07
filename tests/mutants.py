@@ -3963,11 +3963,12 @@ MUTANTS += [
     ("a principal written before the rework read as whole", SCHEMA, '        why = attrs.get("roles_unread")\n',
      '        why = attrs.get("roles_unread") or []\n', [ET(R_BEFORE)]),
     ("a role list that rests on a kept membership read as known", SCHEMA, " or KEPT_MEMBERSHIP in why", "",
-     [ET(R_KEPT_ASK, c) for c in R_KEPT_CASES] + [T(f"{UNK_EVERY}[{c}]", UNK) for c in R_ROLE_CASES]),
-    ("an empty list past five levels read as known", SCHEMA, " or (DEEPER in why and not attrs.get(attr))", "",
+     [ET(R_KEPT_ASK, c) for c in R_KEPT_CASES] + [T(f"{UNK_EVERY}[{c}]", UNK) for c in R_ROLE_CASES]
+     + [ET("test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty")]),
+    ("an empty list past five levels read as known", SCHEMA, " or (short and not attrs.get(attr))", "",
      [ET(R_DEPTH, "six-levels-none-found")]),
-    ("a list past five levels not known whatever it holds", SCHEMA, "(DEEPER in why and not attrs.get(attr))",
-     "(DEEPER in why)", [ET(R_DEPTH, "six-levels-a-role-within-five")]),
+    ("a list past five levels not known whatever it holds", SCHEMA, "(short and not attrs.get(attr))",
+     "(short)", [ET(R_DEPTH, "six-levels-a-role-within-five")]),
     ("ROLES_ATTRS leaves out users", SCHEMA, R_ROLES_LINE, _roles_attrs_without("entra_user"),
      [ET(R_KEPT_ASK, "users"), ET(R_TABLES), T(f"{UNK_EVERY}[entra_user.privileged_roles]", UNK)]),
     ("ROLES_ATTRS leaves out groups", SCHEMA, R_ROLES_LINE, _roles_attrs_without("entra_group"),
@@ -4072,14 +4073,22 @@ MUTANTS += [
      V_LOOSE_IF + "                 or (own is None", "        loose = [sid for sid, _ in sps if (own is None",
      [ET(V_LOOSE, L_SP_ROLE), ET(V_LOOSE, L_SP_MARK), ET(V_NOT_JOINED, "service-principal")]),
     ("a loose service principal whose roles may not be whole read as holding none", ENC, V_LOOSE_ANY,
-     'any(attrs[s]["privileged_roles"]', [ET(V_LOOSE, L_SP_MARK)]),
+     'any(attrs[s]["privileged_roles"]', [ET(V_LOOSE, L_SP_MARK)]
+     + [ET("test_a_filter_that_turns_on_the_roles_of_an_unjoined_service_principal_marks_the_application_and_exits_2",
+           "eq-one-role-and-a-service-principal-with-a-mark")]),
     ("a loose service principal counts whatever it holds", ENC, V_LOOSE_ANY, 'any(True or attrs[s]["roles_unread"]',
-     [ET(V_LOOSE, L_SP_NONE), ET(V_LOOSE, L_OWN_NONE)]),
-    ("an application that holds a role made not known too", ENC, 'if not attrs[aid]["privileged_roles"] and any(',
-     "if any(", [ET(V_LOOSE, L_SP_ROLE)]),
+     [ET(V_LOOSE, L_SP_NONE), ET(V_LOOSE, L_OWN_NONE)]
+     + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
+           "app-id-null-on-a-service-principal-with-no-role-and-no-mark"),
+        ET("test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark",
+           "no-service-principal-it-may-be-holds-a-role")]),
+    ("an application that holds a role made not known too", ENC, '            if attrs[aid]["privileged_roles"]:\n',
+     "            if False:\n", [ET(V_LOOSE, L_SP_ROLE)]),
     ("every service principal loose", ENC, V_LOOSE_IF,
      '        loose = [sid for sid, _ in sps if True or attrs[sid]["app_id"] is None\n',
-     [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]),
+     [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]
+     + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
+           "app-id-read")]),
     ("a service principal another application joins loose for an application whose appId is not read", ENC,
      'attrs[sid]["app_id"] not in app_ids)]', "True)]", [ET(V_LOOSE, L_OWN_NONE)]),
     ("a membership kept further up a chain not marked", ENC, "                    why.add(KEPT_MEMBERSHIP)\n",
@@ -4103,7 +4112,8 @@ MUTANTS += [
     ("security defaults read as not known whenever the answer is kept", ENC, '        mfa = "not required"\n',
      '        mfa = "not required"\n        defaults = None\n', [ET(V_SD, "conditional-access-not-read")]),
     ("a list that rests on a kept membership and goes past five levels read as known when it names a role", SCHEMA,
-     " or KEPT_MEMBERSHIP in why or ", " or why == [KEPT_MEMBERSHIP] or ", [ET(V_BOTH_KNOWN)]),
+     " or KEPT_MEMBERSHIP in why or ", " or why == [KEPT_MEMBERSHIP] or ",
+     [ET(V_BOTH_KNOWN), ET("test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty")]),
     ("members_unread only for a group that holds a role", ENC, '        attrs[gid]["members_unread"] = gid in kept\n',
      '        attrs[gid]["members_unread"] = gid in kept and bool(attrs[gid]["privileged_roles"])\n',
      [ET(V_NO_ROLE_UNREAD)]),
@@ -4127,31 +4137,45 @@ S_ROLE_CASES = S_ONE_ROLE + ("in", "prefix", "eq-another-empty-value") + S_MIXED
 S_SHORT_SECRETS = ("eq-its-list", "ne-its-list", "written-before-5b")
 S_UNDECIDED_LINE = ("    return not_known(etype, attr, attrs) or (may_be_short(etype, attr, attrs) and not"
                     " decides_short(cond))")
-S_ROLES_SHORT = "        return isinstance(marks, list) and DEEPER in marks\n"
+S_ROLES_SHORT = "        return isinstance(marks, list) and any(mark in marks for mark in SHORT_MARKS)\n"
 S_HOLDERS = "test_a_list_that_may_be_short_is_read_alike_for_every_type_that_holds_roles"
 S_HOLDER_CONTROLS = ("service-principal-within-five-levels", "group-within-five-levels", "application-within-five-levels")
 S_OPS = '    if cond["op"] in ("empty", "nonempty"):\n'
 S_EQ_NE = '    return cond["op"] in ("eq", "ne") and isinstance(value, list) and not value\n'
 S_GROUP_ROLES = ('        roles = None if not_known("entra_group", "privileged_roles", g["attrs"]) else'
                  ' g["attrs"]["privileged_roles"]\n')
+# Slice 5c (an application's roles that an unjoined service principal may add); some mutants of
+# slice 5b reach its tests too.
+C_FIXTURE = "test_the_recorded_unjoined_export_is_the_full_export_with_the_app_id_of_ci_runner_null"
+C_UNDECIDED = "test_a_filter_that_turns_on_the_roles_of_an_unjoined_service_principal_marks_the_application_and_exits_2"
+C_DECIDED = "test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked"
+C_OWN = "test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark"
+C_KEPT = "test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty"
+C_FINDINGS = "test_findings_are_the_same_with_and_without_the_unjoined_mark"
+C_EMPTY = "test_an_empty_list_with_the_unjoined_mark_is_not_known"
+C_ROLE_CASES = ("eq-one-role", "ne-one-role", "in", "prefix", "eq-one-role-and-a-service-principal-with-a-mark")
+C_OWN_ROLE = "a-service-principal-it-may-be-holds-a-role"
+C_CONTROLS = ("app-id-read", "app-id-null-on-a-service-principal-with-no-role-and-no-mark")
 
 MUTANTS += [
     ("a list that may be short read as whole", SCHEMA, S_UNDECIDED_LINE, "    return not_known(etype, attr, attrs)",
-     [ET(S_UNDECIDED, c) for c in S_ROLE_CASES] + [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]),
+     [ET(S_UNDECIDED, c) for c in S_ROLE_CASES] + [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]
+     + [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("a list of roles past five levels never short", SCHEMA, S_ROLES_SHORT, "        return False\n",
      [ET(S_UNDECIDED, c) for c in S_ROLE_CASES]),
     ("a list of roles read whole may be short", SCHEMA, S_ROLES_SHORT, "        return isinstance(marks, list)\n",
-     [ET(S_WHOLE, c) for c in ("eq-one-role", "in", "prefix")] + [ET(S_HOLDERS, c) for c in S_HOLDER_CONTROLS]),
+     [ET(S_WHOLE, c) for c in ("eq-one-role", "in", "prefix")] + [ET(S_HOLDERS, c) for c in S_HOLDER_CONTROLS]
+     + [ET(C_DECIDED, c) for c in C_CONTROLS]),
     # The review of slice 5b: each type that holds roles, not only a user.
     ("a service principal's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
-     '        return isinstance(marks, list) and DEEPER in marks and etype != "service_principal"\n',
+     '        return isinstance(marks, list) and any(mark in marks for mark in SHORT_MARKS) and etype != "service_principal"\n',
      [ET(S_HOLDERS, "service-principal")]),
     ("a group's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
-     '        return isinstance(marks, list) and DEEPER in marks and etype != "entra_group"\n',
+     '        return isinstance(marks, list) and any(mark in marks for mark in SHORT_MARKS) and etype != "entra_group"\n',
      [ET(S_HOLDERS, "group")]),
     ("an application's list of roles past five levels never short", SCHEMA, S_ROLES_SHORT,
-     '        return isinstance(marks, list) and DEEPER in marks and etype != "entra_application"\n',
-     [ET(S_HOLDERS, "application")]),
+     '        return isinstance(marks, list) and any(mark in marks for mark in SHORT_MARKS) and etype != "entra_application"\n',
+     [ET(S_HOLDERS, "application")] + [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("a list of secrets never short", SCHEMA, '    return attrs.get("secrets_unread") is not False\n',
      "    return False\n", [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]),
     ("a list of secrets written before slice 5b read as whole", SCHEMA,
@@ -4165,22 +4189,24 @@ MUTANTS += [
     ("eq or ne against any value decides a list that may be short", SCHEMA, S_EQ_NE,
      '    return cond["op"] in ("eq", "ne")\n',
      [ET(S_UNDECIDED, c) for c in S_ONE_ROLE + ("eq-another-empty-value",) + S_MIXED]
-     + [ET(S_SECRETS, c) for c in ("eq-its-list", "ne-its-list")]),
+     + [ET(S_SECRETS, c) for c in ("eq-its-list", "ne-its-list")] + [ET(C_UNDECIDED, c) for c in S_ONE_ROLE]),
     ("any empty value decides a list that may be short", SCHEMA, S_EQ_NE,
      '    return cond["op"] in ("eq", "ne") and not value\n', [ET(S_UNDECIDED, "eq-another-empty-value")]),
     ("in decides a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("empty", "nonempty", "in"):\n',
-     [ET(S_UNDECIDED, "in")]),
+     [ET(S_UNDECIDED, "in"), ET(C_UNDECIDED, "in")]),
     ("prefix decides a list that may be short", SCHEMA, S_OPS,
-     '    if cond["op"] in ("empty", "nonempty", "prefix"):\n', [ET(S_UNDECIDED, "prefix")]),
+     '    if cond["op"] in ("empty", "nonempty", "prefix"):\n', [ET(S_UNDECIDED, "prefix"), ET(C_UNDECIDED, "prefix")]),
     ("nonempty does not decide a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("empty",):\n',
-     [ET(S_DECIDED, "nonempty"), ET(S_DECIDED, "nonempty-and-ne-empty-list"), ET(S_SECRETS, "nonempty")]),
+     [ET(S_DECIDED, "nonempty"), ET(S_DECIDED, "nonempty-and-ne-empty-list"), ET(S_SECRETS, "nonempty"),
+      ET(C_DECIDED, "nonempty"), ET(C_KEPT)]),
     ("empty does not decide a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("nonempty",):\n',
      [ET(S_DECIDED, "empty")]),
     ("ne [] does not decide a list that may be short", SCHEMA, S_EQ_NE,
      '    return cond["op"] == "eq" and isinstance(value, list) and not value\n',
-     [ET(S_DECIDED, "ne-empty-list"), ET(S_DECIDED, "nonempty-and-ne-empty-list")]),
+     [ET(S_DECIDED, "ne-empty-list"), ET(S_DECIDED, "nonempty-and-ne-empty-list"), ET(C_DECIDED, "ne-empty-list")]),
     ("eq [] does not decide a list that may be short", SCHEMA, S_EQ_NE,
-     '    return cond["op"] == "ne" and isinstance(value, list) and not value\n', [ET(S_DECIDED, "eq-empty-list")]),
+     '    return cond["op"] == "ne" and isinstance(value, list) and not value\n',
+     [ET(S_DECIDED, "eq-empty-list"), ET(C_DECIDED, "eq-empty-list")]),
     ("only the first condition on an attr can mark it", ASKS,
      '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
      '    held = {c["attr"] for c in q["where"][:1] if undecided(q["find"], c, attrs)}',
@@ -4222,6 +4248,41 @@ MUTANTS += [
      [ET(S_NEST, "members-read")]),
     ("the note on a group whose roles are not known names its roles", CLI, ' through it" if u["roles"] is None else',
      ' through it" if False else', [ET(S_NEST, "own-roles-not-known"), ET(S_KEPT_GROUP)]),
+]
+
+# Slice 5c: an application's roles that an unjoined service principal may add read as a list that
+# may be short.
+C_MARK_LINE = '                attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
+C_IF = ('        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n'
+        '            if attrs[aid]["privileged_roles"]:\n')
+C_SHORT = "        short = isinstance(why, list) and any(mark in why for mark in SHORT_MARKS)\n"
+C_PATH_HOP = ('to = ["entra_application", "service_principal"]\n'
+              'where = [{ attr = "privileged_roles", op = "nonempty" }]\n')
+
+MUTANTS += [
+    ("the unjoined mark never written", ENC, C_MARK_LINE, "                pass\n",
+     [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_FIXTURE), ET(C_KEPT), ET(C_FINDINGS), ET(C_OWN, C_OWN_ROLE),
+                                                    ET(R_MARKS)]),
+    ("the unjoined mark replaces the marks of the application's service principals", ENC,
+     '{*attrs[aid]["roles_unread"], UNJOINED}', "{UNJOINED}", [ET(C_KEPT), ET(R_MARKS)]),
+    ("the unjoined mark on every application that holds a role", ENC, C_IF,
+     '        if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]'
+     ' for s in loose):\n            if attrs[aid]["privileged_roles"]:\n',
+     [ET(C_DECIDED, c) for c in C_CONTROLS] + [ET(C_OWN, "no-service-principal-it-may-be-holds-a-role")]),
+    ("the unjoined mark on an application that holds no role", ENC,
+     '            if attrs[aid]["privileged_roles"]:\n' + C_MARK_LINE + "            else:\n",
+     '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
+     '            if not attrs[aid]["privileged_roles"]:\n', [ET(C_OWN, C_OWN_ROLE)]),
+    ("a list of roles with the unjoined mark never short", SCHEMA, S_ROLES_SHORT,
+     "        return isinstance(marks, list) and DEEPER in marks\n", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
+    ("an empty list with the unjoined mark read as known", SCHEMA, C_SHORT,
+     "        short = isinstance(why, list) and DEEPER in why\n", [ET(C_EMPTY)]),
+    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED)",
+     "SHORT_MARKS = (DEEPER,)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
+    ("the unjoined mark in other words", SCHEMA, 'UNJOINED = "unjoined service principal"', 'UNJOINED = "unjoined"',
+     [ET(C_FIXTURE)]),
+    ("a path rule reads the unjoined mark", V2 + "rules/paths.toml", C_PATH_HOP,
+     C_PATH_HOP[:-2] + ', { attr = "roles_unread", op = "empty" }]\n', [ET(C_FINDINGS)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

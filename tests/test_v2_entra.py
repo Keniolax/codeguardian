@@ -26,7 +26,7 @@ from codeguardian.v2.rules import load_rules
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
 from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, ROLES_ATTRS, SHORT_ATTRS,
-                                    UNKNOWN_ATTRS, FixedClock, edge_sources)
+                                    UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, NOW, SNAPSHOT_AT, decisions
@@ -1426,8 +1426,11 @@ def test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_re
     def marks():
         return {e: store.entity(e)["attrs"]["roles_unread"] for e in every}
 
+    # docs-sync's service principal holds Application Administrator and joins no application, so
+    # the two applications that hold a role may hold it too (slice 5c).
+    unjoined = {DEPLOY_APP: [UNJOINED], REPORTS_APP: [UNJOINED]}
     store, pipe = built(tmp_path, more)
-    assert marks() == dict.fromkeys(every, [])
+    assert marks() == {**dict.fromkeys(every, []), **unjoined}
     assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
     data = fx()
     more(data)
@@ -1436,14 +1439,14 @@ def test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_re
     kept = ["kept membership"]
     # The members tier0-admins last listed, and deploy-bot's application through its service
     # principal. An application whose appId could not be read joins no service principal.
-    assert marks() == {**dict.fromkeys(every, []), ALICE: kept, DEPLOY_SP: kept, DOCS_SP: kept, CI_SP: kept,
-                       DEPLOY_APP: kept}
+    assert marks() == {**dict.fromkeys(every, []), **unjoined, ALICE: kept, DEPLOY_SP: kept, DOCS_SP: kept,
+                       CI_SP: kept, DEPLOY_APP: kept + [UNJOINED]}
     assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [True, False]
     # Control: the list read again replaces both marks.
     again = fx()
     more(again)
     snap(tmp_path, pipe, again, at="2026-11-14T10:05:00Z", name="again.json")
-    assert marks() == dict.fromkeys(every, [])
+    assert marks() == {**dict.fromkeys(every, []), **unjoined}
     assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
 
 
@@ -2214,3 +2217,170 @@ def test_the_lists_that_may_be_short_are_lists_ask_can_mark():
     assert SHORT_ATTRS == ROLES_ATTRS | {("entra_application", "long_lived_secrets")}
     assert SHORT_ATTRS <= set(UNKNOWN_ATTRS)
     assert "secrets_unread" in ENTITY_TYPES["entra_application"][2]
+
+
+# --- slice 5c: an application's roles that an unjoined service principal may add ----------------------
+
+UNJOINED_EXPORT = ENTRA.parent / "export-unjoined.json"
+ROLE_APPS = (DEPLOY_APP, REPORTS_APP, DOCS_APP)
+APP_ROLES = {"find": "entra_application", "where": [{"attr": "privileged_roles", "op": "nonempty"}]}
+
+
+def apps_roles(*conds):
+    return {"find": "entra_application", "where": [{"attr": "privileged_roles", **c} for c in conds]}
+
+
+def _unjoined(name):
+    """The appId of the service principal name could not be read: it joins no application."""
+    return lambda data: sp(data, name)["service_principal"].update(appId=None)
+
+
+def test_the_recorded_unjoined_export_is_the_full_export_with_the_app_id_of_ci_runner_null(tmp_path):
+    data = fx()
+    _unjoined("ci-runner")(data)
+    assert json.loads(UNJOINED_EXPORT.read_text()) == data
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, at=SNAPSHOT_AT)
+    # ci-runner holds Privileged Authentication Administrator, so each application that holds a role
+    # may hold it too.
+    assert store.entity(CI_SP)["attrs"]["privileged_roles"] == [PAA]
+    assert {a: store.entity(a)["attrs"]["roles_unread"] for a in ROLE_APPS} == dict.fromkeys(
+        ROLE_APPS, ["unjoined service principal"])
+    # Control: the roles each application holds through its own service principal are read.
+    assert [store.entity(a)["attrs"]["privileged_roles"] for a in ROLE_APPS] == [
+        [AA], ["Cloud Application Administrator"], [AA]]
+
+
+def _chain_unjoined(data):
+    """ci-runner at the bottom of a chain of six groups holds no role it found, but its walk stopped
+    past five levels, and its appId could not be read."""
+    _chain(data, 6)
+    _unjoined("ci-runner")(data)
+
+
+# case -> (the change to the full export, the conditions on privileged_roles). Each application
+# holds a role, and a service principal it cannot be joined to holds a role or may hold one, so
+# each list may be short: a filter that turns on what it leaves out marks every row (slice 5c).
+UNJOINED_UNDECIDED = {
+    "eq-one-role": (_unjoined("ci-runner"), [{"op": "eq", "value": [AA]}]),
+    "ne-one-role": (_unjoined("ci-runner"), [{"op": "ne", "value": [AA]}]),
+    "in": (_unjoined("ci-runner"), [{"op": "in", "value": [AA]}]),
+    "prefix": (_unjoined("ci-runner"), [{"op": "prefix", "value": "Application"}]),
+    "eq-one-role-and-a-service-principal-with-a-mark": (_chain_unjoined, [{"op": "eq", "value": [AA]}]),
+}
+
+
+@pytest.mark.parametrize("case", list(UNJOINED_UNDECIDED))
+def test_a_filter_that_turns_on_the_roles_of_an_unjoined_service_principal_marks_the_application_and_exits_2(
+        tmp_path, capsys, case):
+    change, conds = UNJOINED_UNDECIDED[case]
+    data = fx()
+    change(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), apps_roles(*conds))
+    assert rows == [ask_row(a, "privileged_roles") for a in ROLE_APPS]
+    assert lines == [held_line(3, "entra_application", "privileged_roles")] and code == 2
+
+
+PLAIN_APPS = [ask_row(a) for a in ROLE_APPS]
+ONE_ROLE_APPS = [ask_row(DEPLOY_APP), ask_row(DOCS_APP)]
+# case -> (the change to the full export, the conditions on privileged_roles, the rows). What was
+# read decides each, or no service principal that may add a role is left unjoined.
+UNJOINED_DECIDED = {
+    "nonempty": (_unjoined("ci-runner"), [{"op": "nonempty"}], PLAIN_APPS),
+    "ne-empty-list": (_unjoined("ci-runner"), [{"op": "ne", "value": []}], PLAIN_APPS),
+    "eq-empty-list": (_unjoined("ci-runner"), [{"op": "eq", "value": []}], ["- no rows"]),
+    "app-id-read": (lambda d: None, [{"op": "eq", "value": [AA]}], ONE_ROLE_APPS),
+    # helpdesk-tool holds no privileged role and its list is whole, so it adds none.
+    "app-id-null-on-a-service-principal-with-no-role-and-no-mark": (
+        _unjoined("helpdesk-tool"), [{"op": "eq", "value": [AA]}], ONE_ROLE_APPS),
+}
+
+
+@pytest.mark.parametrize("case", list(UNJOINED_DECIDED))
+def test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked(
+        tmp_path, capsys, case):
+    change, conds, rows_expected = UNJOINED_DECIDED[case]
+    data = fx()
+    change(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), apps_roles(*conds))
+    assert rows == rows_expected and lines == [] and code == 0
+
+
+def _own_unread(data):
+    """unused-app, whose own appId could not be read, beside the export with the appId of ci-runner null."""
+    _unused_app(data)
+    app(data, "unused-app")["application"]["appId"] = "unused-app"
+    _unjoined("ci-runner")(data)
+
+
+# case -> (the change to the full export, unused-app's privileged_roles)
+OWN_UNREAD = {
+    # ci-runner and helpdesk-tool, which no application joins, may be its own, and ci-runner holds
+    # a role: not known, as the review of slice 5's rework built it.
+    "a-service-principal-it-may-be-holds-a-role": (_own_unread, None),
+    # Control: ci-runner out of tier0-admins holds no role, so neither may: an empty list.
+    "no-service-principal-it-may-be-holds-a-role": (
+        lambda d: (_own_unread(d), group(d, "tier0-admins").update(members=[ref("user", "b1")])), []),
+}
+
+
+@pytest.mark.parametrize("case", list(OWN_UNREAD))
+def test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark(tmp_path, case):
+    change, roles = OWN_UNREAD[case]
+    store, _ = built(tmp_path, change)
+    attrs = store.entity(UNUSED_APP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, [])
+    assert marked(store, APP_EMPTY)[UNUSED_APP] == (["privileged_roles"] if roles is None else [])
+    # deploy-bot holds a role through its own service principal, and ci-runner joins no application.
+    assert store.entity(DEPLOY_APP)["attrs"]["roles_unread"] == ([UNJOINED] if roles is None else [])
+
+
+def test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty(tmp_path):
+    def more(data):
+        # deploy-bot's service principal is a member of tier0-admins, and ci-runner joins no application.
+        group(data, "tier0-admins")["members"].append(ref("servicePrincipal", "f1"))
+        _unjoined("ci-runner")(data)
+
+    store, pipe = built(tmp_path, more)
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([AA, PAA], [UNJOINED])
+    # Control: the mark alone; nonempty is decided.
+    assert marked(store, APP_ROLES)[DEPLOY_APP] == []
+    data = fx()
+    more(data)
+    group(data, "tier0-admins")["members"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([AA, PAA], ["kept membership", UNJOINED])
+    assert marked(store, APP_ROLES)[DEPLOY_APP] == ["privileged_roles"]
+
+
+def test_findings_are_the_same_with_and_without_the_unjoined_mark(tmp_path):
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, at=SNAPSHOT_AT)
+
+    def found():
+        return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                       json.dumps(f["notes"])) for f in store.findings())
+
+    with_mark = found()
+    assert all(UNJOINED in store.entity(a)["attrs"]["roles_unread"] for a in ROLE_APPS)
+    for a in ROLE_APPS:
+        attrs = store.entity(a)["attrs"]
+        store.set_attrs(a, {**attrs, "roles_unread": [m for m in attrs["roles_unread"] if m != UNJOINED]})
+    pipe.evaluate_all(SNAPSHOT_AT)
+    assert found() == with_mark and len(with_mark) == 10
+    # bob owns deploy-bot, whose list carries the mark: the path is open with it and without it.
+    assert (BOB, DEPLOY_APP) in paths(store)
+
+
+def test_an_empty_list_with_the_unjoined_mark_is_not_known(tmp_path):
+    # The collector never writes it (an application that holds no role in that case has None),
+    # so a model changed by hand holds it: the mark says the list may be short, so an empty one
+    # says nothing, as past five levels.
+    store, _ = built(tmp_path)
+    store.set_attrs(DOCS_APP, {**store.entity(DOCS_APP)["attrs"], "privileged_roles": [], "roles_unread": [UNJOINED]})
+    assert marked(store, APP_EMPTY) == {DOCS_APP: ["privileged_roles"]}
+    # Control: the same empty list with no mark holds none.
+    store.set_attrs(DOCS_APP, {**store.entity(DOCS_APP)["attrs"], "roles_unread": []})
+    assert marked(store, APP_EMPTY) == {DOCS_APP: []}

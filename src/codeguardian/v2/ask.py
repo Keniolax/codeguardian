@@ -21,7 +21,8 @@ the command can say when one of them is not current. A filter on an attr whose v
 collector could not read (UNKNOWN_ATTRS in schema.py) neither matches nor drops an entity:
 its rows are listed, marked with that attr, so the answer counts as not evaluated. So does a
 filter on a list that may be short (SHORT_ATTRS) that what was read does not decide: "eq" a
-list of one role, when a walk that stopped past five levels may have missed another. A GitHub
+list of one role, when a walk that stopped past five levels may have missed another, or when an
+application may also be that of a service principal whose appId could not be read. A GitHub
 list that could not be read (a repository's deploy keys answered 403) holds no entity to mark,
 so `unread_lists` names the repository and the list, and the answer counts as not evaluated.
 An Entra ID group whose member list could not be read in the last snapshot may hold members

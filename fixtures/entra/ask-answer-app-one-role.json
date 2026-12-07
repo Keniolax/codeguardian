@@ -1,0 +1,1 @@
+{"query": {"find": "entra_application", "where": [{"attr": "privileged_roles", "op": "eq", "value": ["Application Administrator"]}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: applications whose only privileged role is Application Administrator."}
