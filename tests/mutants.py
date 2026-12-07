@@ -2972,7 +2972,8 @@ MUTANTS += [
      "    return PRIVILEGED.get(d[\"id\"].lower())", [ET(E_OFF_LIST)]),
     ("a group's roles not passed to its members", ENC, "                held |= direct.get(g, set())\n",
      "                pass\n", [ET(E_FIXTURE), ET(E_GROUP), ET(E_LOOP), ET(E_DEPTH, "five-levels"), ET(E_MEMBERS_KEPT)]),
-    ("a walk of four levels", ENC, "MAX_DEPTH = 5\n", "MAX_DEPTH = 4\n", [ET(E_DEPTH, "five-levels")]),
+    ("a walk of four levels", ENC, "MAX_DEPTH = 5\n", "MAX_DEPTH = 4\n",
+     [ET(E_DEPTH, "five-levels"), ET("test_a_users_empty_list_past_five_levels_is_not_known")]),
     ("a walk of six levels", ENC, "MAX_DEPTH = 5\n", "MAX_DEPTH = 6\n", [ET(E_DEPTH, "six-levels")]),
     ("a deeper chain not noted", ENC, "        if any(g not in passed for x in frontier for g in parents.get(x, ())):",
      "        if False:", [ET(E_DEPTH, "six-levels")]),
@@ -4081,14 +4082,15 @@ MUTANTS += [
      + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
            "app-id-null-on-a-service-principal-with-no-role-and-no-mark"),
         ET("test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark",
-           "no-service-principal-it-may-be-holds-a-role")]),
+           "no-service-principal-it-may-be-holds-a-role"),
+        ET("test_an_unjoined_service_principal_whose_list_rests_on_a_kept_membership_marks_the_applications")]),
     ("an application that holds a role made not known too", ENC, '            if attrs[aid]["privileged_roles"]:\n',
      "            if False:\n", [ET(V_LOOSE, L_SP_ROLE)]),
     ("every service principal loose", ENC, V_LOOSE_IF,
      '        loose = [sid for sid, _ in sps if True or attrs[sid]["app_id"] is None\n',
      [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]
      + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
-           "app-id-read")]),
+           "app-id-read"), ET("test_every_unjoined_service_principal_counts_not_only_the_first_in_the_list")]),
     ("a service principal another application joins loose for an application whose appId is not read", ENC,
      'attrs[sid]["app_id"] not in app_ids)]', "True)]", [ET(V_LOOSE, L_OWN_NONE)]),
     ("a membership kept further up a chain not marked", ENC, "                    why.add(KEPT_MEMBERSHIP)\n",
@@ -4268,7 +4270,8 @@ MUTANTS += [
     ("the unjoined mark on every application that holds a role", ENC, C_IF,
      '        if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]'
      ' for s in loose):\n            if attrs[aid]["privileged_roles"]:\n',
-     [ET(C_DECIDED, c) for c in C_CONTROLS] + [ET(C_OWN, "no-service-principal-it-may-be-holds-a-role")]),
+     [ET(C_DECIDED, c) for c in C_CONTROLS] + [ET(C_OWN, "no-service-principal-it-may-be-holds-a-role")]
+     + [ET("test_the_unjoined_mark_is_added_beside_the_mark_an_application_takes_past_five_levels")]),
     ("the unjoined mark on an application that holds no role", ENC,
      '            if attrs[aid]["privileged_roles"]:\n' + C_MARK_LINE + "            else:\n",
      '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
@@ -4283,6 +4286,27 @@ MUTANTS += [
      [ET(C_FIXTURE)]),
     ("a path rule reads the unjoined mark", V2 + "rules/paths.toml", C_PATH_HOP,
      C_PATH_HOP[:-2] + ', { attr = "roles_unread", op = "empty" }]\n', [ET(C_FINDINGS)]),
+]
+
+# The review of slice 5c: every unjoined service principal counts, wherever it is in the list; one
+# whose only mark is a kept membership counts as one whose walk stopped past five levels does; and the
+# mark is added beside the one an application takes past five levels, not in its place. A user's empty
+# list past five levels is not known, as the other types' are (the line slice 5c changed).
+C_USER_EMPTY = "test_a_users_empty_list_past_five_levels_is_not_known"
+C_BESIDE = "test_the_unjoined_mark_is_added_beside_the_mark_an_application_takes_past_five_levels"
+C_ORDER = "test_every_unjoined_service_principal_counts_not_only_the_first_in_the_list"
+C_KEPT_LOOSE = "test_an_unjoined_service_principal_whose_list_rests_on_a_kept_membership_marks_the_applications"
+C_ANY = 'if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):'
+
+MUTANTS += [
+    ("only the first unjoined service principal counts", ENC, C_ANY, C_ANY.replace("in loose)", "in loose[:1])"),
+     [ET(C_ORDER)]),
+    ("an unjoined service principal whose list rests only on a kept membership counts as holding none", ENC, C_ANY,
+     'if any(attrs[s]["privileged_roles"] or DEEPER in attrs[s]["roles_unread"] for s in loose):', [ET(C_KEPT_LOOSE)]),
+    ("the unjoined mark replaces the past-five-levels mark", ENC, '{*attrs[aid]["roles_unread"], UNJOINED}',
+     '{*attrs[aid]["roles_unread"], UNJOINED} - {DEEPER}', [ET(C_BESIDE)]),
+    ("a user's empty list past five levels read as known", SCHEMA, C_SHORT, C_SHORT[:-1] + ' and etype != "entra_user"\n',
+     [ET(C_USER_EMPTY)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

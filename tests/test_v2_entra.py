@@ -2384,3 +2384,103 @@ def test_an_empty_list_with_the_unjoined_mark_is_not_known(tmp_path):
     # Control: the same empty list with no mark holds none.
     store.set_attrs(DOCS_APP, {**store.entity(DOCS_APP)["attrs"], "roles_unread": []})
     assert marked(store, APP_EMPTY) == {DOCS_APP: []}
+
+
+# --- the review of slice 5c ----------------------------------------------------------------------------
+
+PAA_ID = "7be44c8a-adaf-4e2a-84d6-ab2649e08a13"
+APPS_ONE_ROLE = apps_roles({"op": "eq", "value": [AA]})
+
+
+def _second_of_two_holds_a_role(data):
+    """ci-runner, out of tier0-admins, holds no role; helpdesk-tool, after it in the list, holds Privileged
+    Authentication Administrator; neither appId could be read."""
+    group(data, "tier0-admins")["members"] = [ref("user", "b1")]
+    data["role_assignments"].append({"principalId": G("f5"), "roleDefinitionId": PAA_ID, "directoryScopeId": "/"})
+    _unjoined("ci-runner")(data)
+    _unjoined("helpdesk-tool")(data)
+
+
+def test_every_unjoined_service_principal_counts_not_only_the_first_in_the_list(tmp_path, capsys):
+    data = fx()
+    _second_of_two_holds_a_role(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), APPS_ONE_ROLE)
+    assert rows == [ask_row(a, "privileged_roles") for a in ROLE_APPS]
+    assert lines == [held_line(3, "entra_application", "privileged_roles")] and code == 2
+    # Control: helpdesk-tool's appId read (it joins no application in the snapshot, so it is the
+    # service principal of another tenant's application) leaves ci-runner, which holds none.
+    sp(data, "helpdesk-tool")["service_principal"]["appId"] = G("e5")
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT), name="read"),
+                                  APPS_ONE_ROLE)
+    assert rows == ONE_ROLE_APPS and lines == [] and code == 0
+
+
+def _member_of_all_staff_only(data):
+    """ci-runner, out of tier0-admins, is a member of all-staff, which holds no role; its appId could not
+    be read."""
+    group(data, "tier0-admins")["members"] = [ref("user", "b1")]
+    group(data, "all-staff")["members"].append(ref("servicePrincipal", "f4"))
+    _unjoined("ci-runner")(data)
+
+
+def test_an_unjoined_service_principal_whose_list_rests_on_a_kept_membership_marks_the_applications(
+        tmp_path, capsys):
+    first = fx()
+    _member_of_all_staff_only(first)
+    later = copy.deepcopy(first)
+    group(later, "all-staff")["members"] = error()
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), (later, LATER))
+    # ci-runner holds no role it read, but its membership of all-staff is kept from the first read, so
+    # its list is not current (its only mark), and an application that holds a role may hold more.
+    store = Store(db)
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == ["kept membership"]
+    assert {a: store.entity(a)["attrs"]["roles_unread"] for a in ROLE_APPS} == dict.fromkeys(ROLE_APPS, [UNJOINED])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APPS_ONE_ROLE)
+    assert rows == [ask_row(a, "privileged_roles") for a in ROLE_APPS]
+    assert lines == [held_line(3, "entra_application", "privileged_roles")] and code == 2
+    # Control: the first read alone. ci-runner's list was read whole and is empty, so it adds no mark.
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (first, SNAPSHOT_AT), name="first"),
+                                  APPS_ONE_ROLE)
+    assert rows == ONE_ROLE_APPS and lines == [] and code == 0
+
+
+def test_the_unjoined_mark_is_added_beside_the_mark_an_application_takes_past_five_levels(tmp_path):
+    def edit(data):
+        # deploy-bot's service principal at the bottom of a chain of seven groups, and ci-runner, back in
+        # tier0-admins, holds Privileged Authentication Administrator and joins no application.
+        _deep_app(7)(data)
+        group(data, "tier0-admins")["members"].append(ref("servicePrincipal", "f4"))
+        _unjoined("ci-runner")(data)
+
+    store, _ = built(tmp_path, edit)
+    assert {a: store.entity(a)["attrs"]["roles_unread"] for a in ROLE_APPS} == {
+        DEPLOY_APP: [DEEPER, UNJOINED], REPORTS_APP: [UNJOINED], DOCS_APP: [UNJOINED]}
+    # Control: ci-runner's appId read; deploy-bot keeps the mark of its own service principal alone.
+    store, _ = built(tmp_path, lambda d: (_deep_app(7)(d), group(d, "tier0-admins")["members"].append(
+        ref("servicePrincipal", "f4"))))
+    assert {a: store.entity(a)["attrs"]["roles_unread"] for a in ROLE_APPS} == {
+        DEPLOY_APP: [DEEPER], REPORTS_APP: [], DOCS_APP: []}
+
+
+USERS_EMPTY = {"find": "entra_user", "where": [{"attr": "privileged_roles", "op": "empty"}]}
+
+
+def _bob_chain(depth):
+    """bob, who holds no role, at the bottom of a chain of depth groups to tier0-admins, in place of ci-runner."""
+    def edit(data):
+        _chain(data, depth)
+        group(data, "nest-1")["members"] = [ref("user", "b2")]
+    return edit
+
+
+def test_a_users_empty_list_past_five_levels_is_not_known(tmp_path):
+    # Read alike for each type that holds roles: a user's empty list from a walk that stopped past five
+    # levels says nothing, as a service principal's and an application's do.
+    store, _ = built(tmp_path, _bob_chain(6))
+    attrs = store.entity(BOB)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([], [DEEPER])
+    assert marked(store, USERS_EMPTY)[BOB] == ["privileged_roles"]
+    # Control: within five levels bob holds Privileged Authentication Administrator, read whole.
+    store, _ = built(tmp_path, _bob_chain(5))
+    assert store.entity(BOB)["attrs"]["privileged_roles"] == [PAA] and BOB not in marked(store, USERS_EMPTY)
