@@ -1472,6 +1472,58 @@ input that the fixtures do not hold.
   new). The mutation run removes 1287 controls one at a time: 2077 mutant-test pairs, all
   caught.
 
+Slice 5b answers that question. A list that may be short is known only to a filter that the
+part already read decides.
+
+- Two lists can be short. The first is a principal's `privileged_roles` that names a role
+  after a walk that stopped past five levels. The second is an application's
+  `long_lived_secrets` that names a secret when the end date of another secret could not
+  be read. The collector now writes `secrets_unread` on each application to say that.
+- Such a list names at least one item, so `empty`, `nonempty`, `eq []` and `ne []` still
+  decide it. `eq` or `ne` against any other value, `in` and `prefix` can turn on what was
+  not read. For those filters `ask` marks the row and exits 2. If a query has two
+  conditions on the attr and one of them cannot be decided, `ask` marks the row.
+- `ask` now also names a group whose members could not be read when the group's own roles
+  are not known. The note says "whether it holds a privileged role is not known". A group
+  whose members could not be read and whose own list was read whole and is empty still
+  gets no note.
+- No rule changes. `findings` lists the same 10 open findings on the export below before
+  and after the slice.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-deep.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-deep.json
+.venv/bin/python -m codeguardian ask --db entra-deep.db --now 2026-11-14T10:30:00Z \
+  --question "Which users hold Application Administrator and no other privileged role?" \
+  --provider recorded --answer $E/ask-answer-one-role.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db entra-deep.db --now 2026-11-14T10:30:00Z \
+  --question "Which users hold a privileged role?" --provider recorded \
+  --answer $E/ask-answer-user-roles.json; echo "exit $?"
+```
+
+`fixtures/entra/export-deep.json` is the full export with one more user, `zed`, written by
+hand. `zed` is a member of `chain-1`, the first of six nested groups. `chain-1` holds
+Application Administrator and `chain-6` holds Global Administrator. The walk from `zed`
+stops before it reaches `chain-6`. The two saved answers are written by hand.
+
+Measured on 2026-12-07 at commit `5011b64` on the `v2/ask-short-lists` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures
+are from commit `475674b`, the same fixtures on the `v2/entra` branch.
+
+- Before, the first `ask` listed `zed` as a plain row and exited 0, though `zed` may also
+  hold Global Administrator. Now the row ends in `(not evaluated: privileged_roles)`, and
+  `ask` exits 2.
+- The second `ask` lists `alice`, `carol`, `dave` and `zed` as plain rows and exits 0, as
+  before: `zed` holds a role, whatever else it holds.
+- 1155 tests pass (107 for v1, 1048 for v2; 38 are new). The mutation run removes 1315
+  controls one at a time: 2162 mutant-test pairs, all caught.
+- One case stays open. An application that holds a role keeps its list when a service
+  principal it cannot be joined to holds another role. With the `appId` of `ci-runner` not
+  read, a query for applications with `privileged_roles eq ["Application Administrator"]`
+  lists `deploy-bot` and `docs-sync` as plain rows and exits 0. Either may be the
+  application of `ci-runner`, which holds Privileged Authentication Administrator.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
