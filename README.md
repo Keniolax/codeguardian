@@ -1594,6 +1594,29 @@ are from commit `1af8e18`, the same fixtures on the `v2/ask-short-lists` branch.
 - 1184 tests pass (107 for v1, 1077 for v2; 16 are new). The mutation run removes 1330
   controls one at a time: 2231 mutant-test pairs, all caught.
 
+A review on 2026-12-07 found no fault in the code. It found four controls with no test, and
+one older case that needs a choice.
+
+- The review wrote twelve mutations of its own in the code the slice changed. Four left
+  every test green. With only the first unjoined service principal counted, a second one
+  that holds a role added no mark. With a mark counted only when it says "deeper than 5
+  levels", an unjoined service principal whose list rests on a kept membership added no
+  mark. With the new mark put in place of "deeper than 5 levels", an application lost that
+  mark. With a user's empty list past five levels read as known, a query for users with no
+  role listed such a user as a plain row. Each now has a test with a control, and a mutant.
+- The review also fed the slice inputs that the fixtures do not hold. An older snapshot
+  after a newer one, and a truncated file, were refused and left the marks as they were.
+  The same snapshot twice changed nothing. A newer snapshot with every `appId` read removed
+  the marks. Hostile text in each name and in the `appId` stayed escaped in `ask` and
+  `findings`.
+- One older case stays open. A role assignment can name a role definition that the export
+  does not list. The collector notes it on the tenant only, so the principal's list reads
+  as whole. `ask` lists that principal as a plain row and exits 0, and slice 5c adds no
+  mark for it.
+- After the review, at commit `b39afc9`, 1188 tests pass (107 for v1, 1081 for v2; 4 are
+  new). The mutation run removes 1334 controls one at a time: 2239 mutant-test pairs, all
+  caught.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
