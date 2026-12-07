@@ -747,6 +747,15 @@ MALFORMED = {
     "an-assignment-with-an-empty-scope": lambda d: d["role_assignments"][0].update(directoryScopeId=""),
     "security-defaults-a-list": lambda d: d.update(security_defaults=[]),
     "conditional-access-an-object": lambda d: d.update(conditional_access={"value": []}),
+    # An answer that could not be read is {"Error": {...}} and nothing more. An object that holds
+    # an Error beside another key is not one the export writes, so it is refused, not taken as
+    # "not read".
+    "conditional-access-an-error-with-another-key": lambda d: d.update(conditional_access={**error(), "value": []}),
+    "members-an-error-with-another-key": lambda d: group(d, "tier0-admins").update(members={**error(), "value": []}),
+    "application-owners-an-error-with-another-key":
+        lambda d: app(d, "deploy-bot").update(owners={**error(), "value": []}),
+    "service-principal-owners-an-error-with-another-key":
+        lambda d: sp(d, "ci-runner").update(owners={**error(), "value": []}),
 }
 
 
@@ -1060,14 +1069,17 @@ def test_failed_top_level_list_stops_the_export_and_writes_nothing(tmp_path, fak
 @pytest.mark.parametrize("answer", ["403", "404", "timeout", "not-json", "wrong-shape"])
 def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_goes_on(tmp_path, fake_az, monkeypatch,
                                                                                          item, answer):
-    monkeypatch.setattr(export, "AZ_TIMEOUT", 1)
+    # Only the call that hangs gets a short timeout, and a wide one: a fake az that answers at
+    # once can still take more than a second to start on a busy machine.
+    if answer == "timeout":
+        monkeypatch.setattr(export, "AZ_TIMEOUT", 5)
     data = fx()
     plan = az_plan(data)
     path = {"members": f"groups/{G('c1')}/members", "application-owners": f"applications/{G('d1')}/owners",
             "service-principal-owners": f"servicePrincipals/{G('f4')}/owners",
             "security-defaults": export.SECURITY_DEFAULTS, "conditional-access": export.CONDITIONAL_ACCESS}[item]
     plan[az(path)] = {"403": az_error(), "404": az_error("Request_ResourceNotFound", "Not Found"),
-                      "timeout": {"sleep": 3, "stdout": "{}"}, "not-json": {"stdout": "<html>"},
+                      "timeout": {"sleep": 15, "stdout": "{}"}, "not-json": {"stdout": "<html>"},
                       "wrong-shape": {"stdout": "[]"}}[answer]
     fake_az(plan)
     out = tmp_path / "out"

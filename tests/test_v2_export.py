@@ -199,10 +199,10 @@ def test_access_denied_on_one_bucket_is_not_evaluated_not_untagged(tmp_path, fak
     (aws_error("SlowDown", message="Please reduce your request rate."), "SlowDown"),
     ({"stdout": '{"TagSet": [{"Key": "data-classif'}, "BadOutput"),
     ({"code": 255, "stderr": "\nCould not connect to the endpoint URL\n"}, "Failed"),
-    ({"sleep": 3, "stdout": "{}"}, "Timeout"),
+    ({"sleep": 15, "stdout": "{}"}, "Timeout"),
 ])
 def test_other_failures_on_a_bucket_are_not_evaluated(tmp_path, fake_cli, monkeypatch, answer, code):
-    monkeypatch.setattr(export, "BUCKET_TIMEOUT", 1)
+    monkeypatch.setattr(export, "BUCKET_TIMEOUT", 5)  # wide: a fake CLI can be slow to start on a busy machine
     plan = recorded_plan()
     plan[tagging("example-finance-records")] = answer
     fake_cli(plan)
