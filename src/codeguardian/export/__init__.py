@@ -474,8 +474,13 @@ ENTRA_LISTS = {
 }
 SECURITY_DEFAULTS = "policies/identitySecurityDefaultsEnforcementPolicy"
 CONDITIONAL_ACCESS = "identity/conditionalAccess/policies"
-# The calls about one object: its ID, a GUID, is the only part that varies.
-ENTRA_ITEMS = ("groups/{}/members", "applications/{}/owners", "servicePrincipals/{}/owners")
+# The calls about one object: its ID, a GUID, is the only part that varies. The last one reads
+# the service principals among a group's members. On a real tenant (2026-12-07) the member list
+# of Graph v1.0 left every service principal out, and this call gave them, in entries with no
+# @odata.type. It is the only cast on the list: no other text after members/ passes.
+ENTRA_ITEMS = ("groups/{}/members", "applications/{}/owners", "servicePrincipals/{}/owners",
+               "groups/{}/members/microsoft.graph.servicePrincipal")
+SERVICE_PRINCIPAL_TYPE = "#microsoft.graph.servicePrincipal"
 
 
 def _paged(path):
@@ -492,7 +497,7 @@ AZ_READS = tuple(re.compile(re.escape(GRAPH) + p) for p in (
 GRAPH_ERROR = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.]{1,80})"')
 AZ_TIMEOUT = 60
 ENTRA_MAX_PAGES = 500
-ENTRA_FORMAT = "codeguardian.entra-export/v1"
+ENTRA_FORMAT = "codeguardian.entra-export/v2"
 # What the export keeps of each answer. A credential keeps its metadata only: no hint, no
 # key, no secret text.
 USER_KEYS = ("id", "userPrincipalName", "displayName", "accountEnabled", "userType")
@@ -582,6 +587,19 @@ def _refs(path, what):
     return [_keep(i, REF_KEYS) for i in items]
 
 
+def _members(group_id, what):
+    """A group's members: its member list, then the service principals among them, which that
+    list leaves out. The second answer carries no type, so each of its entries gets one. An ID
+    that both answers hold is written once, as the member list gave it."""
+    members = _refs(ENTRA_ITEMS[0].format(group_id), what)
+    seen = {m["id"].lower() for m in members}
+    for m in _refs(ENTRA_ITEMS[3].format(group_id), f"{what} (service principals)"):
+        if m["id"].lower() not in seen:
+            seen.add(m["id"].lower())
+            members.append({"id": m["id"], "@odata.type": SERVICE_PRINCIPAL_TYPE})
+    return members
+
+
 def _security_defaults():
     data = _az(GRAPH + SECURITY_DEFAULTS, "security defaults")
     if not isinstance(data, dict):
@@ -613,20 +631,22 @@ def export_entra(out, clock):
         raise ExportError("role_assignments: an entry is not an object")
     not_evaluated = {}
 
-    def items(kind, objs, path, label):
+    def items(kind, objs, read, label):
         entries = []
         for o in objs:
             what = f"{label} of {kind} {o['id']}"
-            answer = _entra_part(lambda: _refs(path.format(o["id"]), what))
+            answer = _entra_part(lambda: read(o["id"], what))
             if isinstance(answer, dict):
                 not_evaluated[what] = answer["Error"]["Code"]
             entries.append({kind: o, label: answer})
         return entries
 
     data = {"format": ENTRA_FORMAT, "organization": orgs[0], "users": users,
-            "groups": items("group", groups, ENTRA_ITEMS[0], "members"),
-            "applications": items("application", applications, ENTRA_ITEMS[1], "owners"),
-            "service_principals": items("service_principal", service_principals, ENTRA_ITEMS[2], "owners"),
+            "groups": items("group", groups, _members, "members"),
+            "applications": items("application", applications,
+                                  lambda i, what: _refs(ENTRA_ITEMS[1].format(i), what), "owners"),
+            "service_principals": items("service_principal", service_principals,
+                                        lambda i, what: _refs(ENTRA_ITEMS[2].format(i), what), "owners"),
             "role_definitions": roles, "role_assignments": [_keep(a, ASSIGNMENT_KEYS) for a in assignments],
             "security_defaults": _entra_part(_security_defaults),
             "conditional_access": _entra_part(_policies)}

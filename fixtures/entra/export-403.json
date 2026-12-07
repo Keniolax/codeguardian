@@ -1,5 +1,5 @@
 {
-  "format": "codeguardian.entra-export/v1",
+  "format": "codeguardian.entra-export/v2",
   "organization": {
     "id": "00000000-0000-0000-0000-0000000000a1",
     "displayName": "Example Lab"

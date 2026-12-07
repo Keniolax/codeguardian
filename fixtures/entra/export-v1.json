@@ -1,0 +1,384 @@
+{
+  "format": "codeguardian.entra-export/v1",
+  "organization": {
+    "id": "00000000-0000-0000-0000-0000000000a1",
+    "displayName": "Example Lab"
+  },
+  "users": [
+    {
+      "id": "00000000-0000-0000-0000-0000000000b1",
+      "userPrincipalName": "alice@example.onmicrosoft.com",
+      "displayName": "Alice",
+      "accountEnabled": true,
+      "userType": "Member"
+    },
+    {
+      "id": "00000000-0000-0000-0000-0000000000b2",
+      "userPrincipalName": "bob@example.onmicrosoft.com",
+      "displayName": "Bob",
+      "accountEnabled": true,
+      "userType": "Member"
+    },
+    {
+      "id": "00000000-0000-0000-0000-0000000000b3",
+      "userPrincipalName": "carol@example.onmicrosoft.com",
+      "displayName": "Carol",
+      "accountEnabled": true,
+      "userType": "Guest"
+    },
+    {
+      "id": "00000000-0000-0000-0000-0000000000b4",
+      "userPrincipalName": "dave@example.onmicrosoft.com",
+      "displayName": "Dave",
+      "accountEnabled": true,
+      "userType": "Member"
+    },
+    {
+      "id": "00000000-0000-0000-0000-0000000000b5",
+      "userPrincipalName": "erin@example.onmicrosoft.com",
+      "displayName": "Erin",
+      "accountEnabled": true,
+      "userType": "Guest"
+    }
+  ],
+  "groups": [
+    {
+      "group": {
+        "id": "00000000-0000-0000-0000-0000000000c1",
+        "displayName": "tier0-admins",
+        "securityEnabled": true,
+        "isAssignableToRole": true
+      },
+      "members": [
+        {
+          "@odata.type": "#microsoft.graph.servicePrincipal",
+          "id": "00000000-0000-0000-0000-0000000000f4"
+        },
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b1"
+        }
+      ]
+    },
+    {
+      "group": {
+        "id": "00000000-0000-0000-0000-0000000000c2",
+        "displayName": "all-staff",
+        "securityEnabled": true,
+        "isAssignableToRole": false
+      },
+      "members": [
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b2"
+        },
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b4"
+        },
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b5"
+        },
+        {
+          "@odata.type": "#microsoft.graph.device",
+          "id": "00000000-0000-0000-0000-000000000099"
+        }
+      ]
+    }
+  ],
+  "applications": [
+    {
+      "application": {
+        "id": "00000000-0000-0000-0000-0000000000d1",
+        "appId": "00000000-0000-0000-0000-0000000000e1",
+        "displayName": "deploy-bot",
+        "passwordCredentials": [
+          {
+            "keyId": "00000000-0000-0000-0000-0000000001d1",
+            "displayName": "ci secret",
+            "endDateTime": "2028-06-01T00:00:00Z"
+          }
+        ],
+        "keyCredentials": []
+      },
+      "owners": [
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b2"
+        }
+      ]
+    },
+    {
+      "application": {
+        "id": "00000000-0000-0000-0000-0000000000d2",
+        "appId": "00000000-0000-0000-0000-0000000000e2",
+        "displayName": "reports-app",
+        "passwordCredentials": [
+          {
+            "keyId": "00000000-0000-0000-0000-0000000001d2",
+            "displayName": "reports secret",
+            "endDateTime": "2027-05-13T09:55:00Z"
+          }
+        ],
+        "keyCredentials": [
+          {
+            "keyId": "00000000-0000-0000-0000-0000000002d2",
+            "displayName": "CN=reports-app",
+            "type": "AsymmetricX509Cert",
+            "endDateTime": "2027-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "owners": [
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b4"
+        }
+      ]
+    },
+    {
+      "application": {
+        "id": "00000000-0000-0000-0000-0000000000d3",
+        "appId": "00000000-0000-0000-0000-0000000000e3",
+        "displayName": "docs-sync",
+        "passwordCredentials": [],
+        "keyCredentials": []
+      },
+      "owners": []
+    }
+  ],
+  "service_principals": [
+    {
+      "service_principal": {
+        "id": "00000000-0000-0000-0000-0000000000f1",
+        "appId": "00000000-0000-0000-0000-0000000000e1",
+        "displayName": "deploy-bot",
+        "servicePrincipalType": "Application",
+        "accountEnabled": true
+      },
+      "owners": []
+    },
+    {
+      "service_principal": {
+        "id": "00000000-0000-0000-0000-0000000000f2",
+        "appId": "00000000-0000-0000-0000-0000000000e2",
+        "displayName": "reports-app",
+        "servicePrincipalType": "Application",
+        "accountEnabled": true
+      },
+      "owners": []
+    },
+    {
+      "service_principal": {
+        "id": "00000000-0000-0000-0000-0000000000f3",
+        "appId": "00000000-0000-0000-0000-0000000000e3",
+        "displayName": "docs-sync",
+        "servicePrincipalType": "Application",
+        "accountEnabled": true
+      },
+      "owners": []
+    },
+    {
+      "service_principal": {
+        "id": "00000000-0000-0000-0000-0000000000f4",
+        "appId": "00000000-0000-0000-0000-0000000000e4",
+        "displayName": "ci-runner",
+        "servicePrincipalType": "Application",
+        "accountEnabled": true
+      },
+      "owners": [
+        {
+          "@odata.type": "#microsoft.graph.user",
+          "id": "00000000-0000-0000-0000-0000000000b2"
+        }
+      ]
+    },
+    {
+      "service_principal": {
+        "id": "00000000-0000-0000-0000-0000000000f5",
+        "appId": "00000000-0000-0000-0000-0000000000e5",
+        "displayName": "helpdesk-tool",
+        "servicePrincipalType": "Application",
+        "accountEnabled": true
+      },
+      "owners": []
+    }
+  ],
+  "role_definitions": [
+    {
+      "id": "62e90394-69f5-4237-9190-012177145e10",
+      "displayName": "Global Administrator",
+      "isBuiltIn": true,
+      "templateId": "62e90394-69f5-4237-9190-012177145e10"
+    },
+    {
+      "id": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+      "displayName": "Privileged Role Administrator",
+      "isBuiltIn": true,
+      "templateId": "e8611ab8-c189-46e8-94e1-60213ab1f814"
+    },
+    {
+      "id": "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
+      "displayName": "Privileged Authentication Administrator",
+      "isBuiltIn": true,
+      "templateId": "7be44c8a-adaf-4e2a-84d6-ab2649e08a13"
+    },
+    {
+      "id": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "displayName": "Application Administrator",
+      "isBuiltIn": true,
+      "templateId": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"
+    },
+    {
+      "id": "158c047a-c907-4556-b7ef-446551a6b5f7",
+      "displayName": "Cloud Application Administrator",
+      "isBuiltIn": true,
+      "templateId": "158c047a-c907-4556-b7ef-446551a6b5f7"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000009001",
+      "displayName": "Example Helpdesk Reader",
+      "isBuiltIn": false,
+      "templateId": "00000000-0000-0000-0000-000000009001"
+    }
+  ],
+  "role_assignments": [
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000b1",
+      "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000b3",
+      "roleDefinitionId": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000b4",
+      "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000b5",
+      "roleDefinitionId": "00000000-0000-0000-0000-000000009001",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000c1",
+      "roleDefinitionId": "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000f1",
+      "roleDefinitionId": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000f2",
+      "roleDefinitionId": "158c047a-c907-4556-b7ef-446551a6b5f7",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000f3",
+      "roleDefinitionId": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000f5",
+      "roleDefinitionId": "00000000-0000-0000-0000-000000009001",
+      "directoryScopeId": "/"
+    },
+    {
+      "principalId": "00000000-0000-0000-0000-0000000000f5",
+      "roleDefinitionId": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "directoryScopeId": "/00000000-0000-0000-0000-0000000000d3"
+    }
+  ],
+  "security_defaults": {
+    "isEnabled": false
+  },
+  "conditional_access": [
+    {
+      "id": "00000000-0000-0000-0000-000000000071",
+      "displayName": "Require MFA for administrators",
+      "state": "enabled",
+      "conditions": {
+        "users": {
+          "includeUsers": [
+            "None"
+          ],
+          "excludeUsers": [],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [
+            "62e90394-69f5-4237-9190-012177145e10",
+            "e8611ab8-c189-46e8-94e1-60213ab1f814"
+          ],
+          "excludeRoles": []
+        },
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": []
+        },
+        "clientAppTypes": [
+          "all"
+        ],
+        "platforms": null,
+        "locations": null,
+        "signInRiskLevels": [],
+        "userRiskLevels": []
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": [],
+        "authenticationStrength": null
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000072",
+      "displayName": "Require MFA for all users",
+      "state": "enabledForReportingButNotEnforced",
+      "conditions": {
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": []
+        },
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": []
+        },
+        "clientAppTypes": [
+          "all"
+        ],
+        "platforms": null,
+        "locations": null,
+        "signInRiskLevels": [],
+        "userRiskLevels": []
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": [],
+        "authenticationStrength": null
+      }
+    }
+  ]
+}

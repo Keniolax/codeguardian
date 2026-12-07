@@ -2947,6 +2947,16 @@ E_SECRETS = "test_client_secrets_that_could_not_be_read_are_not_known_never_none
 E_CODE = "test_an_error_code_of_another_form_is_quoted_and_cut_and_each_note_keeps_its_words"
 E_ERROR_TEXT = "test_an_error_answer_keeps_only_a_code_of_the_listed_form_and_a_short_message"
 UNK_EVERY = "test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
+# Slice 5d (the service principals among a group's members; a group made without isAssignableToRole).
+E_V1 = "test_a_v1_file_names_each_group_that_holds_a_role_and_a_v2_file_does_not"
+E_CAST = "test_service_principal_members_are_read_by_their_own_call_and_typed"
+E_EITHER = "test_either_member_call_that_fails_keeps_the_last_members_and_marks_the_group"
+E_BOTH = "test_an_id_in_both_member_answers_is_written_once"
+E_CAST_NEXT = "test_next_link_of_the_service_principal_call_to_another_call_is_not_followed"
+E_CAST_PAGE = "test_next_page_of_the_service_principal_call_is_followed_as_the_same_call"
+E_CAST_HOSTILE = "test_hostile_text_in_the_service_principal_answer_is_not_kept_and_forges_no_line"
+E_ASSIGNABLE = "test_a_group_made_without_is_assignable_to_role_reads_as_not_role_assignable"
+E_ANSWERS = ("403", "404", "timeout", "not-json", "wrong-shape")
 E_TOP_CALLS = ("organization", "users", "groups", "applications", "service_principals", "role_definitions",
                "role_assignments")
 E_ITEMS = ("members", "application-owners", "service-principal-owners", "security-defaults", "conditional-access")
@@ -3031,8 +3041,9 @@ MUTANTS += [
      [ET(E_OWNERS_KEPT)]),
     ("a privileged group whose members could not be read not named", ENC, "        if held and gid in kept:\n",
      "        if False:\n", [ET(E_MEMBERS_KEPT), ET(E_MEMBERS_FIRST)]),
-    ("a privileged group whose member list may leave out service principals not named", ENC, "        elif held:\n",
-     "        elif False:\n", [ET(E_FIXTURE), ET(E_HOSTILE)]),
+    ("a privileged group whose member list may leave out service principals not named", ENC,
+     '        elif held and data["format"] == FORMAT_V1:\n', "        elif False:\n",
+     [ET(E_V1), ET(E_HOSTILE), ET(E_CAST)]),
     # Users and Conditional Access.
     ("a userType that is not read taken as given", ENC, "        if utype not in USER_TYPES:\n", "        if False:\n",
      [ET(E_GUEST, "type-not-read")]),
@@ -3186,9 +3197,8 @@ MUTANTS += [
      'COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")',
      'COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state")', [ET(E_SOURCE)]),
     ("the source line leaves out service principals a member list may leave out", ENC,
-     '    "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"\n'
-     '    " (a known issue), so a role a service principal holds through a group may not show",\n', "",
-     [ET(E_SOURCE)]),
+     "    return list(NEVER_READ) + (list(NEVER_READ_V1) if data[\"format\"] == FORMAT_V1 else [])",
+     "    return list(NEVER_READ)", [ET(E_SOURCE)]),
     ("the privileged role of a principal not named in its finding", SCHEMA,
      '    ("service_principal", "privileged_roles"): "holds the privileged role ",\n', "", [ET(E_FIXTURE)]),
     ("the privileged role of a user not named in its finding", SCHEMA,
@@ -3197,8 +3207,9 @@ MUTANTS += [
      "", [ET(E_FIXTURE)]),
     # The collector's checks.
     ("a file of another format read", ENC,
-     '    need(isinstance(data, dict) and data.get("format") == FORMAT, "entra", f"format must be {FORMAT!r}")',
-     '    need(isinstance(data, dict), "entra", f"format must be {FORMAT!r}")', [ET(E_MALFORMED, "not-the-format")]),
+     '    need(isinstance(data, dict) and data.get("format") in FORMATS, "entra", f"format must be',
+     '    need(isinstance(data, dict), "entra", f"format must be',
+     [ET(E_MALFORMED, c) for c in ("not-the-format", "a-later-format", "both-formats-in-a-list")]),
     ("an organization without an id read", ENC,
      '    need(isinstance(org, dict) and _guid(org.get("id")), "entra", "the organization needs an id of GUID form")',
      '    need(isinstance(org, dict), "entra", "the organization needs an id of GUID form")',
@@ -3290,10 +3301,11 @@ MUTANTS += [
      "    if (call.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,", [ET(E_NEXT, "plain-http")]),
     ("a next link to another host followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
      "    if (nxt.scheme, call.netloc, nxt.path, nxt.fragment) != (call.scheme,",
-     [ET(E_NEXT, "other-host"), ET(E_NEXT, "a-port")]),
+     [ET(E_NEXT, "other-host"), ET(E_NEXT, "a-port"), ET(E_CAST_NEXT, "other-host")]),
     ("a next link to another path followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
      "    if (nxt.scheme, nxt.netloc, call.path, nxt.fragment) != (call.scheme,",
-     [ET(E_NEXT, c) for c in ("other-version", "other-path", "dot-dot")]),
+     [ET(E_NEXT, c) for c in ("other-version", "other-path", "dot-dot")]
+     + [ET(E_CAST_NEXT, c) for c in ("another-cast", "the-member-list")]),
     ("a next link with a fragment followed", EXPORT, "    if (nxt.scheme, nxt.netloc, nxt.path, nxt.fragment) != (call.scheme,",
      '    if (nxt.scheme, nxt.netloc, nxt.path, "") != (call.scheme,', [ET(E_NEXT, "a-fragment")]),
     ("a next link with two tokens followed", EXPORT, "    if len(added) != 1 or", "    if len(added) > 1 and False or",
@@ -4310,6 +4322,77 @@ MUTANTS += [
      '{*attrs[aid]["roles_unread"], UNJOINED} - {DEEPER}', [ET(C_BESIDE)]),
     ("a user's empty list past five levels read as known", SCHEMA, C_SHORT, C_SHORT[:-1] + ' and etype != "entra_user"\n',
      [ET(C_USER_EMPTY)]),
+]
+
+# Slice 5d: the service principals among a group's members, both file formats, and a group
+# made without isAssignableToRole.
+S5D_CAST = '    for m in _refs(ENTRA_ITEMS[3].format(group_id), f"{what} (service principals)"):\n'
+S5D_ITEMS = '    *(_paged(re.escape(i).replace(re.escape("{}"), _GUID)) for i in ENTRA_ITEMS),\n'
+S5D_ASSIGNABLE = '        assignable = False if g.get("isAssignableToRole") is None else \\\n'
+MUTANTS += [
+    ("the service principals among a group's members not read", EXPORT, S5D_CAST, "    for m in []:\n",
+     [ET(E_CAST), ET(E_ROUNDTRIP), ET(E_BOTH), ET(E_CAST_PAGE), ET(E_CAST_HOSTILE)]),
+    ("a call for the service principals among the members that failed read as no such member", EXPORT, S5D_CAST,
+     "    try:\n"
+     '        cast = _refs(ENTRA_ITEMS[3].format(group_id), f"{what} (service principals)")\n'
+     "    except ExportError:\n"
+     "        cast = []\n"
+     "    for m in cast:\n",
+     [ET(E_ONE, f"{a}-service-principal-members") for a in E_ANSWERS] + [ET(E_EITHER, "service-principal-call")]
+     + [ET(E_CAST_NEXT, c) for c in ("another-cast", "other-host", "the-member-list")] + [ET(E_FORMS)]),
+    ("a member list that failed read as no member when the second call answers", EXPORT,
+     "    members = _refs(ENTRA_ITEMS[0].format(group_id), what)\n",
+     "    try:\n"
+     "        members = _refs(ENTRA_ITEMS[0].format(group_id), what)\n"
+     "    except ExportError:\n"
+     "        members = []\n",
+     [ET(E_EITHER, "member-list")] + [ET(E_ONE, f"{a}-members") for a in E_ANSWERS]),
+    ("a member of the second answer keeps the type that answer gives", EXPORT,
+     '            members.append({"id": m["id"], "@odata.type": SERVICE_PRINCIPAL_TYPE})',
+     '            members.append({"id": m["id"], "@odata.type": m.get("@odata.type", SERVICE_PRINCIPAL_TYPE)})',
+     [ET(E_CAST_HOSTILE)]),
+    ("a member of the second answer written with no type", EXPORT,
+     '            members.append({"id": m["id"], "@odata.type": SERVICE_PRINCIPAL_TYPE})',
+     '            members.append({"id": m["id"]})', [ET(E_CAST), ET(E_ROUNDTRIP)]),
+    ("an ID in both member answers written twice", EXPORT, "        if m[\"id\"].lower() not in seen:\n", "        if True:\n",
+     [ET(E_BOTH)]),
+    ("an ID of the member list in capitals not matched in the second answer", EXPORT,
+     '    seen = {m["id"].lower() for m in members}\n', '    seen = {m["id"] for m in members}\n', [ET(E_BOTH)]),
+    ("an ID of the second answer in capitals not matched", EXPORT, "        if m[\"id\"].lower() not in seen:\n",
+     "        if m[\"id\"] not in seen:\n", [ET(E_BOTH)]),
+    ("an ID twice in the second answer, in two letter cases, written twice", EXPORT,
+     '            seen.add(m["id"].lower())\n', '            seen.add(m["id"])\n', [ET(E_BOTH)]),
+    ("the next page of the call for service principal members not on the list", EXPORT, S5D_ITEMS,
+     '    *(_paged(re.escape(i).replace(re.escape("{}"), _GUID)) for i in ENTRA_ITEMS[:3]),\n'
+     '    re.escape(ENTRA_ITEMS[3]).replace(re.escape("{}"), _GUID),\n', [ET(E_CAST_PAGE), ET(E_RUN)]),
+    ("any cast after a member list allowed", EXPORT, S5D_ITEMS,
+     '    *(_paged(re.escape(i).replace(re.escape("{}"), _GUID).replace("servicePrincipal", "[A-Za-z]+"))\n'
+     "      for i in ENTRA_ITEMS),\n", [ET(E_RUN)]),
+    ("a cast in any letter case allowed", EXPORT, "AZ_READS = tuple(re.compile(re.escape(GRAPH) + p) for p in (",
+     "AZ_READS = tuple(re.compile(re.escape(GRAPH) + p, re.IGNORECASE) for p in (", [ET(E_RUN)]),
+    ("the export says its file is a v1 file", EXPORT, 'ENTRA_FORMAT = "codeguardian.entra-export/v2"',
+     'ENTRA_FORMAT = "codeguardian.entra-export/v1"', [ET(E_CAST), ET(E_ROUNDTRIP)]),
+    # The collector.
+    ("a file of a later format read", ENC, 'data.get("format") in FORMATS, "entra"',
+     'str(data.get("format")).startswith("codeguardian.entra-export/v"), "entra"',
+     [ET(E_MALFORMED, "a-later-format"), ET(E_MALFORMED, "not-the-format")]),
+    ("a list that holds a format read as that format", ENC, 'data.get("format") in FORMATS, "entra"',
+     'any(f in data.get("format", "") for f in FORMATS), "entra"', [ET(E_MALFORMED, "both-formats-in-a-list")]),
+    ("a v1 file not read", ENC, "FORMATS = (FORMAT_V1, FORMAT)\n", "FORMATS = (FORMAT,)\n", [ET(E_V1), ET(E_CAST), ET(E_SOURCE)]),
+    ("a v2 file names each group that holds a role, as a v1 file does", ENC,
+     '        elif held and data["format"] == FORMAT_V1:\n', "        elif held:\n",
+     [ET(E_FIXTURE), ET(E_V1), ET(E_CAST)]),
+    ("the source line of a v2 file says that member lists may leave out service principals", ENC,
+     "    return list(NEVER_READ) + (list(NEVER_READ_V1) if data[\"format\"] == FORMAT_V1 else [])",
+     "    return list(NEVER_READ) + list(NEVER_READ_V1)", [ET(E_SOURCE)]),
+    ("a group made without isAssignableToRole read as not known", ENC, S5D_ASSIGNABLE, "        assignable = \\\n",
+     [ET(E_ASSIGNABLE, "null"), ET(E_ASSIGNABLE, "absent")]),
+    ("any isAssignableToRole that is not a boolean read as not role-assignable", ENC, S5D_ASSIGNABLE,
+     '        assignable = False if not isinstance(g.get("isAssignableToRole"), bool) else \\\n',
+     [ET(E_ASSIGNABLE, "text")]),
+    ("a role-assignable group read as not role-assignable", ENC, S5D_ASSIGNABLE,
+     '        assignable = False if g.get("isAssignableToRole") is not None else \\\n',
+     [ET(E_ASSIGNABLE, "true")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

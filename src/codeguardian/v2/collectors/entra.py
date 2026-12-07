@@ -1,11 +1,12 @@
 """Microsoft Entra ID state from the file `python -m codeguardian.export entra` writes: the
 answers of Microsoft Graph v1.0 calls, as the API gives them, cut to the fields listed here:
 
-    {"format": "codeguardian.entra-export/v1",
+    {"format": "codeguardian.entra-export/v2",
      "organization": <GET organization: id, displayName>,
      "users": [<GET users: id, userPrincipalName, displayName, accountEnabled, userType>],
      "groups": [{"group": <GET groups: id, displayName, securityEnabled, isAssignableToRole>,
-                 "members": [<GET groups/{id}/members: id, @odata.type>]}],
+                 "members": [<GET groups/{id}/members: id, @odata.type>, then
+                             <GET groups/{id}/members/microsoft.graph.servicePrincipal: id>, typed]}],
      "applications": [{"application": <GET applications: id, appId, displayName,
                                        passwordCredentials, keyCredentials>,
                        "owners": [<GET applications/{id}/owners: id, @odata.type>]}],
@@ -18,6 +19,12 @@ answers of Microsoft Graph v1.0 calls, as the API gives them, cut to the fields 
                            roleDefinitionId, directoryScopeId>],
      "security_defaults": <GET policies/identitySecurityDefaultsEnforcementPolicy: isEnabled>,
      "conditional_access": [<GET identity/conditionalAccess/policies>]}
+
+A v1 file (FORMAT_V1, written before slice 5d) has only the first of a group's two member
+calls. On a real tenant that call left out every service principal, so for a v1 file the tenant
+names each group that holds a privileged role, and the source line says what may be missing.
+A v2 file holds both answers; a member list it read is whole as far as the export can tell,
+and neither is said. Nothing else differs between the two formats.
 
 A call about one object (its members or owners) or one policy answer that failed (a 403 or
 404, a timeout, output that is not JSON, a next page the export would not follow) is
@@ -58,7 +65,8 @@ from . import Delta, need, read_json
 from .github import _shown
 
 SOURCE = "entra.state"
-FORMAT = "codeguardian.entra-export/v1"
+FORMAT_V1, FORMAT = "codeguardian.entra-export/v1", "codeguardian.entra-export/v2"
+FORMATS = (FORMAT_V1, FORMAT)
 GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Template ID -> name, from "Microsoft Entra built-in roles" (learn.microsoft.com, ms.date
 # 2026-11-03), each marked privileged there.
@@ -92,6 +100,9 @@ NEVER_READ = (
     "each user's authentication methods",
     "administrative unit membership",
     "the permissions of custom directory roles (only the five built-in roles of the privileged list count)",
+)
+# A v1 file only: its member lists come from the one call that leaves service principals out.
+NEVER_READ_V1 = (
     "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"
     " (a known issue), so a role a service principal holds through a group may not show",
 )
@@ -128,7 +139,7 @@ def _refs(items, what):
 
 def load(path):
     data = read_json(path, "entra")
-    need(isinstance(data, dict) and data.get("format") == FORMAT, "entra", f"format must be {FORMAT!r}")
+    need(isinstance(data, dict) and data.get("format") in FORMATS, "entra", f"format must be {FORMAT!r} or {FORMAT_V1!r}")
     org = data.get("organization")
     need(isinstance(org, dict) and _guid(org.get("id")), "entra", "the organization needs an id of GUID form")
     missing = [k for k in (*LISTS, "security_defaults", "conditional_access") if k not in data]
@@ -389,8 +400,12 @@ def apply(store, data, at):
                 "account_enabled": _bool(u, "accountEnabled", "accountEnabled", n), "user_type": utype}
 
     def group_attrs(g, n):
-        return {"security_enabled": _bool(g, "securityEnabled", "securityEnabled", n),
-                "assignable_to_role": _bool(g, "isAssignableToRole", "isAssignableToRole", n)}
+        # Graph gives isAssignableToRole true only for a group made role-assignable, which cannot
+        # be changed later, and null for a group made without the property. So null, and no key
+        # at all, are "not role-assignable". Any other value is not known, and noted.
+        assignable = False if g.get("isAssignableToRole") is None else \
+            _bool(g, "isAssignableToRole", "isAssignableToRole", n)
+        return {"security_enabled": _bool(g, "securityEnabled", "securityEnabled", n), "assignable_to_role": assignable}
 
     def app_id(obj, n):
         if _guid(obj.get("appId")):
@@ -539,7 +554,7 @@ def apply(store, data, at):
         if held and gid in kept:
             tenant_notes.append(f"group {names[gid]}: its members could not be read, and it holds {', '.join(held)},"
                                 " so who holds them through it is not known")
-        elif held:
+        elif held and data["format"] == FORMAT_V1:
             tenant_notes.append(f"group {names[gid]} holds {', '.join(held)}; Microsoft Graph v1.0 member lists may"
                                 " leave out service principals, so a service principal may hold them through it unseen")
 
@@ -574,7 +589,7 @@ def apply(store, data, at):
     ent(tenant, "entra_tenant",
         {"name": _name(org), "tenant_id": tid, "security_defaults": defaults, "mfa_tenant_wide": mfa,
          "mfa_kept": kept_mfa, "not_evaluated": sorted(set(tenant_notes))})
-    store.set_setting(f"unread:{SOURCE}", json.dumps(list(NEVER_READ)))
+    store.set_setting(f"unread:{SOURCE}", json.dumps(unread(data)))
     gone_e, gone_x = store.sweep(SOURCE, seen_e, seen_x, at)
     for eid, etype in gone_e:
         delta.entity(eid, etype)
@@ -585,5 +600,5 @@ def apply(store, data, at):
 
 def unread(data):
     """What the export did not read, for the source line."""
-    return list(NEVER_READ)
+    return list(NEVER_READ) + (list(NEVER_READ_V1) if data["format"] == FORMAT_V1 else [])
 
