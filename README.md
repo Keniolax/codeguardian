@@ -1524,6 +1524,31 @@ are from commit `475674b`, the same fixtures on the `v2/entra` branch.
   lists `deploy-bot` and `docs-sync` as plain rows and exits 0. Either may be the
   application of `ci-runner`, which holds Privileged Authentication Administrator.
 
+A review on 2026-12-07 first merged `main` into the branch. It made one fix that a local
+re-check had asked for, and it found four controls with no test.
+
+- `load` read security defaults that hold an `Error` beside `isEnabled` as an answer. It
+  refused such an object as a member list, an owner list or the Conditional Access answer,
+  but not as security defaults. In a file changed by hand, `{"Error": {...}, "isEnabled":
+  true}` made `mfa_tenant_wide` read "required". Now `load` refuses that object, and an
+  `Error` that is not an object, and the model does not change. The export writes neither.
+- The reader of a list that may be short had tests for users only. With the reader limited
+  to users, every test passed. Now a service principal, a group and an application each
+  have a test. Past five levels, `eq ["Application Administrator"]` marks the row and `ask`
+  exits 2. Within five levels the same query gives plain rows or none, and exits 0.
+- The order of an application's long-lived secrets had no test. `eq` and `ne` compare the
+  whole list, so its order must not follow the order of the export. A test now gives the
+  secrets in two orders.
+- The review wrote eleven mutations of its own in the code the slice changed. Five left every
+  test green: four that made the reader skip a group, a service principal, an application or
+  all three, and one on the order of the secrets. Each now has a test and a mutant.
+- One question stays open. A filter on a mark itself, such as `secrets_unread ne true`,
+  reads an entity written before the mark's slice as unmarked. The next snapshot writes the
+  mark.
+- After the review, at commit `d79a57f`, 1168 tests pass (107 for v1, 1061 for v2; 9 are
+  new). The mutation run removes 1321 controls one at a time: 2175 mutant-test pairs, all
+  caught.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
@@ -1839,3 +1864,6 @@ What was learned:
   be read went only to queries for the types that a member list holds. A review found the
   application left out. It also found that an application whose service principal could not be
   joined to it read as holding no role.
+- A reader that serves four types needs a test on each. The reader of a list that may be short
+  serves users, groups, service principals and applications. Its tests used users only, and a
+  version that read the lists of the other three as whole passed every test.
