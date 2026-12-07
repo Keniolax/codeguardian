@@ -55,15 +55,17 @@ ENTITY_TYPES = {
     # collector could not read about the entity; the tenant's names every such item. Since the
     # rework of 2026-12-06: roles_unread says why privileged_roles may not be whole (ROLES_ATTRS
     # below), members_unread whether a group's member list could not be read in the last
-    # snapshot, and mfa_kept whether mfa_tenant_wide is kept from an earlier read.
+    # snapshot, and mfa_kept whether mfa_tenant_wide is kept from an earlier read. Since slice
+    # 5b: secrets_unread whether the end date of one of an application's client secrets could not
+    # be read, so its long_lived_secrets may be short (SHORT_ATTRS below).
     "entra_tenant": ("entra", "identity", ("name", "tenant_id", "security_defaults", "mfa_tenant_wide",
                                            "mfa_kept", "not_evaluated")),
     "entra_user": ("entra", "identity", ("name", "user_principal_name", "account_enabled", "user_type",
                                          "privileged_roles", "roles_unread", "not_evaluated")),
     "entra_group": ("entra", "identity", ("name", "security_enabled", "assignable_to_role", "privileged_roles",
                                           "roles_unread", "members_unread", "not_evaluated")),
-    "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "privileged_roles",
-                                                "roles_unread", "not_evaluated")),
+    "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "secrets_unread",
+                                                "privileged_roles", "roles_unread", "not_evaluated")),
     "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
                                                 "privileged_roles", "roles_unread", "not_evaluated")),
     "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
@@ -296,6 +298,43 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 KEPT_MEMBERSHIP = "kept membership"
 DEEPER = "deeper than 5 levels"
 ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
+
+# A list read in this snapshot that may be short (slice 5b): it holds at least what it names,
+# and maybe more that was not read. A principal's privileged_roles that names a role after a walk
+# that stopped past five levels (DEEPER, and no KEPT_MEMBERSHIP), and an application's
+# long_lived_secrets that names a secret while the end date of another could not be read
+# (secrets_unread; an application with no secrets_unread, written before slice 5b, counts as
+# True). An empty one is not known whatever the filter (not_known). Such a list is known only to
+# a filter that what was read decides (decides_short).
+SHORT_ATTRS = ROLES_ATTRS | {("entra_application", "long_lived_secrets")}
+
+
+def may_be_short(etype, attr, attrs):
+    """Whether the value of attr on this entity is a list read in this snapshot that names
+    something but may leave out more. Read with not_known: a value not known is not short."""
+    if (etype, attr) not in SHORT_ATTRS or not attrs.get(attr):
+        return False
+    if (etype, attr) in ROLES_ATTRS:
+        marks = attrs.get("roles_unread")
+        return isinstance(marks, list) and DEEPER in marks
+    return attrs.get("secrets_unread") is not False
+
+
+def decides_short(cond):
+    """Whether a filter's answer on a list that may be short is decided by what was read:
+    empty and nonempty, and eq or ne against [], ask only whether the list names something,
+    and it does. eq or ne against any other value, in and prefix may turn on what was not read."""
+    if cond["op"] in ("empty", "nonempty"):
+        return True
+    value = cond.get("value")
+    return cond["op"] in ("eq", "ne") and isinstance(value, list) and not value
+
+
+def undecided(etype, cond, attrs):
+    """Whether a filter can neither match nor drop this entity: its attr is not known, or the
+    attr is a list that may be short and the filter is not one that what was read decides."""
+    attr = cond["attr"]
+    return not_known(etype, attr, attrs) or (may_be_short(etype, attr, attrs) and not decides_short(cond))
 
 
 # (entity type, attr) -> the parts of a GitHub export the attr comes from. When the last

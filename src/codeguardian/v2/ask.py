@@ -19,20 +19,22 @@ the data, so the answer names that step instead of reading as "none". An answer 
 on the collectors that write the types and edges the query names; `sources` lists them, so
 the command can say when one of them is not current. A filter on an attr whose value the
 collector could not read (UNKNOWN_ATTRS in schema.py) neither matches nor drops an entity:
-its rows are listed, marked with that attr, so the answer counts as not evaluated. A GitHub
+its rows are listed, marked with that attr, so the answer counts as not evaluated. So does a
+filter on a list that may be short (SHORT_ATTRS) that what was read does not decide: "eq" a
+list of one role, when a walk that stopped past five levels may have missed another. A GitHub
 list that could not be read (a repository's deploy keys answered 403) holds no entity to mark,
 so `unread_lists` names the repository and the list, and the answer counts as not evaluated.
 An Entra ID group whose member list could not be read in the last snapshot may hold members
 the model does not know, so `unread_members` names each such group that holds a privileged
-role, for a query that can reach a type a member list holds, or an application, which holds the
-roles of its service principals.
+role, or whose own roles are not known, for a query that can reach a type a member list holds,
+or an application, which holds the roles of its service principals.
 """
 
 import json
 
 from . import rules as R
 from .schema import (ATTR_SOURCES, CHILD_PARTS, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES,
-                     TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known)
+                     TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known, undecided)
 
 MAX_LIMIT = 100
 # The entity types an Entra ID group's member list holds (MEMBER_TYPES in collectors/entra.py).
@@ -124,12 +126,15 @@ def check_query(q):
 
 def unknown(q, attrs):
     """The attrs, named as UNKNOWN_ATTRS names them, that the "where" of a checked query
-    filters on and whose value on this entity is not known; None when a condition on a known
-    attr does not hold. A condition on an attr that is not known neither matches nor drops."""
-    named = {c["attr"] for c in q["where"]}
-    out = [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in named and not_known(t, a, attrs)]
-    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):
-        return out
+    filters on and whose value on this entity is not known to one of its conditions
+    (schema.undecided: the value is not known, or it is a list that may be short and the
+    condition turns on what was not read); None when a condition on another attr does not hold.
+    A condition on an attr that is not known neither matches nor drops, and nor does any other
+    condition on that attr: one undecided condition marks the row, whatever the others on the
+    attr say (slice 5b)."""
+    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}
+    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):
+        return [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in held]
     return None
 
 
@@ -255,16 +260,23 @@ def unread_members(store, q):
     type and each type a step can end at, as `unread_lists` works it out. When one of them
     holds privileged roles that a member list can leave short (ROLE_HOLDERS: an application
     holds those of its service principals), every group the model holds whose member list could not be read
-    in the last snapshot (members_unread), and that holds a privileged role, is named: who holds
-    the role through it may be missing from the answer. A group with no members_unread (written
-    before the rework of 2026-12-06) counts as not read, as unread_lists counts a repository with
-    no list of unread parts. The filter does not narrow this."""
+    in the last snapshot (members_unread), and that holds a privileged role or whose own roles are
+    not known (not_known with no filter: roles None), is named: who holds a role through it may be
+    missing from the answer. A group whose list may be short is named with the roles it is known
+    to hold. A group with no members_unread (written before the rework of 2026-12-06) counts as
+    not read, as unread_lists counts a repository with no list of unread parts. The filter does
+    not narrow this."""
     reach = {q["find"]}.union(*(far for _, _, far in _steps(q)))
     if reach.isdisjoint(ROLE_HOLDERS):
         return []
-    return [{"group": g["id"], "name": g["attrs"].get("name"), "roles": g["attrs"]["privileged_roles"]}
-            for g in store.entities("entra_group")
-            if g["attrs"].get("members_unread") is not False and g["attrs"].get("privileged_roles")]
+    out = []
+    for g in store.entities("entra_group"):
+        if g["attrs"].get("members_unread") is False:
+            continue
+        roles = None if not_known("entra_group", "privileged_roles", g["attrs"]) else g["attrs"]["privileged_roles"]
+        if roles is None or roles:
+            out.append({"group": g["id"], "name": g["attrs"].get("name"), "roles": roles})
+    return out
 
 
 def ask(store, question, provider):

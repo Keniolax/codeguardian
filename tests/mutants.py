@@ -1857,18 +1857,20 @@ MUTANTS = [
      '    if len(items) < total:\n        raise ExportError(f"{what}: listed {len(items)} of {total}")\n', [T('test_list_longer_than_its_total_count_is_that_part_not_evaluated', GH)]),
     # Slice 2g: a filter on an attr whose value the model does not know.
     ("a filter on an attr not known drops the entity", ASKS,
-     '    out = [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in named and not_known(t, a, attrs)]',
-     '    out = []', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK), T(UNK_WP, UNK),
+     '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
+     '    held = set()', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK), T(UNK_WP, UNK),
                      T(UNK_WALK, UNK), T(UNK_LIMIT, UNK)]),
     ("an entity whose filtered attr is not known matched plainly", ASKS,
-     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):\n        return out\n',
-     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):\n        return []\n',
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):\n        return [a for t, a in UNKNOWN_ATTRS'
+     ' if t == q["find"] and a in held]\n',
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):\n        return []\n',
      [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_HOSTILE, UNK)]),
     ("a known condition that fails ignored when another attr is not known", ASKS,
-     '    if all(c["attr"] in out or R.check(c, attrs) for c in q["where"]):',
-     '    if out or all(R.check(c, attrs) for c in q["where"]):', [T(UNK_DROP, UNK)]),
-    ("a row marks only the first attr not known", ASKS, '        return out\n    return None\n',
-     '        return out[:1]\n    return None\n', [T(UNK_EVERY_ATTR, UNK)]),
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     '    if held or all(R.check(c, attrs) for c in q["where"]):',
+     [T(UNK_DROP, UNK), "tests/test_v2_entra.py::test_a_filter_on_another_attr_that_fails_drops_a_row_whose_roles_may_be_short"]),
+    ("a row marks only the first attr not known", ASKS, ' and a in held]\n    return None\n',
+     ' and a in held][:1]\n    return None\n', [T(UNK_EVERY_ATTR, UNK)]),
     ("the note names only the first attr not known", ASKS,
      '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names]}',
      '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names][:1]}', [T(UNK_EVERY_ATTR, UNK)]),
@@ -3118,7 +3120,7 @@ MUTANTS += [
     ("a secret counts only past 366 days", ENC, "LONG_LIVED_SECONDS = 365 * 24 * 3600",
      "LONG_LIVED_SECONDS = 366 * 24 * 3600", [ET(E_SECRET, "365-days-and-a-second")]),
     ("a secret judged at the clock's time, not the snapshot's", ENC,
-     '"long_lived_secrets": _long_lived(a, at, n)', '"long_lived_secrets": _long_lived(a, "2027-11-14T10:00:00Z", n)',
+     '_long_lived(a, at, n)', '_long_lived(a, "2027-11-14T10:00:00Z", n)',
      [ET(E_SECRET, c) for c in ("2028", "365-days-and-a-second", "365-days", "180-days")]),
     ("a secret whose end could not be read not noted", ENC,
      "            notes.append(f\"client secret {key}: its end date {_shown(c.get('endDateTime'), 40)} could not be"
@@ -3430,13 +3432,13 @@ MUTANTS += [
      '        notes.append("client secrets: not in the answer, or of a form the collector does not read")\n'
      "        return []", [ET(E_SECRETS, "secrets-not-read"), f"{UNK}::{UNK_EVERY}[entra_application.long_lived_secrets]"]),
     ("a secret whose end could not be read gives an empty list", ENC,
-     "    return sorted(out) if out or not unread else None", "    return sorted(out)",
+     "    secrets = sorted(out) if out or not unread else None", "    secrets = sorted(out)",
      [ET(E_SECRETS, "an-end-not-read"), ET(E_SECRETS, "an-end-not-read-beside-a-short-one")]),
     ("a long-lived secret beside one not read not named", ENC,
-     "    return sorted(out) if out or not unread else None", "    return None if unread else sorted(out)",
+     "    secrets = sorted(out) if out or not unread else None", "    secrets = None if unread else sorted(out)",
      [ET(E_SECRETS, "an-end-not-read-beside-a-long-lived-one")]),
     ("secrets that were all read and none long-lived read as not known", ENC,
-     "    return sorted(out) if out or not unread else None", "    return sorted(out) if out else None",
+     "    secrets = sorted(out) if out or not unread else None", "    secrets = sorted(out) if out else None",
      [ET(E_SECRETS, "as-recorded")]),
     ("an error code of another form put in a note as it is", ENC,
      "    return code if CODE.fullmatch(code) else _shown(code, 80)", "    return code",
@@ -3845,6 +3847,7 @@ R_MFA = "test_mfa_not_required_is_kept_through_an_answer_that_could_not_be_read_
 R_MFA_WHAT = "test_only_an_answer_that_could_not_be_read_keeps_not_required"
 R_MFA_BEFORE = "test_an_answer_that_could_not_be_read_keeps_nothing_unless_the_model_holds_not_required"
 R_HOSTILE = "test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_ask_note"
+S_HOSTILE = "test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_note_on_roles_not_known"
 R_TWO = "test_each_role_holding_group_whose_members_could_not_be_read_is_named_with_its_roles"
 R_REACH = "test_a_query_that_can_reach_a_type_a_member_list_holds_names_the_group"
 R_BEFORE = "test_entities_written_before_the_rework_are_not_read_whole_but_a_tenant_is_read"
@@ -3863,9 +3866,11 @@ R_NAMES = ("hostile", "escapes", "long")
 R_ROLES_LINE = ('ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application",'
                 ' "service_principal")}')
 R_MEMBER_TYPES = 'MEMBER_TYPES = ("entra_user", "entra_group", "service_principal")'
-R_GROUP_LINES = ('        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot,"\n'
-                 '                 f" and it holds {\', \'.join(u[\'roles\'])}, so the answer may leave out who holds them'
-                 ' through it"\n                 for u in result["unread_members"]]\n')
+R_GROUP_LINES = ('        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"\n'
+                 '                 + (" whether it holds a privileged role is not known, so the answer may leave out who'
+                 ' holds a role"\n                    " through it" if u["roles"] is None else\n'
+                 '                    f" it holds {\', \'.join(u[\'roles\'])}, so the answer may leave out who holds them'
+                 ' through it")\n                 for u in result["unread_members"]]\n')
 R_KEPT_TEST = "                                             if app and attrs[sid][\"app_id\"] == app for w in"
 R_KEPT_IF = '    kept_mfa = bool(errors) and before is not None and before["attrs"].get("mfa_tenant_wide") == "not required"'
 
@@ -3884,7 +3889,8 @@ MUTANTS += [
      [ET(R_MARKS), ET(R_BOTH)] + [ET(R_KEPT_ASK, c) for c in R_KEPT_CASES] + [T(f"{UNK_EVERY}[{c}]", UNK)
                                                                              for c in R_ROLE_CASES]),
     ("a chain past five levels not named in roles_unread", ENC, "            why.add(DEEPER)\n", "",
-     [ET(R_DEPTH, "six-levels-none-found"), ET(R_DEPTH, "six-levels-a-role-within-five"), ET(R_BOTH)]),
+     [ET(R_DEPTH, "six-levels-none-found"), ET(R_DEPTH, "six-levels-a-role-within-five"), ET(R_BOTH),
+      "tests/test_v2_entra.py::test_the_recorded_deep_export_holds_zed_past_five_levels"]),
     ("every principal marked as past five levels", ENC, '        attrs[eid]["roles_unread"] = sorted(why)',
      '        attrs[eid]["roles_unread"] = sorted(why | {DEEPER})', [ET(R_DEPTH, "five-levels"), ET(R_MARKS)]),
     ("a principal's marks in reverse order", ENC, '        attrs[eid]["roles_unread"] = sorted(why)',
@@ -3984,14 +3990,16 @@ MUTANTS += [
      [ET(R_REACH, "groups"), ET(R_TABLES)]),
     ("a member list holds no service principal", ASKS, R_MEMBER_TYPES, _member_types_without("service_principal"),
      [ET(R_REACH, "service-principals"), ET(R_TABLES), ET(R_GROUP_NOTE)]),
-    ("a group written before the rework not named", ASKS, 'members_unread") is not False',
-     'members_unread") is True', [ET(R_BEFORE)]),
-    ("a group that holds no privileged role named", ASKS, ' and g["attrs"].get("privileged_roles")]', "]",
-     [ET(R_TWO)]),
-    ("only the first group named", ASKS, '            for g in store.entities("entra_group")\n',
-     '            for g in store.entities("entra_group")[:1]\n', [ET(R_TWO)]),
-    ("the groups named in reverse order", ASKS, '            for g in store.entities("entra_group")\n',
-     '            for g in reversed(store.entities("entra_group"))\n', [ET(R_TWO)]),
+    ("a group written before the rework not named", ASKS, 'members_unread") is False',
+     'members_unread") is not True', [ET(R_BEFORE)]),
+    ("a group that holds no privileged role named", ASKS, "        if roles is None or roles:\n",
+     "        if True:\n",
+     [ET(R_TWO), "tests/test_v2_entra.py::test_ask_names_a_group_whose_members_could_not_be_read_and_whose_own_roles_are_not_known"
+                 "[read-whole-and-empty]"]),
+    ("only the first group named", ASKS, '    for g in store.entities("entra_group"):\n',
+     '    for g in store.entities("entra_group")[:1]:\n', [ET(R_TWO)]),
+    ("the groups named in reverse order", ASKS, '    for g in store.entities("entra_group"):\n',
+     '    for g in reversed(store.entities("entra_group")):\n', [ET(R_TWO)]),
     # The command line.
     ("a group whose members could not be read not noted", CLI, R_GROUP_LINES, "",
      [ET(R_GROUP_NOTE), ET(R_TWO)] + [ET(R_HOSTILE, c) for c in R_NAMES]),
@@ -4000,11 +4008,11 @@ MUTANTS += [
      R_GROUP_LINES.replace("        held += [", "        members = [") + UNREAD_NOTE_3C
      + "        for line in members + held:\n", [ET(R_GROUP_NOTE)]),
     ("a group noted by its entity ID", CLI, "{_group_name(u)}", "{u['group']}",
-     [ET(R_GROUP_NOTE)] + [ET(R_HOSTILE, c) for c in R_NAMES]),
+     [ET(R_GROUP_NOTE)] + [ET(R_HOSTILE, c) for c in R_NAMES] + [ET(S_HOSTILE, c) for c in R_NAMES]),
     ("a group's name in the note not quoted or cut", CLI, "    return f\"{_shown(u['name'])} (",
-     "    return f\"{u['name']} (", [ET(R_HOSTILE, c) for c in R_NAMES]),
+     "    return f\"{u['name']} (", [ET(R_HOSTILE, c) for c in R_NAMES] + [ET(S_HOSTILE, c) for c in R_NAMES]),
     ("a group's name cut to more than the note can hold", CLI, "{_shown(u['name'])}", "{_shown(u['name'], 400)}",
-     [ET(R_HOSTILE, "escapes"), ET(R_HOSTILE, "long")]),
+     [ET(R_HOSTILE, "escapes"), ET(R_HOSTILE, "long"), ET(S_HOSTILE, "escapes"), ET(S_HOSTILE, "long")]),
     ("a group's note names one of its roles", CLI, "{', '.join(u['roles'])}", "{u['roles'][0]}", [ET(R_TWO)]),
     ("ask's help leaves out a group whose members could not be read", CLI,
      '" the last snapshot could not read, a note names an Entra ID group whose members"\n'
@@ -4091,6 +4099,103 @@ MUTANTS += [
     ("a member list read with a member noted marked unread", ENC,
      '        attrs[gid]["members_unread"] = gid in kept\n',
      '        attrs[gid]["members_unread"] = gid in kept or bool(notes[gid])\n', [ET(V_READ)]),
+]
+
+# Slice 5b: a list that may be short is known only to a filter that what was read decides.
+S_UNDECIDED = "test_a_filter_that_turns_on_roles_past_five_levels_marks_the_row_and_exits_2"
+S_DECIDED = "test_a_filter_that_what_was_read_decides_lists_a_list_that_may_be_short_unmarked"
+S_WHOLE = "test_a_list_read_whole_is_known_to_every_filter"
+S_SECRETS = "test_long_lived_secrets_that_may_be_short_are_known_only_to_a_filter_that_what_was_read_decides"
+S_SECRETS_UNREAD = "test_each_application_says_whether_the_end_date_of_a_client_secret_could_not_be_read"
+S_NEST = "test_ask_names_a_group_whose_members_could_not_be_read_and_whose_own_roles_are_not_known"
+S_KEPT_GROUP = "test_a_group_whose_roles_rest_on_a_kept_membership_is_named_as_not_known"
+S_TABLES = "test_the_lists_that_may_be_short_are_lists_ask_can_mark"
+S_ONE_ROLE = ("eq-one-role", "ne-one-role")
+S_MIXED = ("nonempty-and-eq-one-role", "eq-one-role-and-nonempty", "empty-and-eq-one-role")
+S_ROLE_CASES = S_ONE_ROLE + ("in", "prefix", "eq-another-empty-value") + S_MIXED
+S_SHORT_SECRETS = ("eq-its-list", "ne-its-list", "written-before-5b")
+S_UNDECIDED_LINE = ("    return not_known(etype, attr, attrs) or (may_be_short(etype, attr, attrs) and not"
+                    " decides_short(cond))")
+S_ROLES_SHORT = "        return isinstance(marks, list) and DEEPER in marks\n"
+S_OPS = '    if cond["op"] in ("empty", "nonempty"):\n'
+S_EQ_NE = '    return cond["op"] in ("eq", "ne") and isinstance(value, list) and not value\n'
+S_GROUP_ROLES = ('        roles = None if not_known("entra_group", "privileged_roles", g["attrs"]) else'
+                 ' g["attrs"]["privileged_roles"]\n')
+
+MUTANTS += [
+    ("a list that may be short read as whole", SCHEMA, S_UNDECIDED_LINE, "    return not_known(etype, attr, attrs)",
+     [ET(S_UNDECIDED, c) for c in S_ROLE_CASES] + [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]),
+    ("a list of roles past five levels never short", SCHEMA, S_ROLES_SHORT, "        return False\n",
+     [ET(S_UNDECIDED, c) for c in S_ROLE_CASES]),
+    ("a list of roles read whole may be short", SCHEMA, S_ROLES_SHORT, "        return isinstance(marks, list)\n",
+     [ET(S_WHOLE, c) for c in ("eq-one-role", "in", "prefix")]),
+    ("a list of secrets never short", SCHEMA, '    return attrs.get("secrets_unread") is not False\n',
+     "    return False\n", [ET(S_SECRETS, c) for c in S_SHORT_SECRETS]),
+    ("a list of secrets written before slice 5b read as whole", SCHEMA,
+     '    return attrs.get("secrets_unread") is not False\n', '    return attrs.get("secrets_unread") is True\n',
+     [ET(S_SECRETS, "written-before-5b")]),
+    ("an empty list may be short", SCHEMA, "    if (etype, attr) not in SHORT_ATTRS or not attrs.get(attr):\n",
+     "    if (etype, attr) not in SHORT_ATTRS:\n", [ET(S_SECRETS, "written-before-5b-empty")]),
+    ("long-lived secrets left out of the lists that may be short", SCHEMA,
+     'SHORT_ATTRS = ROLES_ATTRS | {("entra_application", "long_lived_secrets")}', "SHORT_ATTRS = ROLES_ATTRS",
+     [ET(S_SECRETS, c) for c in S_SHORT_SECRETS] + [ET(S_TABLES)]),
+    ("eq or ne against any value decides a list that may be short", SCHEMA, S_EQ_NE,
+     '    return cond["op"] in ("eq", "ne")\n',
+     [ET(S_UNDECIDED, c) for c in S_ONE_ROLE + ("eq-another-empty-value",) + S_MIXED]
+     + [ET(S_SECRETS, c) for c in ("eq-its-list", "ne-its-list")]),
+    ("any empty value decides a list that may be short", SCHEMA, S_EQ_NE,
+     '    return cond["op"] in ("eq", "ne") and not value\n', [ET(S_UNDECIDED, "eq-another-empty-value")]),
+    ("in decides a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("empty", "nonempty", "in"):\n',
+     [ET(S_UNDECIDED, "in")]),
+    ("prefix decides a list that may be short", SCHEMA, S_OPS,
+     '    if cond["op"] in ("empty", "nonempty", "prefix"):\n', [ET(S_UNDECIDED, "prefix")]),
+    ("nonempty does not decide a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("empty",):\n',
+     [ET(S_DECIDED, "nonempty"), ET(S_DECIDED, "nonempty-and-ne-empty-list"), ET(S_SECRETS, "nonempty")]),
+    ("empty does not decide a list that may be short", SCHEMA, S_OPS, '    if cond["op"] in ("nonempty",):\n',
+     [ET(S_DECIDED, "empty")]),
+    ("ne [] does not decide a list that may be short", SCHEMA, S_EQ_NE,
+     '    return cond["op"] == "eq" and isinstance(value, list) and not value\n',
+     [ET(S_DECIDED, "ne-empty-list"), ET(S_DECIDED, "nonempty-and-ne-empty-list")]),
+    ("eq [] does not decide a list that may be short", SCHEMA, S_EQ_NE,
+     '    return cond["op"] == "ne" and isinstance(value, list) and not value\n', [ET(S_DECIDED, "eq-empty-list")]),
+    ("only the first condition on an attr can mark it", ASKS,
+     '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
+     '    held = {c["attr"] for c in q["where"][:1] if undecided(q["find"], c, attrs)}',
+     [ET(S_UNDECIDED, "nonempty-and-eq-one-role"), ET(S_UNDECIDED, "empty-and-eq-one-role")]),
+    ("only the last condition on an attr can mark it", ASKS,
+     '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
+     '    held = {c["attr"] for c in q["where"][-1:] if undecided(q["find"], c, attrs)}',
+     [ET(S_UNDECIDED, "eq-one-role-and-nonempty")]),
+    ("a decided condition that fails drops a row another condition on the attr marks", ASKS,
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     '    if all((c["attr"] in held and undecided(q["find"], c, attrs)) or R.check(c, attrs) for c in q["where"]):',
+     [ET(S_UNDECIDED, "empty-and-eq-one-role")]),
+    # The collector: secrets_unread.
+    ("every application says an end date could not be read", ENC, "    return secrets, unread\n",
+     "    return secrets, True\n", [ET(S_SECRETS_UNREAD, c) for c in ("as-recorded", "no-secrets")]
+     + [ET(S_SECRETS, "every-end-date-read")]),
+    ("no application says an end date could not be read", ENC, "    return secrets, unread\n",
+     "    return secrets, False\n", [ET(S_SECRETS_UNREAD, c) for c in ("an-end-not-read-beside-a-long-lived-one",
+                                                                     "an-end-not-read-alone")]),
+    ("secrets that could not be read say every end date was read", ENC, "        return None, True\n",
+     "        return None, False\n", [ET(S_SECRETS_UNREAD, "secrets-not-read")]),
+    ("secrets_unread not a typed attr", SCHEMA, '"long_lived_secrets", "secrets_unread",', '"long_lived_secrets",',
+     [ET(S_TABLES)]),
+    # ask's note on a group whose members could not be read.
+    ("a group whose own roles are not known not named", ASKS, "        if roles is None or roles:\n",
+     "        if roles:\n", [ET(S_NEST, "own-roles-not-known"), ET(S_KEPT_GROUP)] + [ET(S_HOSTILE, c) for c in R_NAMES]),
+    ("a group's own roles read as known", ASKS, S_GROUP_ROLES, '        roles = g["attrs"]["privileged_roles"]\n',
+     [ET(S_NEST, "own-roles-not-known"), ET(S_KEPT_GROUP), ET(R_BEFORE)]),
+    ("a group's roles kept from an earlier read named as held", ASKS, S_GROUP_ROLES,
+     '        roles = None if not g["attrs"]["privileged_roles"] and not_known("entra_group", "privileged_roles",'
+     ' g["attrs"]) else g["attrs"]["privileged_roles"]\n', [ET(S_KEPT_GROUP), ET(R_BEFORE)]),
+    ("a group whose list may be short named as not known", ASKS, S_GROUP_ROLES,
+     '        roles = None if undecided("entra_group", {"attr": "privileged_roles", "op": "eq", "value": None},'
+     ' g["attrs"]) else g["attrs"]["privileged_roles"]\n', [ET(S_NEST, "own-roles-may-be-short")]),
+    ("a group whose members were read named", ASKS, 'members_unread") is False', 'members_unread") is None',
+     [ET(S_NEST, "members-read")]),
+    ("the note on a group whose roles are not known names its roles", CLI, ' through it" if u["roles"] is None else',
+     ' through it" if False else', [ET(S_NEST, "own-roles-not-known"), ET(S_KEPT_GROUP)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

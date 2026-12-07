@@ -25,8 +25,8 @@ from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
-from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, ROLES_ATTRS, UNKNOWN_ATTRS, FixedClock,
-                                    edge_sources)
+from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, ROLES_ATTRS, SHORT_ATTRS,
+                                    UNKNOWN_ATTRS, FixedClock, edge_sources)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, NOW, SNAPSHOT_AT, decisions
@@ -1614,8 +1614,10 @@ def test_entities_written_before_the_rework_are_not_read_whole_but_a_tenant_is_r
         store.set_attrs(eid, attrs)
     # That code kept memberships it could not read again, so the list may rest on one.
     assert marked(store, SP_ROLES) == {DEPLOY_SP: [], REPORTS_SP: [], DOCS_SP: [], CI_SP: ["privileged_roles"]}
+    # So are the group's own roles: since slice 5b its note says that whether it holds a
+    # privileged role is not known, not the roles it last listed.
     assert ask_run(store, {"find": "entra_user", "where": [], "related": []})["unread_members"] == [
-        {"group": TIER0, "name": "tier0-admins", "roles": [PAA]}]
+        {"group": TIER0, "name": "tier0-admins", "roles": None}]
     # Control: that code never kept the multi-factor answer, so the tenant's was read.
     assert marked(store, MFA_ASK) == {TENANT: []}
 
@@ -1845,3 +1847,285 @@ def test_a_group_whose_members_could_not_be_read_is_marked_whether_or_not_it_hol
         STAFF: []}
     # Control: tier0-admins, whose members were read.
     assert store.entity(TIER0)["attrs"]["members_unread"] is False
+
+
+# --- slice 5b: a list that may be short is known only to a filter that what was read decides --------
+
+DEEP = ENTRA.parent / "export-deep.json"
+ZED = f"entra:entra_user:{G('b6')}"
+AA = "Application Administrator"
+USERS_WITH_ROLES = [ask_row(ALICE), ask_row(CAROL), ask_row(DAVE)]
+USERS_WITHOUT_ROLES = [ask_row(BOB), ask_row(ERIN)]
+
+
+def roles_query(*conds):
+    return {"find": "entra_user", "where": [{"attr": "privileged_roles", **c} for c in conds]}
+
+
+def test_the_recorded_deep_export_holds_zed_past_five_levels(tmp_path):
+    # zed is a member of chain-1, which holds Application Administrator, in a chain of six
+    # groups; chain-6 holds Global Administrator, past five levels from zed.
+    store, pipe = model()
+    pipe.snapshot(entra=DEEP, at=SNAPSHOT_AT)
+    attrs = store.entity(ZED)["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([AA], [DEEPER])
+    # Control: chain-1 reaches chain-6 within five levels, so its list is whole.
+    attrs = store.entity(f"entra:entra_group:{G('c71')}")["attrs"]
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == ([AA, "Global Administrator"], [])
+
+
+# case -> (the conditions on privileged_roles, the rows of the deep export). Each condition turns
+# on what the walk did not read, so zed's row is marked whatever the read list says.
+UNDECIDED = {
+    # zed also holds Global Administrator, past five levels: "eq" must not list it as holding
+    # Application Administrator alone, and "ne" must not leave it out.
+    "eq-one-role": ([{"op": "eq", "value": [AA]}], [ask_row(ZED, "privileged_roles")]),
+    "ne-one-role": ([{"op": "ne", "value": [AA]}],
+                    [ask_row(ALICE), ask_row(BOB), ask_row(CAROL), ask_row(DAVE), ask_row(ERIN),
+                     ask_row(ZED, "privileged_roles")]),
+    "in": ([{"op": "in", "value": [AA]}], [ask_row(ZED, "privileged_roles")]),
+    "prefix": ([{"op": "prefix", "value": "Application"}], [ask_row(ZED, "privileged_roles")]),
+    # Only [] is a value that what was read decides.
+    "eq-another-empty-value": ([{"op": "eq", "value": ""}], [ask_row(ZED, "privileged_roles")]),
+    # Two conditions on the attr, one decided and one not: the row is marked, in either order,
+    # and whether or not the decided one holds.
+    "nonempty-and-eq-one-role": ([{"op": "nonempty"}, {"op": "eq", "value": [AA]}], [ask_row(ZED, "privileged_roles")]),
+    "eq-one-role-and-nonempty": ([{"op": "eq", "value": [AA]}, {"op": "nonempty"}], [ask_row(ZED, "privileged_roles")]),
+    "empty-and-eq-one-role": ([{"op": "empty"}, {"op": "eq", "value": [AA]}], [ask_row(ZED, "privileged_roles")]),
+}
+
+
+@pytest.mark.parametrize("case", list(UNDECIDED))
+def test_a_filter_that_turns_on_roles_past_five_levels_marks_the_row_and_exits_2(tmp_path, capsys, case):
+    conds, rows_expected = UNDECIDED[case]
+    db = entra_db(tmp_path, (DEEP, SNAPSHOT_AT))
+    code, lines, rows = ask_entra(tmp_path, capsys, db, roles_query(*conds))
+    assert rows == rows_expected and lines == [held_line(1, "entra_user", "privileged_roles")] and code == 2
+
+
+# case -> (the conditions on privileged_roles, the rows of the deep export). What was read decides
+# each: zed's list names a role, so it is not empty, whatever else it holds.
+DECIDED = {
+    "nonempty": ([{"op": "nonempty"}], USERS_WITH_ROLES + [ask_row(ZED)]),
+    "ne-empty-list": ([{"op": "ne", "value": []}], USERS_WITH_ROLES + [ask_row(ZED)]),
+    "empty": ([{"op": "empty"}], USERS_WITHOUT_ROLES),
+    "eq-empty-list": ([{"op": "eq", "value": []}], USERS_WITHOUT_ROLES),
+    "nonempty-and-ne-empty-list": ([{"op": "nonempty"}, {"op": "ne", "value": []}], USERS_WITH_ROLES + [ask_row(ZED)]),
+}
+
+
+@pytest.mark.parametrize("case", list(DECIDED))
+def test_a_filter_that_what_was_read_decides_lists_a_list_that_may_be_short_unmarked(tmp_path, capsys, case):
+    conds, rows_expected = DECIDED[case]
+    db = entra_db(tmp_path, (DEEP, SNAPSHOT_AT))
+    code, lines, rows = ask_entra(tmp_path, capsys, db, roles_query(*conds))
+    assert rows == rows_expected and lines == [] and code == 0
+
+
+# case -> (a condition, the rows of the full export with bob holding Application Administrator
+# himself). bob's list was read whole, so every filter decides it.
+READ_WHOLE = {
+    "eq-one-role": ({"op": "eq", "value": [AA]}, [ask_row(BOB)]),
+    "in": ({"op": "in", "value": [AA]}, ["- no rows"]),
+    "prefix": ({"op": "prefix", "value": "Application"}, ["- no rows"]),
+}
+
+
+@pytest.mark.parametrize("case", list(READ_WHOLE))
+def test_a_list_read_whole_is_known_to_every_filter(tmp_path, capsys, case):
+    cond, rows_expected = READ_WHOLE[case]
+    data = fx()
+    data["role_assignments"].append({"principalId": G("b2"), "roleDefinitionId": APP_ADMIN, "directoryScopeId": "/"})
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), roles_query(cond))
+    assert rows == rows_expected and lines == [] and code == 0
+
+
+def test_a_filter_on_another_attr_that_fails_drops_a_row_whose_roles_may_be_short(tmp_path):
+    store, pipe = model()
+    pipe.snapshot(entra=DEEP, at=SNAPSHOT_AT)
+    query = {"find": "entra_user", "where": [{"attr": "privileged_roles", "op": "eq", "value": [AA]},
+                                             {"attr": "user_type", "op": "eq", "value": "Guest"}]}
+    assert marked(store, query) == {}
+    # Control: the same filter on a user type that holds.
+    query["where"][1]["value"] = "Member"
+    assert marked(store, query) == {ZED: ["privileged_roles"]}
+
+
+DEPLOY_SECRET = (f"client secret \"{G('1d1')}\", which ends 2028-06-01T00:00:00.000000Z, more than 365 days after the"
+                 " snapshot")
+
+
+def _unread_end(data):
+    """deploy-bot gets a second client secret, whose end date could not be read."""
+    app(data, "deploy-bot")["application"]["passwordCredentials"].append(
+        {"keyId": G("2d1"), "displayName": "old secret", "endDateTime": None})
+
+
+def _short_end(data):
+    """deploy-bot gets a second client secret, whose end date was read and is not a year away."""
+    app(data, "deploy-bot")["application"]["passwordCredentials"].append(
+        {"keyId": G("2d1"), "displayName": "old secret", "endDateTime": "2027-01-01T00:00:00Z"})
+
+
+def _without_secrets_unread(*apps):
+    def edit(store):
+        for eid in apps:
+            store.set_attrs(eid, {k: v for k, v in store.entity(eid)["attrs"].items() if k != "secrets_unread"})
+    return edit
+
+
+def _apps_query(op, value=None):
+    cond = {"attr": "long_lived_secrets", "op": op}
+    if value is not None:
+        cond["value"] = value
+    return {"find": "entra_application", "where": [cond]}
+
+
+# case -> (the change to the full export, a change to the model built by hand, the condition, the
+# rows of applications: entity ID -> the attrs its row is marked with)
+SECRET_CASES = {
+    # deploy-bot names a long-lived secret, and the end date of another could not be read.
+    "eq-its-list": (_unread_end, None, ("eq", [DEPLOY_SECRET]), {DEPLOY_APP: ["long_lived_secrets"]}),
+    "ne-its-list": (_unread_end, None, ("ne", [DEPLOY_SECRET]),
+                    {DEPLOY_APP: ["long_lived_secrets"], REPORTS_APP: [], DOCS_APP: []}),
+    "nonempty": (_unread_end, None, ("nonempty", None), {DEPLOY_APP: []}),
+    # An application written before slice 5b has no secrets_unread, so its list may be short.
+    "written-before-5b": (None, _without_secrets_unread(DEPLOY_APP), ("eq", [DEPLOY_SECRET]),
+                          {DEPLOY_APP: ["long_lived_secrets"]}),
+    # Controls: every end date read; an empty list written before slice 5b, which that code
+    # wrote only when every end date was read.
+    "every-end-date-read": (_short_end, None, ("eq", [DEPLOY_SECRET]), {DEPLOY_APP: []}),
+    "written-before-5b-empty": (None, _without_secrets_unread(DOCS_APP), ("eq", [DEPLOY_SECRET]), {DEPLOY_APP: []}),
+}
+
+
+@pytest.mark.parametrize("case", list(SECRET_CASES))
+def test_long_lived_secrets_that_may_be_short_are_known_only_to_a_filter_that_what_was_read_decides(
+        tmp_path, capsys, case):
+    edit, by_hand, (op, value), rows = SECRET_CASES[case]
+    store, _ = built(tmp_path, edit)
+    if by_hand:
+        by_hand(store)
+    assert store.entity(DEPLOY_APP)["attrs"]["long_lived_secrets"] == [DEPLOY_SECRET]
+    assert marked(store, _apps_query(op, value)) == rows
+    if by_hand is None:
+        data = fx()
+        if edit:
+            edit(data)
+        code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), _apps_query(op, value))
+        assert code == (2 if any(rows.values()) else 0)
+        assert lines == ([held_line(1, "entra_application", "long_lived_secrets")] if any(rows.values()) else [])
+
+
+# case -> (the change to the full export, the application, its long_lived_secrets and secrets_unread)
+SECRETS_UNREAD = {
+    "as-recorded": (None, DEPLOY_APP, [DEPLOY_SECRET], False),
+    "no-secrets": (None, DOCS_APP, [], False),
+    "an-end-not-read-beside-a-long-lived-one": (_unread_end, DEPLOY_APP, [DEPLOY_SECRET], True),
+    "an-end-not-read-alone": (lambda d: app(d, "reports-app")["application"]["passwordCredentials"][0].update(
+        endDateTime=None), REPORTS_APP, None, True),
+    "secrets-not-read": (lambda d: app(d, "reports-app")["application"].update(passwordCredentials="hidden"),
+                         REPORTS_APP, None, True),
+}
+
+
+@pytest.mark.parametrize("case", list(SECRETS_UNREAD))
+def test_each_application_says_whether_the_end_date_of_a_client_secret_could_not_be_read(tmp_path, case):
+    edit, eid, secrets, unread = SECRETS_UNREAD[case]
+    store, _ = built(tmp_path, edit)
+    attrs = store.entity(eid)["attrs"]
+    assert (attrs["long_lived_secrets"], attrs["secrets_unread"]) == (secrets, unread)
+
+
+NEST1 = f"entra:entra_group:{G('c10')}"
+NOT_KNOWN_NOTE = ("note: the members of the group \"{}\" ({}) could not be read in the last snapshot, and whether it"
+                  " holds a privileged role is not known, so the answer may leave out who holds a role through it")
+NEST1_NOTE = NOT_KNOWN_NOTE.format("nest-1", G("c10"))
+
+
+def _nest_unread(depth):
+    def edit(data):
+        _chain(data, depth)
+        group(data, "nest-1")["members"] = error()
+    return edit
+
+
+def _nest_holds(data):
+    """nest-1 holds Application Administrator itself, and its own walk stops past five levels."""
+    _nest_unread(7)(data)
+    data["role_assignments"].append({"principalId": G("c10"), "roleDefinitionId": APP_ADMIN, "directoryScopeId": "/"})
+
+
+# case -> (the export, the note lines before ASK_COUNTS, the rows, the line on marked rows or None)
+NEST_CASES = {
+    # A chain of seven groups: nest-1's own list is empty past five levels, so not known, and its
+    # members are a 403, so ci-runner, which the model has never read as its member, lists as
+    # holding none.
+    "own-roles-not-known": (_nest_unread(7), [NEST1_NOTE], [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+    # nest-1 names a role past five levels: its list may be short, and the note names the role it
+    # is known to hold, as the rework built it.
+    "own-roles-may-be-short": (_nest_holds, [NEST1_NOTE.split(", and whether")[0] + f", and it holds {AA}, so the"
+                                             " answer may leave out who holds them through it"],
+                               [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+    # Controls: nest-1's members read; and all-staff, whose members could not be read and whose
+    # list was read whole and is empty.
+    "members-read": (lambda d: _chain(d, 7), [], [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP)],
+                     held_line(1, "service_principal", "privileged_roles")),
+    "read-whole-and-empty": (lambda d: group(d, "all-staff").update(members=error()), [], [ask_row(HELPDESK_SP)], None),
+}
+
+
+@pytest.mark.parametrize("case", list(NEST_CASES))
+def test_ask_names_a_group_whose_members_could_not_be_read_and_whose_own_roles_are_not_known(tmp_path, capsys, case):
+    edit, notes_expected, rows_expected, held = NEST_CASES[case]
+    data = fx()
+    edit(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
+    assert rows == rows_expected
+    assert lines == notes_expected + ([ASK_COUNTS] if notes_expected else []) + ([held] if held else [])
+    assert code == (2 if notes_expected or held else 0)
+
+
+def test_a_group_whose_roles_rest_on_a_kept_membership_is_named_as_not_known(tmp_path, capsys):
+    # nest-1 holds Privileged Authentication Administrator through tier0-admins. Then the members
+    # of both could not be read: nest-1's list rests on the membership the model kept, so whether
+    # it holds the role is not known. tier0-admins holds the role itself, read in this snapshot.
+    def edit(data):
+        _chain(data, 2)
+
+    data = fx()
+    edit(data)
+    later = fx()
+    edit(later)
+    for g in ("tier0-admins", "nest-1"):
+        group(later, g)["members"] = error()
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), (later, LATER))
+    code, lines, _ = ask_entra(tmp_path, capsys, db, {"find": "entra_group"})
+    assert lines == [TIER0_NOTE, NEST1_NOTE, ASK_COUNTS] and code == 2
+    # Control: a first read with the same 403s keeps nothing, so nest-1's own list (empty) is whole.
+    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (later, SNAPSHOT_AT), name="first"),
+                               {"find": "entra_group"})
+    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+
+
+@pytest.mark.parametrize("name", [HOSTILE, "\x9b" * 2000, "x" * 2000], ids=["hostile", "escapes", "long"])
+def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_note_on_roles_not_known(
+        tmp_path, capsys, name):
+    data = fx()
+    _nest_unread(7)(data)
+    group(data, "nest-1")["group"]["displayName"] = name
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
+    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    head = "note: the members of the group "
+    tail = (f" ({G('c10')}) could not be read in the last snapshot, and whether it holds a privileged role is not"
+            " known, so the answer may leave out who holds a role through it")
+    (line,) = lines[:1]
+    assert line.startswith(head) and line.endswith(tail)
+    shown = line[len(head):-len(tail)]
+    assert name.startswith(json.loads(shown)) and len(shown) <= 120 and shown.isascii() and shown.isprintable()
+
+
+def test_the_lists_that_may_be_short_are_lists_ask_can_mark():
+    assert SHORT_ATTRS == ROLES_ATTRS | {("entra_application", "long_lived_secrets")}
+    assert SHORT_ATTRS <= set(UNKNOWN_ATTRS)
+    assert "secrets_unread" in ENTITY_TYPES["entra_application"][2]

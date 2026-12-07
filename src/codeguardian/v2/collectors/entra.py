@@ -193,11 +193,13 @@ def _role_name(d):
 def _long_lived(app, at, notes):
     """The client secrets of an application that end more than 365 days after the snapshot, or
     None when it has none that the collector could read as such and one it could not read: an
-    empty list would read as "no long-lived secret"."""
+    empty list would read as "no long-lived secret". Then whether the end date of a client secret
+    could not be read (secrets_unread, slice 5b), so that a list that names a secret may be short:
+    True too when the list itself could not be read, as no end date in it was read."""
     creds = app.get("passwordCredentials")
     if not (isinstance(creds, list) and all(isinstance(c, dict) for c in creds)):
         notes.append("client secrets: not in the answer, or of a form the collector does not read")
-        return None
+        return None, True
     out, unread = [], False
     for c in creds:
         key = _shown(c.get("keyId"), 40)
@@ -209,7 +211,8 @@ def _long_lived(app, at, notes):
             continue
         if seconds_between(at, end) > LONG_LIVED_SECONDS:
             out.append(f"client secret {key}, which ends {end}, more than 365 days after the snapshot")
-    return sorted(out) if out or not unread else None
+    secrets = sorted(out) if out or not unread else None
+    return secrets, unread
 
 
 def _grant(grant):
@@ -399,7 +402,9 @@ def apply(store, data, at):
                 "account_enabled": _bool(s, "accountEnabled", "accountEnabled", n)}
 
     def application_attrs(a, n):
-        return {"app_id": app_id(a, n), "long_lived_secrets": _long_lived(a, at, n)}
+        out = {"app_id": app_id(a, n)}
+        out["long_lived_secrets"], out["secrets_unread"] = _long_lived(a, at, n)
+        return out
 
     for u in data["users"]:
         node("entra_user", u, user_attrs)

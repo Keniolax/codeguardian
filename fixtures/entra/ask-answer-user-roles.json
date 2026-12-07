@@ -1,0 +1,1 @@
+{"query": {"find": "entra_user", "where": [{"attr": "privileged_roles", "op": "nonempty"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: users that hold a privileged role."}

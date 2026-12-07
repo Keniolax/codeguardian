@@ -196,8 +196,10 @@ def run(a):
         # collector that never ran would read as "none". Nor is one from a GitHub list that could
         # not be read: the model holds none of its entries to mark.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
-        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot,"
-                 f" and it holds {', '.join(u['roles'])}, so the answer may leave out who holds them through it"
+        held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"
+                 + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"
+                    " through it" if u["roles"] is None else
+                    f" it holds {', '.join(u['roles'])}, so the answer may leave out who holds them through it")
                  for u in result["unread_members"]]
         held += [f"the {PARTS[u['part']]} of {_repository_name(store, u['repository'])} could not be read in the"
                  " last snapshot, so the answer may leave some out" for u in result["unread_lists"]]
