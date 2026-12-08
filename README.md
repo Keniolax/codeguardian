@@ -1756,6 +1756,31 @@ attr it qualifies. A filter on the mark itself read a missing mark as a plain va
   those 13 ran against the tests it names, and each was caught. CI runs the whole mutation
   run on Linux.
 
+Slice 6c closes a second gap, found by the review of slice 5c. A role assignment can name a
+role definition that the snapshot does not list. The collector noted it on the tenant and
+gave the principal no mark, so `ask` read the principal's list as whole.
+
+- A fourth mark, `role definition not listed`, now goes into the `roles_unread` of a
+  principal with such an assignment at the tenant scope. The walk carries it to each member
+  that holds roles through a group with one, and an application takes it from its service
+  principals.
+- `ask` reads the mark as it reads `deeper than 5 levels`. A list that names a role is known
+  to `empty`, `nonempty`, `eq []` and `ne []`; for any other filter `ask` marks the row and
+  exits 2. An empty list with the mark is not known, whatever the filter.
+- Slice 5c's rule counts any mark. So a service principal with this mark whose `appId` could
+  not be read marks each application that holds a role.
+- The note on the tenant stays, and `findings` gives the same findings and notes as before.
+  The same assignment at the scope of one application adds no mark: a role at that scope does
+  not count as tenant-wide, listed or not.
+- Only a file changed by hand, or a role definition made between the export's two reads,
+  holds such an assignment.
+- Every command of this section prints what it printed before slice 6b, but for the
+  timings of the benchmark.
+- 1235 tests pass (107 for v1, 1128 for v2; 10 are new). `tests/mutants.py` holds 1382
+  mutants in 2340 mutant-test pairs; 11 mutants are new, and 1 older one changed. Each of
+  those 12 ran against the tests it names, and each was caught. CI runs the whole mutation
+  run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
