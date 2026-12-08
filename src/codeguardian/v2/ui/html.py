@@ -15,7 +15,7 @@ import re
 import unicodedata
 from urllib.parse import urlencode
 
-VOID = {"br", "hr", "img", "input", "link", "meta"}
+VOID = {"br", "hr", "img", "input", "link", "meta", "wbr"}
 TEXT_LIMIT = 4000
 
 

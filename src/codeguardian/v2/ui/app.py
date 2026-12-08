@@ -7,6 +7,7 @@ Prototype: no test or mutant names this module yet.
 
 import functools
 import json
+import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import quote
@@ -89,11 +90,12 @@ def vh(words):
 
 def when(stamp):
     """A normalised time as the model holds it, with the date and the time apart so a
-    column of them lines up."""
+    column of them lines up. In a narrow table cell the date may stand over the time;
+    neither breaks inside itself."""
     if not stamp:
         return el("span", "never", cls="muted")
     s = str(stamp)
-    return el("time", el("span", s[:10], cls="date"), " ", s[11:19], el("span", "Z", cls="muted"), datetime=s)
+    return el("time", el("span", s[:10], cls="date"), " ", el("span", s[11:19], el("span", "Z", cls="muted"), cls="clock"), datetime=s)
 
 
 def parts(eid):
@@ -113,9 +115,24 @@ def display_name(store, eid):
     return native or str(eid)
 
 
-def ent(store, eid, link=True):
+def soft(name):
+    """A name that may go on to a second line after a colon or a slash, and nowhere else: each
+    piece is kept whole, and the break adds no character, so a copy of the name is the name."""
+    pieces = [x for x in re.split(r"(?<=[:/])(?=[^:/])", name) if x]
+    out = []
+    for i, x in enumerate(pieces):
+        out += [el("wbr")] if i else []
+        out.append(el("span", x))
+    return join(out)
+
+
+def ent(store, eid, link=True, breaks=False):
+    """An entity: its type as a tag, then its name. With `breaks`, for a table with two columns of
+    long names, the name may break after a colon or a slash."""
     domain, etype, _ = parts(eid)
-    inner = [el("span", etype or domain, cls="tag"), " ", el("span", clean(display_name(store, eid), NAME_LIMIT), cls="mono")]
+    name = clean(display_name(store, eid), NAME_LIMIT)
+    inner = [el("span", etype or domain, cls="tag"), " ",
+             el("span", soft(name), cls="mono soft") if breaks else el("span", name, cls="mono")]
     return el("a", *inner, cls="ent", href=url("/entity", id=eid)) if link else el("span", *inner, cls="ent")
 
 
@@ -653,7 +670,9 @@ def findings(ctx, store, q):
               el("button", "Filter", type="submit"), el("a", "Reset", href="/findings", cls="reset"),
               method="get", action="/findings", cls="filters")
     order = {"severity": "severity, then rule", "rule": "rule, then severity", "first_seen": "first seen"}[sort]
-    summary = [f"{len(rows)} shown, by {order}{', descending' if direction == 'desc' else ''}. "]
+    # A column that would say the same word on every row is left out, and the summary says the word once.
+    what = " ".join(w for w in (status if status != "all" else None, kind, "finding" if len(rows) == 1 else "findings") if w)
+    summary = [f"{len(rows)} {what} shown, by {order}{', descending' if direction == 'desc' else ''}. "]
     if sort != "first_seen":
         summary.append("The CLI lists by first seen; the first seen column sorts that way. ")
     if cut and not marking:
@@ -663,11 +682,13 @@ def findings(ctx, store, q):
                     ". A finding that was resolved and opened again keeps its first time and is not counted."]
     body = [[sev(f["severity"]), rule_link(f["rule_id"], status),
              el("div", title_link(f), join([" ", chip("new", "new")]) if marking and is_new(f, cut) else None, where_line(store, f)),
-             status_chip(f["status"]), el("span", f["kind"], cls="muted"),
+             status_chip(f["status"]) if status == "all" else None, None if kind else el("span", f["kind"], cls="muted"),
              td(str(len(f["notes"])) if f["notes"] else el("span", "0", cls="muted"), "num"), when(f["first_seen"])] for f in rows]
+    body = [[c for c in row if c is not None] for row in body]
     head = [sort_head("severity", "severity", keep, sort, direction), sort_head("rule", "rule", keep, sort, direction),
-            "finding", "status", "kind", el("th", "notes", scope="col", cls="num"),
+            "finding", "status" if status == "all" else None, None if kind else "kind", el("th", "notes", scope="col", cls="num"),
             sort_head("first seen", "first_seen", keep, sort, direction)]
+    head = [h for h in head if h is not None]
     cov = coverage(store, ctx.now())
     why = not_none(cov) or (NO_RECORD if kind == "detection" and not store.feeds() else None)
     return page(ctx, store, "Findings", "/findings", form, el("p", *summary, cls="lede"),
@@ -860,8 +881,8 @@ def incident(ctx, store, q):
                        el("div", el("span", clean(ev["action"], 200), cls="mono"),
                           el("div", "user agent: ", clean(ua, 200), cls="muted small ua") if ua else None),
                        ev["outcome"],
-                       ent(store, ev["actor"]) if ev["actor"] else chip("actor not resolved", "noteval"),
-                       el("ul", *[el("li", ent(store, t)) for t in ev["targets"][:4]], cls="plain")])
+                       ent(store, ev["actor"], breaks=True) if ev["actor"] else chip("actor not resolved", "noteval"),
+                       el("ul", *[el("li", ent(store, t, breaks=True)) for t in ev["targets"][:4]], cls="plain")])
     p = respond.plan(store, inc)
     steps = []
     for step in p["steps"]:
