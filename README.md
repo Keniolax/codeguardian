@@ -1800,6 +1800,35 @@ gave the principal no mark, so `ask` read the principal's list as whole.
   those 12 ran against the tests it names, and each was caught. CI runs the whole mutation
   run on Linux.
 
+A review on 2026-12-08 found no fault in the code of slice 6c. It found two controls with no
+test, and one fault in an older test.
+
+- An assignment whose role definition is not listed must mark its principal, whatever the
+  case of the principal's ID. The collector reads IDs in lower case. When it looked up the
+  principal by the ID as written, every test still passed, because the fixture writes every
+  ID in lower case. A new test gives the ID in upper case.
+- A group whose members could not be read can also have such an assignment. The group must
+  keep the mark, and so must the members that the model keeps for it. No test held both
+  cases. When the collector left the mark off the group, or off those members, every test
+  still passed. A new test reads two snapshots. The second could not read the members of
+  `all-staff` and assigns it a role definition that is not listed. `ask` then names the
+  group, because whether it holds a privileged role is not known.
+- A model written before slice 6c gave such a principal no mark. The same snapshot sent
+  again changes nothing, so the mark comes only with the next snapshot. Until then `ask`
+  reads the list as whole. The review saw this on the Entra ID fixture with one such
+  assignment added, read first by the code before the slice and then by the slice's code.
+- The test of `watch --follow` failed at times. It replaced `time.sleep` for the whole
+  process, so the export in one of its steps also ran the steps while it waited for
+  `kubectl`. The test now replaces the sleep of `watch` only. Before the change, a probe
+  that makes each such wait call the sleep made the test fail three runs of three. After
+  the change, it passed three runs of three.
+- The review wrote fourteen mutations of its own. Ten made a test fail. Three of the other
+  four are the two cases above, and each now has a test and a mutant. The fourth reads a
+  scope of `//` as the tenant. A listed role counts only at `/`, and no export in this
+  project holds `//`, so that mutation has no test.
+- After the review, at commit `9bb3c44`, 1243 tests pass (107 for v1, 1136 for v2).
+  `tests/mutants.py` holds 1391 mutants in 2349 mutant-test pairs, all caught.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
