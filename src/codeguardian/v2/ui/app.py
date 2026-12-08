@@ -119,11 +119,13 @@ def ent(store, eid, link=True):
     return el("a", *inner, cls="ent", href=url("/entity", id=eid)) if link else el("span", *inner, cls="ent")
 
 
-def table(head, rows, label, cls=None, empty=None):
+def table(head, rows, label, cls=None, empty=None, why=None):
     """A table in a region that scrolls sideways and can take the keyboard's focus to do so.
-    A head cell is a word, or a th this module built."""
+    A head cell is a word, or a th this module built. With no row it is a box that says so.
+    `why` is the reason an empty list of results does not mean none: the box is then dashed,
+    as every mark for "no answer" is."""
     if not rows:
-        return el("p", empty or "None.", cls="empty")
+        return el("p", empty or "None.", " ", why, cls="empty unanswered") if why else el("p", empty or "None.", cls="empty")
     ths = [h if isinstance(h, Safe) and h.startswith("<th") else el("th", h, scope="col") for h in head]
     body = [el("tr", *[c if isinstance(c, Safe) and c.startswith("<td") else el("td", c) for c in r]) for r in rows]
     return el("div", el("table", el("caption", label, cls="vh"), el("thead", el("tr", *ths)), el("tbody", *body), cls=cls),
@@ -329,6 +331,26 @@ def listed(names):
     if len(spans) < 2:
         return join(spans)
     return join([join(spans[:-1], ", "), " and ", spans[-1]])
+
+
+def not_none(cov, rows=None):
+    """Why an empty list of results does not mean none, in one plain sentence, or None when
+    every source is current and covered in full. `rows` limits it to some of the sources."""
+    rows = cov["rows"] if rows is None else rows
+    bits = []
+    for state, verb in COVERAGE_VERBS.items():
+        names = [r["name"] for r in rows if r["state"] == state]
+        if names:
+            bits.append(f"{', '.join(names)} {verb}")
+    part = [r["name"] for r in rows if in_part(r)]
+    if part:
+        bits.append(f"{', '.join(part)} {'is' if len(part) == 1 else 'are'} covered in part")
+    if cov["unplaced"] and rows is cov["rows"]:
+        bits.append("part of the model was not read or evaluated")
+    return "This does not mean none: " + "; ".join(bits) + "." if bits else None
+
+
+NO_RECORD = "The model holds no record, and these come from records: this does not mean none."
 
 
 def coverage_line(cov, scope=None):
@@ -541,6 +563,9 @@ def overview(ctx, store, q):
     qualifier = el("p", chip("not evaluated" if cov["level"] == "gaps" else "in part", "noteval"), " ", *source_clauses(cov),
                    "A 0 here counts what was read; it does not mean none.", cls="qualifier") if lines and not cov["whole"] else None
     feeds = [[el("span", f["source"], cls="mono"), td(str(f["records"]), "num"), when(f["newest"])] for f in store.feeds()]
+    no_record = None if feeds else el(
+        "p", chip("not evaluated", "noteval"), " The model holds no record, so no detection or incident could open. "
+        "A 0 for detections or incidents does not mean none.", cls="qualifier")
     src_rows = []
     for s in cov["rows"]:
         detail = [el("div", s["words"]) if s["words"] else None]
@@ -552,15 +577,16 @@ def overview(ctx, store, q):
         src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), f"{s['period']} h",
                          el("div", *detail)])
     undecided = section("Not evaluated", el("ul", *[el("li", line) for line in lines], cls="notes") if lines
-                        else el("p", "No event is waiting for its actor, no record is held, and no snapshot was refused. "
-                                     "A source that did not run, or ran and is covered in part, is named in Sources above.", cls="empty"),
+                        else el("p", "The CLI prints nothing under this heading: no event waits for its actor, no record waits "
+                                     "for a rule, and no snapshot was refused. A source that did not run, or ran and is covered "
+                                     "in part, is named in Sources above.", cls="empty"),
                         id="not-evaluated",
                         note="What the CLI prints under this heading: records and snapshots the model could not decide." if lines else None)
     return page(ctx, store, "Overview", "/",
                 undecided if lines else None,
-                section("Findings", counts, qualifier, el("p", *tail, cls="lede")),
+                section("Findings", counts, qualifier, no_record, el("p", *tail, cls="lede")),
                 section("Attack paths", table(["severity", "rule", "path", "notes"], path_rows, "Open attack paths",
-                                              empty="No path rule has an open finding. That holds only for the sources that ran."),
+                                              empty="No path rule has an open finding.", why=not_none(cov)),
                         note="Chains across sources that are open now. Each hop is an entity; each link is an edge the model holds."),
                 section("Sources", table(["source", "state", "last good run", "refresh", "what to know"], src_rows, "Sources"),
                         id="sources",
@@ -568,8 +594,8 @@ def overview(ctx, store, q):
                              "covered in part leaves a gap, not a clean result."),
                 section("Record feeds",
                         table(["feed", el("th", "records", scope="col", cls="num"), "newest record"], feeds, "Record feeds",
-                              empty="The model holds no record. Detections and incidents come from records, so there are none to show; "
-                                    "that does not mean nothing happened."),
+                              empty="The model holds no record. Detections and incidents come from records, so there are none to show.",
+                              why="This does not mean nothing happened."),
                         note="Detections and incidents come from records that the watch command reads. The model keeps no health "
                              "for a feed: a feed that is absent here, or whose newest record is old, may be quiet or may not be connected."),
                 None if lines else undecided, show_coverage=True, cov=cov)
@@ -642,10 +668,11 @@ def findings(ctx, store, q):
     head = [sort_head("severity", "severity", keep, sort, direction), sort_head("rule", "rule", keep, sort, direction),
             "finding", "status", "kind", el("th", "notes", scope="col", cls="num"),
             sort_head("first seen", "first_seen", keep, sort, direction)]
+    cov = coverage(store, ctx.now())
+    why = not_none(cov) or (NO_RECORD if kind == "detection" and not store.feeds() else None)
     return page(ctx, store, "Findings", "/findings", form, el("p", *summary, cls="lede"),
-                table(head, body, "Findings",
-                      empty="No finding matches this filter. An empty list covers only the sources that ran and what they read."),
-                show_coverage=True)
+                table(head, body, "Findings", empty="No finding matches this filter.", why=why),
+                show_coverage=True, cov=cov)
 
 
 def hop_edges(store, a, b):
@@ -776,17 +803,22 @@ def entity(ctx, store, q):
                el("dt", "first seen"), el("dd", when(e["first_seen"])), el("dt", "last seen"), el("dd", when(e["last_seen"])),
                el("dt", "removed"), el("dd", when(e["deleted_at"])) if e["deleted_at"] else el("dd", el("span", "no", cls="muted")),
                cls="kv facts")
+    cov = coverage(store, ctx.now())
+    scope = scope_of(store, [eid], [x["source"] for d in ("out", "in") for x in store.edges(eid, None, d)])
+    # An empty list of edges rests on the entity's own collector; an empty list of findings on every source.
+    own = not_none(cov) if scope["unplaced"] else not_none(cov, [r for r in cov["rows"] if r["name"] in scope["collectors"]])
     return page(ctx, store, clean(display_name(store, eid), 200), None,
                 el("p", el("span", e["type"], cls="tag"), cls="badges"), facts,
                 section("Findings that name it", table(["severity", "rule", "finding", "status"], f_rows, "Findings that name this entity",
-                                                       empty="No finding names this entity.")),
+                                                       empty="No finding names this entity.", why=not_none(cov))),
                 section("Attrs", table(["attr", "value"], rows, "Attrs", empty="The collector wrote no attr.")),
-                section("Edges out", table(["edge", "to", "gate", "source", "seen"], edge_rows("out"), "Edges out", empty="No edge leaves it.")),
-                section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), "Edges in", empty="No edge reaches it.")),
+                section("Edges out", table(["edge", "to", "gate", "source", "seen"], edge_rows("out"), "Edges out", empty="No edge leaves it.",
+                                           why=own)),
+                section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), "Edges in", empty="No edge reaches it.",
+                                          why=own)),
                 section("Labels", table(["label", "text"], labels, "Labels"),
                         note="Text from the environment. Anyone who can label the resource chose it.") if labels else None,
-                crumbs=(("Overview", "/"),), show_coverage=True,
-                scope=scope_of(store, [eid], [x["source"] for d in ("out", "in") for x in store.edges(eid, None, d)]))
+                crumbs=(("Overview", "/"),), show_coverage=True, cov=cov, scope=scope)
 
 
 # --- incidents -------------------------------------------------------------------------------------------
@@ -801,12 +833,14 @@ def incidents(ctx, store, q):
                      when(inc["first_seen"]), when(inc["last_seen"]),
                      el("ul", *[el("li", ent(store, e, link=False)) for e in inc["entities"][:4]], cls="plain") if inc["entities"]
                      else el("span", "none", cls="muted")])
+    cov = coverage(store, ctx.now())
     return page(ctx, store, "Incidents", "/incidents",
-                el("p", "An incident joins findings that share entities inside one window of time.", cls="lede"),
+                el("p", "An incident joins findings that share entities inside one window of time. "
+                        "Incidents come from records that the watch command reads.", cls="lede"),
                 table(["incident", "status", "worst", el("th", "findings", scope="col", cls="num"), "first seen", "last seen",
-                       "shared entities"], rows, "Incidents",
-                      empty="No incident. Incidents come from records that the watch command reads; a model built from snapshots alone has none."),
-                show_coverage=True)
+                       "shared entities"], rows, "Incidents", empty="No incident.",
+                      why=not_none(cov) if store.feeds() else NO_RECORD),
+                show_coverage=True, cov=cov)
 
 
 def incident(ctx, store, q):
