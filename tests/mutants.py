@@ -4395,6 +4395,24 @@ MUTANTS += [
      [ET(E_ASSIGNABLE, "true")]),
 ]
 
+# The review of slice 5d: two controls that had no test.
+E_BOTH_TYPE = "test_an_id_in_both_member_answers_keeps_the_type_the_member_list_gives"
+S5D_SEEN = '        if m["id"].lower() not in seen:\n'
+MUTANTS += [
+    ("an empty text or 0 in isAssignableToRole read as not role-assignable", ENC, S5D_ASSIGNABLE,
+     '        assignable = False if not g.get("isAssignableToRole") else \\\n',
+     [ET(E_ASSIGNABLE, "empty-text"), ET(E_ASSIGNABLE, "zero")]),
+    ("an ID the member list gives another type written again as a service principal", EXPORT,
+     '    seen = {m["id"].lower() for m in members}\n',
+     '    seen = {m["id"].lower() for m in members if m.get("@odata.type") == SERVICE_PRINCIPAL_TYPE}\n',
+     [ET(E_BOTH_TYPE)]),
+    ("an ID in both member answers takes the type of the second", EXPORT, S5D_SEEN,
+     '        if m["id"].lower() in seen:\n'
+     "            for x in members:\n"
+     '                if x["id"].lower() == m["id"].lower():\n'
+     '                    x["@odata.type"] = SERVICE_PRINCIPAL_TYPE\n' + S5D_SEEN, [ET(E_BOTH_TYPE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

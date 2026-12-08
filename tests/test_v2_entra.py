@@ -1395,6 +1395,29 @@ def test_an_id_in_both_member_answers_is_written_once(tmp_path, fake_az):
     assert sorted(x["src"] for x in store.edges(TIER0, "member_of", "in")) == sorted([ALICE, CI_SP, HELPDESK_SP, DOCS_SP])
 
 
+def test_an_id_in_both_member_answers_keeps_the_type_the_member_list_gives(tmp_path, fake_az):
+    # The member list names alice as a user and ci-runner with a type the collector does not
+    # read; the second call names both. Should Graph answer that call with members that are not
+    # service principals, the member list's type is the one to keep: each ID is written once, as
+    # the member list gave it, and alice stays a user that holds the group's role.
+    plan = az_plan(fx())
+    agent = {"@odata.type": "#microsoft.graph.agentIdentity", "id": G("f4")}
+    plan[az(MEMBERS.format(G("c1")))] = page([ref("user", "b1"), agent])
+    plan[az(CAST.format(G("c1")))] = page([{"id": G("f4")}, {"id": G("b1")}])
+    path = exported(tmp_path, fake_az, plan)
+    assert group(json.loads(path.read_text()), "tier0-admins")["members"] == [ref("user", "b1"), agent]
+    store, pipe = model()
+    pipe.snapshot(entra=path, at=SNAPSHOT_AT)
+    assert [x["src"] for x in store.edges(TIER0, "member_of", "in")] == [ALICE]
+    assert store.entity(ALICE)["attrs"]["privileged_roles"] == ["Global Administrator",
+                                                                "Privileged Authentication Administrator"]
+    # ci-runner is not counted, and the group and the tenant say why.
+    assert CI_SP not in opened(store, "POST-ENTRA-001")
+    assert store.entity(TIER0)["attrs"]["not_evaluated"] == [
+        f"its member {G('f4')} (\"#microsoft.graph.agentIdentity\") is of a type the collector does not read"]
+    assert TENANT in opened(store, "POST-ENTRA-005")
+
+
 CAST_LINKS = {
     "other-host": "https://graph.example.com/v1.0/{cast}?$skiptoken=abc",
     "another-cast": "https://graph.microsoft.com/v1.0/{members}/microsoft.graph.user?$skiptoken=abc",
@@ -2708,7 +2731,10 @@ def test_a_users_empty_list_past_five_levels_is_not_known(tmp_path):
 # --- slice 5d: a group made without isAssignableToRole ---------------------------------------------
 
 ASSIGNABLE = {"null": {"isAssignableToRole": None}, "absent": {}, "text": {"isAssignableToRole": "no"},
+              "empty-text": {"isAssignableToRole": ""}, "zero": {"isAssignableToRole": 0},
               "true": {"isAssignableToRole": True}}
+# A value that is neither a boolean nor null, as the note shows it.
+NOT_READ = {"text": '"no"', "empty-text": '""', "zero": "0"}
 NOT_ASSIGNABLE = {"find": "entra_group", "where": [{"attr": "assignable_to_role", "op": "eq", "value": False}]}
 
 
@@ -2726,10 +2752,11 @@ def test_a_group_made_without_is_assignable_to_role_reads_as_not_role_assignable
     if case in ("null", "absent"):
         assert attrs["assignable_to_role"] is False and attrs["not_evaluated"] == []
         assert (code, lines, rows) == (0, [], [ask_row(STAFF)])
-    elif case == "text":
-        # Control: any other value that is not a boolean stays not known, and is noted.
+    elif case in NOT_READ:
+        # Control: any other value that is not a boolean stays not known, and is noted. An empty
+        # text and 0 read as false in Python, and are no more a boolean than "no".
         assert attrs["assignable_to_role"] is None
-        assert attrs["not_evaluated"] == ['isAssignableToRole "no" is not a value the collector reads']
+        assert attrs["not_evaluated"] == [f"isAssignableToRole {NOT_READ[case]} is not a value the collector reads"]
         assert (code, lines, rows) == (2, [held_line(1, "entra_group", "assignable_to_role")],
                                        [ask_row(STAFF, "assignable_to_role")])
     else:
