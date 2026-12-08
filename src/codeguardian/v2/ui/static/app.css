@@ -156,10 +156,9 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .tag { display: inline-block; margin-right: 2px; padding: 0 5px; line-height: 1.5; border-radius: 2px; background: var(--panel); color: var(--ink-2); }
 td .tag, .facts .tag { background: color-mix(in oklch, var(--ink) 9%, var(--bg)); }
 .ent { text-decoration: none; display: inline; }
-.ent .mono { overflow-wrap: normal; }
 /* A name never breaks inside itself. In a table cell its type tag may sit on the line above it,
    so that two columns of long names still fit; in a path line the two stay together. */
-.ent .mono { white-space: nowrap; }
+.ent .mono { overflow-wrap: normal; white-space: nowrap; }
 .pathline .ent { white-space: nowrap; }
 dl.kv dd .ent .mono { white-space: normal; overflow-wrap: anywhere; }
 a.ent .mono { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
@@ -197,6 +196,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-fam
 
 /* Rows that are not a whole answer sit inside a dashed frame, under their verdict. */
 .incomplete { padding: 4px 12px; border: 1px dashed var(--ne-line); border-radius: 3px; }
+/* An empty list under a verdict that is not "answer": dashed, like every mark for no answer. */
+.empty.unanswered { border: 1px dashed var(--ne-line); background: var(--ne-bg); color: var(--ink); }
 
 ul.plain, ul.notes { margin: 0; padding: 0; list-style: none; }
 ul.plain li + li { margin-top: 2px; }
@@ -267,6 +268,10 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 
 @media (max-width: 720px) {
   .coverage .mono, .qualifier .mono { white-space: normal; overflow-wrap: anywhere; }
+  /* On a narrow window a long name outside a table may break, so the page itself never scrolls sideways.
+     A table keeps names whole and scrolls in its own region. */
+  .ent .mono, .pathline .ent { white-space: normal; overflow-wrap: anywhere; }
+  td .ent .mono { white-space: nowrap; overflow-wrap: normal; }
   .top { padding: 0 14px; }
   .strip { padding: 0 14px; }
   .strip > a { margin-left: 0; }

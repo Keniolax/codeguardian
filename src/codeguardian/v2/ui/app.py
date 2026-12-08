@@ -637,6 +637,7 @@ def finding(ctx, store, q):
                el("dt", "frameworks"), el("dd", ", ".join(f["frameworks"]) or el("span", "none", cls="muted")), cls="kv facts")
     notes = el("ul", *[el("li", clean(n, render.NOTE_LIMIT)) for n in f["notes"]], cls="notes") if f["notes"] \
         else el("p", "The rule wrote no note on this finding.", cls="empty")
+    notes_section = section("Notes", notes, note="What the rule could not decide, or wants read with the finding.", id="notes")
     events = [store.event(e) for e in f["events"]]
     ev_rows = [[when(ev["time"]), el("span", clean(ev["action"], 200), cls="mono"),
                 ent(store, ev["actor"]) if ev["actor"] else chip("actor not resolved", "noteval"),
@@ -646,15 +647,16 @@ def finding(ctx, store, q):
     return page(ctx, store, clean(f["title"], 300), "/findings",
                 el("p", sev(f["severity"]), " ", status_chip(f["status"]), " ",
                    join([chip("new", "new"), " "]) if marks_new(store, cut) and is_new(f, cut) else None,
-                   join([chip("not evaluated", "noteval"), " "]) if f["rule_id"] in coverage_rules() else None,
+                   join([chip("not evaluated", "noteval"), " "]) if f["status"] == "open" and f["rule_id"] in coverage_rules() else None,
                    join([el("a", plural(len(f["notes"]), "note"), href="#notes"), " "]) if f["notes"] and f["path"] else None,
                    *[el("a", f"in incident {i['incident_id'][:8]} ({plural(len(i['finding_ids']), 'finding')})",
                         href=url("/incident", id=i["incident_id"])) for i in in_incidents], cls="badges"),
                 facts,
-                section("Notes", notes, note="What the rule could not decide, or wants read with the finding.", id="notes"),
+                notes_section if f["notes"] else None,
                 section("Path", path_ladder(store, f),
                         note="Read down. A numbered row is an entity; the row between two is the edge that joins them, with the source that wrote it.")
                 if f["path"] else None,
+                None if f["notes"] else notes_section,
                 section("Records", table(["time", "action", "actor", "outcome", "source"], ev_rows, "Records of this finding")) if ev_rows else None,
                 section("Other entities", el("ul", *[el("li", ent(store, e)) for e in others], cls="plain")) if others else None,
                 crumbs=(("Findings", "/findings"),
@@ -821,11 +823,17 @@ def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chose
                                          el("span", "0" if verdict == "answer" else "2", cls="mono", id="exit-code")),
                            el("ul", *lines, cls="notes") if lines else None, id="verdict"))
         whole = verdict == "answer"
-        listing = table(["result", "from", "marks"], rows, "Rows of the answer",
-                        empty="No rows." if not gap else "Nothing to list: the query cannot match.")
+        if whole or rows:
+            listing = table(["result", "from", "marks"], rows, "Rows of the answer", empty="No rows.")
+            if not whole:
+                listing = el("div", listing, cls="incomplete")
+        else:
+            # Nothing found, and the verdict is not "answer": the box stays dashed and says what an empty list means here.
+            listing = el("p", "Nothing to list: the query cannot match. " if gap else "No rows in what the model could read. ",
+                         "This does not mean none: read the verdict above.", cls="empty unanswered")
         out.append(section("Rows" if whole else "Rows (incomplete)",
                            el("p", "These rows are not an answer to act on: read the verdict above first.", cls="lede") if not whole and rows else None,
-                           listing if whole or not rows else el("div", listing, cls="incomplete"),
+                           listing,
                            el("p", "Stopped at the limit.", cls="muted") if result["truncated"] else None, id="rows"))
         out.append(section("Query", el("p", "Written by ", el("span", clean(result.get("served_by") or "no model", 100), cls="mono"),
                                        ", checked and run read-only."),
