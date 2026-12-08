@@ -599,6 +599,8 @@ CASES = {
     ("iam_role", "github_trust_outside"): (_oidc(True), _oidc(False), INFRA, cond("github_trust_outside", "nonempty")),
     ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
                                      cond("trust_subjects", "nonempty")),
+    # The GitHub part of the same trust policy (review of slice 6): None when it could not be read.
+    ("iam_role", "github_trust"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE, cond("github_trust", "empty")),
     ("service_account", "irsa_status"): (_aws_model(), _aws_model(edit_iam=_trust_unread), SA,
                                          cond("irsa_status", "eq", "trust verified")),
     ("network_policy", "egress_rules"): (_layout(), _layout(_egress), EGRESS, cond("egress_rules", "eq", 0)),
@@ -699,6 +701,10 @@ CASES = {
     ("entra_application", "federated_credentials"): (
         _entra(None), _entra(lambda d: entra_app(d, "deploy-bot").update(federated_credentials=entra_error())),
         DEPLOY_APP, cond("federated_credentials", "nonempty")),
+    # Review of slice 6: the GitHub trust read from those credentials is not known with them.
+    ("entra_application", "github_trust"): (
+        _entra(None), _entra(lambda d: entra_app(d, "deploy-bot").update(federated_credentials=entra_error())),
+        DEPLOY_APP, cond("github_trust", "nonempty")),
     ("entra_application", "github_trust_outside"): (_federated(True), _federated(False), DEPLOY_APP,
                                                     cond("github_trust_outside", "nonempty")),
 }

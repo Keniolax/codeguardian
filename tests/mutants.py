@@ -249,6 +249,7 @@ UNK_ENTRIES = (
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
     ('("iam_role", "trust_subjects"): None,', "iam_role.trust_subjects"),
+    ('("iam_role", "github_trust"): None,', "iam_role.github_trust"),
     ('("iam_role", "github_trust_outside"): None,', "iam_role.github_trust_outside"),
     ('("service_account", "irsa_status"): NOT_EVALUATED,', "service_account.irsa_status"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
@@ -295,6 +296,7 @@ UNK_ENTRIES = (
     ('("repository", "unread_parts"): None,', "repository.unread_parts"),
     # Slice 6.
     ('("entra_application", "federated_credentials"): None,', "entra_application.federated_credentials"),
+    ('("entra_application", "github_trust"): None,', "entra_application.github_trust"),
     ('("entra_application", "github_trust_outside"): None,', "entra_application.github_trust_outside"),
 )
 
@@ -4826,6 +4828,18 @@ MUTANTS += [
     ("the federated credentials call allowed with a query", EXPORT, "    re.escape(SECURITY_DEFAULTS),\n",
      '    re.escape(SECURITY_DEFAULTS),\n    r"applications/" + _GUID + r"/federatedIdentityCredentials\\?\\$[a-z]+=.*",\n',
      [ET(F_RUN)]),
+]
+
+# Review of slice 6: an application's github_trust, read from credentials that could not be read,
+# is not known (the two entries of the table are in UNK_ENTRIES above); a star in an environment's
+# name is text.
+F_TRUST_ASK = "test_a_filter_on_github_trust_marks_an_application_whose_credentials_were_not_read"
+MUTANTS += [
+    ("an application's github_trust not known only when it reads 'not evaluated'", SCHEMA,
+     '    ("entra_application", "github_trust"): None,\n',
+     '    ("entra_application", "github_trust"): NOT_EVALUATED,\n', [ET(F_TRUST_ASK)]),
+    ("an environment named with a star in a credential read as a git ref", ODM, "    names = subject.names(envs)\n",
+     "    names = subject.refs(envs)\n", [ET(F_SUBJECT, "environment-named-with-a-star")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

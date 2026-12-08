@@ -229,8 +229,9 @@ ATTR_SOURCES = {
 # value is not known while the entity has a policy document it could not read or a part
 # it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
 # though False is known under it. A role's trust_subjects is None when its trust policy
-# could not be read (trust_error says why), and then a service account whose IRSA
-# annotation names that role has irsa_status "not evaluated". A role's github_trust_outside
+# could not be read (trust_error says why), and so is its github_trust, the GitHub part of
+# that policy. Then a service account whose IRSA annotation names that role has irsa_status
+# "not evaluated". A role's github_trust_outside
 # is None while its trust admits GitHub Actions and the model holds no GitHub account, or
 # while its trust policy could not be read. An attr whose None has a
 # meaning of its own, such as irsa_status None (no IRSA annotation), is not known only for
@@ -245,6 +246,7 @@ UNKNOWN_ATTRS = {
     ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_role", "trust_subjects"): None,
+    ("iam_role", "github_trust"): None,
     ("iam_role", "github_trust_outside"): None,
     ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
@@ -299,9 +301,11 @@ UNKNOWN_ATTRS = {
     ("entra_group", "members_unread"): None,
     ("repository", "unread_parts"): None,
     # Slice 6. An application's federated credentials are None when the list could not be
-    # read, or the file was written before the export read them. What its GitHub trust admits
-    # outside the model is None then too, and while the model holds no GitHub account.
+    # read, or the file was written before the export read them, and so is its github_trust,
+    # which is read from them. What its GitHub trust admits outside the model is None then
+    # too, and while the model holds no GitHub account.
     ("entra_application", "federated_credentials"): None,
+    ("entra_application", "github_trust"): None,
     ("entra_application", "github_trust_outside"): None,
 }
 

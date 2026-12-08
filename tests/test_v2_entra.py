@@ -3222,6 +3222,10 @@ SUBJECTS = {
                                  True),
     "environment-that-does-not-exist": (f"{PAY_SUB}:environment:nowhere", GH_PAY, "open",
                                         [("environment", "nowhere", "open")], True),
+    # Review of slice 6: a star is text in an environment's name too, not a wildcard and not a
+    # name git refuses. payments-api has no environment of that name.
+    "environment-named-with-a-star": (f"{PAY_SUB}:environment:prod*", GH_PAY, "open",
+                                      [("environment", "prod*", "open")], True),
     # Entra ID matches case-sensitively; whether GitHub writes the claim in this case is not read.
     "another-letter-case": (f"repo:Example-Org/web-frontend:ref:refs/heads/main", GH_WEB, "not evaluated",
                             [("branch", "main", "not evaluated")], True),
@@ -3682,3 +3686,31 @@ def test_run_refuses_a_federated_credentials_call_that_is_not_the_listed_form(fa
         with pytest.raises(export.ExportError, match="fake: no recorded output"):
             export.run(["az", "rest", "--method", "get", "--url", url, "--output", "json"])
     assert len(fake_az.log()) == 2
+
+
+# --- review of slice 6: a filter on github_trust ------------------------------------------------------
+
+TRUST_HELD = {"find": "entra_application", "where": [{"attr": "github_trust", "op": "nonempty"}]}
+TRUST_NONE = {"find": "entra_application", "where": [{"attr": "github_trust", "op": "empty"}]}
+
+
+def test_a_filter_on_github_trust_marks_an_application_whose_credentials_were_not_read(tmp_path, capsys):
+    # deploy-bot's credentials could not be read, so whether it has a GitHub trust is not known:
+    # neither filter may drop it or list it as a plain row.
+    data = fx()
+    app(data, "deploy-bot")["federated_credentials"] = error()
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    for query in (TRUST_HELD, TRUST_NONE):
+        code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+        assert code == 2 and held_line(1, "entra_application", "github_trust") in lines
+        assert ask_row(DEPLOY_APP, "github_trust") in rows and ask_row(DEPLOY_APP) not in rows
+    # A v2 file holds no credentials, so no application's trust is known.
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA_V2, SNAPSHOT_AT), name="v2"), TRUST_HELD)
+    assert code == 2 and held_line(3, "entra_application", "github_trust") in lines
+    assert sorted(rows) == sorted(ask_row(a, "github_trust") for a in ROLE_APPS)
+    # Control: the credentials read. Each application of the fixture has a GitHub credential.
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), name="read")
+    code, lines, rows = ask_entra(tmp_path, capsys, db, TRUST_HELD)
+    assert code == 0 and lines == [] and sorted(rows) == sorted(ask_row(a) for a in ROLE_APPS)
+    code, lines, rows = ask_entra(tmp_path, capsys, db, TRUST_NONE)
+    assert code == 0 and lines == [] and rows == ["- no rows"]
