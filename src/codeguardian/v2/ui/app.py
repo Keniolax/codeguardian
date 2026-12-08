@@ -37,6 +37,12 @@ class ReadOnlyStore(Store):
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA query_only=ON")
 
+    def feeds(self):
+        """Each record feed the model holds records from, with how many and the newest time.
+        The model keeps no health for a feed: this is what arrived, not whether it is connected."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT source, COUNT(*) AS records, MAX(time) AS newest FROM events GROUP BY source ORDER BY source")]
+
 
 class NotFound(Exception):
     pass
@@ -44,7 +50,7 @@ class NotFound(Exception):
 
 # --- small parts ---------------------------------------------------------------------------
 
-CHIP_KINDS = {"plain", "noteval", "new", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-failed",
+CHIP_KINDS = {"plain", "noteval", "new", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-ok-part", "src-failed",
               "src-stale", "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved",
               "st-closed", "verdict-none"}
 
@@ -145,18 +151,15 @@ def value(v, limit=600):
     return el("span", clean(json.dumps(v, sort_keys=True), limit), cls="mono")
 
 
-def finding_link(f):
-    """A finding, named by its rule: the title is the link's tooltip."""
-    return el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), title=clean(f["title"], 300), cls="mono")
-
-
 def title_link(f):
+    """A finding is opened by its title."""
     return el("a", clean(f["title"], 300), href=url("/finding", id=f["finding_id"]), cls="title")
 
 
-def rule_link(rule_id):
-    """A rule ID, as a link to the findings of that rule."""
-    return el("a", rule_id, href=url("/findings", rule=rule_id, status="all"), cls="mono")
+def rule_link(rule_id, status="open"):
+    """A rule ID always opens the list of that rule's findings: the open ones, unless the
+    page it is on is about a wider set and says so in `status`."""
+    return el("a", rule_id, href=url("/findings", rule=rule_id, status=status if status != "open" else None), cls="mono")
 
 
 # --- sources: the CLI's words, laid out ----------------------------------------------------------
@@ -261,23 +264,20 @@ def not_evaluated_lines(store):
 
 
 def gap_parts(findings):
-    """Coverage findings as links, each with the entity it is about."""
-    return [join([finding_link(f), " on ", el("span", clean(parts(f["primary_entity"])[2], 80), cls="mono"),
-                  f", {plural(len(f['notes']), 'note')}" if f["notes"] else None]) for f in findings]
+    """Coverage findings: the rule, then the finding itself as a link named by its entity."""
+    return [join([rule_link(f["rule_id"]), " ",
+                  el("a", "on ", el("span", clean(parts(f["primary_entity"])[2], 80), cls="mono"),
+                     f", {plural(len(f['notes']), 'note')}" if f["notes"] else None, href=url("/finding", id=f["finding_id"]),
+                     title=clean(f["title"], 300))]) for f in findings]
 
 
 COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
                   "stale": "hold facts older than the refresh period"}
 
 
-def coverage_line(cov):
-    """One paragraph for the top of a page when the model does not cover everything: which
-    sources did not run or do not hold now, which ran but are covered in part, and how many
-    lines the CLI would print under "Not evaluated". None when there is nothing to say."""
-    rows = cov["rows"]
-    if cov["whole"] and not cov["undecided"]:
-        return None
-    bits = []
+def source_clauses(cov):
+    """Which sources did not run or do not hold now, and which are covered in part."""
+    rows, bits = cov["rows"], []
     for state, verb in COVERAGE_VERBS.items():
         names = [r["name"] for r in rows if r["state"] == state]
         if names:
@@ -289,6 +289,16 @@ def coverage_line(cov):
                               join(gap_parts(r["gaps"]) + list(r["conflicts"]), "; "), "). "]))
     if cov["unplaced"]:
         bits.append(join(["Part of the model was not read or evaluated (", join(gap_parts(cov["unplaced"]), "; "), "). "]))
+    return bits
+
+
+def coverage_line(cov):
+    """One paragraph for the top of a page when the model does not cover everything: which
+    sources did not run or do not hold now, which ran but are covered in part, and how many
+    lines the CLI would print under "Not evaluated". None when there is nothing to say."""
+    if cov["whole"] and not cov["undecided"]:
+        return None
+    bits = source_clauses(cov)
     if cov["undecided"]:
         bits.append(join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/#not-evaluated"), ". "]))
     return el("p", chip("not evaluated", "noteval"), " ", *bits, "What this page shows covers only what was read. ",
@@ -302,10 +312,10 @@ LEGEND = (
     (lambda: status_chip("open"), "A finding or incident that holds now. A resolved one is shown muted."),
     (lambda: gate_chip("open"), "A deploy gate on an edge: open, closed, or not evaluated."),
     (lambda: src_chip("ok"), "A source whose last good run is inside its refresh period."),
-    (lambda: src_chip("failed"), "A source whose last run failed."),
+    (lambda: src_chip("failed"), "Dashed red: a source whose last run failed, or a question the model cannot answer."),
     (lambda: chip("not evaluated", "noteval"), "Dashed purple: something the model could not read or decide. "
                                                 "Never run, stale, not known and covered in part all look like this. "
-                                                "It is never a clean result."),
+                                                "A dashed border is never a clean result."),
     (lambda: chip("in part", "noteval"), "Beside a source that ran: an open finding says part of it was not read or not evaluated."),
     (lambda: chip("new", "new"), "First seen at or after the last snapshot."),
     (lambda: chip("removed", "st-resolved"), "An entity or edge the model no longer holds, kept on a resolved path."),
@@ -316,9 +326,16 @@ LEGEND = (
 
 
 def strip(rows):
-    cells = [el("li", el("span", s["name"], cls="mono"), " ", src_chip(s["state"]),
-                join([" ", chip("in part", "noteval")]) if in_part(s) else None) for s in rows]
+    cells = [el("li", el("span", s["name"], cls="mono"), " ", src_state(s)) for s in rows]
     return el("nav", el("ul", *cells), el("a", "Sources", href="/#sources"), cls="strip", aria_label="Source health")
+
+
+def src_state(s):
+    """A source's state in the CLI's word. One that ran but is covered in part keeps "ok",
+    without the green fill, and gains the mark "in part"."""
+    if in_part(s):
+        return join([chip("ok", "src-ok-part"), " ", chip("in part", "noteval")])
+    return src_chip(s["state"])
 
 
 def lamp(whole):
@@ -352,6 +369,11 @@ def page(ctx, store, title, current, *body, crumbs=(), show_coverage=False):
 
 
 # --- findings: order, and what is new ------------------------------------------------------------
+
+def rule_of(f):
+    """The rule link for a row about one finding: a resolved finding's rule opens the wider list."""
+    return rule_link(f["rule_id"], "open" if f["status"] == "open" else "all")
+
 
 def sev_rank(f):
     return SEVERITIES.index(f["severity"]) if f["severity"] in SEVERITIES else len(SEVERITIES)
@@ -438,15 +460,20 @@ def overview(ctx, store, q):
     path_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), el("div", title_link(f), path_line(store, f)),
                   el("span", plural(len(f["notes"]), "note") if f["notes"] else "", cls="muted nw")] for f in paths]
 
+    cov = coverage(store, ctx.now())
+    qualifier = None if cov["whole"] else el(
+        "p", chip("not evaluated", "noteval"), " ", *source_clauses(cov),
+        "A 0 here counts what was read; it does not mean none.", cls="qualifier")
+    feeds = [[el("span", f["source"], cls="mono"), td(str(f["records"]), "num"), when(f["newest"])] for f in store.feeds()]
     src_rows = []
-    for s in source_rows(store, ctx.now()):
+    for s in cov["rows"]:
         detail = [el("div", s["words"]) if s["words"] else None]
-        detail += [el("div", chip("in part", "noteval"), " ", part) for part in gap_parts(s["gaps"])]
+        detail += [el("div", part) for part in gap_parts(s["gaps"])]
         detail += [el("div", chip("not evaluated", "noteval"), " ", c) for c in s["conflicts"]]
         if s["never"]:
             detail.append(el("details", el("summary", f"{plural(len(s['never']), 'thing')} this collector never reads"),
                              el("ul", *[el("li", clean(u, 400)) for u in s["never"]], cls="notes")))
-        src_rows.append([el("span", s["name"], cls="mono"), src_chip(s["state"]), when(s["last"]), f"{s['period']} h",
+        src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), f"{s['period']} h",
                          el("div", *detail)])
     lines = undecided_lines(store)
     undecided = section("Not evaluated", el("ul", *[el("li", line) for line in lines], cls="notes") if lines
@@ -456,7 +483,7 @@ def overview(ctx, store, q):
                         note="What the CLI prints under this heading: records and snapshots the model could not decide." if lines else None)
     return page(ctx, store, "Overview", "/",
                 undecided if lines else None,
-                section("Findings", counts, el("p", *tail, cls="lede")),
+                section("Findings", counts, qualifier, el("p", *tail, cls="lede")),
                 section("Attack paths", table(["severity", "rule", "path", "notes"], path_rows, "Open attack paths",
                                               empty="No path rule has an open finding. That holds only for the sources that ran."),
                         note="Chains across sources that are open now. Each hop is an entity; each link is an edge the model holds."),
@@ -464,6 +491,12 @@ def overview(ctx, store, q):
                         id="sources",
                         note="A finding covers only what its sources read. A source that failed, never ran, is stale or is "
                              "covered in part leaves a gap, not a clean result."),
+                section("Record feeds",
+                        table(["feed", el("th", "records", scope="col", cls="num"), "newest record"], feeds, "Record feeds",
+                              empty="The model holds no record. Detections and incidents come from records, so there are none to show; "
+                                    "that does not mean nothing happened."),
+                        note="Detections and incidents come from records that the watch command reads. The model keeps no health "
+                             "for a feed: a feed that is absent here, or whose newest record is old, may be quiet or may not be connected."),
                 None if lines else undecided, show_coverage=True)
 
 
@@ -527,7 +560,7 @@ def findings(ctx, store, q):
     elif marking:
         summary += [f"{sum(1 for f in rows if is_new(f, cut))} of them new: first seen at or after ", snapshot_words(cut),
                     ". A finding that was resolved and opened again keeps its first time and is not counted."]
-    body = [[sev(f["severity"]), rule_link(f["rule_id"]),
+    body = [[sev(f["severity"]), rule_link(f["rule_id"], status),
              el("div", title_link(f), join([" ", chip("new", "new")]) if marking and is_new(f, cut) else None, where_line(store, f)),
              status_chip(f["status"]), el("span", f["kind"], cls="muted"),
              td(str(len(f["notes"])) if f["notes"] else el("span", "0", cls="muted"), "num"), when(f["first_seen"])] for f in rows]
@@ -595,8 +628,9 @@ def finding(ctx, store, q):
     if not f:
         raise NotFound("no finding has this ID")
     cut = last_snapshot(store)
+    wider = "open" if f["status"] == "open" else "all"
     facts = el("dl", el("dt", "finding"), el("dd", el("span", f["finding_id"], cls="mono")),
-               el("dt", "rule"), el("dd", rule_link(f["rule_id"]), el("span", f" v{int(f['rule_version'])}", cls="mono"), " ",
+               el("dt", "rule"), el("dd", rule_link(f["rule_id"], wider), el("span", f" v{int(f['rule_version'])}", cls="mono"), " ",
                                     el("span", f["kind"], cls="muted")),
                el("dt", "primary"), el("dd", ent(store, f["primary_entity"])),
                el("dt", "first seen"), el("dd", when(f["first_seen"])), el("dt", "last seen"), el("dd", when(f["last_seen"])),
@@ -612,16 +646,20 @@ def finding(ctx, store, q):
     return page(ctx, store, clean(f["title"], 300), "/findings",
                 el("p", sev(f["severity"]), " ", status_chip(f["status"]), " ",
                    join([chip("new", "new"), " "]) if marks_new(store, cut) and is_new(f, cut) else None,
+                   join([chip("not evaluated", "noteval"), " "]) if f["rule_id"] in coverage_rules() else None,
+                   join([el("a", plural(len(f["notes"]), "note"), href="#notes"), " "]) if f["notes"] and f["path"] else None,
                    *[el("a", f"in incident {i['incident_id'][:8]} ({plural(len(i['finding_ids']), 'finding')})",
                         href=url("/incident", id=i["incident_id"])) for i in in_incidents], cls="badges"),
                 facts,
+                section("Notes", notes, note="What the rule could not decide, or wants read with the finding.", id="notes"),
                 section("Path", path_ladder(store, f),
                         note="Read down. A numbered row is an entity; the row between two is the edge that joins them, with the source that wrote it.")
                 if f["path"] else None,
-                section("Notes", notes, note="What the rule could not decide, or wants read with the finding."),
                 section("Records", table(["time", "action", "actor", "outcome", "source"], ev_rows, "Records of this finding")) if ev_rows else None,
                 section("Other entities", el("ul", *[el("li", ent(store, e)) for e in others], cls="plain")) if others else None,
-                crumbs=(("Findings", "/findings"), (f["rule_id"], url("/findings", rule=f["rule_id"], status="all"))))
+                crumbs=(("Findings", "/findings"),
+                        (f["rule_id"], url("/findings", rule=f["rule_id"], status=wider if wider != "open" else None))),
+                show_coverage=True)
 
 
 # --- entity ----------------------------------------------------------------------------------------------
@@ -652,7 +690,7 @@ def entity(ctx, store, q):
 
     named = sorted((f for f in store.findings() if eid in f["entities"] or eid == f["primary_entity"] or eid in f["path"]),
                    key=SORTS["severity"])
-    f_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), title_link(f), status_chip(f["status"])] for f in named]
+    f_rows = [[sev(f["severity"]), rule_of(f), title_link(f), status_chip(f["status"])] for f in named]
     facts = el("dl", el("dt", "id"), el("dd", el("span", clean(eid, 600), cls="mono")),
                el("dt", "type"), el("dd", el("span", e["type"], cls="mono"), " ", el("span", e["domain"], cls="muted")),
                el("dt", "source"), el("dd", el("span", e["source"], cls="mono"), ", seen ", when(e["observed_at"])),
@@ -668,7 +706,7 @@ def entity(ctx, store, q):
                 section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), "Edges in", empty="No edge reaches it.")),
                 section("Labels", table(["label", "text"], labels, "Labels"),
                         note="Text from the environment. Anyone who can label the resource chose it.") if labels else None,
-                crumbs=(("Overview", "/"),))
+                crumbs=(("Overview", "/"),), show_coverage=True)
 
 
 # --- incidents -------------------------------------------------------------------------------------------
@@ -697,7 +735,7 @@ def incident(ctx, store, q):
         raise NotFound("no incident has this ID")
     fs = members(store, inc)
     by_id = {f["finding_id"]: f for f in fs}
-    f_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), title_link(f), status_chip(f["status"]), when(f["first_seen"])]
+    f_rows = [[sev(f["severity"]), rule_of(f), title_link(f), status_chip(f["status"]), when(f["first_seen"])]
               for f in sorted(fs, key=SORTS["first_seen"])]
     in_findings = {e for f in fs for e in f["events"]}
     t_rows = []
@@ -714,7 +752,7 @@ def incident(ctx, store, q):
     steps = []
     for step in p["steps"]:
         r = respond.render(step)
-        because = [el("li", finding_link(by_id[fid]), " ", clean(by_id[fid]["title"], 300)) if fid in by_id
+        because = [el("li", rule_of(by_id[fid]), " ", title_link(by_id[fid])) if fid in by_id
                    else el("li", "finding ", el("span", fid[:8], cls="mono")) for fid in step.get("because", [])]
         steps.append(el("li", el("div", el("span", step["action_id"], cls="mono verb"), " ", respond.CATALOG[step["action_id"]]["summary"]),
                         el("div", "because of", el("ul", *because, cls="plain"), cls="muted small because"),

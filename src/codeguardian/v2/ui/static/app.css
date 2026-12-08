@@ -117,12 +117,16 @@ section { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--line)
 section > h2 + .lede { margin-top: -4px; }
 p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .lede { color: var(--ink-2); }
-.empty { color: var(--ink-2); padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 3px; max-width: var(--prose); }
+/* A dashed border is kept for what the model could not answer; an empty list is a plain box. */
+.empty { color: var(--ink-2); padding: 10px 12px; border: 1px solid var(--line); background: var(--panel); border-radius: 3px; max-width: var(--prose); }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 
 /* What the model does not cover, said before anything it does. */
 .coverage { padding: 9px 12px; background: var(--ne-bg); border: 1px dashed var(--ne-line); border-radius: 3px; max-width: var(--prose); margin-bottom: 16px; }
 .coverage .mono { font-size: var(--t-data); }
+/* A name in the line stays whole where the window can hold it. */
+.coverage .mono, .qualifier .mono { white-space: nowrap; }
+.qualifier { margin: 8px 0 6px; }
 
 /* --- chips: a word in a box, the colour second --- */
 
@@ -137,6 +141,10 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .chip-sev-medium { background: var(--med-bg); color: var(--med-ink); border-color: var(--med-line); }
 .chip-src-ok, .chip-gate-closed { background: var(--ok-bg); color: var(--ok-ink); border-color: var(--ok-line); }
 .chip-src-failed, .chip-gate-open, .chip-verdict-none { background: var(--bad-bg); color: var(--bad-ink); border-color: var(--bad-line); }
+/* No answer: the last run failed, or the question cannot be answered. Dashed, like not evaluated. */
+.chip-src-failed, .chip-verdict-none { border-style: dashed; }
+/* ok, but covered in part: the word and the green edge stay, the fill goes. */
+.chip-src-ok-part { color: var(--ok-ink); border-color: var(--ok-line); }
 .chip-noteval, .chip-src-never-run, .chip-src-stale, .chip-gate-not-evaluated {
   background: var(--ne-bg); color: var(--ne-ink); border: 1px dashed var(--ne-line);
 }
@@ -149,13 +157,26 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 td .tag, .facts .tag { background: color-mix(in oklch, var(--ink) 9%, var(--bg)); }
 .ent { text-decoration: none; display: inline; }
 .ent .mono { overflow-wrap: normal; }
-td .ent, .pathline .ent { white-space: nowrap; }
+/* A name never breaks inside itself. In a table cell its type tag may sit on the line above it,
+   so that two columns of long names still fit; in a path line the two stay together. */
+.ent .mono { white-space: nowrap; }
+.pathline .ent { white-space: nowrap; }
+dl.kv dd .ent .mono { white-space: normal; overflow-wrap: anywhere; }
 a.ent .mono { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
 a.ent:hover .mono { text-decoration-color: var(--ink); }
 
 /* --- tables --- */
 
-.scroll { overflow-x: auto; }
+/* A table that is wider than the page scrolls sideways. A soft edge shows on the side that has more;
+   the two covers move with the content and hide the edge at either end. */
+.scroll {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--bg) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 40%, transparent) right / 28px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 22%, transparent), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, color-mix(in oklch, var(--ink) 22%, transparent), transparent) right / 12px 100% no-repeat scroll;
+}
 .scroll:focus-visible { outline-offset: 4px; }
 table { border-collapse: collapse; width: 100%; font-size: var(--t-data); }
 th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
@@ -245,6 +266,7 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .caution { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 3px; }
 
 @media (max-width: 720px) {
+  .coverage .mono, .qualifier .mono { white-space: normal; overflow-wrap: anywhere; }
   .top { padding: 0 14px; }
   .strip { padding: 0 14px; }
   .strip > a { margin-left: 0; }
