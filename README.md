@@ -1756,6 +1756,25 @@ attr it qualifies. A filter on the mark itself read a missing mark as a plain va
   those 13 ran against the tests it names, and each was caught. CI runs the whole mutation
   run on Linux.
 
+A review on 2026-12-08 found no fault in the code. It found four controls with no test.
+
+- A filter of `eq` on a mark that the entity lacks must mark the row. The tests used only
+  `ne` and `empty`. When a missing mark read as known under `eq`, every test still passed.
+  Three test cases now use `eq` on the three Entra ID marks that the tests named.
+- A mark that the collector wrote is known, whatever it holds. The tests held only `false`
+  and `[]`. When `secrets_unread` `true`, or a `roles_unread` that names a reason, read as
+  not known, every test still passed. A new test gives each value, and takes the mark out as
+  its control.
+- A query that does not filter on `unread_parts` must leave a repository that lacks it
+  plain. Only an application had such a test. A new test runs three queries on
+  repositories.
+- The review wrote fourteen mutations of its own. Nine made a test fail. Four of the other
+  five are the cases above, and each now has a test and a mutant. The fifth reads a mark
+  stored as null as known. No code writes a null mark, so that mutation changes nothing that
+  can happen.
+- After the review, at commit `774f104`, 1231 tests pass (107 for v1, 1124 for v2).
+  `tests/mutants.py` holds 1377 mutants in 2316 mutant-test pairs, all caught.
+
 Slice 6c closes a second gap, found by the review of slice 5c. A role assignment can name a
 role definition that the snapshot does not list. The collector noted it on the tenant and
 gave the principal no mark, so `ask` read the principal's list as whole.

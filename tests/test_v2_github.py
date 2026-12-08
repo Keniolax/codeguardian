@@ -1889,3 +1889,25 @@ def test_repository_the_listing_left_out_is_marked_whatever_its_last_read_held_a
     assert Store(db_listed).entity(PAY)["attrs"]["unread_parts"] == first_unread
     code, lines, rows = ask_gh(tmp_path, capsys, db_listed, PROTECTED_ONLY)
     assert rows == [row(PROD)] and lines == [] and code == 0
+
+
+# --- review of slice 6b: a repository without its mark, under a query that does not filter on it ---
+
+def test_a_query_that_does_not_filter_on_unread_parts_reads_a_repository_without_it_as_before(tmp_path, capsys):
+    db = gh_db(tmp_path, fx())
+    queries = ({"find": "repository"},
+               {"find": "repository", "where": [{"attr": "private", "op": "eq", "value": True}]},
+               {"find": "repository", "where": [{"attr": "archived", "op": "ne", "value": True}]})
+    before = [ask_gh(tmp_path, capsys, db, q) for q in queries]
+    assert all(code == 0 and row(PAY) in rows for code, _, rows in before)
+    # A model written before slice 3b holds no list of unread parts; the test takes it off by hand.
+    store = Store(db)
+    store.set_attrs(PAY, {k: v for k, v in store.entity(PAY)["attrs"].items() if k != "unread_parts"})
+    store.commit()
+    store.close()
+    assert [ask_gh(tmp_path, capsys, db, q) for q in queries] == before
+    # Control: a filter on the mark marks the row, and ask exits 2.
+    code, lines, rows = ask_gh(tmp_path, capsys, db, {"find": "repository",
+                                                      "where": [{"attr": "unread_parts", "op": "empty"}]})
+    assert not_known_row(PAY, "unread_parts") in rows and held_note(1, "repository", "unread_parts") in lines
+    assert code == 2
