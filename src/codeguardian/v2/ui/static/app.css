@@ -53,7 +53,7 @@
 
 * { box-sizing: border-box; }
 
-html { font: 87.5%/1.45 var(--sans); background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; scroll-padding-top: 7rem; }
+html { font: 87.5%/1.45 var(--sans); background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 
 a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
@@ -73,9 +73,14 @@ td > a.mono, td > span.mono, th .mono { white-space: nowrap; }
 time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 time .date { color: var(--ink-2); }
 
-/* --- frame: the top bar and the source strip stay in view together --- */
+/* --- frame: the top bar and the source strip stay in view together, where the window is wide
+   enough for the strip to take two lines at most. The scroll offset allows for both. --- */
 
-.frame { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg); }
+.frame { background: var(--bg); }
+@media (min-width: 900px) {
+  html { scroll-padding-top: 9rem; }
+  .frame { position: sticky; top: 0; z-index: var(--z-sticky); }
+}
 .top {
   display: flex; align-items: center; gap: 4px 28px; flex-wrap: wrap;
   padding: 0 24px; min-height: 44px;
@@ -234,11 +239,11 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .steps { margin: 0; padding-left: 22px; max-width: 104ch; }
 .steps li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .steps li:last-child { border-bottom: 0; }
+.because { margin: 3px 0; }
+.because ul { margin-top: 2px; }
 .caution { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 3px; }
 
 @media (max-width: 720px) {
-  .frame { position: static; }
-  html { scroll-padding-top: 0; }
   .top { padding: 0 14px; }
   .strip { padding: 0 14px; }
   .strip > a { margin-left: 0; }
