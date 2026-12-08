@@ -306,7 +306,12 @@ LEGEND = (
     (lambda: chip("not evaluated", "noteval"), "Dashed purple: something the model could not read or decide. "
                                                 "Never run, stale, not known and covered in part all look like this. "
                                                 "It is never a clean result."),
+    (lambda: chip("in part", "noteval"), "Beside a source that ran: an open finding says part of it was not read or not evaluated."),
     (lambda: chip("new", "new"), "First seen at or after the last snapshot."),
+    (lambda: chip("removed", "st-resolved"), "An entity or edge the model no longer holds, kept on a resolved path."),
+    (lambda: el("span", "type", cls="tag"), "A filled label with no border names an entity's type. It is not a state."),
+    (lambda: join([lamp(True), " ", lamp(False)]), "The lamp by the name: filled when every source is current and covered in full, "
+                                                      "a dashed ring when any is not."),
 )
 
 
@@ -417,7 +422,8 @@ def overview(ctx, store, q):
                           el("thead", el("tr", el("th", "open findings", scope="col"),
                                          *[el("th", sev(s), scope="col", cls="num") for s in SEVERITIES],
                                          el("th", "all", scope="col", cls="num"))),
-                          el("tbody", *matrix), cls="matrix"), cls="scroll")
+                          el("tbody", *matrix), cls="matrix"), cls="scroll", tabindex="0", role="region",
+                aria_label="Open findings by kind and severity")
     resolved = len(rows) - len(open_rows)
     incidents = store.incidents()
     cut = last_snapshot(store)
@@ -681,7 +687,7 @@ def incidents(ctx, store, q):
                 el("p", "An incident joins findings that share entities inside one window of time.", cls="lede"),
                 table(["incident", "status", "worst", el("th", "findings", scope="col", cls="num"), "first seen", "last seen",
                        "shared entities"], rows, "Incidents",
-                      empty="No incident. Incidents come from records read by `watch`; a model built from snapshots alone has none."),
+                      empty="No incident. Incidents come from records that the watch command reads; a model built from snapshots alone has none."),
                 show_coverage=True)
 
 
@@ -739,7 +745,7 @@ def ask_form(ctx, question="", chosen=""):
     if ctx.recorded:
         fields.append(select("answer", "recorded answer", tuple(ctx.recorded), chosen, blank="choose one", required=True))
     fields += [el("input", type="hidden", name="token", value=ctx.token), el("button", "Ask", type="submit")]
-    return el("form", *fields, method="post", action="/ask", cls="ask")
+    return el("form", *fields, method="post", action="/ask#verdict", cls="ask")
 
 
 def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chosen=""):
@@ -775,13 +781,13 @@ def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chose
         kind = {"answer": "src-ok", "not evaluated": "noteval", "not an answer": "verdict-none"}[verdict]
         out.append(section("Verdict", el("p", chip(verdict, kind), " exit code the CLI would give: ",
                                          el("span", "0" if verdict == "answer" else "2", cls="mono", id="exit-code")),
-                           el("ul", *lines, cls="notes") if lines else None))
+                           el("ul", *lines, cls="notes") if lines else None, id="verdict"))
         whole = verdict == "answer"
         listing = table(["result", "from", "marks"], rows, "Rows of the answer",
                         empty="No rows." if not gap else "Nothing to list: the query cannot match.")
         out.append(section("Rows" if whole else "Rows (incomplete)",
                            el("p", "These rows are not an answer to act on: read the verdict above first.", cls="lede") if not whole and rows else None,
-                           listing if whole else el("div", listing, cls="incomplete"),
+                           listing if whole or not rows else el("div", listing, cls="incomplete"),
                            el("p", "Stopped at the limit.", cls="muted") if result["truncated"] else None, id="rows"))
         out.append(section("Query", el("p", "Written by ", el("span", clean(result.get("served_by") or "no model", 100), cls="mono"),
                                        ", checked and run read-only."),

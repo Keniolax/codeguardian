@@ -108,6 +108,7 @@ main { flex: 1; width: 100%; max-width: 1320px; margin: 0 auto; padding: 22px 24
 footer { border-top: 1px solid var(--line); padding: 12px 24px; color: var(--ink-2); font-size: var(--t-small); }
 footer p { margin: 0 0 6px; }
 .legend { margin-top: 8px; gap: 6px 16px; color: var(--ink); }
+.legend .lamp { display: inline-block; vertical-align: middle; }
 .crumbs { font-size: var(--t-small); color: var(--ink-2); margin-bottom: 6px; }
 
 h1 { font-size: var(--t-h1); line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; margin: 0 0 10px; max-width: 60ch; text-wrap: balance; }
@@ -120,7 +121,7 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 
 /* What the model does not cover, said before anything it does. */
-.coverage { padding: 9px 12px; background: var(--ne-bg); border: 1px dashed var(--ne-line); border-radius: 3px; max-width: 96ch; margin-bottom: 16px; }
+.coverage { padding: 9px 12px; background: var(--ne-bg); border: 1px dashed var(--ne-line); border-radius: 3px; max-width: var(--prose); margin-bottom: 16px; }
 .coverage .mono { font-size: var(--t-data); }
 
 /* --- chips: a word in a box, the colour second --- */
@@ -237,8 +238,8 @@ pre { margin: 6px 0; padding: 10px 12px; background: var(--panel); border: 1px s
 code.cmd { display: block; font: inherit; }
 code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .steps { margin: 0; padding-left: 22px; max-width: 104ch; }
-.steps li { padding: 8px 0; border-bottom: 1px solid var(--line); }
-.steps li:last-child { border-bottom: 0; }
+.steps > li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.steps > li:last-child { border-bottom: 0; }
 .because { margin: 3px 0; }
 .because ul { margin-top: 2px; }
 .caution { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 3px; }
