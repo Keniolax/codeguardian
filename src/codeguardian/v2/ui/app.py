@@ -233,14 +233,17 @@ def undecided_lines(store):
 
 def coverage(store, now):
     """Everything that says how much of the environment the model covers: the source rows,
-    coverage findings on entities no collector here writes, and the undecided lines. `whole`
-    is the lamp: every source current and covered in full. The undecided lines are named on
-    the page but do not turn the lamp, which shows source health."""
+    coverage findings on entities no collector here writes, and the undecided lines. `level`
+    is the lamp: "whole" when every source is current and covered in full, "part" when every
+    source is current and at least one is covered in part, "gaps" when a source never ran,
+    failed or is stale. The undecided lines are named on the page but do not turn the lamp,
+    which shows source health."""
     gaps = coverage_findings(store)
     rows = source_rows(store, now, gaps)
     unplaced = gaps.get(None, [])
-    return {"rows": rows, "unplaced": unplaced, "undecided": undecided_lines(store),
-            "whole": all(r["state"] == "ok" and not in_part(r) for r in rows) and not unplaced}
+    whole = all(r["state"] == "ok" and not in_part(r) for r in rows) and not unplaced
+    level = "gaps" if any(r["state"] != "ok" for r in rows) else ("whole" if whole else "part")
+    return {"rows": rows, "unplaced": unplaced, "undecided": undecided_lines(store), "whole": whole, "level": level}
 
 
 def not_evaluated_lines(store):
@@ -292,17 +295,82 @@ def source_clauses(cov):
     return bits
 
 
-def coverage_line(cov):
-    """One paragraph for the top of a page when the model does not cover everything: which
-    sources did not run or do not hold now, which ran but are covered in part, and how many
-    lines the CLI would print under "Not evaluated". None when there is nothing to say."""
+# Sources of a fact that no collector's health covers. "builtin" is a constant of the model and
+# "link" joins two facts that collectors wrote, so neither adds a source of its own.
+DERIVED_SOURCES = ("builtin", "link")
+# A record feed whose facts rest on a collector's health, as store.is_stale reads it.
+FEED_COLLECTOR = {"aws.cloudtrail": "aws.state"}
+
+
+def scope_of(store, entity_ids=(), sources=()):
+    """Where a page's entities, edges and records come from: the collectors, the record feeds
+    the model keeps no health for, and whether anything could not be placed."""
+    names = [s for s in sources]
+    for eid in entity_ids:
+        e = store.entity(eid, include_deleted=True)
+        names.append(e["source"] if e else None)
+    collectors, feeds, unplaced = set(), set(), False
+    for s in names:
+        s = FEED_COLLECTOR.get(s, s)
+        if s in render.COLLECTORS:
+            collectors.add(s)
+        elif s in DERIVED_SOURCES:
+            continue
+        elif isinstance(s, str) and s in {f["source"] for f in store.feeds()}:
+            feeds.add(s)
+        else:
+            unplaced = True
+    return {"collectors": [c for c in render.COLLECTORS if c in collectors], "feeds": sorted(feeds), "unplaced": unplaced}
+
+
+def listed(names):
+    """Names in mono, joined as a sentence joins them."""
+    spans = [el("span", n, cls="mono") for n in names]
+    if len(spans) < 2:
+        return join(spans)
+    return join([join(spans[:-1], ", "), " and ", spans[-1]])
+
+
+def coverage_line(cov, scope=None):
+    """What the top of a page says when the model does not cover everything, in proportion to
+    the gap. A source that never ran, failed or is stale gives the filled block on every page.
+    A model whose only gaps are sources covered in part gives one line, unless the page's own
+    entities and edges come from such a source: then the block names it. `scope` is scope_of()
+    for a page about one finding, entity or incident. The line says where the page's facts come
+    from, never that the page is complete. None when there is nothing to say."""
     if cov["whole"] and not cov["undecided"]:
         return None
-    bits = source_clauses(cov)
-    if cov["undecided"]:
-        bits.append(join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/#not-evaluated"), ". "]))
-    return el("p", chip("not evaluated", "noteval"), " ", *bits, "What this page shows covers only what was read. ",
-              el("a", "Sources", href="/#sources"), cls="coverage")
+    waiting = join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/#not-evaluated"), ". "]) \
+        if cov["undecided"] else None
+    sources = el("a", "Sources", href="/#sources")
+    covers = "What this page shows covers only what was read. "
+    if cov["level"] == "gaps" or (scope and scope["unplaced"]):
+        return el("p", chip("not evaluated", "noteval"), " ", *source_clauses(cov), waiting, covers, sources, cls="coverage")
+    if not scope or not scope["collectors"]:
+        return el("p", chip("in part", "noteval") if not cov["whole"] else None, " ", *source_clauses(cov), waiting, sources,
+                  cls="coverage-note")
+    rows = cov["rows"]
+    own = [r for r in rows if r["name"] in scope["collectors"]]
+    own_part = [r for r in own if in_part(r)]
+    else_part = [r["name"] for r in rows if in_part(r) and r not in own]
+    lead = ["The entities and edges on this page come from ", listed([r["name"] for r in own])]
+    records = join([" Its records come from ", listed(scope["feeds"]), ", for which the model keeps no health."]) if scope["feeds"] else None
+    elsewhere = []
+    if else_part:
+        elsewhere.append(join([listed(else_part), " is" if len(else_part) == 1 else " are", " covered in part"]))
+    if cov["unplaced"]:
+        elsewhere.append("part of the model was not read or evaluated")
+    elsewhere = join([" Elsewhere, ", join(elsewhere, ", and "), ". "]) if elsewhere else " "
+    if own_part:
+        named = [join([el("span", r["name"], cls="mono"), " ran but is covered in part (",
+                       join(gap_parts(r["gaps"]) + list(r["conflicts"]), "; "), "). "]) for r in own_part]
+        return el("p", chip("not evaluated", "noteval"), " ", *lead, ". ", *named, records, elsewhere, waiting, covers, sources,
+                  cls="coverage")
+    if not else_part and not cov["unplaced"] and not cov["undecided"]:
+        return None
+    full = ", which is current and covered in full." if len(own) == 1 else (
+        ", both current and covered in full." if len(own) == 2 else ", all current and covered in full.")
+    return el("p", *lead, full, records, elsewhere, waiting, sources, cls="coverage-note")
 
 
 # --- the frame -------------------------------------------------------------------------------------
@@ -320,8 +388,9 @@ LEGEND = (
     (lambda: chip("new", "new"), "First seen at or after the last snapshot."),
     (lambda: chip("removed", "st-resolved"), "An entity or edge the model no longer holds, kept on a resolved path."),
     (lambda: el("span", "type", cls="tag"), "A filled label with no border names an entity's type. It is not a state."),
-    (lambda: join([lamp(True), " ", lamp(False)]), "The lamp by the name: filled when every source is current and covered in full, "
-                                                      "a dashed ring when any is not."),
+    (lambda: join([lamp("whole"), " ", lamp("part"), " ", lamp("gaps")]),
+     "The lamp by the name: filled when every source is current and covered in full, a solid ring when every source is "
+     "current and one is covered in part, a dashed ring when a source never ran, failed or is stale."),
 )
 
 
@@ -338,21 +407,26 @@ def src_state(s):
     return src_chip(s["state"])
 
 
-def lamp(whole):
-    """The one light: filled green when every source is current and covered in full, a hollow
-    purple ring when any is not. The shape differs as well as the colour."""
-    words = "Every source is current and covered in full." if whole else "A source is missing, not current or covered in part."
-    return el("span", vh(words + " "), cls="lamp " + ("lamp-ok" if whole else "lamp-gaps"), title=words)
+LAMPS = {"whole": ("lamp-ok", "Every source is current and covered in full."),
+         "part": ("lamp-part", "Every source is current; at least one is covered in part."),
+         "gaps": ("lamp-gaps", "A source never ran, failed or is stale.")}
 
 
-def page(ctx, store, title, current, *body, crumbs=(), show_coverage=False):
-    cov = coverage(store, ctx.now())
+def lamp(level):
+    """The one light, in three shapes as well as colours: filled green, a solid purple ring,
+    a dashed purple ring."""
+    cls, words = LAMPS[level]
+    return el("span", vh(words + " "), cls="lamp " + cls, title=words)
+
+
+def page(ctx, store, title, current, *body, crumbs=(), show_coverage=False, cov=None, scope=None):
+    cov = cov or coverage(store, ctx.now())
     rows = cov["rows"]
     nav = [el("a", label, href=path, aria_current="page" if path == current else None) for path, label in NAV]
     head = el("head", el("meta", charset="utf-8"), el("meta", name="viewport", content="width=device-width, initial-scale=1"),
               el("meta", name="color-scheme", content="light dark"), el("title", f"{title} · CodeGuardian"),
               el("link", rel="stylesheet", href="/static/app.css"))
-    top = el("header", el("a", lamp(cov["whole"]), "CodeGuardian", href="/", cls="mark"),
+    top = el("header", el("a", lamp(cov["level"]), "CodeGuardian", href="/", cls="mark"),
              el("nav", *nav, aria_label="Sections", cls="tabs"),
              el("div", el("span", "read-only", cls="chip chip-plain"), " ",
                 el("span", clean(ctx.db_name, 80), cls="mono", title=str(ctx.db)), " ",
@@ -363,7 +437,7 @@ def page(ctx, store, title, current, *body, crumbs=(), show_coverage=False):
                 el("dl", *[join([el("dt", make()), el("dd", words)]) for make, words in LEGEND], cls="kv legend"))
     foot = el("footer", el("p", "Local console on 127.0.0.1. It never writes the model file. "
                                 "Names, labels and notes are text from the environment, shown as text."), legend)
-    main = el("main", trail, el("h1", title), coverage_line(cov) if show_coverage else None, *body, id="main")
+    main = el("main", trail, el("h1", title), coverage_line(cov, scope) if show_coverage else None, *body, id="main")
     return Safe("<!doctype html>") + el("html", head, el("body", el("a", "Skip to the page", href="#main", cls="skip"),
                                                         el("div", top, strip(rows), cls="frame"), main, foot), lang="en")
 
@@ -461,9 +535,11 @@ def overview(ctx, store, q):
                   el("span", plural(len(f["notes"]), "note") if f["notes"] else "", cls="muted nw")] for f in paths]
 
     cov = coverage(store, ctx.now())
-    qualifier = None if cov["whole"] else el(
-        "p", chip("not evaluated", "noteval"), " ", *source_clauses(cov),
-        "A 0 here counts what was read; it does not mean none.", cls="qualifier")
+    lines = cov["undecided"]
+    # The top of the page already says this. It is said again under the counts only when the
+    # "Not evaluated" section stands between the two.
+    qualifier = el("p", chip("not evaluated" if cov["level"] == "gaps" else "in part", "noteval"), " ", *source_clauses(cov),
+                   "A 0 here counts what was read; it does not mean none.", cls="qualifier") if lines and not cov["whole"] else None
     feeds = [[el("span", f["source"], cls="mono"), td(str(f["records"]), "num"), when(f["newest"])] for f in store.feeds()]
     src_rows = []
     for s in cov["rows"]:
@@ -475,7 +551,6 @@ def overview(ctx, store, q):
                              el("ul", *[el("li", clean(u, 400)) for u in s["never"]], cls="notes")))
         src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), f"{s['period']} h",
                          el("div", *detail)])
-    lines = undecided_lines(store)
     undecided = section("Not evaluated", el("ul", *[el("li", line) for line in lines], cls="notes") if lines
                         else el("p", "No event is waiting for its actor, no record is held, and no snapshot was refused. "
                                      "A source that did not run, or ran and is covered in part, is named in Sources above.", cls="empty"),
@@ -497,7 +572,7 @@ def overview(ctx, store, q):
                                     "that does not mean nothing happened."),
                         note="Detections and incidents come from records that the watch command reads. The model keeps no health "
                              "for a feed: a feed that is absent here, or whose newest record is old, may be quiet or may not be connected."),
-                None if lines else undecided, show_coverage=True)
+                None if lines else undecided, show_coverage=True, cov=cov)
 
 
 # --- findings ------------------------------------------------------------------------------------------
@@ -644,6 +719,8 @@ def finding(ctx, store, q):
                 ev["outcome"], el("span", ev["source"], cls="mono")] for ev in events if ev]
     in_incidents = [i for i in store.incidents() if f["finding_id"] in i["finding_ids"]]
     others = [e for e in f["entities"] if e not in f["path"] and e != f["primary_entity"]]
+    steps = [e["source"] for a, b in zip(f["path"], f["path"][1:]) for e, _ in hop_edges(store, a, b)]
+    scope = scope_of(store, [f["primary_entity"], *f["path"], *f["entities"]], steps + [ev["source"] for ev in events if ev])
     return page(ctx, store, clean(f["title"], 300), "/findings",
                 el("p", sev(f["severity"]), " ", status_chip(f["status"]), " ",
                    join([chip("new", "new"), " "]) if marks_new(store, cut) and is_new(f, cut) else None,
@@ -661,7 +738,7 @@ def finding(ctx, store, q):
                 section("Other entities", el("ul", *[el("li", ent(store, e)) for e in others], cls="plain")) if others else None,
                 crumbs=(("Findings", "/findings"),
                         (f["rule_id"], url("/findings", rule=f["rule_id"], status=wider if wider != "open" else None))),
-                show_coverage=True)
+                show_coverage=True, scope=scope)
 
 
 # --- entity ----------------------------------------------------------------------------------------------
@@ -708,7 +785,8 @@ def entity(ctx, store, q):
                 section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), "Edges in", empty="No edge reaches it.")),
                 section("Labels", table(["label", "text"], labels, "Labels"),
                         note="Text from the environment. Anyone who can label the resource chose it.") if labels else None,
-                crumbs=(("Overview", "/"),), show_coverage=True)
+                crumbs=(("Overview", "/"),), show_coverage=True,
+                scope=scope_of(store, [eid], [x["source"] for d in ("out", "in") for x in store.edges(eid, None, d)]))
 
 
 # --- incidents -------------------------------------------------------------------------------------------
@@ -775,7 +853,9 @@ def incident(ctx, store, q):
                         note="Records of the member findings, and every record by an entity the incident touches, inside its window."),
                 section("Findings", table(["severity", "rule", "finding", "status", "first seen"], f_rows, "Findings of this incident"),
                         note="In the order they were first seen."),
-                section("Response plan", *plan), crumbs=(("Incidents", "/incidents"),), show_coverage=True)
+                section("Response plan", *plan), crumbs=(("Incidents", "/incidents"),), show_coverage=True,
+                scope=scope_of(store, [*inc["entities"], *[f["primary_entity"] for f in fs]],
+                               [ev["source"] for ev in timeline(store, inc)]))
 
 
 # --- ask ---------------------------------------------------------------------------------------------------

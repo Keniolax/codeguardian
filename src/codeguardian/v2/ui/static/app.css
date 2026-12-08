@@ -89,6 +89,8 @@ time .date { color: var(--ink-2); }
 .mark { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; min-height: 28px; }
 .lamp { width: 14px; height: 14px; border-radius: 50%; flex: none; }
 .lamp-ok { background: var(--ok-line); border: 2px solid var(--ok-ink); }
+/* Every source current, one covered in part: a solid ring. A source that did not run: a dashed one. */
+.lamp-part { background: transparent; border: 2px solid var(--ne-ink); }
 .lamp-gaps { background: transparent; border: 2px dashed var(--ne-ink); }
 .tabs { display: flex; gap: 2px; align-self: stretch; }
 .tabs a { display: flex; align-items: center; padding: 0 12px; min-height: 44px; text-decoration: none; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; }
@@ -123,9 +125,12 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 
 /* What the model does not cover, said before anything it does. */
 .coverage { padding: 9px 12px; background: var(--ne-bg); border: 1px dashed var(--ne-line); border-radius: 3px; max-width: var(--prose); margin-bottom: 16px; }
+/* The same statement at a lower weight: no fill and no frame, for a model whose sources all ran. */
+.coverage-note { max-width: var(--prose); margin: 0 0 16px; color: var(--ink-2); }
+.coverage-note a { color: var(--ink); }
 .coverage .mono { font-size: var(--t-data); }
 /* A name in the line stays whole where the window can hold it. */
-.coverage .mono, .qualifier .mono { white-space: nowrap; }
+.coverage .mono, .coverage-note .mono, .qualifier .mono { white-space: nowrap; }
 .qualifier { margin: 8px 0 6px; }
 
 /* --- chips: a word in a box, the colour second --- */
@@ -267,7 +272,7 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .caution { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 3px; }
 
 @media (max-width: 720px) {
-  .coverage .mono, .qualifier .mono { white-space: normal; overflow-wrap: anywhere; }
+  .coverage .mono, .coverage-note .mono, .qualifier .mono { white-space: normal; overflow-wrap: anywhere; }
   /* On a narrow window a long name outside a table may break, so the page itself never scrolls sideways.
      A table keeps names whole and scrolls in its own region. */
   .ent .mono, .pathline .ent { white-space: normal; overflow-wrap: anywhere; }
