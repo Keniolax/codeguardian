@@ -1299,10 +1299,11 @@ Administrator, Application Administrator and Cloud Application Administrator.
 - The client secret rule uses the snapshot's time, never the clock. When an application's
   list of client secrets, or the end date of one, could not be read, and no secret that was
   read ends more than a year out, `long_lived_secrets` is not known. `ask` marks it.
-- The Graph v1.0 reference for group members has a known issue: the list leaves out service
-  principals. Since slice 5d the export reads them with a second call, and its file is a v2
-  file (see below). For a v1 file, written before that, the source line says that member lists
-  may leave them out, and `POST-ENTRA-005` names each group that holds a privileged role.
+- The Graph v1.0 reference for group members has a known issue: the list may leave out
+  service principals. Since slice 5d the export reads them with a second call, and its file
+  is a v2 file (see below). For a v1 file, written before that, the source line says that
+  member lists may leave them out, and `POST-ENTRA-005` names each group that holds a
+  privileged role.
 - A member or owner list that could not be read keeps the edges the model last read,
   unconfirmed, and the group, the application and the tenant say so.
 - The source line names what the export does not read: Azure RBAC role assignments, eligible
@@ -1692,9 +1693,9 @@ Measured on 2026-12-07 at commit `187d94c` on the `v2/entra-real-tenant` branch,
   that could not be read. Every `ask` replay of this section prints what it printed before,
   and the exports of slices 5b and 5c still open 10 findings each.
 - 1210 tests pass (107 for v1, 1103 for v2; 21 are new). `tests/mutants.py` holds 1356
-  mutants in 2294 mutant-test pairs; 21 mutants are new, and 5 older ones changed. Before
-  this commit each of those 26 ran against the tests it names, and each was caught. CI runs
-  the whole mutation run on Linux.
+  mutants in 2294 mutant-test pairs; 21 mutants are new, and 6 older ones changed. Each of
+  those 27 ran against the tests it names, and each was caught. CI runs the whole mutation
+  run on Linux.
 - The third run on the real tenant used this slice. The file is a v2 file, and the `members`
   of the new group holds the service principal, typed. After `ingest`, the model holds its
   `member_of` edge, the group reads as not role-assignable, and its note is gone.
@@ -1715,6 +1716,23 @@ Four things are not known.
   a member that goes missing with no word.
 - A v1 file cannot say which service principals it left out. Take a new snapshot to get a v2
   file.
+
+A review on 2026-12-08 found no fault in the code. It found two controls with no test.
+
+- An `isAssignableToRole` of `""` or `0` must stay not known, with a note, as `"no"` does.
+  When the collector read every value that Python treats as false as "not role-assignable",
+  every test still passed. Two test cases now give those values.
+- An ID that both answers hold keeps the type that the member list gave it. When the export
+  wrote such an ID a second time as a service principal, or gave it the type of the second
+  answer, every test still passed. A new test has the member list name a user and a member
+  of a type that the collector does not read, and has the second call name both. The user
+  keeps its membership. The other member is not counted, and the group and the tenant name
+  it. The member list's type wins because, if Graph answered the second call with every
+  member, a user would otherwise read as a service principal.
+- The review wrote twelve mutations of its own in the code that the slice changed. Nine made
+  a test fail. The other three are the two cases above, and each now has a test and a mutant.
+- After the review, at commit `0046354`, 1213 tests pass (107 for v1, 1106 for v2).
+  `tests/mutants.py` holds 1359 mutants in 2298 mutant-test pairs, all caught.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
