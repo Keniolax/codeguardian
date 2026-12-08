@@ -1889,8 +1889,9 @@ E=fixtures/entra
     which matches claims by an expression has a null subject, and the v1.0 call does not
     give the expression. Every repository the model holds gets an edge, not evaluated, and
     the application lists `any repository` in `github_trust_outside`.
-  - A subject with a `*` is read as text. Entra ID reads no wildcard, and git refuses `*` in
-    a branch name, so it admits nothing.
+  - A `*` in a subject is read as text, because Entra ID reads no wildcard. A branch or a tag
+    with a `*` admits nothing, because git refuses `*` in a branch or tag name. An environment
+    with a `*` is read as the environment of that name, as any other text is.
 - If the list of credentials could not be read, the application's trust is not known. The
   edges that the last readable list gave stay, not evaluated and marked, and a path through
   one stays open. A v1 or v2 file holds no credentials: it reads the same way, and the
@@ -1983,6 +1984,33 @@ Measured in this build:
   mutants in 2535 mutant-test pairs; 87 mutants are new, and 5 older ones changed. Each of
   those 92 ran against the tests it names, 204 pairs, and each was caught. CI runs the whole
   mutation run on Linux.
+
+A review on 2026-12-08 found one fault in slice 6, and the same fault in slice 4.
+
+- An application's `github_trust` is `null` when its federated credentials could not be read,
+  or when the file was written before the export read them. `ask` read that `null` as an empty
+  list. So `ask` for applications whose `github_trust` is not empty left out an application
+  whose credentials could not be read, and gave no mark. `ask` for applications whose
+  `github_trust` is empty listed it as a plain row and exited 0. Now `github_trust` is one of
+  the attrs that can be not known. The row is marked, and `ask` exits 2. An IAM role's
+  `github_trust` is `null` when its trust policy could not be read. It has had the same fault
+  since slice 4, and the review fixed it in the same way. No finding changes.
+- This section said that a subject with a `*` admits nothing. That is true only for a branch
+  or a tag. A subject that names an environment with a `*` in its name reads as the
+  environment of that name. The repository in the new test case has no such environment, so
+  the gate is open and `PATH-ENTRA-002` opens. The review corrected the sentence above.
+- An application whose privileged roles are not known (`null`) opens no `PATH-ENTRA-002`, even
+  when a repository can sign in as it. `PATH-ENTRA-001` reads `null` in the same way.
+  `POST-ENTRA-001` and `POST-ENTRA-005` show the cause, but no finding names the repository
+  with the application. It is open as a design choice for the user.
+- The review wrote nineteen mutations of its own in the code that the slice added or changed.
+  Seventeen made a test fail. One of the other two removes a line whose result the pipeline
+  does not use. The other reads an empty subject as no subject. No export in this project
+  holds an empty subject. Both readings give every repository an edge that is not evaluated
+  and open `POST-ENTRA-006`. Only the words of the note differ.
+- After the review, at commit `8392b68`, 1311 tests pass (107 for v1, 1204 for v2).
+  `tests/mutants.py` holds 1482 mutants in 2548 mutant-test pairs, all caught. Every command
+  in this README prints what it printed before the review, except the benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
