@@ -4440,6 +4440,30 @@ MUTANTS += [
      [ET("test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_before")]),
 ]
 
+# Review of slice 6b: four controls with no test. A missing mark under eq, which None never
+# equals; a mark written True or naming why, which is known; a repository whose missing mark no
+# filter names.
+S6B_HELD = '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}'
+S6B_NK = "    when, value = UNKNOWN_ATTRS[(etype, attr)], attrs.get(attr)\n"
+S6B_WRITTEN = "test_a_mark_the_collector_wrote_reads_as_written_whatever_it_holds"
+MUTANTS += [
+    *((f"a {mark} that {kind} lacks read as known under eq", ASKS, S6B_HELD,
+       S6B_HELD[:-1] + f' and not (c["attr"] == "{mark}" and c["op"] == "eq")}}', [ET(S6B_MISSING, case)])
+      for mark, kind, case in (("secrets_unread", "an application", "secrets-unread-eq"),
+                               ("roles_unread", "a service principal", "roles-unread-eq"),
+                               ("members_unread", "a group", "members-unread-eq"))),
+    ("a secrets_unread written True read as not known", SCHEMA,
+     'KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}',
+     'KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept", ("entra_application", "secrets_unread"): "secrets_unread"}',
+     [ET(S6B_WRITTEN, "secrets-unread-true")]),
+    ("a roles_unread written with a mark in it read as not known", SCHEMA, S6B_NK,
+     '    if attr == "roles_unread" and attrs.get(attr):\n        return True\n' + S6B_NK,
+     [ET(S6B_WRITTEN, "roles-unread-named")]),
+    ("a row of a repository marked for a missing unread_parts the query does not filter on", ASKS, S6B_HELD,
+     S6B_HELD + ' | {\n        a for t, a in UNKNOWN_ATTRS if t == q["find"] and a == "unread_parts" and not_known(t, a, attrs)}',
+     [GT("test_a_query_that_does_not_filter_on_unread_parts_reads_a_repository_without_it_as_before")]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
