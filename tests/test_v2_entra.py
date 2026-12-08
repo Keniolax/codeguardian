@@ -2834,6 +2834,10 @@ MISSING_MARKS = {
     "secrets-unread": (DEPLOY_APP, "secrets_unread", mark_query("entra_application", "secrets_unread", "ne", True)),
     "roles-unread": (CI_SP, "roles_unread", mark_query("service_principal", "roles_unread", "empty")),
     "members-unread": (TIER0, "members_unread", mark_query("entra_group", "members_unread", "ne", True)),
+    # Review of slice 6b: eq, which a missing mark (None) never equals, so the row would drop.
+    "secrets-unread-eq": (DEPLOY_APP, "secrets_unread", mark_query("entra_application", "secrets_unread", "eq", False)),
+    "roles-unread-eq": (CI_SP, "roles_unread", mark_query("service_principal", "roles_unread", "eq", [])),
+    "members-unread-eq": (TIER0, "members_unread", mark_query("entra_group", "members_unread", "eq", False)),
 }
 
 
@@ -2872,6 +2876,44 @@ def test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_be
     assert all(code == 0 and ask_row(DEPLOY_APP) in rows for code, _, rows in before)
     without_mark(db, DEPLOY_APP, "secrets_unread")
     assert [ask_entra(tmp_path, capsys, db, q) for q in queries] == before
+
+
+# --- review of slice 6b: a mark the collector wrote is known, whatever it holds ----------------------
+
+def _secret_end_unread(data):
+    app(data, "deploy-bot")["application"]["passwordCredentials"][0]["endDateTime"] = "not a date"
+
+
+# case -> (the snapshots, the entity, its mark, what the collector writes, a filter that the value matches)
+WRITTEN_MARKS = {
+    "secrets-unread-true": (lambda: (_edited(_secret_end_unread), SNAPSHOT_AT), DEPLOY_APP, "secrets_unread", True,
+                            mark_query("entra_application", "secrets_unread", "eq", True)),
+    "roles-unread-named": (lambda: (DEEP, SNAPSHOT_AT), ZED, "roles_unread", [DEEPER],
+                           mark_query("entra_user", "roles_unread", "nonempty")),
+}
+
+
+def _edited(edit):
+    data = fx()
+    edit(data)
+    return data
+
+
+@pytest.mark.parametrize("case", sorted(WRITTEN_MARKS))
+def test_a_mark_the_collector_wrote_reads_as_written_whatever_it_holds(tmp_path, capsys, case):
+    # The table reads a mark as not known only when the entity lacks it. True, or a list that names
+    # why, is what the collector read, so the row is plain.
+    snapshot, eid, mark, value, query = WRITTEN_MARKS[case]
+    db = entra_db(tmp_path, snapshot())
+    store = Store(db)
+    assert store.entity(eid)["attrs"][mark] == value
+    store.close()
+    _, lines, rows = ask_entra(tmp_path, capsys, db, query)
+    assert ask_row(eid) in rows and not any(mark in line for line in lines)
+    # Control: the same entity without the mark is marked, and ask exits 2.
+    without_mark(db, eid, mark)
+    code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+    assert ask_row(eid, mark) in rows and held_line(1, query["find"], mark) in lines and code == 2
 
 
 # --- slice 6c: a role assignment whose definition the snapshot does not list ----------------------
