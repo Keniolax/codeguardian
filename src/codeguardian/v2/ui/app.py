@@ -5,21 +5,27 @@ answer. It adds layout, never a second opinion.
 Prototype: no test or mutant names this module yet.
 """
 
+import functools
 import json
 import sqlite3
 from pathlib import Path
 from urllib.parse import quote
 
 from .. import render, respond
-from ..correlate import all_entities, members, timeline
+from ..correlate import members, timeline
+from ..rules import load_rules
 from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known
 from ..store import Store
-from .html import Safe, clean, el, join, pre, text, url
+from .html import Safe, clean, el, join, pre, url
 
 SEVERITIES = ("critical", "high", "medium", "low")
 KINDS = ("path", "posture", "detection")
-NAME_LIMIT = 300
+STATUSES = ("open", "resolved", "all")
+NAME_LIMIT = 120
 NAV = (("/", "Overview"), ("/findings", "Findings"), ("/incidents", "Incidents"), ("/ask", "Ask"))
+# The collector that writes each domain of entity ID.
+SOURCE_OF_DOMAIN = {"aws": "aws.state", "k8s": "k8s.state", "ai": "ai.inventory", "github": "github.state",
+                    "entra": "entra.state"}
 
 
 class ReadOnlyStore(Store):
@@ -38,12 +44,13 @@ class NotFound(Exception):
 
 # --- small parts ---------------------------------------------------------------------------
 
+CHIP_KINDS = {"plain", "noteval", "new", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-failed",
+              "src-stale", "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved",
+              "st-closed", "verdict-none"}
+
+
 def plural(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
-
-
-CHIP_KINDS = {"plain", "noteval", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-failed", "src-stale",
-              "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved", "st-closed"}
 
 
 def chip(word, kind="plain"):
@@ -54,6 +61,24 @@ def chip(word, kind="plain"):
 
 def sev(word):
     return chip(word, f"sev-{word}")
+
+
+def status_chip(word):
+    return chip(word, f"st-{word}")
+
+
+def gate_chip(word):
+    """A gate's state, with the word "gate" inside the box: "open" alone is also a finding's status."""
+    return chip(f"gate {word}", "gate-" + str(word).replace(" ", "-"))
+
+
+def src_chip(state):
+    return chip(state, "src-" + state.replace(" ", "-"))
+
+
+def vh(words):
+    """Words for a screen reader only."""
+    return el("span", words, cls="vh")
 
 
 def when(stamp):
@@ -88,12 +113,15 @@ def ent(store, eid, link=True):
     return el("a", *inner, cls="ent", href=url("/entity", id=eid)) if link else el("span", *inner, cls="ent")
 
 
-def table(head, rows, cls="grid", empty=None):
+def table(head, rows, label, cls=None, empty=None):
+    """A table in a region that scrolls sideways and can take the keyboard's focus to do so.
+    A head cell is a word, or a th this module built."""
     if not rows:
         return el("p", empty or "None.", cls="empty")
-    return el("div", el("table", el("thead", el("tr", *[el("th", h, scope="col") for h in head])),
-                        el("tbody", *[el("tr", *[c if isinstance(c, Safe) and c.startswith("<td") else el("td", c)
-                                                 for c in r]) for r in rows]), cls=cls), cls="scroll")
+    ths = [h if isinstance(h, Safe) and h.startswith("<th") else el("th", h, scope="col") for h in head]
+    body = [el("tr", *[c if isinstance(c, Safe) and c.startswith("<td") else el("td", c) for c in r]) for r in rows]
+    return el("div", el("table", el("caption", label, cls="vh"), el("thead", el("tr", *ths)), el("tbody", *body), cls=cls),
+              cls="scroll", tabindex="0", role="region", aria_label=label)
 
 
 def td(kid, cls):
@@ -117,10 +145,47 @@ def value(v, limit=600):
     return el("span", clean(json.dumps(v, sort_keys=True), limit), cls="mono")
 
 
+def finding_link(f):
+    """A finding, named by its rule: the title is the link's tooltip."""
+    return el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), title=clean(f["title"], 300), cls="mono")
+
+
+def title_link(f):
+    return el("a", clean(f["title"], 300), href=url("/finding", id=f["finding_id"]), cls="title")
+
+
+def rule_link(rule_id):
+    """A rule ID, as a link to the findings of that rule."""
+    return el("a", rule_id, href=url("/findings", rule=rule_id, status="all"), cls="mono")
+
+
 # --- sources: the CLI's words, laid out ----------------------------------------------------------
 
+@functools.lru_cache(maxsize=1)
+def coverage_rules():
+    """The posture rules that open when the model records something it could not read or
+    evaluate: one condition, `nonempty`, on `not_evaluated` or on an attr whose name ends in
+    `_error`. Their findings are the model's own word that a source was read in part. A rule
+    of that kind under another attr name would not be found here; when the console becomes a
+    slice, the rule file should say it with a key of its own."""
+    out = set()
+    for rule in load_rules():
+        where = rule.get("where") or []
+        if rule.get("kind") == "posture" and len(where) == 1 and where[0].get("op") == "nonempty" \
+                and (where[0].get("attr") == "not_evaluated" or str(where[0].get("attr")).endswith("_error")):
+            out.add(rule["id"])
+    return frozenset(out)
+
+
 def source_rows(store, now):
-    """One row per collector, decided as render.source_status decides it."""
+    """One row per collector. render.source_status decides whether its facts hold now; the
+    console only names which way they do not. `gaps` are the open findings of the coverage
+    rules on that collector's entities: it ran, and part of what it reads was refused or
+    not evaluated."""
+    gaps = {}
+    for f in store.findings(status="open"):
+        if f["rule_id"] in coverage_rules():
+            gaps.setdefault(SOURCE_OF_DOMAIN.get(parts(f["primary_entity"])[0]), []).append(f)
     out = []
     for name in render.COLLECTORS:
         s = store.source(name)
@@ -135,12 +200,17 @@ def source_rows(store, now):
             words = f"Failed at {s['last_attempt']}: {clean(s['error'] or '', 600)}. Its facts are stale; results that depend on it are incomplete."
         else:
             state, words = "stale", f"Last good run is older than its refresh period of {period} h."
-        unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
+        never = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
         conflicts = [render.refused_line(r) for r in store.snapshots(statuses=("conflict",))
                      if r["source"] == name and r["at"] >= ((s or {}).get("last_success") or "")]
         out.append({"name": name, "state": state, "words": words, "last": (s or {}).get("last_success"),
-                    "period": period, "unread": unread, "conflicts": conflicts})
+                    "period": period, "never": never, "conflicts": conflicts, "gaps": gaps.get(name, [])})
     return out
+
+
+def in_part(row):
+    """A source that ran and holds now, but with part of what it reads missing."""
+    return row["state"] == "ok" and bool(row["gaps"] or row["conflicts"])
 
 
 def not_evaluated_lines(store):
@@ -163,43 +233,139 @@ def not_evaluated_lines(store):
     return lines
 
 
+def gap_parts(row):
+    """What a source that ran could not read in full: its open coverage findings, as links."""
+    return [join([finding_link(f), " on ", el("span", clean(parts(f["primary_entity"])[2], 80), cls="mono"),
+                  f", {plural(len(f['notes']), 'note')}" if f["notes"] else None]) for f in row["gaps"]]
+
+
+COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
+                  "stale": "hold facts older than the refresh period"}
+
+
+def coverage_line(rows):
+    """One paragraph for the top of a page when the model does not cover everything: which
+    sources did not run or do not hold now, and which ran but were read in part. None when
+    every source is current and read in full."""
+    if all(r["state"] == "ok" and not in_part(r) for r in rows):
+        return None
+    bits = []
+    for state, verb in COVERAGE_VERBS.items():
+        names = [r["name"] for r in rows if r["state"] == state]
+        if names:
+            bits.append(join([f"{len(names)} of {len(rows)} sources {verb} (",
+                              join([el("span", n, cls="mono") for n in names], ", "), "). "]))
+    for r in rows:
+        if in_part(r):
+            bits.append(join([el("span", r["name"], cls="mono"), " ran but was read in part (",
+                              join(gap_parts(r) + list(r["conflicts"]), "; "), "). "]))
+    return el("p", chip("not evaluated", "noteval"), " ", *bits, "What this page shows covers only what was read. ",
+              el("a", "Sources", href="/#sources"), cls="coverage")
+
+
 # --- the frame -------------------------------------------------------------------------------------
 
-def strip(ctx, store):
-    cells = []
-    for s in source_rows(store, ctx.now()):
-        cells.append(el("a", el("span", s["name"], cls="mono"), " ", chip(s["state"], "src-" + s["state"].replace(" ", "-")),
-                        el("span", f"+{len(s['unread'])} not read", cls="muted small") if s["unread"] else None,
-                        href="/#sources", cls="src"))
-    return el("nav", *cells, cls="strip", aria_label="Source health")
+LEGEND = (
+    (lambda: sev("critical"), "Severity, in the rule's own word: critical, high, medium or low."),
+    (lambda: status_chip("open"), "A finding or incident that holds now. A resolved one is shown muted."),
+    (lambda: gate_chip("open"), "A deploy gate on an edge: open, closed, or not evaluated."),
+    (lambda: src_chip("ok"), "A source whose last good run is inside its refresh period."),
+    (lambda: src_chip("failed"), "A source whose last run failed."),
+    (lambda: chip("not evaluated", "noteval"), "Dashed purple: something the model could not read or decide. "
+                                                "Never run, stale, not known and read in part all look like this. "
+                                                "It is never a clean result."),
+    (lambda: chip("new", "new"), "First seen at or after the last snapshot."),
+)
 
 
-def page(ctx, store, title, current, *body):
+def strip(rows):
+    cells = [el("li", el("span", s["name"], cls="mono"), " ", src_chip(s["state"]),
+                join([" ", chip("read in part", "noteval")]) if in_part(s) else None) for s in rows]
+    return el("nav", el("ul", *cells), el("a", "Sources", href="/#sources"), cls="strip", aria_label="Source health")
+
+
+def lamp(rows):
+    """The one light: filled green when every source is current and read in full, a hollow
+    purple ring when any is not. The shape differs as well as the colour."""
+    whole = all(r["state"] == "ok" and not in_part(r) for r in rows)
+    words = "Every source is current and was read in full." if whole else "A source is missing, not current or read in part."
+    return el("span", vh(words + " "), cls="lamp " + ("lamp-ok" if whole else "lamp-gaps"), title=words)
+
+
+def page(ctx, store, title, current, *body, crumbs=(), coverage=False):
+    rows = source_rows(store, ctx.now())
     nav = [el("a", label, href=path, aria_current="page" if path == current else None) for path, label in NAV]
     head = el("head", el("meta", charset="utf-8"), el("meta", name="viewport", content="width=device-width, initial-scale=1"),
               el("meta", name="color-scheme", content="light dark"), el("title", f"{title} · CodeGuardian"),
               el("link", rel="stylesheet", href="/static/app.css"))
-    top = el("header", el("a", el("span", "", cls="lamp"), "CodeGuardian", href="/", cls="mark"),
+    top = el("header", el("a", lamp(rows), "CodeGuardian", href="/", cls="mark"),
              el("nav", *nav, aria_label="Sections", cls="tabs"),
              el("div", el("span", "read-only", cls="chip chip-plain"), " ",
                 el("span", clean(ctx.db_name, 80), cls="mono", title=str(ctx.db)), " ",
                 el("span", "model time ", cls="muted"), when(ctx.now()), cls="where"), cls="top")
-    foot = el("footer", "Local console on 127.0.0.1. It never writes the model file. "
-              "Names, labels and notes are text from the environment, shown as text.")
-    return Safe("<!doctype html>") + el("html", head, el("body", top, strip(ctx, store), el("main", el("h1", title), *body), foot),
-                                        lang="en")
+    trail = el("nav", *[join([el("a", label, href=href), el("span", " / ", aria_hidden="true")]) for label, href in crumbs],
+               cls="crumbs", aria_label="Where this page sits") if crumbs else None
+    legend = el("details", el("summary", "What the marks mean"),
+                el("dl", *[join([el("dt", make()), el("dd", words)]) for make, words in LEGEND], cls="kv legend"))
+    foot = el("footer", el("p", "Local console on 127.0.0.1. It never writes the model file. "
+                                "Names, labels and notes are text from the environment, shown as text."), legend)
+    main = el("main", trail, el("h1", title), coverage_line(rows) if coverage else None, *body, id="main")
+    return Safe("<!doctype html>") + el("html", head, el("body", el("a", "Skip to the page", href="#main", cls="skip"),
+                                                        el("div", top, strip(rows), cls="frame"), main, foot), lang="en")
 
 
-# --- overview ----------------------------------------------------------------------------------------
+# --- findings: order, and what is new ------------------------------------------------------------
+
+def sev_rank(f):
+    return SEVERITIES.index(f["severity"]) if f["severity"] in SEVERITIES else len(SEVERITIES)
+
+
+SORTS = {"severity": lambda f: (sev_rank(f), f["rule_id"], f["first_seen"], f["finding_id"]),
+         "rule": lambda f: (f["rule_id"], sev_rank(f), f["first_seen"], f["finding_id"]),
+         "first_seen": lambda f: (f["first_seen"], f["finding_id"])}
+
+
+def last_snapshot(store):
+    """The time of the newest snapshot the model applied, and the sources taken at it. None
+    for a model with no snapshot."""
+    applied = store.snapshots(statuses=("applied",))
+    if not applied:
+        return None
+    at = max(s["at"] for s in applied)
+    return {"at": at, "sources": sorted({s["source"] for s in applied if s["at"] == at})}
+
+
+def is_new(f, cut):
+    """First seen at or after the last snapshot: a comparison of two stored times. A finding
+    that was resolved and opened again keeps its first time, so it does not count."""
+    return bool(cut) and f["first_seen"] >= cut["at"]
+
+
+def marks_new(store, cut):
+    """Whether "new" says anything: not when the model has no snapshot, and not when every
+    finding it holds was first seen at or after the last one."""
+    return bool(cut) and not all(is_new(f, cut) for f in store.findings())
+
+
+def snapshot_words(cut):
+    return join(["the last snapshot (", join([el("span", s, cls="mono") for s in cut["sources"]], ", "), " at ", when(cut["at"]), ")"])
+
 
 def path_line(store, f):
     hops = []
     for i, eid in enumerate(f["path"]):
         if i:
-            hops.append(el("span", "→", cls="arrow", aria_hidden="true"))
+            hops.append(el("span", "→", vh(" to "), cls="arrow"))
         hops.append(ent(store, eid, link=False))
     return el("span", *hops, cls="pathline")
 
+
+def where_line(store, f):
+    """The path of a finding, or its one entity on a line of its own."""
+    return path_line(store, f) if f["path"] else el("span", ent(store, f["primary_entity"], link=False), cls="pathline")
+
+
+# --- overview ----------------------------------------------------------------------------------------
 
 def overview(ctx, store, q):
     rows = store.findings()
@@ -209,89 +375,129 @@ def overview(ctx, store, q):
         cells = [el("th", kind, scope="row")]
         for s in SEVERITIES:
             n = sum(1 for f in open_rows if f["kind"] == kind and f["severity"] == s)
-            cells.append(td(el("a", str(n), href=url("/findings", kind=kind, severity=s)) if n else el("span", "0", cls="muted"), "num"))
+            cells.append(td(el("a", str(n), vh(f" open {s} {kind} findings"), href=url("/findings", kind=kind, severity=s)) if n
+                            else el("span", "0", cls="muted"), "num"))
         total = sum(1 for f in open_rows if f["kind"] == kind)
-        cells.append(td(el("a", str(total), href=url("/findings", kind=kind)) if total else el("span", "0", cls="muted"), "num total"))
+        cells.append(td(el("a", str(total), vh(f" open {kind} findings"), href=url("/findings", kind=kind)) if total
+                        else el("span", "0", cls="muted"), "num total"))
         matrix.append(el("tr", *cells))
-    counts = el("div", el("table", el("thead", el("tr", el("th", "open findings", scope="col"),
-                                                  *[el("th", sev(s), scope="col", cls="num") for s in SEVERITIES],
-                                                  el("th", "all", scope="col", cls="num"))),
-                          el("tbody", *matrix), cls="grid matrix"), cls="scroll")
+    counts = el("div", el("table", el("caption", "Open findings by kind and severity", cls="vh"),
+                          el("thead", el("tr", el("th", "open findings", scope="col"),
+                                         *[el("th", sev(s), scope="col", cls="num") for s in SEVERITIES],
+                                         el("th", "all", scope="col", cls="num"))),
+                          el("tbody", *matrix), cls="matrix"), cls="scroll")
     resolved = len(rows) - len(open_rows)
     incidents = store.incidents()
-    tail = el("p", el("a", f"{resolved} resolved", href=url("/findings", status="resolved")), " · ",
-              el("a", f"{sum(1 for i in incidents if i['status'] == 'open')} open incidents", href="/incidents"),
-              " · ", f"{len(store.entities())} entities in the model", cls="lede")
+    cut = last_snapshot(store)
+    tail = [el("a", f"{resolved} resolved", href=url("/findings", status="resolved")), " · ",
+            el("a", plural(sum(1 for i in incidents if i["status"] == "open"), "open incident"), href="/incidents"),
+            " · ", f"{len(store.entities())} entities in the model"]
+    if marks_new(store, cut):
+        fresh = sum(1 for f in open_rows if is_new(f, cut))
+        tail = [el("a", f"{fresh} new", href=url("/findings", new="1")), " since ", snapshot_words(cut), " · "] + tail
 
-    paths = [f for f in open_rows if f["kind"] == "path"]
-    paths.sort(key=lambda f: (SEVERITIES.index(f["severity"]) if f["severity"] in SEVERITIES else 9, f["rule_id"]))
-    path_rows = [[sev(f["severity"]), el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), cls="mono"),
-                  el("div", el("div", clean(f["title"], 300)), path_line(store, f)),
-                  el("span", plural(len(f["notes"]), "note") if f["notes"] else "", cls="muted")] for f in paths]
+    paths = sorted((f for f in open_rows if f["kind"] == "path"), key=SORTS["severity"])
+    path_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), el("div", title_link(f), path_line(store, f)),
+                  el("span", plural(len(f["notes"]), "note") if f["notes"] else "", cls="muted nw")] for f in paths]
 
     src_rows = []
     for s in source_rows(store, ctx.now()):
         detail = [el("div", s["words"]) if s["words"] else None]
-        if s["unread"]:
-            detail.append(el("details", el("summary", f"{plural(len(s['unread']), 'thing')} it does not read"),
-                             el("ul", *[el("li", clean(u, 400)) for u in s["unread"]], cls="notes")))
+        detail += [el("div", chip("read in part", "noteval"), " ", part) for part in gap_parts(s)]
         detail += [el("div", chip("not evaluated", "noteval"), " ", c) for c in s["conflicts"]]
-        src_rows.append([el("span", s["name"], cls="mono"), chip(s["state"], "src-" + s["state"].replace(" ", "-")),
-                         when(s["last"]), f"{s['period']} h", el("div", *detail)])
-    held = not_evaluated_lines(store)
-    refused = [render.refused_line(s) for s in store.snapshots(statuses=("older", "conflict"))]
-    down = [f"source {s['name']}: {s['state']}. {s['words']}" for s in source_rows(store, ctx.now()) if s["state"] != "ok"]
-    lines = down + held + [f"snapshot refused: {r}" for r in refused]
-    gaps = el("ul", *[el("li", line) for line in lines], cls="notes") \
-        if lines else el("p", "Every source ran and is current, no event is waiting for its actor, no record is held, and no "
-                         "snapshot was refused. What each source does not read is listed with the source above.", cls="empty")
+        if s["never"]:
+            detail.append(el("details", el("summary", f"{plural(len(s['never']), 'thing')} this collector never reads"),
+                             el("ul", *[el("li", clean(u, 400)) for u in s["never"]], cls="notes")))
+        src_rows.append([el("span", s["name"], cls="mono"), src_chip(s["state"]), when(s["last"]), f"{s['period']} h",
+                         el("div", *detail)])
+    lines = not_evaluated_lines(store) + [f"snapshot refused: {render.refused_line(s)}"
+                                          for s in store.snapshots(statuses=("older", "conflict"))]
+    gaps = el("ul", *[el("li", line) for line in lines], cls="notes") if lines \
+        else el("p", "No event is waiting for its actor, no record is held, and no snapshot was refused. "
+                     "A source that did not run, or ran and was read in part, is named in Sources above.", cls="empty")
     return page(ctx, store, "Overview", "/",
-                section("Findings", counts, tail),
-                section("Attack paths", table(["severity", "rule", "path", ""], path_rows,
+                section("Findings", counts, el("p", *tail, cls="lede")),
+                section("Attack paths", table(["severity", "rule", "path", "notes"], path_rows, "Open attack paths",
                                               empty="No path rule has an open finding. That holds only for the sources that ran."),
                         note="Chains across sources that are open now. Each hop is an entity; each link is an edge the model holds."),
-                section("Sources", table(["source", "state", "last good run", "refresh", "what to know"], src_rows), id="sources",
-                        note="A finding covers only what its sources read. A source that failed, never ran or is stale leaves a gap, not a clean result."),
-                section("Not evaluated", gaps))
+                section("Sources", table(["source", "state", "last good run", "refresh", "what to know"], src_rows, "Sources"),
+                        id="sources",
+                        note="A finding covers only what its sources read. A source that failed, never ran, is stale or was "
+                             "read in part leaves a gap, not a clean result."),
+                section("Records and snapshots not decided", gaps), coverage=True)
 
 
 # --- findings ------------------------------------------------------------------------------------------
 
-def select(name, label, options, current, blank="any"):
-    """A select. blank names the empty choice; None leaves it out."""
-    choices = (() if blank is None else ("",)) + tuple(options)
-    return el("label", el("span", label), el("select", *[el("option", o or blank, value=o, selected=(o == (current or "")) or None)
-                                                         for o in choices], name=name))
+def select(name, label, options, current, blank="any", required=False):
+    """A select. blank names the empty choice; None leaves it out. An option is a value, or a
+    pair of value and words."""
+    choices = [("", blank)] if blank is not None else []
+    choices += [o if isinstance(o, tuple) else (o, o) for o in options]
+    return el("label", el("span", label),
+              el("select", *[el("option", words, value=v, selected=(v == (current or "")) or None) for v, words in choices],
+                 name=name, required=required or None))
+
+
+def sort_head(label, key, keep, sort, direction):
+    """A column head that sorts by its column: a link that reloads the list, since the console
+    has no script. Every value in the link was checked against a fixed set first."""
+    active = sort == key
+    nxt = "desc" if active and direction == "asc" else "asc"
+    arrow = (" ↑" if direction == "asc" else " ↓") if active else ""
+    return el("th", el("a", label + arrow, vh(f", sort {'descending' if nxt == 'desc' else 'ascending'}"),
+                       href=url("/findings", **{**keep, "sort": key, "dir": nxt})), scope="col",
+              aria_sort=("ascending" if direction == "asc" else "descending") if active else None)
 
 
 def findings(ctx, store, q):
-    status = q.get("status") if q.get("status") in ("open", "resolved", "all") else "open"
-    rows = store.findings(status=None if status == "all" else status)
-    kind, severity, rule, needle = q.get("kind"), q.get("severity"), q.get("rule", "").strip(), q.get("q", "").strip().lower()
+    status = q.get("status") if q.get("status") in STATUSES else "open"
+    kind = q.get("kind") if q.get("kind") in KINDS else None
+    severity = q.get("severity") if q.get("severity") in SEVERITIES else None
     rules = sorted({f["rule_id"] for f in store.findings()})
-    if kind in KINDS:
-        rows = [f for f in rows if f["kind"] == kind]
-    if severity in SEVERITIES:
-        rows = [f for f in rows if f["severity"] == severity]
-    if rule in rules:
-        rows = [f for f in rows if f["rule_id"] == rule]
-    if needle:
-        rows = [f for f in rows if needle in " ".join([f["title"], f["primary_entity"], *f["path"], *f["notes"]]).lower()]
-    rows.sort(key=lambda f: (SEVERITIES.index(f["severity"]) if f["severity"] in SEVERITIES else 9, f["rule_id"], f["first_seen"]))
-    form = el("form", select("status", "status", ("open", "resolved", "all"), status, blank=None), select("kind", "kind", KINDS, kind),
+    rule = q.get("rule") if q.get("rule") in rules else None
+    words = q.get("q", "").strip()[:200]
+    sort = q.get("sort") if q.get("sort") in SORTS else "severity"
+    direction = q.get("dir") if q.get("dir") in ("asc", "desc") else "asc"
+    cut = last_snapshot(store)
+    marking = marks_new(store, cut)
+    only_new = q.get("new") == "1" and marking
+
+    rows = store.findings(status=None if status == "all" else status)
+    rows = [f for f in rows if (not kind or f["kind"] == kind) and (not severity or f["severity"] == severity)
+            and (not rule or f["rule_id"] == rule) and (not only_new or is_new(f, cut))
+            and (not words or words.lower() in " ".join([f["title"], f["primary_entity"], *f["path"], *f["notes"]]).lower())]
+    rows.sort(key=SORTS[sort], reverse=direction == "desc")
+    keep = {"status": status if status != "open" else None, "kind": kind, "severity": severity, "rule": rule, "q": words,
+            "new": "1" if only_new else None}
+
+    form = el("form", select("status", "status", STATUSES, status, blank=None), select("kind", "kind", KINDS, kind),
               select("severity", "severity", SEVERITIES, severity), select("rule", "rule", rules, rule),
-              el("label", el("span", "contains"), el("input", type="search", name="q", value=q.get("q", ""), maxlength="200")),
+              select("new", "first seen", (("1", "since the last snapshot"),), "1" if only_new else "", blank="any time") if marking else None,
+              el("label", el("span", "contains"), el("input", type="search", name="q", value=words, maxlength="200")),
+              el("input", type="hidden", name="sort", value=sort), el("input", type="hidden", name="dir", value=direction),
               el("button", "Filter", type="submit"), el("a", "Reset", href="/findings", cls="reset"),
               method="get", action="/findings", cls="filters")
-    body = [[sev(f["severity"]), el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), cls="mono"),
-             el("div", el("a", clean(f["title"], 300), href=url("/finding", id=f["finding_id"]), cls="title"),
-                path_line(store, f) if f["path"] else ent(store, f["primary_entity"], link=False)),
-             chip(f["status"], "st-" + f["status"]), el("span", f["kind"], cls="muted"),
+    order = {"severity": "severity, then rule", "rule": "rule, then severity", "first_seen": "first seen"}[sort]
+    summary = [f"{len(rows)} shown, by {order}{', descending' if direction == 'desc' else ''}. "]
+    if sort != "first_seen":
+        summary.append("The CLI lists by first seen; the first seen column sorts that way. ")
+    if cut and not marking:
+        summary += ["Every finding was first seen at or after ", snapshot_words(cut), ", so none is marked new."]
+    elif marking:
+        summary += [f"{sum(1 for f in rows if is_new(f, cut))} of them new: first seen at or after ", snapshot_words(cut),
+                    ". A finding that was resolved and opened again keeps its first time and is not counted."]
+    body = [[sev(f["severity"]), rule_link(f["rule_id"]),
+             el("div", title_link(f), join([" ", chip("new", "new")]) if marking and is_new(f, cut) else None, where_line(store, f)),
+             status_chip(f["status"]), el("span", f["kind"], cls="muted"),
              td(str(len(f["notes"])) if f["notes"] else el("span", "0", cls="muted"), "num"), when(f["first_seen"])] for f in rows]
-    return page(ctx, store, "Findings", "/findings", form,
-                el("p", f"{len(rows)} shown.", cls="lede"),
-                table(["severity", "rule", "finding", "status", "kind", "notes", "first seen"], body,
-                      empty="No finding matches this filter. An empty list covers only the sources that ran; see the strip above."))
+    head = [sort_head("severity", "severity", keep, sort, direction), sort_head("rule", "rule", keep, sort, direction),
+            "finding", "status", "kind", el("th", "notes", scope="col", cls="num"),
+            sort_head("first seen", "first_seen", keep, sort, direction)]
+    return page(ctx, store, "Findings", "/findings", form, el("p", *summary, cls="lede"),
+                table(head, body, "Findings",
+                      empty="No finding matches this filter. An empty list covers only the sources that ran and what they read."),
+                coverage=True)
 
 
 def hop_edges(store, a, b):
@@ -306,11 +512,11 @@ def edge_block(e, forward):
     attrs = e["attrs"]
     facts = []
     if "gate" in attrs:
-        facts.append(el("div", "gate ", chip(attrs["gate"], "gate-" + str(attrs["gate"]).replace(" ", "-"))))
+        facts.append(el("div", gate_chip(attrs["gate"])))
     for t in attrs.get("triggers") or []:
         if isinstance(t, dict):
             facts.append(el("div", "trigger ", el("span", clean(f"{t.get('trigger')} {t.get('ref') or ''}".strip(), 200), cls="mono"), " ",
-                            chip(str(t.get("gate")), "gate-" + str(t.get("gate")).replace(" ", "-"))))
+                            gate_chip(str(t.get("gate")))))
     for r in attrs.get("reasons") or []:
         facts.append(el("div", clean(r, 1500), cls="why"))
     for n in attrs.get("not_evaluated") or []:
@@ -319,7 +525,7 @@ def edge_block(e, forward):
     if rest:
         facts.append(el("dl", *[join([el("dt", k), el("dd", value(v, 400))]) for k, v in sorted(rest.items())], cls="kv"))
     gone = el("span", chip("removed", "st-resolved"), " at ", when(e["deleted_at"])) if e["deleted_at"] else None
-    return el("li", el("div", el("span", "↓" if forward else "↑", cls="dir", aria_hidden="true"),
+    return el("li", el("div", el("span", "↓" if forward else "↑", cls="dir", aria_hidden="true"), vh("edge: "),
                        el("span", e["type"], cls="verb mono"),
                        el("span", "" if forward else "(the edge runs from the next hop to this one)", cls="muted small"),
                        el("span", "from ", el("span", e["source"], cls="mono"), ", seen ", when(e["observed_at"]), cls="muted small"),
@@ -337,17 +543,19 @@ def path_ladder(store, f):
                             cls="link-head"), cls="link")]
         e = store.entity(eid, include_deleted=True)
         meta = [el("span", e["source"], cls="mono"), ", seen ", when(e["observed_at"])] if e else ["not in the model"]
-        items.append(el("li", el("span", str(i + 1), cls="hop-n"), el("div", ent(store, eid), el("div", *meta, cls="muted small")),
+        items.append(el("li", el("span", vh("hop "), str(i + 1), cls="hop-n"), el("div", ent(store, eid), el("div", *meta, cls="muted small")),
                         cls="hop" + (" gone" if e and e["deleted_at"] else "")))
-    return el("ol", *items, cls="ladder")
+    return el("ul", *items, cls="ladder")
 
 
 def finding(ctx, store, q):
     f = store.finding(q.get("id", ""))
     if not f:
         raise NotFound("no finding has this ID")
+    cut = last_snapshot(store)
     facts = el("dl", el("dt", "finding"), el("dd", el("span", f["finding_id"], cls="mono")),
-               el("dt", "rule"), el("dd", el("span", f"{f['rule_id']} v{int(f['rule_version'])}", cls="mono"), " ", el("span", f["kind"], cls="muted")),
+               el("dt", "rule"), el("dd", rule_link(f["rule_id"]), el("span", f" v{int(f['rule_version'])}", cls="mono"), " ",
+                                    el("span", f["kind"], cls="muted")),
                el("dt", "primary"), el("dd", ent(store, f["primary_entity"])),
                el("dt", "first seen"), el("dd", when(f["first_seen"])), el("dt", "last seen"), el("dd", when(f["last_seen"])),
                el("dt", "frameworks"), el("dd", ", ".join(f["frameworks"]) or el("span", "none", cls="muted")), cls="kv facts")
@@ -355,21 +563,23 @@ def finding(ctx, store, q):
         else el("p", "The rule wrote no note on this finding.", cls="empty")
     events = [store.event(e) for e in f["events"]]
     ev_rows = [[when(ev["time"]), el("span", clean(ev["action"], 200), cls="mono"),
-                ent(store, ev["actor"]) if ev["actor"] else chip("unresolved", "noteval"),
+                ent(store, ev["actor"]) if ev["actor"] else chip("actor not resolved", "noteval"),
                 ev["outcome"], el("span", ev["source"], cls="mono")] for ev in events if ev]
     in_incidents = [i for i in store.incidents() if f["finding_id"] in i["finding_ids"]]
     others = [e for e in f["entities"] if e not in f["path"] and e != f["primary_entity"]]
     return page(ctx, store, clean(f["title"], 300), "/findings",
-                el("p", sev(f["severity"]), " ", chip(f["status"], "st-" + f["status"]), " ",
-                   *[el("a", f"in incident {i['incident_id'][:8]}", href=url("/incident", id=i["incident_id"])) for i in in_incidents],
-                   cls="badges"),
+                el("p", sev(f["severity"]), " ", status_chip(f["status"]), " ",
+                   join([chip("new", "new"), " "]) if marks_new(store, cut) and is_new(f, cut) else None,
+                   *[el("a", f"in incident {i['incident_id'][:8]} ({plural(len(i['finding_ids']), 'finding')})",
+                        href=url("/incident", id=i["incident_id"])) for i in in_incidents], cls="badges"),
                 facts,
                 section("Path", path_ladder(store, f),
                         note="Read down. A numbered row is an entity; the row between two is the edge that joins them, with the source that wrote it.")
                 if f["path"] else None,
                 section("Notes", notes, note="What the rule could not decide, or wants read with the finding."),
-                section("Records", table(["time", "action", "actor", "outcome", "source"], ev_rows)) if ev_rows else None,
-                section("Other entities", el("ul", *[el("li", ent(store, e)) for e in others], cls="plain")) if others else None)
+                section("Records", table(["time", "action", "actor", "outcome", "source"], ev_rows, "Records of this finding")) if ev_rows else None,
+                section("Other entities", el("ul", *[el("li", ent(store, e)) for e in others], cls="plain")) if others else None,
+                crumbs=(("Findings", "/findings"), (f["rule_id"], url("/findings", rule=f["rule_id"], status="all"))))
 
 
 # --- entity ----------------------------------------------------------------------------------------------
@@ -382,7 +592,7 @@ def entity(ctx, store, q):
     rows = []
     for k, v in sorted(e["attrs"].items()):
         unknown = (e["type"], k) in UNKNOWN_ATTRS and not_known(e["type"], k, e["attrs"])
-        rows.append([el("span", k, cls="mono"), el("div", value(v), " ", chip("not known", "noteval") if unknown else None)])
+        rows.append([el("span", k, cls="mono"), el("div", value(v), " ", chip("not known", "noteval") if unknown else None, cls="val")])
     for etype, attr in sorted(UNKNOWN_ATTRS):
         if etype == e["type"] and attr not in e["attrs"] and not_known(etype, attr, e["attrs"]):
             rows.append([el("span", attr, cls="mono"), el("div", el("span", "absent", cls="muted"), " ", chip("not known", "noteval"))])
@@ -394,14 +604,13 @@ def entity(ctx, store, q):
         for x in store.edges(eid, None, direction):
             other = x["dst"] if direction == "out" else x["src"]
             gate = x["attrs"].get("gate")
-            out.append([el("span", x["type"], cls="mono"), ent(store, other),
-                        chip(gate, "gate-" + str(gate).replace(" ", "-")) if gate else "", el("span", x["source"], cls="mono"),
-                        when(x["observed_at"])])
+            out.append([el("span", x["type"], cls="mono"), ent(store, other), gate_chip(gate) if gate else "",
+                        el("span", x["source"], cls="mono"), when(x["observed_at"])])
         return out
 
-    named = [f for f in store.findings() if eid in f["entities"] or eid == f["primary_entity"] or eid in f["path"]]
-    f_rows = [[sev(f["severity"]), el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), cls="mono"),
-               clean(f["title"], 300), chip(f["status"], "st-" + f["status"])] for f in named]
+    named = sorted((f for f in store.findings() if eid in f["entities"] or eid == f["primary_entity"] or eid in f["path"]),
+                   key=SORTS["severity"])
+    f_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), title_link(f), status_chip(f["status"])] for f in named]
     facts = el("dl", el("dt", "id"), el("dd", el("span", clean(eid, 600), cls="mono")),
                el("dt", "type"), el("dd", el("span", e["type"], cls="mono"), " ", el("span", e["domain"], cls="muted")),
                el("dt", "source"), el("dd", el("span", e["source"], cls="mono"), ", seen ", when(e["observed_at"])),
@@ -410,13 +619,14 @@ def entity(ctx, store, q):
                cls="kv facts")
     return page(ctx, store, clean(display_name(store, eid), 200), None,
                 el("p", el("span", e["type"], cls="tag"), cls="badges"), facts,
-                section("Findings that name it", table(["severity", "rule", "finding", "status"], f_rows,
+                section("Findings that name it", table(["severity", "rule", "finding", "status"], f_rows, "Findings that name this entity",
                                                        empty="No finding names this entity.")),
-                section("Attrs", table(["attr", "value"], rows, empty="The collector wrote no attr.")),
-                section("Edges out", table(["edge", "to", "gate", "source", "seen"], edge_rows("out"), empty="No edge leaves it.")),
-                section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), empty="No edge reaches it.")),
-                section("Labels", table(["label", "text"], labels), note="Text from the environment. Anyone who can label the resource chose it.")
-                if labels else None)
+                section("Attrs", table(["attr", "value"], rows, "Attrs", empty="The collector wrote no attr.")),
+                section("Edges out", table(["edge", "to", "gate", "source", "seen"], edge_rows("out"), "Edges out", empty="No edge leaves it.")),
+                section("Edges in", table(["edge", "from", "gate", "source", "seen"], edge_rows("in"), "Edges in", empty="No edge reaches it.")),
+                section("Labels", table(["label", "text"], labels, "Labels"),
+                        note="Text from the environment. Anyone who can label the resource chose it.") if labels else None,
+                crumbs=(("Overview", "/"),))
 
 
 # --- incidents -------------------------------------------------------------------------------------------
@@ -425,15 +635,18 @@ def incidents(ctx, store, q):
     rows = []
     for inc in store.incidents():
         fs = members(store, inc)
-        worst = min((SEVERITIES.index(f["severity"]) for f in fs if f["severity"] in SEVERITIES), default=3)
+        worst = min((sev_rank(f) for f in fs), default=len(SEVERITIES) - 1)
         rows.append([el("a", inc["incident_id"][:8], href=url("/incident", id=inc["incident_id"]), cls="mono"),
-                     chip(inc["status"], "st-" + inc["status"]), sev(SEVERITIES[worst]), td(str(len(fs)), "num"),
+                     status_chip(inc["status"]), sev(SEVERITIES[min(worst, len(SEVERITIES) - 1)]), td(str(len(fs)), "num"),
                      when(inc["first_seen"]), when(inc["last_seen"]),
-                     el("ul", *[el("li", ent(store, e, link=False)) for e in inc["entities"][:4]], cls="plain")])
+                     el("ul", *[el("li", ent(store, e, link=False)) for e in inc["entities"][:4]], cls="plain") if inc["entities"]
+                     else el("span", "none", cls="muted")])
     return page(ctx, store, "Incidents", "/incidents",
                 el("p", "An incident joins findings that share entities inside one window of time.", cls="lede"),
-                table(["incident", "status", "worst", "findings", "first seen", "last seen", "shared entities"], rows,
-                      empty="No incident. Incidents come from records read by `watch`; a model built from snapshots alone has none."))
+                table(["incident", "status", "worst", el("th", "findings", scope="col", cls="num"), "first seen", "last seen",
+                       "shared entities"], rows, "Incidents",
+                      empty="No incident. Incidents come from records read by `watch`; a model built from snapshots alone has none."),
+                coverage=True)
 
 
 def incident(ctx, store, q):
@@ -441,41 +654,45 @@ def incident(ctx, store, q):
     if not inc:
         raise NotFound("no incident has this ID")
     fs = members(store, inc)
-    f_rows = [[sev(f["severity"]), el("a", f["rule_id"], href=url("/finding", id=f["finding_id"]), cls="mono"),
-               clean(f["title"], 300), chip(f["status"], "st-" + f["status"]), when(f["first_seen"])] for f in fs]
+    by_id = {f["finding_id"]: f for f in fs}
+    f_rows = [[sev(f["severity"]), rule_link(f["rule_id"]), title_link(f), status_chip(f["status"]), when(f["first_seen"])]
+              for f in sorted(fs, key=SORTS["first_seen"])]
     in_findings = {e for f in fs for e in f["events"]}
     t_rows = []
     for ev in timeline(store, inc):
         ua = ev["attrs"].get("user_agent")
-        t_rows.append([when(ev["time"]), el("span", clean(ev["action"], 200), cls="mono"),
-                       ent(store, ev["actor"]) if ev["actor"] else chip("unresolved", "noteval"),
-                       el("ul", *[el("li", ent(store, t)) for t in ev["targets"][:4]], cls="plain"), ev["outcome"],
-                       el("span", ev["source"], cls="mono"),
-                       el("span", "in a finding" if ev["event_id"] in in_findings else "same actor, same window", cls="muted small"),
-                       el("span", clean(ua, 200), cls="muted small") if ua else ""])
+        why = "in a finding" if ev["event_id"] in in_findings else "same actor, same window"
+        t_rows.append([el("div", when(ev["time"]), el("div", why, ", from ", el("span", ev["source"], cls="mono"), cls="muted small")),
+                       el("div", el("span", clean(ev["action"], 200), cls="mono"),
+                          el("div", "user agent: ", clean(ua, 200), cls="muted small ua") if ua else None),
+                       ev["outcome"],
+                       ent(store, ev["actor"]) if ev["actor"] else chip("actor not resolved", "noteval"),
+                       el("ul", *[el("li", ent(store, t)) for t in ev["targets"][:4]], cls="plain")])
     p = respond.plan(store, inc)
     steps = []
-    for n, step in enumerate(p["steps"], 1):
+    for step in p["steps"]:
         r = respond.render(step)
+        because = [finding_link(by_id[fid]) if fid in by_id else el("span", fid[:8], cls="mono") for fid in step.get("because", [])]
         steps.append(el("li", el("div", el("span", step["action_id"], cls="mono verb"), " ", respond.CATALOG[step["action_id"]]["summary"]),
-                        el("div", "because of ", join([el("a", fid[:8], href=url("/finding", id=fid), cls="mono") for fid in step.get("because", [])], ", "),
-                           cls="muted small"),
-                        el("pre", pre("\n".join("$ " + c for c in r["commands"]))),
-                        el("pre", pre(r["manifest"])) if r["manifest"] else None,
-                        el("div", r["note"], cls="why")))
+                        el("div", "because of ", join(because, ", "), cls="muted small"),
+                        el("p", el("span", "Read first: ", cls="verb"), r["note"], cls="caution") if r["note"] else None,
+                        el("pre", *[el("code", pre(c), cls="cmd") for c in r["commands"]]),
+                        el("pre", pre(r["manifest"])) if r["manifest"] else None))
     refused = [el("li", "refused ", el("span", clean(r["action_id"], 100), cls="mono"), ": ", clean(r["reason"], 600)) for r in p["refused"]]
-    plan = [el("p", chip("dry run", "noteval"), " Nothing has been executed. These are commands for a person to read and run.", cls="lede"),
+    plan = [el("p", chip("dry run"), " Nothing has been executed. These are commands for a person to read and run.", cls="lede"),
             el("ol", *steps, cls="steps") if steps else el("p", "No steps: no open finding in this incident has a catalog action.", cls="empty"),
             el("ul", *refused, cls="notes") if refused else None]
     facts = el("dl", el("dt", "incident"), el("dd", el("span", inc["incident_id"], cls="mono")),
                el("dt", "window"), el("dd", when(inc["first_seen"]), " to ", when(inc["last_seen"])),
-               el("dt", "shared"), el("dd", el("ul", *[el("li", ent(store, e)) for e in inc["entities"]], cls="plain")), cls="kv facts")
+               el("dt", "shared"), el("dd", el("ul", *[el("li", ent(store, e)) for e in inc["entities"]], cls="plain")
+                                      if inc["entities"] else el("span", "none", cls="muted")), cls="kv facts")
     return page(ctx, store, f"Incident {inc['incident_id'][:8]}", "/incidents",
-                el("p", chip(inc["status"], "st-" + inc["status"]), cls="badges"), facts,
-                section("Timeline", table(["time", "action", "actor", "targets", "outcome", "source", "why here", "user agent"], t_rows),
+                el("p", status_chip(inc["status"]), " ", plural(len(fs), "finding"), cls="badges"), facts,
+                section("Timeline", table(["time", "action", "outcome", "actor", "targets"], t_rows, "Timeline"),
                         note="Records of the member findings, and every record by an entity the incident touches, inside its window."),
-                section("Findings", table(["severity", "rule", "finding", "status", "first seen"], f_rows)),
-                section("Response plan", *plan))
+                section("Findings", table(["severity", "rule", "finding", "status", "first seen"], f_rows, "Findings of this incident"),
+                        note="In the order they were first seen."),
+                section("Response plan", *plan), crumbs=(("Incidents", "/incidents"),), coverage=True)
 
 
 # --- ask ---------------------------------------------------------------------------------------------------
@@ -483,7 +700,7 @@ def incident(ctx, store, q):
 def ask_form(ctx, question="", chosen=""):
     fields = [el("label", el("span", "question"), el("textarea", question, name="question", rows="2", maxlength="1000", required=True))]
     if ctx.recorded:
-        fields.append(select("answer", "recorded answer", tuple(ctx.recorded), chosen, blank="choose one"))
+        fields.append(select("answer", "recorded answer", tuple(ctx.recorded), chosen, blank="choose one", required=True))
     fields += [el("input", type="hidden", name="token", value=ctx.token), el("button", "Ask", type="submit")]
     return el("form", *fields, method="post", action="/ask", cls="ask")
 
@@ -498,7 +715,7 @@ def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chose
                       f"The model never sees the data. Here {served}.", cls="lede")
     out = [how, ask_form(ctx, question, chosen)]
     if error:
-        out.append(section("No answer", el("p", chip("not evaluated", "noteval"), " ", error)))
+        out.append(section("No answer", el("p", error)))
     if result:
         verdict = "not evaluated" if held or result["not_evaluated"] else ("not an answer" if result["cannot_match"] else "answer")
         lines = [el("li", line) for line in held]
@@ -515,20 +732,26 @@ def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chose
             ends = f"{gap['edge']} joins " + " or ".join(f"{a} to {b}" for a, b in joins) if joins else "no collector writes this edge yet"
             lines.append(el("li", f"Not an answer: the model holds no {gap['edge']} edge from {gap['from']} to {gap['to']} ({ends}), "
                                   "so this query cannot find anything. An empty answer here does not mean none."))
-        rows = [[ent(store, r["id"]), ent(store, r["from"]) if r["from"] != r["id"] else "",
+        rows = [[ent(store, r["id"]), ent(store, r["from"]) if r["from"] != r["id"] else el("span", "itself", cls="muted"),
                  join([chip("not evaluated", "noteval"), " ", ", ".join(r["not_evaluated"])]) if r.get("not_evaluated") else ""]
                 for r in result["rows"]]
-        out.append(section("Verdict", el("p", chip(verdict, "noteval" if verdict != "answer" else "src-ok"),
-                                         " exit code the CLI would give: ", el("span", "0" if verdict == "answer" else "2", cls="mono")),
+        kind = {"answer": "src-ok", "not evaluated": "noteval", "not an answer": "verdict-none"}[verdict]
+        out.append(section("Verdict", el("p", chip(verdict, kind), " exit code the CLI would give: ",
+                                         el("span", "0" if verdict == "answer" else "2", cls="mono", id="exit-code")),
                            el("ul", *lines, cls="notes") if lines else None))
-        out.append(section("Rows", table(["entity", "reached from", ""], rows,
-                                         empty="No rows." if not gap else "Nothing to list: the query cannot match."),
-                           el("p", "Stopped at the limit.", cls="muted") if result["truncated"] else None))
+        whole = verdict == "answer"
+        listing = table(["result", "from", "marks"], rows, "Rows of the answer",
+                        empty="No rows." if not gap else "Nothing to list: the query cannot match.")
+        out.append(section("Rows" if whole else "Rows (incomplete)",
+                           el("p", "These rows are not an answer to act on: read the verdict above first.", cls="lede") if not whole and rows else None,
+                           listing if whole else el("div", listing, cls="incomplete"),
+                           el("p", "Stopped at the limit.", cls="muted") if result["truncated"] else None, id="rows"))
         out.append(section("Query", el("p", "Written by ", el("span", clean(result.get("served_by") or "no model", 100), cls="mono"),
                                        ", checked and run read-only."),
                            el("pre", pre(json.dumps(result["query"], indent=2, sort_keys=True))),
-                           el("p", clean(result.get("note", ""), 500), cls="why") if result.get("note") else None))
-    return page(ctx, store, "Ask", "/ask", *out)
+                           el("p", el("span", "The model's own note, not checked: ", cls="verb"), clean(result.get("note", ""), 500),
+                              cls="why muted") if result.get("note") else None))
+    return page(ctx, store, "Ask", "/ask", *out, coverage=True)
 
 
 def ask_post(ctx, store, form):
