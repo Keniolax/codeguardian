@@ -178,3 +178,23 @@ edge = "owns"
 dir = "out"
 to = ["entra_application", "service_principal"]
 where = [{ attr = "privileged_roles", op = "nonempty" }]
+
+# Slice 6. GitHub Actions workflows can sign in as an application that holds a privileged
+# Entra ID role (through its service principals, slice 5's list), and no required status
+# check or environment rule holds them back. The gate is slice 4's: only "closed" closes
+# the hop, so a trust whose protection was not evaluated stays on the path, with a note.
+[[rule]]
+id = "PATH-ENTRA-002"
+version = 1
+kind = "path"
+severity = "critical"
+title = "GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application that holds a privileged role"
+frameworks = []
+start = "repository"
+
+[[rule.hops]]
+edge = "deploys_to"
+dir = "out"
+to = "entra_application"
+edge_where = [{ attr = "gate", op = "ne", value = "closed" }]
+where = [{ attr = "privileged_roles", op = "nonempty" }]

@@ -25,11 +25,12 @@ from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
+from codeguardian.v2.ask import sources as ask_sources
 from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, NOT_LISTED, ROLES_ATTRS,
                                     SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
-from v2_helpers import ENTRA, NOW, SNAPSHOT_AT, decisions
+from v2_helpers import ENTRA, GITHUB, NOW, SNAPSHOT_AT, decisions
 
 
 def G(tail):
@@ -48,6 +49,10 @@ CUSTOM = G("9001")
 LATER = "2026-11-14T10:00:00Z"
 V1 = "codeguardian.entra-export/v1"
 ENTRA_V1 = ENTRA.parent / "export-v1.json"
+V2, V3 = "codeguardian.entra-export/v2", "codeguardian.entra-export/v3"
+ENTRA_V2 = ENTRA.parent / "export-v2.json"
+# What slice 6 reads of an application, which a v1 or v2 file does not hold.
+FEDERATION_ATTRS = ("federated_credentials", "github_trust", "github_trust_outside")
 SP_TYPE = "#microsoft.graph.servicePrincipal"
 MEMBER_LISTS_NOTE = (f"group \"tier0-admins\" ({G('c1')}) holds Privileged Authentication Administrator; Microsoft Graph"
                      " v1.0 member lists may leave out service principals, so a service principal may hold them through"
@@ -157,10 +162,21 @@ def test_a_v1_file_names_each_group_that_holds_a_role_and_a_v2_file_does_not(tmp
     pipe.snapshot(entra=ENTRA_V1, at=SNAPSHOT_AT)
     assert notes(v1, "POST-ENTRA-005", TENANT) == [MEMBER_LISTS_NOTE]
     # Control: the same tenant as a v2 file. Nothing else differs between the two formats.
-    v2, _ = built(tmp_path)
+    assert json.loads(ENTRA_V2.read_text())["format"] == V2
+    v2, pipe = model()
+    pipe.snapshot(entra=ENTRA_V2, at=SNAPSHOT_AT)
     assert opened(v2, "POST-ENTRA-005") == []
     assert {e["id"]: e["attrs"] for e in v1.entities() if e["id"] != TENANT} == \
         {e["id"]: e["attrs"] for e in v2.entities() if e["id"] != TENANT}
+    # A v3 file adds each application's federated credentials, and nothing else (slice 6).
+    v3, _ = built(tmp_path)
+    assert fx()["format"] == V3 and opened(v3, "POST-ENTRA-005") == []
+
+    def but_federation(store):
+        return {e["id"]: {k: v for k, v in e["attrs"].items() if k not in FEDERATION_ATTRS}
+                for e in store.entities() if e["id"] != TENANT}
+
+    assert but_federation(v2) == but_federation(v3)
     assert {k: v for k, v in tenant(v1).items() if k != "not_evaluated"} == \
         {k: v for k, v in tenant(v2).items() if k != "not_evaluated"}
     assert sorted((x["type"], x["src"], x["dst"]) for x in v1.edges()) == \
@@ -755,8 +771,22 @@ def test_groups_that_are_members_of_each_other_end_the_walk(tmp_path):
 
 MALFORMED = {
     "not-the-format": lambda d: d.update(format="codeguardian.entra-export/v0"),
-    "a-later-format": lambda d: d.update(format="codeguardian.entra-export/v3"),
-    "both-formats-in-a-list": lambda d: d.update(format=[V1, "codeguardian.entra-export/v2"]),
+    "a-later-format": lambda d: d.update(format="codeguardian.entra-export/v4"),
+    "both-formats-in-a-list": lambda d: d.update(format=[V1, V3]),
+    # Slice 6: a v3 file holds each application's federated credentials, in the form Graph gives.
+    "federated-credentials-missing": lambda d: d["applications"][0].pop("federated_credentials"),
+    "federated-credentials-an-object": lambda d: d["applications"][0].update(federated_credentials={"value": []}),
+    "federated-credentials-an-error-and-more": lambda d: d["applications"][0].update(
+        federated_credentials={"Error": {"Code": "x"}, "value": []}),
+    "a-federated-credential-not-an-object": lambda d: d["applications"][0].update(federated_credentials=["x"]),
+    "a-federated-credential-name-not-text": lambda d: d["applications"][0]["federated_credentials"][0].update(name=7),
+    "a-federated-credential-with-no-issuer": lambda d: d["applications"][0]["federated_credentials"][0].pop("issuer"),
+    "a-federated-credential-subject-a-list": lambda d: d["applications"][0]["federated_credentials"][0].update(
+        subject=["repo:example-org/web-frontend:pull_request"]),
+    "a-federated-credential-audiences-a-text": lambda d: d["applications"][0]["federated_credentials"][0].update(
+        audiences="api://AzureADTokenExchange"),
+    "a-federated-credential-audience-not-text": lambda d: d["applications"][0]["federated_credentials"][0].update(
+        audiences=[None]),
     "organization-without-an-id": lambda d: d["organization"].pop("id"),
     "a-list-not-collected": lambda d: d.pop("role_assignments"),
     "a-list-not-a-list": lambda d: d.update(users={}),
@@ -888,18 +918,27 @@ def test_entra_source_line_names_what_the_export_does_not_read(tmp_path):
     (line,) = [line for line in render.sources(store, NOW) if "entra.state" in line]
     never = ("Azure RBAC role assignments", "eligible role assignments (Privileged Identity Management)",
              "sign-in and audit logs", "each user's authentication methods", "administrative unit membership",
-             "the permissions of custom directory roles")
+             "the permissions of custom directory roles", "federated identity credentials of managed identities")
     v1_only = "Microsoft Graph v1.0 member lists may leave them out"
     for item in never:
         assert render.safe(item) in line, item
     # A v2 file holds the service principals among each group's members; only a v1 file says
-    # that its member lists may leave them out.
+    # that its member lists may leave them out. A v3 file holds each application's federated
+    # credentials; a v1 or v2 file says that it does not (slice 6).
+    before_v3 = "federated identity credentials of applications: this file was written before the export read them"
     assert render.safe(v1_only) not in line and "member lists" not in line
+    assert render.safe(before_v3) not in line and "credentials of applications" not in line
     v1, pipe = model()
     pipe.snapshot(entra=ENTRA_V1, at=SNAPSHOT_AT)
     (line,) = [line for line in render.sources(v1, NOW) if "entra.state" in line]
-    for item in (*never, v1_only):
+    for item in (*never, v1_only, before_v3):
         assert render.safe(item) in line, item
+    v2, pipe = model()
+    pipe.snapshot(entra=ENTRA_V2, at=SNAPSHOT_AT)
+    (line,) = [line for line in render.sources(v2, NOW) if "entra.state" in line]
+    for item in (*never, before_v3):
+        assert render.safe(item) in line, item
+    assert render.safe(v1_only) not in line
     # Control: a model with no Entra ID snapshot says it never ran.
     assert "source entra.state: NEVER RUN." in "\n".join(render.sources(Store(), NOW))
 
@@ -931,6 +970,7 @@ SECRET_HINT, KEY_TEXT = "Xk9", "MIIBexamplecertificatekeytext"
 
 
 MEMBERS, CAST = "groups/{}/members", "groups/{}/members/microsoft.graph.servicePrincipal"
+FEDERATED = "applications/{}/federatedIdentityCredentials"
 
 
 def az(path):
@@ -980,6 +1020,11 @@ def az_plan(data):
             value = e["owners"]
             plan[az(path.format(e[inner]["id"]))] = az_error(value["Error"]["Code"]) if "Error" in value else \
                 page([{**r, "displayName": "not kept"} for r in value])
+    # Each entry as the v1.0 reference shows it, with the fields the export does not keep.
+    for e in data["applications"]:
+        value = e["federated_credentials"]
+        plan[az(FEDERATED.format(e["application"]["id"]))] = az_error(value["Error"]["Code"]) if "Error" in value else \
+            page([{**c, "@odata.id": "not kept", "id": G(f"1{n}"), "description": "not kept"} for n, c in enumerate(value)])
     # Graph v1.0 as measured on a real tenant on 2026-12-07: a member list leaves service
     # principals out, and the cast call gives them, in entries with no @odata.type.
     for e in data["groups"]:
@@ -1016,10 +1061,11 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value(tmp_
                                        " as not evaluated\n")
     _only_listed_gets(fake_az.log())
     written = json.loads((out / "entra.json").read_text())
-    # Nine lists and policies, then each member and owner list, and the service principals among
-    # the members of the one group whose member list was read.
-    assert len(fake_az.log()) == 9 + 2 + 1 + 3 + 5
-    assert written["format"] == "codeguardian.entra-export/v2"
+    # Nine lists and policies, then each member and owner list, the service principals among
+    # the members of the one group whose member list was read, and the federated credentials
+    # of each application.
+    assert len(fake_az.log()) == 9 + 2 + 1 + 3 + 5 + 3
+    assert written["format"] == V3
     group(written, "all-staff")["members"]["Error"]["Message"] = error()["Error"]["Message"]
     assert written == data
     text = (out / "entra.json").read_text()
@@ -1331,7 +1377,7 @@ def test_service_principal_members_are_read_by_their_own_call_and_typed(tmp_path
     assert json.loads(plan[az(CAST.format(G("c1")))]["stdout"])["value"] == [{"id": G("f4"), "displayName": "not kept"}]
     path = exported(tmp_path, fake_az, plan)
     written = json.loads(path.read_text())
-    assert written["format"] == "codeguardian.entra-export/v2"
+    assert written["format"] == V3
     assert group(written, "tier0-admins")["members"] == [{"id": G("f4"), "@odata.type": SP_TYPE}]
     store, pipe = model()
     pipe.snapshot(entra=path, at=SNAPSHOT_AT)
@@ -1908,7 +1954,8 @@ APP_EMPTY = {"find": "entra_application", "where": [{"attr": "privileged_roles",
 def _ci_runner_app(data):
     """An application for ci-runner, whose service principal holds its role through tier0-admins."""
     data["applications"].append({"application": {"id": G("d4"), "appId": G("e4"), "displayName": "ci-runner-app",
-                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": []})
+                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": [],
+                                 "federated_credentials": []})
 
 
 def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_query_for_applications(
@@ -1933,7 +1980,8 @@ def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_que
 def _unused_app(data):
     """An application that no service principal in the snapshot joins: it holds no role."""
     data["applications"].append({"application": {"id": G("d9"), "appId": G("e9"), "displayName": "unused-app",
-                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": []})
+                                                 "passwordCredentials": [], "keyCredentials": []}, "owners": [],
+                                 "federated_credentials": []})
 
 
 UNUSED_APP = f"entra:entra_application:{G('d9')}"
@@ -2992,3 +3040,556 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     assert [n for n in notes(store, "POST-ENTRA-005", TENANT) if "role definition" in n] == [
         unlisted_note(G("b2")), unlisted_note(G("f1"))]
     assert (BOB, DEPLOY_APP) in paths(store)
+
+
+# --- slice 6: the trust from a GitHub Actions workflow to an application ---------------------------
+
+ISSUER, AUDIENCE = "https://token.actions.githubusercontent.com", "api://AzureADTokenExchange"
+GH_ORG = "example-org"
+GH_PAY, GH_WEB, GH_DOCS = (f"github:repository:{GH_ORG}/{n}" for n in ("payments-api", "web-frontend", "docs-site"))
+# The repository segment of each, in the form the repository uses (fixtures/github/export.json).
+PAY_SUB, WEB_SUB, DOCS_SUB = (f"repo:{GH_ORG}@9001/payments-api@7001", f"repo:{GH_ORG}/web-frontend",
+                              f"repo:{GH_ORG}@9001/docs-site@7003")
+NEVER_GITHUB = "note: source github.state: NEVER RUN. Nothing from it is in the model; findings do not cover it."
+
+
+def cred(subject, name="test-credential", issuer=ISSUER, audiences=(AUDIENCE,)):
+    return {"name": name, "issuer": issuer, "subject": subject, "audiences": list(audiences)}
+
+
+def creds_of(name, *credentials):
+    """An edit: the application's federated credentials become these."""
+    def edit(data):
+        app(data, name)["federated_credentials"] = list(credentials)
+    return edit
+
+
+def federated(tmp_path, edit=None, github=True, at=SNAPSHOT_AT):
+    """A model that holds the Entra ID fixture, after an edit, and the GitHub fixture."""
+    data = fx()
+    if edit:
+        edit(data)
+    path = tmp_path / "entra-federated.json"
+    path.write_text(json.dumps(data))
+    store, pipe = model()
+    pipe.snapshot(entra=path, github=GITHUB if github else None, at=at)
+    return store, pipe
+
+
+def deploys(store, application=None):
+    """(repository, application) -> the attrs of the deploys_to edge, for edges to applications."""
+    return {(e["src"], e["dst"]): e["attrs"] for e in store.edges(etype="deploys_to")
+            if store.entity(e["dst"])["type"] == "entra_application" and application in (None, e["dst"])}
+
+
+def deploy_paths(store):
+    return sorted(tuple(f["path"]) for f in store.findings(status="open", rule_id="PATH-ENTRA-002"))
+
+
+def test_fixture_credentials_open_path_entra_002_on_each_case_and_not_on_its_control(tmp_path):
+    store, _ = federated(tmp_path)
+    assert {k: v["gate"] for k, v in deploys(store).items()} == {
+        (GH_WEB, DEPLOY_APP): "open", (GH_DOCS, DOCS_APP): "open", (GH_PAY, REPORTS_APP): "closed"}
+    # web-frontend: its default branch, on which no status check is required. docs-site: pull requests.
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)]
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][0] == GH_WEB]
+    assert f["severity"] == "critical" and f["primary_entity"] == DEPLOY_APP
+    assert f["notes"] == [f"the trust subject StringEquals:{WEB_SUB}:ref:refs/heads/main admits main, the default branch"
+                          f" of {GH_ORG}/web-frontend, and no ruleset or branch protection requires a status check on it"]
+    # Control: payments-api's default branch requires a status check, so that edge is closed
+    # and reports-app, which holds a privileged role, is on no path.
+    assert store.entity(REPORTS_APP)["attrs"]["privileged_roles"] == ["Cloud Application Administrator"]
+    assert deploys(store)[(GH_PAY, REPORTS_APP)]["closed_by"] == [
+        f"the trust subject StringEquals:{PAY_SUB}:ref:refs/heads/main admits main, the default branch of"
+        f" {GH_ORG}/payments-api, and a status check is required on it"]
+    # The edges are the linker's, between the declared pair, and nothing is outside the model.
+    assert {e["source"] for e in store.edges(etype="deploys_to")} == {"link"}
+    assert ("repository", "entra_application") in EDGE_MEANINGS["deploys_to"][1]
+    assert all(store.entity(a)["attrs"]["github_trust_outside"] == [] for a in ROLE_APPS)
+    assert opened(store, "POST-ENTRA-006") == [] and opened(store, "POST-ENTRA-005") == []
+
+
+def test_the_same_trust_to_an_application_that_holds_no_privileged_role_opens_no_path(tmp_path):
+    def edit(data):
+        data["role_assignments"].remove(assignment(data, G("f1"), APP_ADMIN))
+    store, _ = federated(tmp_path, edit)
+    assert store.entity(DEPLOY_APP)["attrs"]["privileged_roles"] == []
+    assert deploys(store)[(GH_WEB, DEPLOY_APP)]["gate"] == "open"
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+
+
+# case -> (subject, repository, the edge's gate, its triggers, whether the path opens)
+SUBJECTS = {
+    "pull-request": (f"{WEB_SUB}:pull_request", GH_WEB, "open", [("pull_request", None, "open")], True),
+    "default-branch-with-no-check": (f"{WEB_SUB}:ref:refs/heads/main", GH_WEB, "open", [("branch", "main", "open")], True),
+    "default-branch-with-a-check": (f"{PAY_SUB}:ref:refs/heads/main", GH_PAY, "closed", [("branch", "main", "closed")],
+                                    False),
+    "another-branch": (f"{WEB_SUB}:ref:refs/heads/release", GH_WEB, "not evaluated",
+                       [("branch", "release", "not evaluated")], True),
+    "a-tag": (f"{WEB_SUB}:ref:refs/tags/v1", GH_WEB, "not evaluated", [("tag", "v1", "not evaluated")], True),
+    "environment-with-reviewers": (f"{PAY_SUB}:environment:production", GH_PAY, "closed",
+                                   [("environment", "production", "closed")], False),
+    "environment-with-no-rule": (f"{PAY_SUB}:environment:staging", GH_PAY, "open", [("environment", "staging", "open")],
+                                 True),
+    "environment-that-does-not-exist": (f"{PAY_SUB}:environment:nowhere", GH_PAY, "open",
+                                        [("environment", "nowhere", "open")], True),
+    # Entra ID matches case-sensitively; whether GitHub writes the claim in this case is not read.
+    "another-letter-case": (f"repo:Example-Org/web-frontend:ref:refs/heads/main", GH_WEB, "not evaluated",
+                            [("branch", "main", "not evaluated")], True),
+    # The reference's own text for a pull request, which is not GitHub's claim (pull_request).
+    "pull-request-with-a-hyphen": (f"{WEB_SUB}:pull-request", GH_WEB, "not evaluated", [("other", None, "not evaluated")],
+                                   True),
+}
+
+
+@pytest.mark.parametrize("case", sorted(SUBJECTS))
+def test_a_federated_credential_subject_is_read_as_a_trust_subject_of_slice_4(tmp_path, case):
+    subject, repo, gate, triggers, opens = SUBJECTS[case]
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(subject)))
+    (((src, dst), attrs),) = deploys(store, DEPLOY_APP).items()
+    assert (src, dst, attrs["gate"], attrs["via"]) == (repo, DEPLOY_APP, gate, "github-oidc")
+    assert [(t["trigger"], t["ref"], t["gate"]) for t in attrs["triggers"]] == triggers
+    assert attrs["subjects"] == [f"StringEquals:{subject}"]
+    assert ((repo, DEPLOY_APP) in deploy_paths(store)) is opens
+    # A gate that is not open says why in the finding, or closes the path.
+    if gate == "not evaluated":
+        (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
+        assert f["notes"] == attrs["not_evaluated"] and len(f["notes"]) == 1
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [] and opened(store, "POST-ENTRA-005") == []
+
+
+def test_a_subject_with_a_wildcard_is_read_as_text_and_admits_nothing(tmp_path):
+    # Entra ID reads no wildcard in a credential, and git refuses * in a branch name.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:ref:refs/heads/*")))
+    assert deploys(store, DEPLOY_APP) == {}
+    # Control: the same text without the wildcard.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:ref:refs/heads/main")))
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_WEB, DEPLOY_APP)]
+
+
+def test_the_issuer_with_a_slash_at_its_end_is_read_as_githubs(tmp_path):
+    # The reference's command-line example writes the issuer that way.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", issuer=ISSUER + "/")))
+    assert deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]["gate"] == "open"
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == []
+
+
+OTHER_ISSUERS = {
+    "a-kubernetes-cluster": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE",
+    "gitlab": "https://gitlab.com",
+    "githubs-in-another-case": "https://Token.Actions.GithubUserContent.com",
+    "githubs-with-two-path-parts": ISSUER + "/example-inc/more",
+    "githubs-with-a-path-and-a-slash": ISSUER + "/example-inc/",
+    "a-github-enterprise-server": "https://github.example.com/_services/token",
+    "a-github-tenant-on-ghe-com": "https://token.actions.example.ghe.com",
+    "githubs-without-its-scheme": "token.actions.githubusercontent.com",
+    "two-slashes": ISSUER + "//",
+}
+
+
+@pytest.mark.parametrize("case", sorted(OTHER_ISSUERS))
+def test_a_credential_of_another_issuer_is_kept_and_noted_and_makes_no_edge(tmp_path, case):
+    issuer = OTHER_ISSUERS[case]
+    other = cred(f"{WEB_SUB}:pull_request", name="other", issuer=issuer)
+    store, _ = federated(tmp_path, creds_of("deploy-bot", other))
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    note = (f"federated credential 'other': its issuer {issuer!r} is not the issuer of GitHub.com, so who it admits was"
+            " not evaluated")
+    assert attrs["federated_credentials"] == [other] and attrs["not_evaluated"] == [note]
+    assert attrs["github_trust"] == [] and attrs["github_trust_outside"] == [] and deploys(store, DEPLOY_APP) == {}
+    assert f"\"deploy-bot\" ({G('d1')}): {note}" in notes(store, "POST-ENTRA-005", TENANT)
+    # Control: the same credential with GitHub's issuer admits the pull requests of web-frontend.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", name="other")))
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_WEB, DEPLOY_APP)] and opened(store, "POST-ENTRA-005") == []
+
+
+ENTERPRISE_NOTE = ("federated credential 'test-credential': its issuer is GitHub's for the enterprise 'example-inc'; whether"
+                   " the tokens of a repository carry that issuer is not in the GitHub export")
+
+
+def test_githubs_issuer_for_an_enterprise_keeps_the_edge_and_an_open_gate_becomes_not_evaluated(tmp_path):
+    # An enterprise can have GitHub write its slug into the iss claim (GitHub's reference).
+    issuer = ISSUER + "/example-inc"
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", issuer=issuer)))
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "not evaluated" and attrs["reasons"] == [] and ENTERPRISE_NOTE in attrs["not_evaluated"]
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [ENTERPRISE_NOTE]
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
+    assert ENTERPRISE_NOTE in f["notes"]
+    # A closed gate stays closed.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{PAY_SUB}:ref:refs/heads/main", issuer=issuer)))
+    attrs = deploys(store, DEPLOY_APP)[(GH_PAY, DEPLOY_APP)]
+    assert attrs["gate"] == "closed" and attrs["not_evaluated"] == [ENTERPRISE_NOTE]
+    assert (GH_PAY, DEPLOY_APP) not in deploy_paths(store)
+    # Control: the same credential with the default issuer. The gate is open and nothing is noted.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request")))
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "open" and attrs["not_evaluated"] == []
+
+
+def audience_note(text):
+    return (f"federated credential 'test-credential': its audiences {text!r} are not {AUDIENCE} alone; which workflows ask"
+            " GitHub for a token with them was not evaluated")
+
+
+OTHER_AUDIENCES = {"another": (["api://custom"], "api://custom"), "two": ([AUDIENCE, "api://custom"], f"{AUDIENCE}, api://custom"),
+                   "none": ([], ""), "another-case": ([AUDIENCE.lower()], AUDIENCE.lower())}
+
+
+@pytest.mark.parametrize("case", sorted(OTHER_AUDIENCES))
+def test_another_audience_keeps_the_edge_and_an_open_gate_becomes_not_evaluated(tmp_path, case):
+    audiences, shown = OTHER_AUDIENCES[case]
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", audiences=audiences)))
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "not evaluated" and attrs["reasons"] == []
+    assert audience_note(shown) in attrs["not_evaluated"]
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [audience_note(shown)]
+    # A workflow can ask for any audience, so the path stays, with the note.
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
+    assert audience_note(shown) in f["notes"]
+    # Control: the audience Entra ID names. The gate is open and nothing is noted.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request")))
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "open" and attrs["not_evaluated"] == []
+
+
+def test_another_audience_does_not_open_a_closed_gate(tmp_path):
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{PAY_SUB}:ref:refs/heads/main", audiences=["api://custom"])))
+    attrs = deploys(store, DEPLOY_APP)[(GH_PAY, DEPLOY_APP)]
+    assert attrs["gate"] == "closed" and attrs["not_evaluated"] == [audience_note("api://custom")]
+    assert (GH_PAY, DEPLOY_APP) not in deploy_paths(store)
+
+
+NO_SUBJECT_NOTE = ("federated credential 'test-credential' has no subject (it may match claims by an expression, which the"
+                   " export does not read), so which workflows it admits was not evaluated")
+
+
+def _no_subject(key):
+    c = cred(None)
+    if not key:
+        del c["subject"]
+    return c
+
+
+@pytest.mark.parametrize("case", ["null", "no-key"])
+def test_a_credential_with_no_subject_is_not_refused_and_every_repository_gets_an_edge_not_evaluated(tmp_path, case):
+    # The beta reference: a credential that matches claims by an expression has a null subject.
+    c = _no_subject(case == "null")
+    store, _ = federated(tmp_path, creds_of("deploy-bot", c))
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    assert attrs["federated_credentials"] == [cred(None)] and attrs["not_evaluated"] == [NO_SUBJECT_NOTE]
+    edges = deploys(store, DEPLOY_APP)
+    assert sorted(src for src, _ in edges) == sorted([GH_PAY, GH_WEB, GH_DOCS])
+    for e in edges.values():
+        assert (e["gate"], e["not_evaluated"], e["reasons"], e["closed_by"]) == ("not evaluated", [NO_SUBJECT_NOTE], [], [])
+        assert e["triggers"] == [{"trigger": "other", "ref": None, "gate": "not evaluated"}]
+    assert [p for p in deploy_paths(store) if p[1] == DEPLOY_APP] == [(GH_DOCS, DEPLOY_APP), (GH_PAY, DEPLOY_APP),
+                                                                       (GH_WEB, DEPLOY_APP)]
+    # What it admits outside the model is named too.
+    outside = "any repository (federated credential 'test-credential' has no subject)"
+    assert attrs["github_trust_outside"] == [outside] and opened(store, "POST-ENTRA-006") == [DEPLOY_APP]
+    # The finding carries the application's own note, then what the trust admits.
+    assert notes(store, "POST-ENTRA-006", DEPLOY_APP) == [
+        NO_SUBJECT_NOTE, f"its federated credentials admit GitHub Actions of {outside}"]
+    # Control: the application with no credential at all.
+    store, _ = federated(tmp_path, creds_of("deploy-bot"))
+    assert deploys(store, DEPLOY_APP) == {} and store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"] == []
+
+
+def test_a_credential_with_no_subject_beside_one_that_was_read(tmp_path):
+    # A subject that was read opens the gate; one that closes it does not close what the other may admit.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", name="read"),
+                                            cred(f"{PAY_SUB}:ref:refs/heads/main", name="closed"), cred(None)))
+    edges = deploys(store, DEPLOY_APP)
+    assert {src: e["gate"] for (src, _), e in edges.items()} == {GH_WEB: "open", GH_PAY: "not evaluated",
+                                                                GH_DOCS: "not evaluated"}
+    web = edges[(GH_WEB, DEPLOY_APP)]
+    assert web["triggers"] == [{"trigger": "pull_request", "ref": None, "gate": "open"},
+                               {"trigger": "other", "ref": None, "gate": "not evaluated"}]
+    assert web["not_evaluated"] == [NO_SUBJECT_NOTE] and len(web["reasons"]) == 1
+    pay = edges[(GH_PAY, DEPLOY_APP)]
+    assert len(pay["closed_by"]) == 1 and pay["not_evaluated"] == [NO_SUBJECT_NOTE]
+    # Control: without the credential that has no subject, the closed gate is closed.
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", name="read"),
+                                            cred(f"{PAY_SUB}:ref:refs/heads/main", name="closed")))
+    assert {src: e["gate"] for (src, _), e in deploys(store, DEPLOY_APP).items()} == {GH_WEB: "open", GH_PAY: "closed"}
+
+
+def test_a_subject_in_another_form_marks_every_repository_as_slice_4_does(tmp_path):
+    subject = "repository_owner_id:9001:repository_id:7002"
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(subject)))
+    edges = deploys(store, DEPLOY_APP)
+    assert sorted(src for src, _ in edges) == sorted([GH_PAY, GH_WEB, GH_DOCS])
+    assert all(e["gate"] == "not evaluated" for e in edges.values())
+    assert store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"] == [
+        f"subjects in a form the collector does not read (StringEquals:{subject})"]
+
+
+OUTSIDE = {
+    "a-repository-not-in-the-model": (f"repo:{GH_ORG}/agent-infra:ref:refs/heads/main",
+                                      f"{GH_ORG}/agent-infra, a repository the GitHub model does not hold"),
+    "a-repository-of-another-owner": ("repo:other-org/tools:pull_request",
+                                      "other-org/tools, a repository the GitHub model does not hold"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(OUTSIDE))
+def test_a_repository_the_github_model_does_not_hold_makes_no_edge_and_is_named(tmp_path, case):
+    subject, named = OUTSIDE[case]
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(subject)))
+    assert deploys(store, DEPLOY_APP) == {}
+    outside = f"{named} (StringEquals:{subject})"
+    assert store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"] == [outside]
+    assert opened(store, "POST-ENTRA-006") == [DEPLOY_APP]
+    (f,) = store.findings(status="open", rule_id="POST-ENTRA-006")
+    assert f["severity"] == "medium" and f["notes"] == [f"its federated credentials admit GitHub Actions of {outside}"]
+    # Control: a later snapshot whose credential names a repository the model holds.
+    data = fx()
+    creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request"))(data)
+    store, pipe = federated(tmp_path, creds_of("deploy-bot", cred(subject)))
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    assert opened(store, "POST-ENTRA-006") == [] and list(deploys(store, DEPLOY_APP)) == [(GH_WEB, DEPLOY_APP)]
+
+
+OUTSIDE_ASK = {"find": "entra_application", "where": [{"attr": "github_trust_outside", "op": "nonempty"}]}
+
+
+def test_what_a_trust_admits_outside_the_model_is_not_known_while_github_never_ran(tmp_path, capsys):
+    edit = creds_of("deploy-bot", cred(f"repo:{GH_ORG}/agent-infra:ref:refs/heads/main"))
+    data = fx()
+    edit(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    code, lines, rows = ask_entra(tmp_path, capsys, db, OUTSIDE_ASK)
+    # deploy-bot, reports-app and docs-sync each hold a GitHub credential, so none is known.
+    assert code == 2 and NEVER_GITHUB in lines and held_line(3, "entra_application", "github_trust_outside") in lines
+    assert sorted(rows) == sorted(ask_row(a, "github_trust_outside") for a in ROLE_APPS)
+    store, _ = federated(tmp_path, edit, github=False)
+    assert all(store.entity(a)["attrs"]["github_trust_outside"] is None for a in ROLE_APPS)
+    assert opened(store, "POST-ENTRA-006") == [] and deploys(store) == {}
+    # An application with no GitHub credential admits nothing, whatever the model holds.
+    store, _ = federated(tmp_path, creds_of("deploy-bot"), github=False)
+    assert store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"] == []
+    # Control: with GitHub in the model the filter is answered.
+    store, _ = federated(tmp_path, edit)
+    assert marked(store, OUTSIDE_ASK) == {DEPLOY_APP: []}
+
+
+def test_an_edge_to_an_application_rests_on_the_entra_and_github_collectors(tmp_path, capsys):
+    assert edge_sources("deploys_to", [("repository", "entra_application")]) == ("entra.state", "github.state")
+    # Control: the edge to a role still rests on the AWS collector, and not on Entra ID.
+    assert edge_sources("deploys_to", [("repository", "iam_role")]) == ("aws.state", "github.state")
+    walk = {"find": "entra_application", "related": [{"edge": "deploys_to", "dir": "in"}]}
+    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA, SNAPSHOT_AT)), walk)
+    assert code == 2 and NEVER_GITHUB in lines and not any("aws.state" in x for x in lines)
+    # A walk out of a repository rests on the collector of each type it can reach: with no
+    # "to" type both, and with one only that type's.
+    out = {"edge": "deploys_to", "dir": "out"}
+    assert ask_sources({"find": "repository", "where": [], "related": [out]}) == ["aws.state", "github.state", "entra.state"]
+    assert ask_sources({"find": "repository", "where": [], "related": [{**out, "to": "iam_role"}]}) == [
+        "aws.state", "github.state"]
+    assert ask_sources({"find": "repository", "where": [], "related": [{**out, "to": "entra_application"}]}) == [
+        "github.state", "entra.state"]
+
+
+def test_credentials_that_could_not_be_read_keep_the_edges_they_last_gave_not_evaluated(tmp_path):
+    store, pipe = federated(tmp_path)
+    before = deploys(store)[(GH_WEB, DEPLOY_APP)]
+    data = fx()
+    app(data, "deploy-bot")["federated_credentials"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="unread.json")
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    assert (attrs["federated_credentials"], attrs["github_trust"], attrs["github_trust_outside"]) == (None, None, None)
+    assert attrs["not_evaluated"] == ["its federated credentials: not read (Authorization_RequestDenied); the model keeps"
+                                      " the deploys_to edges it last linked, not evaluated"]
+    kept = deploys(store)[(GH_WEB, DEPLOY_APP)]
+    note = ("the federated credentials of deploy-bot were not read in the last snapshot; this edge is the one the last"
+            " list read gave")
+    assert (kept["gate"], kept["reasons"], kept["not_evaluated"]) == ("not evaluated", [], [note])
+    assert kept["triggers"] == [{"trigger": "branch", "ref": "main", "gate": "not evaluated"}]
+    assert kept["subjects"] == before["subjects"]
+    # The path stays open, and says what was not read of the application and why its gate is not known.
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
+    assert f["notes"] == [*attrs["not_evaluated"], note]
+    # The other applications are read as before.
+    assert deploys(store)[(GH_PAY, REPORTS_APP)]["gate"] == "closed" and (GH_DOCS, DOCS_APP) in deploy_paths(store)
+    # Control: a later list that was read and holds no credential removes the edge and the path.
+    creds_of("deploy-bot")(data)
+    snap(tmp_path, pipe, data, at="2026-11-14T10:05:00Z", name="none.json")
+    assert deploys(store, DEPLOY_APP) == {} and deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+
+
+def test_an_edge_kept_from_credentials_not_read_goes_when_its_repository_does(tmp_path):
+    # web-frontend is public, so a listing that leaves it out deletes it.
+    store, pipe = federated(tmp_path)
+    data = fx()
+    for a in data["applications"]:
+        a["federated_credentials"] = error()
+    unread = tmp_path / "entra-unread.json"
+    unread.write_text(json.dumps(data))
+    gh = json.loads(GITHUB.read_text())
+    gh["repositories"] = [e for e in gh["repositories"] if e["repository"]["name"] != "web-frontend"]
+    left_out = tmp_path / "github-left-out.json"
+    left_out.write_text(json.dumps(gh))
+    pipe.snapshot(entra=unread, github=left_out, at=LATER)
+    assert store.entity(GH_WEB) is None
+    assert sorted(deploys(store)) == sorted([(GH_DOCS, DOCS_APP), (GH_PAY, REPORTS_APP)])
+    assert all(e["gate"] == "not evaluated" for e in deploys(store).values())
+    # Control: with the repository still listed, its edge is kept.
+    kept, kpipe = federated(tmp_path)
+    kpipe.snapshot(entra=unread, github=GITHUB, at=LATER)
+    assert sorted(deploys(kept)) == sorted([(GH_DOCS, DOCS_APP), (GH_PAY, REPORTS_APP), (GH_WEB, DEPLOY_APP)])
+
+
+def test_credentials_that_could_not_be_read_and_were_never_read_give_no_edge(tmp_path):
+    def edit(data):
+        app(data, "deploy-bot")["federated_credentials"] = error()
+    store, _ = federated(tmp_path, edit)
+    assert deploys(store, DEPLOY_APP) == {} and store.entity(DEPLOY_APP)["attrs"]["github_trust"] is None
+    assert any("its federated credentials: not read" in n for n in notes(store, "POST-ENTRA-005", TENANT))
+
+
+@pytest.mark.parametrize("case", ["v1", "v2"])
+def test_a_file_written_before_slice_6_holds_no_credentials_and_keeps_the_edges_not_evaluated(tmp_path, case):
+    store, pipe = federated(tmp_path)
+    pipe.snapshot(entra={"v1": ENTRA_V1, "v2": ENTRA_V2}[case], at=LATER)
+    for a in ROLE_APPS:
+        attrs = store.entity(a)["attrs"]
+        assert (attrs["federated_credentials"], attrs["github_trust"], attrs["github_trust_outside"]) == (None, None, None)
+        # Nothing failed: the file's format says it, on the source line, not on each application.
+        assert attrs["not_evaluated"] == []
+    assert {k: v["gate"] for k, v in deploys(store).items()} == {
+        (GH_WEB, DEPLOY_APP): "not evaluated", (GH_DOCS, DOCS_APP): "not evaluated", (GH_PAY, REPORTS_APP): "not evaluated"}
+    # A closed gate that is no longer known does not hold the path closed.
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_PAY, REPORTS_APP), (GH_WEB, DEPLOY_APP)]
+    # Alone, such a file gives no edge.
+    alone, pipe = model()
+    pipe.snapshot(entra={"v1": ENTRA_V1, "v2": ENTRA_V2}[case], github=GITHUB, at=SNAPSHOT_AT)
+    assert deploys(alone) == {} and deploy_paths(alone) == []
+
+
+def test_edges_to_applications_follow_both_sources_in_either_order(tmp_path):
+    def run(order):
+        store, pipe = model()
+        for kind, at in order:
+            pipe.snapshot(**{kind: ENTRA if kind == "entra" else GITHUB}, at=at)
+        return store
+
+    first, second = run([("entra", SNAPSHOT_AT), ("github", LATER)]), run([("github", SNAPSHOT_AT), ("entra", LATER)])
+    assert deploys(first) == deploys(second) and len(deploys(first)) == 3
+    assert deploy_paths(first) == deploy_paths(second) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)]
+    # An edge is as new as the newer of the application and the repository, whichever came last.
+    third = run([("entra", LATER), ("github", SNAPSHOT_AT)])
+    assert {e["observed_at"] for e in third.edges(etype="deploys_to")} == {"2026-11-14T10:00:00.000000Z"}
+    assert deploys(third) == deploys(first)
+
+
+def test_hostile_text_in_a_federated_credential_forges_no_line(tmp_path):
+    def edit(data):
+        creds_of("deploy-bot", cred(HOSTILE, name=HOSTILE), cred(f"{WEB_SUB}:pull_request", name=HOSTILE,
+                                                                 audiences=[HOSTILE]),
+                 cred(HOSTILE, name="other", issuer=HOSTILE), cred(None, name=HOSTILE))(data)
+    store, _ = federated(tmp_path, edit)
+    assert (GH_WEB, DEPLOY_APP) in deploy_paths(store) and opened(store, "POST-ENTRA-006") == [DEPLOY_APP]
+    text = render.findings(store, NOW)
+    lines = text.splitlines()
+    assert "\x1b" not in text and "\x9b" not in text and "<b>" not in text
+    assert not any(line.startswith("- [resolved]") for line in lines)
+    # Three repositories to deploy-bot, and the fixture's docs-site to docs-sync.
+    assert sum("PATH-ENTRA-002" in line for line in lines if line.startswith("- [")) == 4
+    # The names are cut, so the words after them stay in each note.
+    assert all(len(n) <= 700 for a in (DEPLOY_APP,) for n in store.entity(a)["attrs"]["not_evaluated"])
+    long = "n" * 5000
+    store, _ = federated(tmp_path, creds_of("deploy-bot", cred(None, name=long), cred("x", name="k", issuer=long)))
+    for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"]:
+        assert len(n) < 600 and n.endswith("was not evaluated")
+
+
+# --- slice 6: the export's call ----------------------------------------------------------------------
+
+def test_federated_credentials_are_read_by_their_own_call_and_cut_to_four_fields(tmp_path, fake_az):
+    data = fx()
+    creds_of("deploy-bot", cred(f"{WEB_SUB}:pull_request", name="one"), cred(None, name="by-expression"))(data)
+    plan = az_plan(data)
+    served = json.loads(plan[az(FEDERATED.format(G("d1")))]["stdout"])["value"]
+    assert [sorted(c) for c in served] == [["@odata.id", "audiences", "description", "id", "issuer", "name", "subject"]] * 2
+    served[1]["claimsMatchingExpression"] = {"value": "claims['sub'] matches 'repo:example-org/*'", "languageVersion": 1}
+    del served[0]["audiences"]
+    plan[az(FEDERATED.format(G("d1")))] = page(served)
+    path = exported(tmp_path, fake_az, plan)
+    written = json.loads(path.read_text())
+    assert written["format"] == V3
+    # Each entry keeps what says which token it admits. A field Graph left out stays out.
+    assert app(written, "deploy-bot")["federated_credentials"] == [
+        {"name": "one", "issuer": ISSUER, "subject": f"{WEB_SUB}:pull_request"}, cred(None, name="by-expression")]
+    assert "not kept" not in path.read_text() and "claims[" not in path.read_text()
+    assert app(written, "reports-app")["federated_credentials"] == app(data, "reports-app")["federated_credentials"]
+    # One call for each application, on the read-only list.
+    ran = [argv[5] for argv in fake_az.log() if "federatedIdentityCredentials" in argv[5]]
+    assert ran == [GRAPH + FEDERATED.format(G(t)) for t in ("d1", "d2", "d3")]
+    # The entry with no audiences is not one Graph gives: the snapshot is refused.
+    store, pipe = model()
+    with pytest.raises(CollectorError, match="an entry is not a name, an issuer, a subject"):
+        pipe.snapshot(entra=path, at=SNAPSHOT_AT)
+
+
+FEDERATED_FAILS = {
+    "403": (az_error(), "Authorization_RequestDenied"),
+    "not-json": ({"stdout": "<html>"}, "BadOutput"),
+    "no-value-list": ({"stdout": "[]"}, "BadOutput"),
+    "an-entry-not-an-object": (page(["x"]), "BadOutput"),
+    "next-link-to-another-application": (
+        page([], f"{GRAPH}{FEDERATED.format(G('d2'))}?$skiptoken=abc"), "NextLinkRefused"),
+    "next-link-to-the-owners": (page([], f"{GRAPH}applications/{G('d1')}/owners?$skiptoken=abc"), "NextLinkRefused"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(FEDERATED_FAILS))
+def test_a_federated_credentials_call_that_fails_is_that_applications_error_and_the_export_goes_on(
+        tmp_path, fake_az, case):
+    answer, code = FEDERATED_FAILS[case]
+    plan = az_plan(fx())
+    plan[az(FEDERATED.format(G("d1")))] = answer
+    path = exported(tmp_path, fake_az, plan)
+    written = json.loads(path.read_text())
+    assert app(written, "deploy-bot")["federated_credentials"]["Error"]["Code"] == code
+    assert app(written, "deploy-bot")["owners"] == app(fx(), "deploy-bot")["owners"]
+    assert app(written, "reports-app")["federated_credentials"] == app(fx(), "reports-app")["federated_credentials"]
+    manifest = json.loads((path.parent / "entra-manifest.json").read_text())
+    assert manifest["not_evaluated"] == {f"federated credentials of application {G('d1')}": code}
+    _only_listed_gets(fake_az.log())
+    store, pipe = model()
+    pipe.snapshot(entra=path, at=SNAPSHOT_AT)
+    assert store.entity(DEPLOY_APP)["attrs"]["github_trust"] is None
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [
+        f"its federated credentials: not read ({code}); the model keeps the deploys_to edges it last linked, not"
+        " evaluated"]
+
+
+def test_next_page_of_the_federated_credentials_call_is_followed_as_the_same_call(tmp_path, fake_az):
+    plan = az_plan(fx())
+    call = FEDERATED.format(G("d1"))
+    plan[az(call)] = page([cred("a", name="first")], f"{GRAPH}{call}?$skiptoken=abc")
+    plan[az(call + "?$skiptoken=abc")] = page([cred("b", name="second")])
+    path = exported(tmp_path, fake_az, plan)
+    assert app(json.loads(path.read_text()), "deploy-bot")["federated_credentials"] == [
+        cred("a", name="first"), cred("b", name="second")]
+
+
+def test_run_refuses_a_federated_credentials_call_that_is_not_the_listed_form(fake_az):
+    fake_az({})
+    call = GRAPH + FEDERATED.format(G("d1"))
+    for url in (call + "/github-web-main", call + "?$expand=x", call + "?$filter=subject eq 'x'", call + "x",
+                GRAPH + FEDERATED.format("x"), call.replace("v1.0", "beta"), call.replace("applications", "servicePrincipals"),
+                call.replace("federatedIdentityCredentials", "federatedidentitycredentials"),
+                call.replace("federatedIdentityCredentials", "passwordCredentials")):
+        with pytest.raises(export.ExportError, match="not on the read-only list"):
+            export.run(["az", "rest", "--method", "get", "--url", url, "--output", "json"])
+    for method in ("post", "patch", "delete"):
+        with pytest.raises(export.ExportError, match="not on the read-only list"):
+            export.run(["az", "rest", "--method", method, "--url", call, "--output", "json"])
+    assert fake_az.log() == []
+    # Control: the listed call runs, and its next page too.
+    for url in (call, call + "?$skiptoken=abc"):
+        with pytest.raises(export.ExportError, match="fake: no recorded output"):
+            export.run(["az", "rest", "--method", "get", "--url", url, "--output", "json"])
+    assert len(fake_az.log()) == 2

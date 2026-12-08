@@ -1070,7 +1070,9 @@ def test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to(tm
         out = capsys.readouterr().out
         assert code == 2 and never in out.splitlines(), out
     # A detection step over deploys_to rests on both collectors it joins.
-    assert step_sources({"edge": "deploys_to", "dir": "in", "to": "repository"}) == ("aws.state", "github.state")
+    # Since slice 6 an Entra ID application's federated credentials give the edge too.
+    assert step_sources({"edge": "deploys_to", "dir": "in", "to": "repository"}) == (
+        "aws.state", "github.state", "entra.state")
     # Control: with GitHub in the model, the trust filter is answered with exit 0.
     store, _ = oidc_model(tmp_path)
     db2 = str(tmp_path / "both.db")
@@ -1140,7 +1142,7 @@ def test_edges_follow_both_sources_in_either_order_and_go_when_the_trust_stops_a
 def test_edges_of_the_oidc_model_join_their_declared_pair_and_rest_on_both_collectors(tmp_path):
     store, _ = oidc_model(tmp_path)
     pairs = {(store.entity(e["src"])["type"], store.entity(e["dst"])["type"]) for e in store.edges(etype="deploys_to")}
-    assert pairs == set(EDGE_MEANINGS["deploys_to"][1]) == {("repository", "iam_role")}
+    assert pairs == {("repository", "iam_role")} and pairs < set(EDGE_MEANINGS["deploys_to"][1])
     assert {e["source"] for e in store.edges(etype="deploys_to")} == {"link"}
     assert edge_sources("deploys_to", sorted(pairs)) == ("aws.state", "github.state")
     assert len(deploys(store)) == 5

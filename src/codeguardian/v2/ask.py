@@ -208,13 +208,18 @@ def sources(q):
     end of each step (its "to" type, or without one every type the edge joins at that end),
     in the order `findings` lists them. A step counts only the pairs of types its edge
     joins from where the walk is, so a walk from a pod to its agent rests on the AI
-    inventory, not on the GitHub export that writes other contains edges."""
+    inventory, not on the GitHub export that writes other contains edges. Of those pairs it
+    counts the ones that end at a type the step can end at (slice 6): a walk from a
+    repository to the roles it deploys to does not wait for the Entra ID export, which gives
+    the edges to applications."""
     from .render import COLLECTORS
 
     names = set(TYPE_SOURCES[q["find"]])
     for c in q["where"]:
         names.update(ATTR_SOURCES.get((q["find"], c["attr"]), ()))
     for s, pairs, far in _steps(q):
+        end = 1 if s["dir"] == "out" else 0
+        pairs = [p for p in pairs if p[end] in far]
         names.update(edge_sources(s["edge"], pairs))
         for t in far:
             names.update(TYPE_SOURCES[t])

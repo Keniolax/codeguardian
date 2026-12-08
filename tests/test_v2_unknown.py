@@ -19,7 +19,10 @@ from codeguardian.v2.render import answer, safe
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.schema import ENTITY_TYPES, PART_ATTRS, UNKNOWN_ATTRS, FixedClock, not_known
 from codeguardian.v2.store import Store
-from test_v2_entra import ALICE, CAROL, CI_SP, DEPLOY_APP, DEPLOY_SP, STAFF, TENANT, TIER0, G
+from test_v2_entra import ALICE, CAROL, CI_SP, DEPLOY_APP, DEPLOY_SP, GH_ORG, STAFF, TENANT, TIER0, G
+from test_v2_entra import cred as entra_cred
+from test_v2_entra import creds_of as entra_creds_of
+from test_v2_entra import federated as entra_federated
 from test_v2_entra import LATER as ENTRA_LATER
 from test_v2_entra import app as entra_app
 from test_v2_entra import built as entra_built
@@ -568,6 +571,15 @@ def _without(make, eid, mark):
     return apply
 
 
+def _federated(github):
+    """deploy-bot with a credential for a repository the GitHub model does not hold, with and
+    without the GitHub fixture in the model."""
+    def apply(tmp_path):
+        outside = entra_creds_of("deploy-bot", entra_cred(f"repo:{GH_ORG}/agent-infra:ref:refs/heads/main"))
+        return entra_federated(tmp_path, outside, github=github)[0]
+    return apply
+
+
 def _in_tier0(kind, tail):
     return lambda d: entra_group(d, "tier0-admins")["members"].append(entra_ref(kind, tail))
 
@@ -682,6 +694,13 @@ CASES = {
                                         cond("members_unread", "ne", True)),
     ("repository", "unread_parts"): (_gh(None), _without(_gh(None), PAY, "unread_parts"), PAY,
                                      cond("unread_parts", "empty")),
+    # Slice 6: an application's federated credentials that could not be read, and what its
+    # GitHub trust admits outside the model while the model holds no GitHub account.
+    ("entra_application", "federated_credentials"): (
+        _entra(None), _entra(lambda d: entra_app(d, "deploy-bot").update(federated_credentials=entra_error())),
+        DEPLOY_APP, cond("federated_credentials", "nonempty")),
+    ("entra_application", "github_trust_outside"): (_federated(True), _federated(False), DEPLOY_APP,
+                                                    cond("github_trust_outside", "nonempty")),
 }
 
 

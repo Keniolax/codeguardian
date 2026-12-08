@@ -1,7 +1,7 @@
 """Microsoft Entra ID state from the file `python -m codeguardian.export entra` writes: the
 answers of Microsoft Graph v1.0 calls, as the API gives them, cut to the fields listed here:
 
-    {"format": "codeguardian.entra-export/v2",
+    {"format": "codeguardian.entra-export/v3",
      "organization": <GET organization: id, displayName>,
      "users": [<GET users: id, userPrincipalName, displayName, accountEnabled, userType>],
      "groups": [{"group": <GET groups: id, displayName, securityEnabled, isAssignableToRole>,
@@ -9,7 +9,9 @@ answers of Microsoft Graph v1.0 calls, as the API gives them, cut to the fields 
                              <GET groups/{id}/members/microsoft.graph.servicePrincipal: id>, typed]}],
      "applications": [{"application": <GET applications: id, appId, displayName,
                                        passwordCredentials, keyCredentials>,
-                       "owners": [<GET applications/{id}/owners: id, @odata.type>]}],
+                       "owners": [<GET applications/{id}/owners: id, @odata.type>],
+                       "federated_credentials": [<GET applications/{id}/federatedIdentityCredentials:
+                                                  name, issuer, subject, audiences>]}],
      "service_principals": [{"service_principal": <GET servicePrincipals: id, appId, displayName,
                                                    servicePrincipalType, accountEnabled>,
                              "owners": [<GET servicePrincipals/{id}/owners: id, @odata.type>]}],
@@ -25,6 +27,15 @@ calls. On a real tenant that call left out every service principal, so for a v1 
 names each group that holds a privileged role, and the source line says what may be missing.
 A v2 file holds both answers; a member list it read is whole as far as the export can tell,
 and neither is said. Nothing else differs between the two formats.
+
+A v3 file (slice 6) also holds each application's federated identity credentials. Those of
+GitHub's issuer become the application's github_trust, which the pipeline links to the
+repositories they admit (federation.py); every credential is kept in federated_credentials,
+and one the collector does not evaluate is noted. A v1 or v2 file holds none, so for it an
+application's federated_credentials and github_trust are None, the edges the model last
+linked stay, marked, and the source line says the credentials were not read. A credential
+whose name or issuer is not text, whose audiences are not a list of texts, or whose subject is
+neither text nor null, is not one Graph gives: the snapshot is refused.
 
 A call about one object (its members or owners) or one policy answer that failed (a 403 or
 404, a timeout, output that is not JSON, a next page the export would not follow) is
@@ -64,13 +75,14 @@ edge, noted on the principal, and does not count.
 import json
 import re
 
+from .. import federation
 from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, entity_id, seconds_between, ts
 from . import Delta, need, read_json
 from .github import _shown
 
 SOURCE = "entra.state"
-FORMAT_V1, FORMAT = "codeguardian.entra-export/v1", "codeguardian.entra-export/v2"
-FORMATS = (FORMAT_V1, FORMAT)
+FORMAT_V1, FORMAT_V2, FORMAT = (f"codeguardian.entra-export/v{n}" for n in (1, 2, 3))
+FORMATS = (FORMAT_V1, FORMAT_V2, FORMAT)
 GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Template ID -> name, from "Microsoft Entra built-in roles" (learn.microsoft.com, ms.date
 # 2026-11-03), each marked privileged there.
@@ -104,11 +116,19 @@ NEVER_READ = (
     "each user's authentication methods",
     "administrative unit membership",
     "the permissions of custom directory roles (only the five built-in roles of the privileged list count)",
+    # Slice 6 reads the federated credentials of applications. A managed identity can hold
+    # them too, as an Azure resource.
+    "federated identity credentials of managed identities (Azure Resource Manager, not Microsoft Graph)",
 )
 # A v1 file only: its member lists come from the one call that leaves service principals out.
 NEVER_READ_V1 = (
     "service principals that are members of a group: Microsoft Graph v1.0 member lists may leave them out"
     " (a known issue), so a role a service principal holds through a group may not show",
+)
+# A v1 or v2 file only: the export wrote it before it read federated credentials.
+NEVER_READ_BEFORE_V3 = (
+    "federated identity credentials of applications: this file was written before the export read them, so a"
+    " GitHub Actions workflow that can sign in as an application does not show",
 )
 # An error code as the export writes it (export/__init__.py, GRAPH_ERROR).
 CODE = re.compile(r"[A-Za-z0-9_.]{1,80}")
@@ -143,7 +163,7 @@ def _refs(items, what):
 
 def load(path):
     data = read_json(path, "entra")
-    need(isinstance(data, dict) and data.get("format") in FORMATS, "entra", f"format must be {FORMAT!r} or {FORMAT_V1!r}")
+    need(isinstance(data, dict) and data.get("format") in FORMATS, "entra", f"format must be one of {', '.join(FORMATS)}")
     org = data.get("organization")
     need(isinstance(org, dict) and _guid(org.get("id")), "entra", "the organization needs an id of GUID form")
     missing = [k for k in (*LISTS, "security_defaults", "conditional_access") if k not in data]
@@ -168,6 +188,16 @@ def load(path):
             one(e[inner], key)
             if not _error(e[list_key]):
                 _refs(e[list_key], f"{key}: the {list_key} of {e[inner]['id']}")
+    if data["format"] == FORMAT:
+        for e in data["applications"]:
+            what = f"applications: the federated credentials of {e['application']['id']}"
+            need("federated_credentials" in e, "entra", f"{what} are not in the file")
+            creds = e["federated_credentials"]
+            need(_error(creds) or isinstance(creds, list), "entra", f"{what} must be a list or an error")
+            for c in () if _error(creds) else creds:
+                need(isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("issuer"), str)
+                     and _strings(c.get("audiences")) and (c.get("subject") is None or isinstance(c["subject"], str)),
+                     "entra", f"{what}: an entry is not a name, an issuer, a subject (or null) and a list of audiences")
     app_ids = [e["application"].get("appId").lower() for e in data["applications"]
                if _guid(e["application"].get("appId"))]
     need(len(app_ids) == len(set(app_ids)), "entra", "applications: two applications have one appId")
@@ -430,10 +460,28 @@ def apply(store, data, at):
         out["long_lived_secrets"], out["secrets_unread"] = _long_lived(a, at, n)
         return out
 
+    def federated(e, n):
+        """What the application's federated credentials are and which GitHub workflows they
+        admit (federation.py); None for both when the list was not read, by this file's
+        format or by an error."""
+        creds = e["federated_credentials"] if data["format"] == FORMAT else None
+        if creds is None:
+            return {"federated_credentials": None, "github_trust": None}
+        if _error(creds):
+            n.append(f"its federated credentials: not read ({_code(creds)}); the model keeps the deploys_to edges it"
+                     " last linked, not evaluated")
+            return {"federated_credentials": None, "github_trust": None}
+        trust, unevaluated = federation.read(creds)
+        n.extend(unevaluated)
+        return {"federated_credentials": [{k: c.get(k) for k in ("name", "issuer", "subject", "audiences")}
+                                          for c in creds], "github_trust": trust}
+
     for u in data["users"]:
         node("entra_user", u, user_attrs)
     groups = [(node("entra_group", e["group"], group_attrs), e) for e in data["groups"]]
     apps = [(node("entra_application", e["application"], application_attrs), e) for e in data["applications"]]
+    for aid, e in apps:
+        attrs[aid].update(federated(e, notes[aid]))
     sps = [(node("service_principal", e["service_principal"], sp_attrs), e) for e in data["service_principals"]]
 
     # Directory roles and their assignments.
@@ -611,5 +659,6 @@ def apply(store, data, at):
 
 def unread(data):
     """What the export did not read, for the source line."""
-    return list(NEVER_READ) + (list(NEVER_READ_V1) if data["format"] == FORMAT_V1 else [])
+    return list(NEVER_READ) + (list(NEVER_READ_V1) if data["format"] == FORMAT_V1 else []) \
+        + (list(NEVER_READ_BEFORE_V3) if data["format"] != FORMAT else [])
 

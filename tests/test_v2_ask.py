@@ -87,7 +87,8 @@ def test_ask_says_when_a_query_cannot_match_so_an_empty_answer_does_not_read_as_
     # An edge whose pairs the model cannot hold names the pairs its collectors write: the chain
     # holds no GitHub state, so no deploys_to edge.
     unwritten = {"find": "iam_role", "where": [], "related": [{"edge": "deploys_to", "dir": "out"}], "limit": 10}
-    assert ("edge from iam\\_role to any type (deploys\\_to joins repository to iam\\_role)"
+    assert ("edge from iam\\_role to any type (deploys\\_to joins repository to iam\\_role or repository to"
+            " entra\\_application)"
             in render.answer(ask(store, "x", QueryModel(unwritten))))
     # An edge no collector writes yet says so. Since slice 4 every shipped edge type has a
     # collector, so the test takes one away.
@@ -131,7 +132,8 @@ def test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_j
     assert list(edges) == list(EDGE_TYPES)
     assert edges["reads"] == {"means": EDGE_MEANINGS["reads"][0], "from": "tool", "to": "s3_bucket"}
     assert edges["has_permission"]["from"] == "iam_role or iam_user" and "IAM policies" in edges["has_permission"]["means"]
-    assert edges["deploys_to"] == {"means": EDGE_MEANINGS["deploys_to"][0], "from": "repository", "to": "iam_role"}
+    assert edges["deploys_to"] == {"means": EDGE_MEANINGS["deploys_to"][0], "from": "repository",
+                                   "to": "iam_role or entra_application"}
     # Every edge in the chain model joins the types its meaning names, and every edge type
     # with ends in the table occurs in the model, so the table cannot drift from the collectors.
     store, _ = build(tmp_path)

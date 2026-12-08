@@ -293,6 +293,9 @@ UNK_ENTRIES = (
     ('("service_principal", "roles_unread"): None,', "service_principal.roles_unread"),
     ('("entra_group", "members_unread"): None,', "entra_group.members_unread"),
     ('("repository", "unread_parts"): None,', "repository.unread_parts"),
+    # Slice 6.
+    ('("entra_application", "federated_credentials"): None,', "entra_application.federated_credentials"),
+    ('("entra_application", "github_trust_outside"): None,', "entra_application.github_trust_outside"),
 )
 
 
@@ -1920,8 +1923,10 @@ MUTANTS = [
     ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
      'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
      [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
-    ("the table names an attr its type does not have", SCHEMA, '    ("repository", "unread_parts"): None,\n}',
-     '    ("repository", "unread_parts"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
+    ("the table names an attr its type does not have", SCHEMA,
+     '    ("entra_application", "github_trust_outside"): None,\n}',
+     '    ("entra_application", "github_trust_outside"): None,\n    ("ruleset", "labels"): None,\n}',
+     [T(UNK_TABLE, UNK)]),
     *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
       for line, case in UNK_ENTRIES),
     # Review of 2g: a Condition on a grant of every action on every resource is not evaluated.
@@ -2168,8 +2173,9 @@ MUTANTS = [
      '    ("iam_role", "github_trust_outside"): ("github.state",),\n}', "}", [OT(OD_ASK)]),
     ("deploys_to rests on the AWS collector only", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
      '    "deploys_to": ("aws.state",),', [OT(OD_ASK), OT(OD_PAIR)]),
-    ("deploys_to declared the other way round", SCHEMA, '                   (("repository", "iam_role"),)),',
-     '                   (("iam_role", "repository"),)),',
+    ("deploys_to declared the other way round", SCHEMA,
+     '                   (("repository", "iam_role"), ("repository", "entra_application"))),',
+     '                   (("iam_role", "repository"), ("repository", "entra_application"))),',
      [OT(OD_PAIR), T("test_ask_language_gives_each_edge_its_meaning_and_the_types_the_collectors_join", ASK)]),
     ("deploys_to linked only after an AWS snapshot", PL,
      "        self.link_deploys(self._link_time(at, DEPLOY_SOURCES))",
@@ -4378,7 +4384,7 @@ MUTANTS += [
      "      for i in ENTRA_ITEMS),\n", [ET(E_RUN)]),
     ("a cast in any letter case allowed", EXPORT, "AZ_READS = tuple(re.compile(re.escape(GRAPH) + p) for p in (",
      "AZ_READS = tuple(re.compile(re.escape(GRAPH) + p, re.IGNORECASE) for p in (", [ET(E_RUN)]),
-    ("the export says its file is a v1 file", EXPORT, 'ENTRA_FORMAT = "codeguardian.entra-export/v2"',
+    ("the export says its file is a v1 file", EXPORT, 'ENTRA_FORMAT = "codeguardian.entra-export/v3"',
      'ENTRA_FORMAT = "codeguardian.entra-export/v1"', [ET(E_CAST), ET(E_ROUNDTRIP)]),
     # The collector.
     ("a file of a later format read", ENC, 'data.get("format") in FORMATS, "entra"',
@@ -4386,7 +4392,8 @@ MUTANTS += [
      [ET(E_MALFORMED, "a-later-format"), ET(E_MALFORMED, "not-the-format")]),
     ("a list that holds a format read as that format", ENC, 'data.get("format") in FORMATS, "entra"',
      'any(f in data.get("format", "") for f in FORMATS), "entra"', [ET(E_MALFORMED, "both-formats-in-a-list")]),
-    ("a v1 file not read", ENC, "FORMATS = (FORMAT_V1, FORMAT)\n", "FORMATS = (FORMAT,)\n", [ET(E_V1), ET(E_CAST), ET(E_SOURCE)]),
+    ("a v1 file not read", ENC, "FORMATS = (FORMAT_V1, FORMAT_V2, FORMAT)\n", "FORMATS = (FORMAT_V2, FORMAT)\n",
+     [ET(E_V1), ET(E_CAST), ET(E_SOURCE)]),
     ("a v2 file names each group that holds a role, as a v1 file does", ENC,
      '        elif held and data["format"] == FORMAT_V1:\n', "        elif held:\n",
      [ET(E_FIXTURE), ET(E_V1), ET(E_CAST)]),
@@ -4430,8 +4437,9 @@ MUTANTS += [
      '    ("service_principal", "roles_unread"): None,\n', "", [ET(S6B_MISSING, "roles-unread")]),
     ("a members_unread that a group lacks read as known", SCHEMA,
      '    ("entra_group", "members_unread"): None,\n', "", [ET(S6B_MISSING, "members-unread")]),
-    ("a tenant with no mfa_kept read as not known", SCHEMA, '    ("repository", "unread_parts"): None,\n}',
-     '    ("repository", "unread_parts"): None,\n    ("entra_tenant", "mfa_kept"): None,\n}',
+    ("a tenant with no mfa_kept read as not known", SCHEMA,
+     '    ("entra_application", "github_trust_outside"): None,\n}',
+     '    ("entra_application", "github_trust_outside"): None,\n    ("entra_tenant", "mfa_kept"): None,\n}',
      [ET("test_a_filter_on_mfa_kept_on_a_tenant_without_it_is_not_marked")]),
     ("a row marked for a mark the query does not filter on", ASKS,
      '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
@@ -4481,6 +4489,306 @@ MUTANTS += [
      [ET(L_FINDINGS)]),
     ("the tenant does not name an assignment not listed", ENC, L_NOTE, "            # Tenant-wide",
      [ET(L_CARRIED), ET(L_FINDINGS), ET(L_NO_MARK, "an-application")]),
+]
+
+# Slice 6: the trust from a GitHub Actions workflow to an Entra ID application. The two
+# not-known attrs are in UNK_ENTRIES above.
+FED = V2 + "federation.py"
+F_FIXTURE = "test_fixture_credentials_open_path_entra_002_on_each_case_and_not_on_its_control"
+F_NO_ROLE = "test_the_same_trust_to_an_application_that_holds_no_privileged_role_opens_no_path"
+F_SUBJECT = "test_a_federated_credential_subject_is_read_as_a_trust_subject_of_slice_4"
+F_SUBJECTS = ("a-tag", "another-branch", "another-letter-case", "default-branch-with-a-check",
+              "default-branch-with-no-check", "environment-that-does-not-exist", "environment-with-no-rule",
+              "environment-with-reviewers", "pull-request", "pull-request-with-a-hyphen")
+F_WILD = "test_a_subject_with_a_wildcard_is_read_as_text_and_admits_nothing"
+F_SLASH = "test_the_issuer_with_a_slash_at_its_end_is_read_as_githubs"
+F_ISSUER = "test_a_credential_of_another_issuer_is_kept_and_noted_and_makes_no_edge"
+F_ISSUERS = ("a-github-enterprise-server", "a-github-tenant-on-ghe-com", "a-kubernetes-cluster", "gitlab",
+             "githubs-in-another-case", "githubs-with-a-path-and-a-slash", "githubs-with-two-path-parts",
+             "githubs-without-its-scheme", "two-slashes")
+F_ENTERPRISE = "test_githubs_issuer_for_an_enterprise_keeps_the_edge_and_an_open_gate_becomes_not_evaluated"
+F_AUD = "test_another_audience_keeps_the_edge_and_an_open_gate_becomes_not_evaluated"
+F_AUDS = ("another", "another-case", "none", "two")
+F_AUD_CLOSED = "test_another_audience_does_not_open_a_closed_gate"
+F_BLIND = "test_a_credential_with_no_subject_is_not_refused_and_every_repository_gets_an_edge_not_evaluated"
+F_BLINDS = ("null", "no-key")
+F_BESIDE = "test_a_credential_with_no_subject_beside_one_that_was_read"
+F_FORM = "test_a_subject_in_another_form_marks_every_repository_as_slice_4_does"
+F_OUTSIDE = "test_a_repository_the_github_model_does_not_hold_makes_no_edge_and_is_named"
+F_OUTSIDES = ("a-repository-not-in-the-model", "a-repository-of-another-owner")
+F_NEVER = "test_what_a_trust_admits_outside_the_model_is_not_known_while_github_never_ran"
+F_RESTS = "test_an_edge_to_an_application_rests_on_the_entra_and_github_collectors"
+F_KEEP = "test_credentials_that_could_not_be_read_keep_the_edges_they_last_gave_not_evaluated"
+F_GONE = "test_an_edge_kept_from_credentials_not_read_goes_when_its_repository_does"
+F_NEVER_READ = "test_credentials_that_could_not_be_read_and_were_never_read_give_no_edge"
+F_OLD = "test_a_file_written_before_slice_6_holds_no_credentials_and_keeps_the_edges_not_evaluated"
+F_ORDER = "test_edges_to_applications_follow_both_sources_in_either_order"
+F_HOSTILE = "test_hostile_text_in_a_federated_credential_forges_no_line"
+F_CALL = "test_federated_credentials_are_read_by_their_own_call_and_cut_to_four_fields"
+F_FAILS = "test_a_federated_credentials_call_that_fails_is_that_applications_error_and_the_export_goes_on"
+F_FAIL_CASES = ("403", "an-entry-not-an-object", "next-link-to-another-application", "next-link-to-the-owners",
+                "no-value-list", "not-json")
+F_PAGE = "test_next_page_of_the_federated_credentials_call_is_followed_as_the_same_call"
+F_RUN = "test_run_refuses_a_federated_credentials_call_that_is_not_the_listed_form"
+F_STATEMENT = ('        trust.append({"statement": c["name"], "effect": "Allow", "groups": [["StringEquals", [c["subject"]]]],\n'
+               '                      "not_evaluated": narrowed})\n')
+F_NO_SUBJECT = ('            trust.append({"statement": c["name"], "effect": "Allow", "groups": [], "not_evaluated": [blind, *narrowed],\n'
+                '                          "outside": f"any repository ({label} has no subject)"})\n')
+F_ISSUER_TEST = '        if c["issuer"] not in ISSUERS and not slug:\n'
+F_AUDIENCE_TEST = '        if c["audiences"] != [AUDIENCE]:\n'
+F_BLIND_GATE = '    return {**attrs, "gate": oidc.OPEN if attrs["gate"] == oidc.OPEN else NOT_EVALUATED,\n'
+F_UNREAD_EDGE = '    return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],\n'
+F_ENTRY = ('                need(isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("issuer"), str)\n'
+           '                     and _strings(c.get("audiences")) and (c.get("subject") is None or isinstance(c["subject"], str)),\n')
+F_NOT_READ = ('                     " last linked, not evaluated")\n'
+              '            return {"federated_credentials": None, "github_trust": None}\n')
+F_UNREAD_LINK = ('                admits = [(e["src"], federation.unread(e["attrs"], app["attrs"].get("name")))\n'
+                 '                          for e in self.store.edges(app["id"], "deploys_to", "in") if self.store.entity(e["src"])]\n')
+F_HOP = ('to = "entra_application"\nedge_where = [{ attr = "gate", op = "ne", value = "closed" }]\n'
+         'where = [{ attr = "privileged_roles", op = "nonempty" }]\n')
+F_PART = '        e["federated_credentials"] = _entra_part(lambda: _federated(e["application"]["id"], what))\n'
+
+
+def _entry(old, new):
+    """The check of one federated credential in a file, with one part of it changed."""
+    assert F_ENTRY.count(old) == 1
+    return F_ENTRY.replace(old, new)
+
+
+MUTANTS += [
+    # federation.py: which credentials are GitHub's, and what each admits.
+    ("a credential of GitHub's issuer makes no trust statement", FED, F_STATEMENT, "",
+     [*(ET(F_SUBJECT, c) for c in F_SUBJECTS), ET(F_FIXTURE), ET(F_FORM), ET(F_SLASH), ET(F_ORDER)]),
+    ("a credential's subject read as a pattern", FED, '"groups": [["StringEquals", [c["subject"]]]],',
+     '"groups": [["StringLike", [c["subject"]]]],', [ET(F_WILD), ET(F_SUBJECT, "pull-request")]),
+    ("a credential of another issuer read as GitHub's", FED, F_ISSUER_TEST, "        if False:\n",
+     [ET(F_ISSUER, c) for c in F_ISSUERS]),
+    ("an issuer compared without regard to letter case", FED, F_ISSUER_TEST,
+     '        if c["issuer"].lower() not in ISSUERS and not slug:\n', [ET(F_ISSUER, "githubs-in-another-case")]),
+    ("an issuer that starts with GitHub's read as GitHub's", FED, F_ISSUER_TEST,
+     '        if not c["issuer"].startswith(ISSUER):\n',
+     [ET(F_ISSUER, "githubs-with-two-path-parts"), ET(F_ISSUER, "githubs-with-a-path-and-a-slash"),
+      ET(F_ISSUER, "two-slashes")]),
+    ("GitHub's issuer with any path read as an enterprise's", FED,
+     'ENTERPRISE = re.compile(re.escape(ISSUER) + r"/([A-Za-z0-9][A-Za-z0-9-]{0,99})")',
+     'ENTERPRISE = re.compile(re.escape(ISSUER) + r"/(.+)")',
+     [ET(F_ISSUER, "githubs-with-two-path-parts"), ET(F_ISSUER, "githubs-with-a-path-and-a-slash")]),
+    ("GitHub's issuer for an enterprise read as another issuer", FED,
+     '        slug = ENTERPRISE.fullmatch(c["issuer"])\n', "        slug = None\n", [ET(F_ENTERPRISE)]),
+    ("GitHub's issuer for an enterprise read as the default issuer", FED,
+     "        narrowed = []\n        if slug:\n", "        narrowed = []\n        if False:\n", [ET(F_ENTERPRISE)]),
+    ("an issuer that ends in GitHub's host read as GitHub's", FED, F_ISSUER_TEST,
+     '        if not c["issuer"].rstrip("/").endswith(oidc.ISSUER):\n',
+     [ET(F_ISSUER, "githubs-without-its-scheme"), ET(F_ISSUER, "two-slashes")]),
+    ("the issuer with a slash at its end not read as GitHub's", FED, 'ISSUERS = (ISSUER, ISSUER + "/")',
+     "ISSUERS = (ISSUER,)", [ET(F_SLASH)]),
+    ("a credential of another issuer not noted", FED,
+     '            notes.append(f"{label}: its issuer {_text(c[\'issuer\'])!r} is not the issuer of GitHub.com, so who it"\n'
+     '                         " admits was not evaluated")\n', "", [ET(F_ISSUER, c) for c in F_ISSUERS]),
+    ("another audience read as the audience", FED, F_AUDIENCE_TEST, "        if False:\n",
+     [*(ET(F_AUD, c) for c in F_AUDS), ET(F_AUD_CLOSED)]),
+    ("an audience compared without regard to letter case", FED, F_AUDIENCE_TEST,
+     '        if [a.lower() for a in c["audiences"]] != [AUDIENCE.lower()]:\n', [ET(F_AUD, "another-case")]),
+    ("the audience among others read as the audience alone", FED, F_AUDIENCE_TEST,
+     '        if AUDIENCE not in c["audiences"]:\n', [ET(F_AUD, "two")]),
+    ("no audience read as the audience", FED, F_AUDIENCE_TEST,
+     '        if c["audiences"] and c["audiences"] != [AUDIENCE]:\n', [ET(F_AUD, "none")]),
+    ("a credential with another audience admits nothing", FED, '        if c.get("subject") is None:\n',
+     '        if narrowed:\n            notes += narrowed\n            continue\n        if c.get("subject") is None:\n',
+     [ET(F_AUD, "another"), ET(F_AUD_CLOSED)]),
+    ("another audience not carried to the edge", FED, '                      "not_evaluated": narrowed})\n',
+     '                      "not_evaluated": []})\n', [*(ET(F_AUD, c) for c in F_AUDS), ET(F_AUD_CLOSED)]),
+    ("another audience not noted on the application", FED, "        notes += narrowed\n    return trust, notes",
+     "    return trust, notes", [ET(F_AUD, "another")]),
+    ("a credential with no subject makes no trust statement", FED, F_NO_SUBJECT, "",
+     [*(ET(F_BLIND, c) for c in F_BLINDS), ET(F_BESIDE)]),
+    ("a credential with no subject gives an edge only to a repository another subject names", FED,
+     "    if not blind:\n        return attrs\n", "    if not blind or attrs is None:\n        return attrs\n",
+     [*(ET(F_BLIND, c) for c in F_BLINDS), ET(F_BESIDE)]),
+    ("a credential with no subject leaves a closed gate closed", FED, F_BLIND_GATE,
+     '    return {**attrs, "gate": attrs["gate"],\n', [ET(F_BESIDE)]),
+    ("a credential with no subject makes an open gate not evaluated", FED, F_BLIND_GATE,
+     '    return {**attrs, "gate": NOT_EVALUATED,\n', [ET(F_BESIDE)]),
+    ("the edge does not say that a credential has no subject", FED,
+     '            "not_evaluated": sorted({*attrs["not_evaluated"], *blind})}',
+     '            "not_evaluated": attrs["not_evaluated"]}', [*(ET(F_BLIND, c) for c in F_BLINDS), ET(F_BESIDE)]),
+    ("a credential with no subject adds no trigger to the edge", FED,
+     '            "triggers": attrs["triggers"] + [t for t in (OTHER,) if t not in attrs["triggers"]],\n',
+     '            "triggers": attrs["triggers"],\n', [*(ET(F_BLIND, c) for c in F_BLINDS), ET(F_BESIDE)]),
+    ("what a credential with no subject admits outside the model not named", FED,
+     ', *(st["outside"] for st in trust if st["groups"] == [])})', "})", [ET(F_BLIND, c) for c in F_BLINDS]),
+    ("the application does not note a credential with no subject", FED, "            notes += [blind, *narrowed]\n",
+     "            notes += narrowed\n", [ET(F_BLIND, c) for c in F_BLINDS]),
+    ("what a trust admits outside the model taken from credentials with no subject only", FED,
+     "    return sorted({*oidc.outside(trust, repos, accounts), *(", "    return sorted({*(",
+     [ET(F_FORM), *(ET(F_OUTSIDE, c) for c in F_OUTSIDES)]),
+    ("an edge kept from credentials not read keeps its gate", FED, F_UNREAD_EDGE,
+     '    return {**attrs, "reasons": [], "closed_by": [],\n', [ET(F_KEEP), ET(F_OLD, "v1"), ET(F_OLD, "v2")]),
+    ("an edge kept from credentials not read keeps a closed gate", FED, F_UNREAD_EDGE,
+     '    return {**attrs, "gate": attrs["gate"] if attrs["gate"] == oidc.CLOSED else NOT_EVALUATED, "reasons": [],'
+     ' "closed_by": [],\n', [ET(F_OLD, "v1"), ET(F_OLD, "v2")]),
+    ("an edge kept from credentials not read keeps its reasons", FED, F_UNREAD_EDGE,
+     '    return {**attrs, "gate": NOT_EVALUATED, "closed_by": [],\n', [ET(F_KEEP)]),
+    ("an edge kept from credentials not read keeps the gate of each trigger", FED,
+     '            "triggers": [{**t, "gate": NOT_EVALUATED} for t in attrs.get("triggers") or []],\n', "", [ET(F_KEEP)]),
+    ("an edge kept from credentials not read does not say so", FED,
+     '            "not_evaluated": sorted({*(attrs.get("not_evaluated") or []), note})}',
+     '            "not_evaluated": attrs.get("not_evaluated") or []}', [ET(F_KEEP)]),
+    ("a credential's name not cut in a note", FED, "NAME_LIMIT, VALUE_LIMIT = 120, 200", "NAME_LIMIT, VALUE_LIMIT = 12000, 200",
+     [ET(F_HOSTILE)]),
+    ("a credential's issuer not cut in a note", FED, "NAME_LIMIT, VALUE_LIMIT = 120, 200", "NAME_LIMIT, VALUE_LIMIT = 120, 20000",
+     [ET(F_HOSTILE)]),
+    # The collector: the file's format, what a credential must be, and what it keeps.
+    ("a v2 file not read", ENC, "FORMATS = (FORMAT_V1, FORMAT_V2, FORMAT)\n", "FORMATS = (FORMAT_V1, FORMAT)\n",
+     [ET(E_V1), ET(F_OLD, "v2")]),
+    ("a file written before slice 6 read as holding no credentials", ENC,
+     '        creds = e["federated_credentials"] if data["format"] == FORMAT else None\n',
+     '        creds = e["federated_credentials"] if data["format"] == FORMAT else []\n', [ET(F_OLD, "v1"), ET(F_OLD, "v2")]),
+    ("the source line of a v3 file says that federated credentials were not read", ENC,
+     '        + (list(NEVER_READ_BEFORE_V3) if data["format"] != FORMAT else [])', "        + list(NEVER_READ_BEFORE_V3)",
+     [ET(E_SOURCE)]),
+    ("the source line of an older file does not say that federated credentials were not read", ENC,
+     ' \\\n        + (list(NEVER_READ_BEFORE_V3) if data["format"] != FORMAT else [])', "", [ET(E_SOURCE)]),
+    ("the source line does not say that the federated credentials of managed identities are not read", ENC,
+     '    "federated identity credentials of managed identities (Azure Resource Manager, not Microsoft Graph)",\n', "",
+     [ET(E_SOURCE)]),
+    ("a v3 file with no federated credentials for an application read", ENC,
+     '            need("federated_credentials" in e, "entra", f"{what} are not in the file")\n'
+     '            creds = e["federated_credentials"]\n', '            creds = e.get("federated_credentials", [])\n',
+     [ET(E_MALFORMED, "federated-credentials-missing")]),
+    ("federated credentials that are neither a list nor an error read", ENC,
+     '            need(_error(creds) or isinstance(creds, list), "entra", f"{what} must be a list or an error")\n'
+     "            for c in () if _error(creds) else creds:\n",
+     "            for c in creds if isinstance(creds, list) else ():\n",
+     [ET(E_MALFORMED, "federated-credentials-an-object"), ET(E_MALFORMED, "federated-credentials-an-error-and-more")]),
+    ("a federated credential that is not an object read", ENC, F_ENTRY, _entry("isinstance(c, dict) and ", ""),
+     [ET(E_MALFORMED, "a-federated-credential-not-an-object")]),
+    ("a federated credential whose name is not text read", ENC, F_ENTRY, _entry('isinstance(c.get("name"), str) and ', ""),
+     [ET(E_MALFORMED, "a-federated-credential-name-not-text")]),
+    ("a federated credential with no issuer read", ENC, F_ENTRY, _entry(' and isinstance(c.get("issuer"), str)', ""),
+     [ET(E_MALFORMED, "a-federated-credential-with-no-issuer")]),
+    ("a federated credential whose audiences are a text read", ENC, F_ENTRY,
+     _entry('_strings(c.get("audiences"))', 'isinstance(c.get("audiences"), (list, str))'),
+     [ET(E_MALFORMED, "a-federated-credential-audiences-a-text")]),
+    ("a federated credential with an audience that is not text read", ENC, F_ENTRY,
+     _entry('_strings(c.get("audiences"))', 'isinstance(c.get("audiences"), list)'),
+     [ET(E_MALFORMED, "a-federated-credential-audience-not-text")]),
+    ("a federated credential whose subject is not text read", ENC, F_ENTRY,
+     _entry(' and (c.get("subject") is None or isinstance(c["subject"], str))', ""),
+     [ET(E_MALFORMED, "a-federated-credential-subject-a-list")]),
+    ("a federated credential with no subject refused", ENC, F_ENTRY,
+     _entry('(c.get("subject") is None or isinstance(c["subject"], str))', 'isinstance(c.get("subject"), str)'),
+     [*(ET(F_BLIND, c) for c in F_BLINDS), ET(F_BESIDE)]),
+    ("a federated credential with no subject key refused", ENC, F_ENTRY,
+     _entry('(c.get("subject") is None or', '("subject" in c and c["subject"] is None or'), [ET(F_BLIND, "no-key")]),
+    ("federated credentials that could not be read read as none", ENC, F_NOT_READ,
+     '                     " last linked, not evaluated")\n'
+     '            return {"federated_credentials": [], "github_trust": []}\n',
+     [ET(F_KEEP), ET(F_NEVER_READ), *(ET(F_FAILS, c) for c in F_FAIL_CASES)]),
+    ("federated credentials that could not be read not noted on the application", ENC,
+     '            n.append(f"its federated credentials: not read ({_code(creds)}); the model keeps the deploys_to edges it"\n'
+     + F_NOT_READ, '            return {"federated_credentials": None, "github_trust": None}\n',
+     [ET(F_KEEP), ET(F_NEVER_READ), ET(F_FAILS, "403")]),
+    ("what the collector does not evaluate of a credential not noted on the application", ENC,
+     "        n.extend(unevaluated)\n", "", [ET(F_ISSUER, "gitlab"), ET(F_AUD, "another"), ET(F_BLIND, "null")]),
+    ("a federated credential kept as the file gave it", ENC,
+     '[{k: c.get(k) for k in ("name", "issuer", "subject", "audiences")}\n'
+     "                                          for c in creds]", "[dict(c) for c in creds]", [ET(F_BLIND, "no-key")]),
+    ("federated credentials not kept on the application", ENC,
+     '[{k: c.get(k) for k in ("name", "issuer", "subject", "audiences")}\n'
+     "                                          for c in creds]", "[]", [ET(F_ISSUER, "gitlab"), ET(F_BLIND, "null")]),
+    # The pipeline: the edges and what the trust admits outside the model.
+    ("an edge to an application not kept from the sweep", PL,
+     '"link", entra_at)\n                keep.add(xid)\n                if changed:',
+     '"link", entra_at)\n                if changed:', [ET(F_FIXTURE), ET(F_KEEP), ET(F_ORDER)]),
+    ("an edge to an application dated without the Entra ID snapshot", PL,
+     "        entra_at = self._link_time(at, (entra_collector.SOURCE,))", "        entra_at = at", [ET(F_ORDER)]),
+    ("credentials that are not read drop the edges they last gave", PL, F_UNREAD_LINK, "                admits = []\n",
+     [ET(F_KEEP), ET(F_GONE), ET(F_OLD, "v1"), ET(F_OLD, "v2")]),
+    ("an edge kept to an application from a repository the model no longer holds", PL,
+     ' if self.store.entity(e["src"])]\n', "]\n", [ET(F_GONE)]),
+    ("what credentials that are not read admit outside the model read as nothing", PL,
+     "                outside = None\n            else:", "                outside = []\n            else:",
+     [ET(F_KEEP), ET(F_OLD, "v1"), ET(F_OLD, "v2")]),
+    ("what an application's trust admits outside the model read with no GitHub state", PL,
+     " if accounts or trust == [] else None", "", [ET(F_NEVER)]),
+    ("an application with no GitHub credential reads as not known with no GitHub state", PL,
+     " if accounts or trust == [] else None", " if accounts else None", [ET(F_NEVER)]),
+    ("what an application's trust admits outside the model not written", PL,
+     '{**app["attrs"], "github_trust_outside": outside}', '{**app["attrs"], "github_trust_outside": []}',
+     [*(ET(F_OUTSIDE, c) for c in F_OUTSIDES), ET(F_BLIND, "null"), ET(F_NEVER)]),
+    ("an environment's protection not read for an edge to an application", PL,
+     'federation.edge(trust, r, environments[r["id"]])', "federation.edge(trust, r)",
+     [ET(F_SUBJECT, "environment-with-reviewers")]),
+    # The schema and the rules.
+    ("deploys_to to an application not declared", SCHEMA,
+     '(("repository", "iam_role"), ("repository", "entra_application"))),', '(("repository", "iam_role"),)),',
+     [ET(F_FIXTURE)]),
+    ("an edge to an application rests on the AWS collector", SCHEMA,
+     '    ("deploys_to", "repository", "entra_application"): ("entra.state", "github.state"),\n', "", [ET(F_RESTS)]),
+    ("an edge to an application does not rest on the Entra ID collector", SCHEMA,
+     '    ("deploys_to", "repository", "entra_application"): ("entra.state", "github.state"),',
+     '    ("deploys_to", "repository", "entra_application"): ("github.state",),', [ET(F_RESTS)]),
+    ("a walk to one type rests on the collectors of every type its edge reaches", ASKS,
+     '        end = 1 if s["dir"] == "out" else 0\n        pairs = [p for p in pairs if p[end] in far]\n', "",
+     [ET(F_RESTS)]),
+    ("an edge to a role rests on the Entra ID collector", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
+     '    "deploys_to": ("aws.state", "github.state", "entra.state"),', [ET(F_RESTS)]),
+    ("a filter on what an application's trust admits outside the model does not rest on GitHub", SCHEMA,
+     '    ("entra_application", "github_trust_outside"): ("github.state",),\n', "", [ET(F_NEVER)]),
+    ("a finding does not say what an application's trust admits outside the model", SCHEMA,
+     '    ("entra_application", "github_trust_outside"): "its federated credentials admit GitHub Actions of ",\n', "",
+     [*(ET(F_OUTSIDE, c) for c in F_OUTSIDES), ET(F_BLIND, "null")]),
+    ("PATH-ENTRA-002 opens on a closed gate", V2 + "rules/paths.toml", F_HOP,
+     'to = "entra_application"\nwhere = [{ attr = "privileged_roles", op = "nonempty" }]\n',
+     [ET(F_FIXTURE), ET(F_SUBJECT, "default-branch-with-a-check"), ET(F_SUBJECT, "environment-with-reviewers"),
+      ET(F_AUD_CLOSED)]),
+    ("PATH-ENTRA-002 opens on an application that holds no privileged role", V2 + "rules/paths.toml", F_HOP,
+     'to = "entra_application"\nedge_where = [{ attr = "gate", op = "ne", value = "closed" }]\n', [ET(F_NO_ROLE)]),
+    ("PATH-ENTRA-002 below critical", V2 + "rules/paths.toml",
+     'id = "PATH-ENTRA-002"\nversion = 1\nkind = "path"\nseverity = "critical"',
+     'id = "PATH-ENTRA-002"\nversion = 1\nkind = "path"\nseverity = "high"', [ET(F_FIXTURE)]),
+    ("POST-ENTRA-006 fires on an application whose trust admits nothing outside the model", V2 + "rules/posture.toml",
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_outside", op = "nonempty" }]',
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_outside", op = "empty" }]',
+     [ET(F_FIXTURE), *(ET(F_OUTSIDE, c) for c in F_OUTSIDES)]),
+    ("POST-ENTRA-006 below medium", V2 + "rules/posture.toml",
+     'id = "POST-ENTRA-006"\nversion = 1\nkind = "posture"\nseverity = "medium"',
+     'id = "POST-ENTRA-006"\nversion = 1\nkind = "posture"\nseverity = "low"', [ET(F_OUTSIDE, c) for c in F_OUTSIDES]),
+    # The export: its call, what it keeps, and what a failure becomes.
+    ("the export says its file is a v2 file", EXPORT, 'ENTRA_FORMAT = "codeguardian.entra-export/v3"',
+     'ENTRA_FORMAT = "codeguardian.entra-export/v2"', [ET(F_CALL), ET(E_ROUNDTRIP)]),
+    ("the export keeps the description of a federated credential", EXPORT,
+     'FEDERATED_KEYS = ("name", "issuer", "subject", "audiences")',
+     'FEDERATED_KEYS = ("name", "issuer", "subject", "audiences", "description")', [ET(F_CALL)]),
+    ("the export keeps the claims expression of a federated credential", EXPORT,
+     'FEDERATED_KEYS = ("name", "issuer", "subject", "audiences")',
+     'FEDERATED_KEYS = ("name", "issuer", "subject", "audiences", "claimsMatchingExpression")', [ET(F_CALL)]),
+    ("a federated credentials call that fails stops the export", EXPORT, F_PART,
+     '        e["federated_credentials"] = _federated(e["application"]["id"], what)\n',
+     [ET(F_FAILS, c) for c in F_FAIL_CASES]),
+    ("a federated credentials call that fails is not in the manifest", EXPORT,
+     '        if isinstance(e["federated_credentials"], dict):\n'
+     '            not_evaluated[what] = e["federated_credentials"]["Error"]["Code"]\n', "",
+     [ET(F_FAILS, c) for c in F_FAIL_CASES]),
+    ("an entry of the federated credentials answer that is not an object passed on", EXPORT,
+     '    if not all(isinstance(i, dict) for i in items):\n'
+     '        raise ExportError(f"{what}: an entry is not an object")\n    return [_keep(i, FEDERATED_KEYS) for i in items]',
+     "    return [_keep(i, FEDERATED_KEYS) for i in items if isinstance(i, dict)]",
+     [ET(F_FAILS, "an-entry-not-an-object")]),
+    ("only the first page of an application's federated credentials read", EXPORT,
+     "    items = _graph_list(ENTRA_ITEMS[4].format(app_id), what)\n",
+     "    data = _az(GRAPH + ENTRA_ITEMS[4].format(app_id), what)\n"
+     '    items = data["value"] if isinstance(data, dict) and isinstance(data.get("value"), list) else []\n',
+     [ET(F_PAGE), ET(F_FAILS, "no-value-list"), ET(F_FAILS, "next-link-to-another-application"),
+      ET(F_FAILS, "next-link-to-the-owners")]),
+    ("any path under applications allowed", EXPORT, "    re.escape(SECURITY_DEFAULTS),\n",
+     '    re.escape(SECURITY_DEFAULTS),\n    r"applications/[^?]+",\n', [ET(F_RUN), ET(E_RUN)]),
+    ("the federated credentials call allowed for any object", EXPORT, "    re.escape(SECURITY_DEFAULTS),\n",
+     '    re.escape(SECURITY_DEFAULTS),\n    r"[A-Za-z]+/" + _GUID + "/federatedIdentityCredentials",\n', [ET(F_RUN)]),
+    ("the federated credentials call allowed with a query", EXPORT, "    re.escape(SECURITY_DEFAULTS),\n",
+     '    re.escape(SECURITY_DEFAULTS),\n    r"applications/" + _GUID + r"/federatedIdentityCredentials\\?\\$[a-z]+=.*",\n',
+     [ET(F_RUN)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

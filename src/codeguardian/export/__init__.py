@@ -477,9 +477,12 @@ CONDITIONAL_ACCESS = "identity/conditionalAccess/policies"
 # The calls about one object: its ID, a GUID, is the only part that varies. The last one reads
 # the service principals among a group's members. On a real tenant (2026-12-07) the member list
 # of Graph v1.0 left every service principal out, and this call gave them, in entries with no
-# @odata.type. It is the only cast on the list: no other text after members/ passes.
+# @odata.type. It is the only cast on the list: no other text after members/ passes. The fifth
+# (slice 6) reads an application's federated identity credentials: which tokens of another
+# identity provider Entra ID takes for it.
 ENTRA_ITEMS = ("groups/{}/members", "applications/{}/owners", "servicePrincipals/{}/owners",
-               "groups/{}/members/microsoft.graph.servicePrincipal")
+               "groups/{}/members/microsoft.graph.servicePrincipal",
+               "applications/{}/federatedIdentityCredentials")
 SERVICE_PRINCIPAL_TYPE = "#microsoft.graph.servicePrincipal"
 
 
@@ -497,7 +500,7 @@ AZ_READS = tuple(re.compile(re.escape(GRAPH) + p) for p in (
 GRAPH_ERROR = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.]{1,80})"')
 AZ_TIMEOUT = 60
 ENTRA_MAX_PAGES = 500
-ENTRA_FORMAT = "codeguardian.entra-export/v2"
+ENTRA_FORMAT = "codeguardian.entra-export/v3"
 # What the export keeps of each answer. A credential keeps its metadata only: no hint, no
 # key, no secret text.
 USER_KEYS = ("id", "userPrincipalName", "displayName", "accountEnabled", "userType")
@@ -508,6 +511,7 @@ ROLE_KEYS = ("id", "displayName", "isBuiltIn", "templateId")
 ASSIGNMENT_KEYS = ("principalId", "roleDefinitionId", "directoryScopeId")
 REF_KEYS = ("id", "@odata.type")
 CREDENTIAL_KEYS = ("keyId", "displayName", "endDateTime", "type")
+FEDERATED_KEYS = ("name", "issuer", "subject", "audiences")
 POLICY_KEYS = ("id", "displayName", "state", "conditions", "grantControls")
 
 
@@ -600,6 +604,16 @@ def _members(group_id, what):
     return members
 
 
+def _federated(app_id, what):
+    """An application's federated identity credentials, cut to the four fields that say which
+    token they admit. The description, which anyone who can edit the application writes, is
+    not kept."""
+    items = _graph_list(ENTRA_ITEMS[4].format(app_id), what)
+    if not all(isinstance(i, dict) for i in items):
+        raise ExportError(f"{what}: an entry is not an object")
+    return [_keep(i, FEDERATED_KEYS) for i in items]
+
+
 def _security_defaults():
     data = _az(GRAPH + SECURITY_DEFAULTS, "security defaults")
     if not isinstance(data, dict):
@@ -650,6 +664,11 @@ def export_entra(out, clock):
             "role_definitions": roles, "role_assignments": [_keep(a, ASSIGNMENT_KEYS) for a in assignments],
             "security_defaults": _entra_part(_security_defaults),
             "conditional_access": _entra_part(_policies)}
+    for e in data["applications"]:
+        what = f"federated credentials of application {e['application']['id']}"
+        e["federated_credentials"] = _entra_part(lambda: _federated(e["application"]["id"], what))
+        if isinstance(e["federated_credentials"], dict):
+            not_evaluated[what] = e["federated_credentials"]["Error"]["Code"]
     for key, label in (("security_defaults", "security defaults"), ("conditional_access", "Conditional Access policies")):
         if isinstance(data[key], dict) and set(data[key]) == {"Error"}:
             not_evaluated[label] = data[key]["Error"]["Code"]

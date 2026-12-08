@@ -65,7 +65,8 @@ ENTITY_TYPES = {
     "entra_group": ("entra", "identity", ("name", "security_enabled", "assignable_to_role", "privileged_roles",
                                           "roles_unread", "members_unread", "not_evaluated")),
     "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "secrets_unread",
-                                                "privileged_roles", "roles_unread", "not_evaluated")),
+                                                "privileged_roles", "roles_unread", "federated_credentials",
+                                                "github_trust", "github_trust_outside", "not_evaluated")),
     "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
                                                 "privileged_roles", "roles_unread", "not_evaluated")),
     "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
@@ -97,9 +98,10 @@ EDGE_MEANINGS = {
     "holds": ("a GitHub repository holds an Actions secret (its name only, never a value) or a deploy key",
               (("repository", "actions_secret"), ("repository", "deploy_key"))),
     "deploys_to": ("GitHub Actions workflows of a repository can take an IAM role through GitHub's OIDC provider,"
-                   " as the role's trust policy admits them; the edge says which workflows (branch, tag,"
+                   " as the role's trust policy admits them, or sign in as a Microsoft Entra ID application, as"
+                   " its federated credentials admit them; the edge says which workflows (branch, tag,"
                    " environment, pull request) and whether a required status check holds them back",
-                   (("repository", "iam_role"),)),
+                   (("repository", "iam_role"), ("repository", "entra_application"))),
     "protects": ("a GitHub ruleset is configured for a repository, at the repository or the organisation level;"
                  " whether its rules require a status check on the default branch is on the repository",
                  (("ruleset", "repository"),)),
@@ -159,6 +161,8 @@ PAIR_SOURCES = {
     ("contains", "github_account", "repository"): ("github.state",),
     ("contains", "repository", "workflow"): ("github.state",),
     ("contains", "repository", "environment"): ("github.state",),
+    # An edge to an application comes from its federated credentials, not from a role's trust.
+    ("deploys_to", "repository", "entra_application"): ("entra.state", "github.state"),
 }
 
 
@@ -213,6 +217,7 @@ TYPE_SOURCES = {
 # hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
+    ("entra_application", "github_trust_outside"): ("github.state",),
     ("iam_role", "github_trust_outside"): ("github.state",),
 }
 
@@ -293,6 +298,11 @@ UNKNOWN_ATTRS = {
     ("service_principal", "roles_unread"): None,
     ("entra_group", "members_unread"): None,
     ("repository", "unread_parts"): None,
+    # Slice 6. An application's federated credentials are None when the list could not be
+    # read, or the file was written before the export read them. What its GitHub trust admits
+    # outside the model is None then too, and while the model holds no GitHub account.
+    ("entra_application", "federated_credentials"): None,
+    ("entra_application", "github_trust_outside"): None,
 }
 
 # (entity type, attr) -> the attr that is True while the value is kept from an earlier read
@@ -397,6 +407,7 @@ CHILD_PARTS = {
 # names when its rule tests that attr.
 NOTE_ATTRS = {
     ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
+    ("entra_application", "github_trust_outside"): "its federated credentials admit GitHub Actions of ",
     ("service_principal", "privileged_roles"): "holds the privileged role ",
     ("entra_user", "privileged_roles"): "holds the privileged role ",
     ("entra_application", "long_lived_secrets"): "it has a ",

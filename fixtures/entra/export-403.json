@@ -1,5 +1,5 @@
 {
-  "format": "codeguardian.entra-export/v2",
+  "format": "codeguardian.entra-export/v3",
   "organization": {
     "id": "00000000-0000-0000-0000-0000000000a1",
     "displayName": "Example Lab"
@@ -103,6 +103,16 @@
           "@odata.type": "#microsoft.graph.user",
           "id": "00000000-0000-0000-0000-0000000000b2"
         }
+      ],
+      "federated_credentials": [
+        {
+          "name": "github-web-main",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "subject": "repo:example-org/web-frontend:ref:refs/heads/main",
+          "audiences": [
+            "api://AzureADTokenExchange"
+          ]
+        }
       ]
     },
     {
@@ -131,6 +141,16 @@
           "@odata.type": "#microsoft.graph.user",
           "id": "00000000-0000-0000-0000-0000000000b4"
         }
+      ],
+      "federated_credentials": [
+        {
+          "name": "github-payments-main",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "subject": "repo:example-org@9001/payments-api@7001:ref:refs/heads/main",
+          "audiences": [
+            "api://AzureADTokenExchange"
+          ]
+        }
       ]
     },
     {
@@ -141,7 +161,17 @@
         "passwordCredentials": [],
         "keyCredentials": []
       },
-      "owners": []
+      "owners": [],
+      "federated_credentials": [
+        {
+          "name": "github-docs-pull-request",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "subject": "repo:example-org@9001/docs-site@7003:pull_request",
+          "audiences": [
+            "api://AzureADTokenExchange"
+          ]
+        }
+      ]
     }
   ],
   "service_principals": [

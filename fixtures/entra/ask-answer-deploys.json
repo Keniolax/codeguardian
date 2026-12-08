@@ -1,0 +1,1 @@
+{"query": {"find": "entra_application", "where": [], "related": [{"edge": "deploys_to", "dir": "in"}], "limit": 20}, "note": "Hand-written answer for the offline demo: applications, each with the repositories whose workflows can sign in as it."}

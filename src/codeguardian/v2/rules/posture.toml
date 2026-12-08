@@ -218,3 +218,16 @@ title = "Parts of the Entra ID state could not be read or evaluated, so the tena
 frameworks = []
 entity = "entra_tenant"
 where = [{ attr = "not_evaluated", op = "nonempty" }]
+
+# Slice 6. An application's federated credentials admit GitHub Actions workflows the model
+# does not hold, as POST-DEPLOY-001 is for an IAM role: who can sign in as it is not known.
+
+[[rule]]
+id = "POST-ENTRA-006"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "An Entra ID application's federated credentials admit GitHub Actions workflows that the GitHub model does not hold, so who can sign in as it is not known"
+frameworks = []
+entity = "entra_application"
+where = [{ attr = "github_trust_outside", op = "nonempty" }]

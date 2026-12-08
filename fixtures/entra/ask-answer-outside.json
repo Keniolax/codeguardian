@@ -1,0 +1,1 @@
+{"query": {"find": "entra_application", "where": [{"attr": "github_trust_outside", "op": "nonempty"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: applications whose federated credentials admit GitHub Actions workflows that the model does not hold."}
