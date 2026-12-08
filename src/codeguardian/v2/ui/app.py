@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from .. import render, respond
 from ..correlate import all_entities, members, timeline
-from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known, seconds_between
+from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known
 from ..store import Store
 from .html import Safe, clean, el, join, pre, text, url
 
@@ -42,12 +42,18 @@ def plural(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def chip(word, kind=None):
-    return el("span", word, cls=f"chip chip-{kind or word.replace(' ', '-')}")
+CHIP_KINDS = {"plain", "noteval", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-failed", "src-stale",
+              "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved", "st-closed"}
+
+
+def chip(word, kind="plain"):
+    """A word in a box. The class comes from a fixed set: a status or a gate the console does
+    not know is shown plain, in its own word."""
+    return el("span", word, cls="chip chip-" + (kind if kind in CHIP_KINDS else "plain"))
 
 
 def sev(word):
-    return chip(word, f"sev-{word}" if word in SEVERITIES else "plain")
+    return chip(word, f"sev-{word}")
 
 
 def when(stamp):
@@ -119,15 +125,16 @@ def source_rows(store, now):
     for name in render.COLLECTORS:
         s = store.source(name)
         period = REFRESH_SECONDS[name] // 3600
-        if s is None:
+        current = render.source_status(name, s, now)[1]
+        if current:
+            state, words = "ok", ""
+        elif s is None:
             state, words = "never run", "Nothing from it is in the model; findings do not cover it."
         elif s["status"] != "ok":
             state = "failed"
             words = f"Failed at {s['last_attempt']}: {clean(s['error'] or '', 600)}. Its facts are stale; results that depend on it are incomplete."
-        elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:
-            state, words = "stale", f"Last good run is older than its refresh period of {period} h."
         else:
-            state, words = "ok", ""
+            state, words = "stale", f"Last good run is older than its refresh period of {period} h."
         unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
         conflicts = [render.refused_line(r) for r in store.snapshots(statuses=("conflict",))
                      if r["source"] == name and r["at"] >= ((s or {}).get("last_success") or "")]
@@ -177,7 +184,7 @@ def page(ctx, store, title, current, *body):
              el("div", el("span", "read-only", cls="chip chip-plain"), " ",
                 el("span", clean(ctx.db_name, 80), cls="mono", title=str(ctx.db)), " ",
                 el("span", "model time ", cls="muted"), when(ctx.now()), cls="where"), cls="top")
-    foot = el("footer", "Local console on 127.0.0.1. It reads the model and writes nothing. "
+    foot = el("footer", "Local console on 127.0.0.1. It never writes the model file. "
               "Names, labels and notes are text from the environment, shown as text.")
     return Safe("<!doctype html>") + el("html", head, el("body", top, strip(ctx, store), el("main", el("h1", title), *body), foot),
                                         lang="en")
@@ -251,12 +258,14 @@ def overview(ctx, store, q):
 # --- findings ------------------------------------------------------------------------------------------
 
 def select(name, label, options, current, blank="any"):
+    """A select. blank names the empty choice; None leaves it out."""
+    choices = (() if blank is None else ("",)) + tuple(options)
     return el("label", el("span", label), el("select", *[el("option", o or blank, value=o, selected=(o == (current or "")) or None)
-                                                         for o in ("",) + tuple(options)], name=name))
+                                                         for o in choices], name=name))
 
 
 def findings(ctx, store, q):
-    status = q.get("status", "open")
+    status = q.get("status") if q.get("status") in ("open", "resolved", "all") else "open"
     rows = store.findings(status=None if status == "all" else status)
     kind, severity, rule, needle = q.get("kind"), q.get("severity"), q.get("rule", "").strip(), q.get("q", "").strip().lower()
     rules = sorted({f["rule_id"] for f in store.findings()})
@@ -269,7 +278,7 @@ def findings(ctx, store, q):
     if needle:
         rows = [f for f in rows if needle in " ".join([f["title"], f["primary_entity"], *f["path"], *f["notes"]]).lower()]
     rows.sort(key=lambda f: (SEVERITIES.index(f["severity"]) if f["severity"] in SEVERITIES else 9, f["rule_id"], f["first_seen"]))
-    form = el("form", select("status", "status", ("open", "resolved", "all"), status), select("kind", "kind", KINDS, kind),
+    form = el("form", select("status", "status", ("open", "resolved", "all"), status, blank=None), select("kind", "kind", KINDS, kind),
               select("severity", "severity", SEVERITIES, severity), select("rule", "rule", rules, rule),
               el("label", el("span", "contains"), el("input", type="search", name="q", value=q.get("q", ""), maxlength="200")),
               el("button", "Filter", type="submit"), el("a", "Reset", href="/findings", cls="reset"),
@@ -538,13 +547,7 @@ def ask_post(ctx, store, form):
     except Exception as exc:  # a failed model call, or an answer that cannot be read, is no answer
         return ask_page(ctx, store, {}, error=f"no answer: {type(exc).__name__}: {clean(exc, 500)}", question=question, chosen=chosen)
     now = ctx.now()
-    rows = {s["name"]: s for s in source_rows(store, now)}
-    held = []
-    for name in sources(result["query"]):
-        s = rows.get(name)
-        if s and s["state"] != "ok":
-            held.append(f"source {name}: {s['state'].upper()}. {s['words']}")
-        held += (s or {}).get("conflicts", [])
+    held = [line for name in sources(result["query"]) for line in render.not_current(store, name, now)]
     held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"
              + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"
                 " through it" if u["roles"] is None else

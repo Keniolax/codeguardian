@@ -7,6 +7,9 @@ model, one read-only connection per request.
   nothing else: no script, no image from elsewhere, no frame.
 - The one POST is the question box. It needs this server's Origin and a token made when the
   process started, so another site cannot make the browser ask a question.
+- Referrer-Policy is same-origin, not no-referrer: under no-referrer a browser sends
+  "Origin: null" with the console's own form, and the Origin check would refuse it. Nothing
+  goes to another origin either way, and the pages link to none.
 """
 
 import secrets
@@ -59,7 +62,7 @@ def handler(ctx):
             self.send_response(status)
             for name, value in (("Content-Type", ctype), ("Content-Length", str(len(data))), ("Content-Security-Policy", CSP),
                                 ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
-                                ("Referrer-Policy", "no-referrer"), ("Cache-Control", "no-store"),
+                                ("Referrer-Policy", "same-origin"), ("Cache-Control", "no-store"),
                                 ("Cross-Origin-Resource-Policy", "same-origin")):
                 self.send_header(name, value)
             self.end_headers()
