@@ -41,6 +41,10 @@ list could not be read in this snapshot. An application that holds no role, and 
 the application of a service principal whose appId could not be read and that holds a role
 or may hold one, has privileged_roles None: not known. One that holds a role in that case
 also names "unjoined service principal" in roles_unread (slice 5c): its list may be short.
+A role assignment at the tenant scope that names a role definition the snapshot does not
+list is noted on the tenant, and since slice 6c the principal names "role definition not
+listed" in roles_unread, as does each principal that holds roles through it: it holds a role
+the list cannot name.
 
 When multi-factor sign-in is "not evaluated" only because security defaults or the
 Conditional Access policies answered an error, and the tenant in the model holds "not
@@ -60,7 +64,7 @@ edge, noted on the principal, and does not count.
 import json
 import re
 
-from ..schema import DEEPER, KEPT_MEMBERSHIP, UNJOINED, entity_id, seconds_between, ts
+from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, entity_id, seconds_between, ts
 from . import Delta, need, read_json
 from .github import _shown
 
@@ -443,12 +447,16 @@ def apply(store, data, at):
         ent(rid, "directory_role", {"name": _name(d), "template_id": d["templateId"].lower()
                                     if _guid(d.get("templateId")) else None, "built_in": builtin,
                                     "privileged": privileged is not None})
-    scopes, direct = {}, {}
+    scopes, direct, unlisted = {}, {}, set()
     for a in data["role_assignments"]:
         pid, did, scope = a["principalId"].lower(), a["roleDefinitionId"].lower(), a["directoryScopeId"]
         if did not in defs:
             tenant_notes.append(f"a role assignment of principal {pid} names the role definition {did}, which the"
                                 " snapshot does not list; who holds that role is not known")
+            # Tenant-wide, the role may be a privileged one that the principal's list cannot
+            # name (slice 6c). At another scope it would not count, as a listed role does not.
+            if scope == TENANT_SCOPE and pid in kinds:
+                unlisted.add(entity_id(kinds[pid], pid))
             continue
         rid, role, privileged = defs[did]
         if pid not in kinds or kinds[pid] == "entra_application":
@@ -509,12 +517,15 @@ def apply(store, data, at):
         if kinds[eid.split(":", 2)[2]] == "entra_application":
             continue
         # Groups that are members of each other end in a frontier the walk has passed.
-        held, frontier, passed, why = set(direct.get(eid, ())), {eid}, set(), set()
+        held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
+        why = {NOT_LISTED} if eid in unlisted else set()
         for _ in range(MAX_DEPTH):
             frontier = {g for x in frontier for g in parents.get(x, ())}
             passed |= frontier
             for g in frontier:
                 held |= direct.get(g, set())
+                if g in unlisted:
+                    why.add(NOT_LISTED)
                 if g in kept:
                     notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
                     why.add(KEPT_MEMBERSHIP)

@@ -25,7 +25,7 @@ from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
-from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, ROLES_ATTRS,
+from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, NOT_LISTED, ROLES_ATTRS,
                                     SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
@@ -1892,6 +1892,7 @@ def test_ask_help_names_an_entra_group_whose_members_could_not_be_read_under_exi
 def test_the_marks_ask_reads_match_what_the_collector_writes():
     assert set(MEMBER_TYPES) == set(entra_collector.MEMBER_TYPES.values())
     assert DEEPER == f"deeper than {entra_collector.MAX_DEPTH} levels"
+    assert NOT_LISTED == "role definition not listed"
     assert set(KEPT_ATTRS) | set(ROLES_ATTRS) <= set(UNKNOWN_ATTRS)
     assert all(mark in ENTITY_TYPES[t][2] for (t, _), mark in KEPT_ATTRS.items())
     # Every type that holds privileged roles names why they may not be whole.
@@ -2823,3 +2824,171 @@ def test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_be
     assert all(code == 0 and ask_row(DEPLOY_APP) in rows for code, _, rows in before)
     without_mark(db, DEPLOY_APP, "secrets_unread")
     assert [ask_entra(tmp_path, capsys, db, q) for q in queries] == before
+
+
+# --- slice 6c: a role assignment whose definition the snapshot does not list ----------------------
+
+UNLISTED_ID = G("9c")
+UNLISTED_DEF = {"id": UNLISTED_ID, "displayName": "Example Listed Reader", "isBuiltIn": False, "templateId": UNLISTED_ID}
+GLOBAL_ADMIN = "Global Administrator"
+
+
+def unlisted_note(principal):
+    return (f"a role assignment of principal {principal} names the role definition {UNLISTED_ID}, which the snapshot"
+            " does not list; who holds that role is not known")
+
+
+def _not_listed(tail, scope="/", listed=False):
+    """One more assignment, to the principal with this tail, of a role definition that the
+    snapshot does not list; with listed, of one it does list, which is not privileged."""
+    def edit(data):
+        data["role_assignments"].append({"principalId": G(tail), "roleDefinitionId": UNLISTED_ID,
+                                         "directoryScopeId": scope})
+        if listed:
+            data["role_definitions"].append(dict(UNLISTED_DEF))
+    return edit
+
+
+def _review_case(listed=False):
+    """The 5c review's case: ci-runner out of tier0-admins, its appId null, and one assignment
+    to it at the tenant scope of a definition that role_definitions does not hold."""
+    def edit(data):
+        group(data, "tier0-admins")["members"] = [ref("user", "b1")]
+        _unjoined("ci-runner")(data)
+        _not_listed("f4", listed=listed)(data)
+    return edit
+
+
+def roles_unread(store, eid):
+    return store.entity(eid)["attrs"]["roles_unread"]
+
+
+# case -> (the query, its rows with the definition not listed, the type the note counts, its rows with it listed)
+NOT_LISTED_ASKS = {
+    "service-principals-empty": (SP_EMPTY, [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP)],
+                                 (1, "service_principal"), [ask_row(CI_SP), ask_row(HELPDESK_SP)]),
+    # An empty list with the mark is not known whatever the filter.
+    "service-principals-nonempty": (
+        SP_ROLES, [ask_row(DEPLOY_SP), ask_row(REPORTS_SP), ask_row(DOCS_SP), ask_row(CI_SP, "privileged_roles")],
+        (1, "service_principal"), [ask_row(DEPLOY_SP), ask_row(REPORTS_SP), ask_row(DOCS_SP)]),
+    # Slice 5c's rule reads "a mark": ci-runner cannot be joined, and its list may be short.
+    # reports-app holds another role, and what it may hold more is not known either.
+    "applications-one-role": (APPS_ONE_ROLE, [ask_row(a, "privileged_roles") for a in ROLE_APPS],
+                              (3, "entra_application"), [ask_row(DEPLOY_APP), ask_row(DOCS_APP)]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_LISTED_ASKS))
+def test_an_assignment_of_a_role_definition_not_listed_marks_the_row_and_exits_2(tmp_path, capsys, case):
+    query, rows, (n, etype), plain = NOT_LISTED_ASKS[case]
+    data = fx()
+    _review_case()(data)
+    code, lines, got = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), query)
+    assert code == 2 and lines == [held_line(n, etype, "privileged_roles")] and sorted(got) == sorted(rows)
+    # Control: the same assignment with its definition listed. The role is not a privileged
+    # one, so each list is whole and each row is plain.
+    data = fx()
+    _review_case(listed=True)(data)
+    code, lines, got = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT), name="listed"), query)
+    assert (code, lines) == (0, []) and sorted(got) == sorted(plain)
+
+
+def users_roles(*conds):
+    return {"find": "entra_user", "where": [{"attr": "privileged_roles", **c} for c in conds]}
+
+
+def test_a_list_that_names_a_role_beside_an_assignment_not_listed_is_known_to_nonempty_and_not_to_eq(tmp_path):
+    # dave holds Global Administrator, read in this snapshot, and one role the list cannot name.
+    one_role = users_roles({"op": "eq", "value": [GLOBAL_ADMIN]})
+    store, _ = built(tmp_path, _not_listed("b4"))
+    assert store.entity(DAVE)["attrs"]["privileged_roles"] == [GLOBAL_ADMIN] and roles_unread(store, DAVE) == [NOT_LISTED]
+    assert marked(store, one_role) == {DAVE: ["privileged_roles"]}
+    assert marked(store, users_roles({"op": "nonempty"})) == {ALICE: [], CAROL: [], DAVE: []}
+    # Control: with the definition listed, dave's list is whole and eq reads it.
+    store, _ = built(tmp_path, _not_listed("b4", listed=True))
+    assert roles_unread(store, DAVE) == [] and marked(store, one_role) == {DAVE: []}
+
+
+def test_the_not_listed_mark_is_carried_to_members_and_to_an_application(tmp_path):
+    def edit(data):
+        _not_listed("c1")(data)   # tier0-admins: alice and ci-runner are its members
+        _not_listed("f1")(data)   # the service principal of deploy-bot
+    store, _ = built(tmp_path, edit)
+    assert G("c1") in TIER0 and G("f1") in DEPLOY_SP
+    for eid in (TIER0, ALICE, CI_SP, DEPLOY_SP, DEPLOY_APP):
+        assert roles_unread(store, eid) == [NOT_LISTED], eid
+    # Controls: a principal outside the group, and an application of another service principal.
+    for eid in (BOB, CAROL, STAFF, REPORTS_SP, REPORTS_APP, HELPDESK_SP):
+        assert roles_unread(store, eid) == [], eid
+    # The tenant still names each assignment.
+    assert [n for n in tenant(store)["not_evaluated"] if "role definition" in n] == [
+        unlisted_note(G("c1")), unlisted_note(G("f1"))]
+
+
+def test_a_group_with_an_assignment_not_listed_marks_a_member_of_a_group_inside_it(tmp_path):
+    def edit(data):
+        # all-staff becomes a member of tier0-admins; bob is a member of all-staff only.
+        group(data, "tier0-admins")["members"].append(ref("group", "c2"))
+        _not_listed("c1")(data)
+    store, _ = built(tmp_path, edit)
+    assert G("c2") in STAFF and roles_unread(store, BOB) == [NOT_LISTED] and roles_unread(store, STAFF) == [NOT_LISTED]
+    # Control: the same groups with the definition listed.
+    def listed(data):
+        group(data, "tier0-admins")["members"].append(ref("group", "c2"))
+        _not_listed("c1", listed=True)(data)
+    store, _ = built(tmp_path, listed)
+    assert roles_unread(store, BOB) == [] and roles_unread(store, STAFF) == []
+
+
+# case -> the assignment that adds no mark
+NO_MARK = {
+    # At the scope of one application the role would not count as tenant-wide, listed or not.
+    "another-scope": _not_listed("f4", scope=f"/{G('d3')}"),
+    # No entity to mark: the tenant's note is all there is.
+    "a-principal-not-in-the-snapshot": _not_listed("77"),
+    # An application is not a principal a role can be assigned to; its list comes from its service principals.
+    "an-application": _not_listed("d1"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NO_MARK))
+def test_an_assignment_not_listed_that_adds_no_mark(tmp_path, case):
+    store, _ = built(tmp_path, NO_MARK[case])
+    assert all(e["attrs"].get("roles_unread", []) == [] for e in store.entities()), case
+    assert len([n for n in tenant(store)["not_evaluated"] if "role definition" in n]) == 1
+    # Control: the same model with one assignment at the tenant scope to ci-runner.
+    def both(data):
+        NO_MARK[case](data)
+        _not_listed("f4")(data)
+    store, _ = built(tmp_path, both)
+    assert [e["id"] for e in store.entities() if e["attrs"].get("roles_unread")] == [CI_SP]
+
+
+def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
+    def found(store):
+        return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                       json.dumps(f["notes"])) for f in store.findings())
+
+    def edit(scope):
+        def apply(data):
+            _not_listed("b2", scope=scope)(data)   # bob owns deploy-bot and holds no listed role
+            _not_listed("f1", scope=scope)(data)
+        return apply
+
+    store, pipe = built(tmp_path, edit("/"))
+    with_mark = found(store)
+    assert roles_unread(store, BOB) == roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
+    # The same assignments at another scope give no mark, and the same findings and notes.
+    other, _ = built(tmp_path, edit(f"/{G('d3')}"))
+    assert not any(e["attrs"].get("roles_unread") for e in other.entities())
+    assert found(other) == with_mark
+    # The mark taken out by hand, and every rule run again.
+    for e in store.entities():
+        if e["attrs"].get("roles_unread"):
+            store.set_attrs(e["id"], {**e["attrs"], "roles_unread": []})
+    pipe.evaluate_all(SNAPSHOT_AT)
+    assert found(store) == with_mark
+    # The tenant's finding names both assignments, and bob's path to deploy-bot is open.
+    assert [n for n in notes(store, "POST-ENTRA-005", TENANT) if "role definition" in n] == [
+        unlisted_note(G("b2")), unlisted_note(G("f1"))]
+    assert (BOB, DEPLOY_APP) in paths(store)

@@ -4303,8 +4303,8 @@ MUTANTS += [
      "        return isinstance(marks, list) and DEEPER in marks\n", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("an empty list with the unjoined mark read as known", SCHEMA, C_SHORT,
      "        short = isinstance(why, list) and DEEPER in why\n", [ET(C_EMPTY)]),
-    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED)",
-     "SHORT_MARKS = (DEEPER,)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
+    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
+     "SHORT_MARKS = (DEEPER, NOT_LISTED)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
     ("the unjoined mark in other words", SCHEMA, 'UNJOINED = "unjoined service principal"', 'UNJOINED = "unjoined"',
      [ET(C_FIXTURE)]),
     ("a path rule reads the unjoined mark", V2 + "rules/paths.toml", C_PATH_HOP,
@@ -4438,6 +4438,49 @@ MUTANTS += [
      '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)} | {\n'
      '        a for t, a in UNKNOWN_ATTRS if t == q["find"] and a.endswith("_unread") and not_known(t, a, attrs)}',
      [ET("test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_before")]),
+]
+
+# Slice 6c: a role assignment whose definition the snapshot does not list.
+L_ASKS = "test_an_assignment_of_a_role_definition_not_listed_marks_the_row_and_exits_2"
+L_ASK_CASES = ("service-principals-empty", "service-principals-nonempty", "applications-one-role")
+L_BESIDE = "test_a_list_that_names_a_role_beside_an_assignment_not_listed_is_known_to_nonempty_and_not_to_eq"
+L_CARRIED = "test_the_not_listed_mark_is_carried_to_members_and_to_an_application"
+L_INSIDE = "test_a_group_with_an_assignment_not_listed_marks_a_member_of_a_group_inside_it"
+L_NO_MARK = "test_an_assignment_not_listed_that_adds_no_mark"
+L_FINDINGS = "test_findings_are_the_same_with_and_without_the_not_listed_mark"
+L_UNLISTED = "            if scope == TENANT_SCOPE and pid in kinds:\n                unlisted.add(entity_id(kinds[pid], pid))\n"
+L_OWN = "        why = {NOT_LISTED} if eid in unlisted else set()\n"
+L_GROUP = "                if g in unlisted:\n                    why.add(NOT_LISTED)\n"
+L_NOTE = ('            tenant_notes.append(f"a role assignment of principal {pid} names the role definition {did}, which the"\n'
+          '                                " snapshot does not list; who holds that role is not known")\n'
+          "            # Tenant-wide")
+MUTANTS += [
+    ("an assignment of a role definition not listed gives the principal no mark", ENC, L_UNLISTED, "",
+     [*(ET(L_ASKS, c) for c in L_ASK_CASES), ET(L_BESIDE), ET(L_CARRIED), ET(L_INSIDE), ET(L_FINDINGS),
+      *(ET(L_NO_MARK, c) for c in ("another-scope", "a-principal-not-in-the-snapshot", "an-application"))]),
+    ("an assignment not listed at another scope marks the principal", ENC, L_UNLISTED,
+     "            if pid in kinds:\n                unlisted.add(entity_id(kinds[pid], pid))\n",
+     [ET(L_NO_MARK, "another-scope"), ET(L_FINDINGS)]),
+    ("an assignment not listed of a principal not in the snapshot looked up", ENC, L_UNLISTED,
+     "            if scope == TENANT_SCOPE:\n                unlisted.add(entity_id(kinds[pid], pid))\n",
+     [ET(L_NO_MARK, "a-principal-not-in-the-snapshot")]),
+    ("a principal's own assignment not listed not named in roles_unread", ENC, L_OWN, "        why = set()\n",
+     [*(ET(L_ASKS, c) for c in L_ASK_CASES), ET(L_BESIDE)]),
+    ("the not-listed mark of a group not carried to its members", ENC, L_GROUP, "", [ET(L_CARRIED), ET(L_INSIDE)]),
+    ("the not-listed mark carried from the first group only", ENC, L_GROUP,
+     "                if g in unlisted and g in parents.get(eid, ()):\n                    why.add(NOT_LISTED)\n",
+     [ET(L_INSIDE)]),
+    ("the not-listed mark given to every principal", ENC, L_OWN, "        why = {NOT_LISTED} if unlisted else set()\n",
+     [ET(L_CARRIED), ET(L_NO_MARK, "another-scope")]),
+    ("the not-listed mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
+     "SHORT_MARKS = (DEEPER, UNJOINED)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
+    ("the not-listed mark in other words", SCHEMA, 'NOT_LISTED = "role definition not listed"',
+     'NOT_LISTED = "role definition not in the snapshot"', [ET(R_TABLES)]),
+    ("an assignment not listed leaves a note on the principal", ENC, L_UNLISTED,
+     L_UNLISTED + '                notes[entity_id(kinds[pid], pid)].append("it holds a role the snapshot does not list")\n',
+     [ET(L_FINDINGS)]),
+    ("the tenant does not name an assignment not listed", ENC, L_NOTE, "            # Tenant-wide",
+     [ET(L_CARRIED), ET(L_FINDINGS), ET(L_NO_MARK, "an-application")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

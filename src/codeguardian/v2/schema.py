@@ -307,18 +307,23 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # names a role is known and an empty one is not. UNJOINED (slice 5c), on an application only: its
 # list names a role, and a service principal it cannot be joined to (an appId that could not be
 # read) holds a privileged role or has a mark of its own, so the application may hold more; what
-# the list names was read through its own service principals in this snapshot. SHORT_MARKS are
+# the list names was read through its own service principals in this snapshot. NOT_LISTED
+# (slice 6c): a role assignment at the tenant scope, to the principal or to a group the walk
+# passed, names a role definition the snapshot does not list, so the principal holds a role the
+# list cannot name; the roles it does name were read in this snapshot. SHORT_MARKS are
 # read alike. An entity with no roles_unread list (written before the rework) may hold kept
 # memberships, so its list is not known.
 KEPT_MEMBERSHIP = "kept membership"
 DEEPER = "deeper than 5 levels"
 UNJOINED = "unjoined service principal"
-SHORT_MARKS = (DEEPER, UNJOINED)
+NOT_LISTED = "role definition not listed"
+SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)
 ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
 
 # A list read in this snapshot that may be short (slice 5b): it holds at least what it names,
 # and maybe more that was not read. A principal's privileged_roles that names a role and has a
-# mark of SHORT_MARKS (past five levels, or since slice 5c an unjoined service principal) and no
+# mark of SHORT_MARKS (past five levels, since slice 5c an unjoined service principal, or since
+# slice 6c a role definition not listed) and no
 # KEPT_MEMBERSHIP, and an application's long_lived_secrets that names a secret while the end date
 # of another could not be read (secrets_unread; an application with no secrets_unread, written
 # before slice 5b, counts as True). An empty one is not known whatever the filter (not_known).
