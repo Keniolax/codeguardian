@@ -1309,7 +1309,7 @@ Administrator, Application Administrator and Cloud Application Administrator.
 - The source line names what the export does not read: Azure RBAC role assignments, eligible
   role assignments (Privileged Identity Management), sign-in and audit logs, each user's
   authentication methods, administrative unit membership, and the permissions of custom
-  roles.
+  roles. Since slice 6 it also names the federated credentials of managed identities.
 - The tests run the export only against a fake `az` that replays answers written by hand from
   the reference. Until 2026-12-07 it had not run against a real tenant. Slice 5d, below, says
   what the first runs on one showed.
@@ -1668,7 +1668,8 @@ The slice changes three things, and no rule.
   known, and is noted.
 
 The fixtures under `fixtures/entra/` are now v2 files. `export-v1.json` is `export.json` as
-the v1 file it was.
+the v1 file it was. (Since slice 6 they are v3 files, and `export-v2.json` is `export.json`
+as the v2 file it was. The commands below give the same findings from either.)
 
 ```
 E=fixtures/entra
@@ -1780,6 +1781,160 @@ gave the principal no mark, so `ask` read the principal's list as whole.
   mutants in 2340 mutant-test pairs; 11 mutants are new, and 1 older one changed. Each of
   those 12 ran against the tests it names, and each was caught. CI runs the whole mutation
   run on Linux.
+
+Slice 6 reads the trust from a GitHub Actions workflow to an Entra ID application. An
+application's federated identity credential names an issuer, a subject and an audience. Entra
+ID takes a token of another identity provider for the application when the token's `iss`,
+`sub` and `aud` claims match the three. A credential for GitHub's issuer is to an application
+what a trust statement is to an IAM role (slice 4), so the model joins them the same way: a
+`deploys_to` edge from a repository to an application, with the gate and the triggers of
+slice 4.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db fed.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db fed.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db fed.db --now 2026-11-14T10:30:00Z \
+  --question "Which repositories can sign in as an application?" --provider recorded \
+  --answer $E/ask-answer-deploys.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db fed-alone.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export.json
+.venv/bin/python -m codeguardian ask --db fed-alone.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications admit workflows outside the model?" --provider recorded \
+  --answer $E/ask-answer-outside.json; echo "exit $?"
+```
+
+- The export makes one more GET for each application,
+  `applications/{id}/federatedIdentityCredentials`, and follows its pages. It keeps four
+  fields of each entry: `name`, `issuer`, `subject` and `audiences`. The description, which
+  anyone who can edit the application writes, is not kept. A call that fails is that
+  application's error, the manifest names it, and the export goes on. The file's format is
+  now `codeguardian.entra-export/v3`.
+- A credential whose issuer is `https://token.actions.githubusercontent.com` becomes one
+  statement of the application's GitHub trust: a `StringEquals` on the `sub` claim. Slice 4's
+  code then works out, for each repository the model holds, what the subject admits and what
+  holds it back. A pull request subject, a branch other than the default branch, or the
+  default branch with no required status check leaves the gate open or not evaluated. The
+  default branch with a required check, or an environment with reviewers, closes it.
+- `PATH-ENTRA-002` (critical) opens for a repository with such an edge to an application that
+  holds a privileged role, unless the gate is closed. The same trust to an application that
+  holds no privileged role opens no path.
+- A subject that names a repository the GitHub model does not hold makes no edge. The
+  application lists it in `github_trust_outside`, and `POST-ENTRA-006` (medium) opens. While
+  the model holds no GitHub account, that attr is not known for an application with a GitHub
+  credential: `ask` marks the row and exits 2.
+- What a credential says beyond that shows, and is never read as a deny:
+  - Another issuer is not a trust of GitHub.com: a Kubernetes cluster, GitLab, a GitHub
+    Enterprise Server, a GitHub tenant on `ghe.com`, any other. The application keeps the
+    credential and notes that who it admits was not evaluated.
+  - GitHub's issuer with a slash at its end is read as GitHub's. The reference's own
+    command-line example writes it that way.
+  - GitHub's issuer followed by one more path part is the issuer of an enterprise that has
+    GitHub write its slug into the claim. The subject is in the same form, so the edge is
+    kept. Whether a repository's tokens carry that issuer is not in the GitHub export: an
+    open gate becomes not evaluated, and the edge says why. A closed gate stays closed.
+  - An audience other than `api://AzureADTokenExchange` keeps the edge. A workflow can ask
+    GitHub for a token with any audience. An open gate becomes not evaluated, and the edge
+    says why. A closed gate stays closed.
+  - A credential with no subject is not refused. The beta reference says that a credential
+    which matches claims by an expression has a null subject, and the v1.0 call does not
+    give the expression. Every repository the model holds gets an edge, not evaluated, and
+    the application lists `any repository` in `github_trust_outside`.
+  - A subject with a `*` is read as text. Entra ID reads no wildcard, and git refuses `*` in
+    a branch name, so it admits nothing.
+- If the list of credentials could not be read, the application's trust is not known. The
+  edges that the last readable list gave stay, not evaluated and marked, and a path through
+  one stays open. A v1 or v2 file holds no credentials: it reads the same way, and the
+  source line says that the file was written before the export read them.
+- A credential whose name or issuer is not text, whose audiences are not a list of texts, or
+  whose subject is neither text nor null, is not one Graph gives. The snapshot is refused.
+
+The fixtures under `fixtures/entra/` are now v3 files, and each application in them has one
+credential. `export-v2.json` is `export.json` as the v2 file it was. Every command block of
+the slices above was run again on this slice's code, and each gives the same findings, paths
+and answers as on slice 5d's. One line differs: the `entra.state` source line now also names
+the federated credentials of managed identities, and for a v1 or v2 file it says that the
+file holds no federated credentials.
+
+`ask` changes in one way. A walk of `deploys_to` out of a repository with no `to` type can
+now reach an application, so its answer rests on the Entra ID source too: with no Entra ID
+snapshot in the model, `ask` names that source and exits 2. With `"to": "iam_role"` the
+answer rests on the AWS and GitHub sources alone. Before this slice `ask` counted every pair
+of types an edge joins from where the walk is, whatever the `to` type; now it counts only the
+pairs that end at a type the step can end at.
+
+What the reference pages say (read on 2026-12-07):
+
+- `GET /applications/{id}/federatedIdentityCredentials` is a v1.0 call. Its least privileged
+  permission is `Application.Read.All`.
+- "Workload identity federation": the issuer, subject and audience of the token "must
+  case-sensitively match" the credential.
+- "Important considerations and restrictions for federated identity credentials": "Wildcard
+  characters aren't supported in any federated identity credential property value", and an
+  application holds at most 20 credentials.
+- The beta resource has a `claimsMatchingExpression`. If it is set, `subject` must be null.
+  GitHub is one of the issuers such a credential can name.
+- The page on how to make a trust writes GitHub's issuer with a slash at its end in its
+  command-line example, and a pull request subject as `pull-request`. GitHub's claim is
+  `pull_request`. A subject in the hyphen form names the repository in a form the collector
+  does not read, so its edge is not evaluated.
+- GitHub's OpenID Connect reference: the `iss` claim is
+  `https://token.actions.githubusercontent.com`. An enterprise administrator can set
+  `include_enterprise_slug`, and the claim then ends in `/` and the enterprise's slug. A
+  GitHub Enterprise Server writes `https://HOSTNAME/_services/token`, and a tenant on
+  `ghe.com` writes `https://token.actions.SUBDOMAIN.ghe.com`.
+
+What a real tenant showed (2026-12-07 and 2026-12-08). The export ran against a small test tenant that held
+an application made for the test, and the model also held the first real GitHub snapshot, of
+the account that owns the test's repository:
+
+- The call answered. Each entry held `id`, `name`, `issuer`, `subject`, `description` and
+  `audiences`, and the export kept its four fields.
+- A credential that matches claims by an expression was made through the beta API. The v1.0
+  call lists it, with a null `subject` and no expression. The beta call gives the
+  expression. The model gave every repository an edge to the application, not evaluated,
+  and `POST-ENTRA-006` opened.
+- Entra ID refused an expression on a `sub` that names the repository by name alone: 400
+  `InvalidFederatedIdentityCredentialValue`, "The 'sub' claim is not immutable". It took the
+  same expression with the repository's prefix in the ID form.
+- Every repository of that account uses the ID form. A credential whose subject names one of
+  them in the name form made no edge: no token of the repository carries that subject. The
+  model says nothing about such a credential.
+- A credential with the same subject in the ID form, for an environment that the repository
+  does not have, made one edge from that repository with an open gate. The edge says that
+  a workflow which names an environment that does not exist creates it with no protection.
+- `PATH-ENTRA-002` did not open, as the test application holds no role. That rule has run on
+  the fixtures only.
+
+What is not known:
+
+- No token was exchanged. What Entra ID does with each form at the exchange rests on the
+  reference pages.
+- Whether Entra ID takes a GitHub token for the issuer with a slash at its end is not known.
+  The model reads it as GitHub's, so an edge can admit more than Entra ID does, not less.
+- Which workflows ask GitHub for an audience other than the default is not read.
+- The GitHub export does not read an enterprise's issuer setting. If an enterprise writes
+  its slug into the claim, a credential with the plain issuer admits none of its
+  repositories, and the model still gives it an edge with the gate its subject has. The
+  edge can admit more than Entra ID does, not less.
+- A credential for a GitHub Enterprise Server or for a tenant on `ghe.com` is noted and not
+  evaluated, even when the GitHub export read that server.
+- A managed identity can hold federated credentials too. They are Azure resources, which the
+  export does not read, so a workflow that signs in as a managed identity does not show. The
+  source line says so.
+- `PATH-ENTRA-002` counts the five privileged directory roles, as the other Entra ID rules
+  do. An application with an Azure role on a subscription, or with a Microsoft Graph
+  application permission, and no such directory role opens no path.
+- What slice 4 does not read stays not read: the protection of a branch other than the
+  default branch, who may push a tag, and the organisation's subject template.
+
+Measured in this build:
+
+- 1299 tests pass (107 for v1, 1192 for v2; 64 are new). `tests/mutants.py` holds 1469
+  mutants in 2535 mutant-test pairs; 87 mutants are new, and 5 older ones changed. Each of
+  those 92 ran against the tests it names, 204 pairs, and each was caught. CI runs the whole
+  mutation run on Linux.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
