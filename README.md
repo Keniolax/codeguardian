@@ -1734,6 +1734,28 @@ A review on 2026-12-08 found no fault in the code. It found two controls with no
 - After the review, at commit `0046354`, 1213 tests pass (107 for v1, 1106 for v2).
   `tests/mutants.py` holds 1359 mutants in 2298 mutant-test pairs, all caught.
 
+Slice 6b closes a gap that the review of slice 5b found. `ask` read a mark only through the
+attr it qualifies. A filter on the mark itself read a missing mark as a plain value.
+
+- Seven marks are now attrs that can be not known: an application's `secrets_unread`, the
+  `roles_unread` of a user, a group, an application and a service principal, a group's
+  `members_unread`, and a repository's `unread_parts`. The collector writes each mark on every
+  entity of its type. So an entity without one was written before the mark's slice, and what
+  the mark would say is not known.
+- A filter on a mark that the entity lacks marks the row with the mark's name, and `ask`
+  exits 2. A mark that the collector wrote is known: `roles_unread` `[]` is empty, and
+  `members_unread` `false` is false.
+- `mfa_kept` is not one of the seven. The code before the rework of 2026-12-06 never kept
+  the multi-factor answer, so a tenant with no `mfa_kept` was read.
+- Only a model written before a mark's slice holds such an entity, and the next snapshot
+  writes the mark. No collector, rule or note changes.
+- Every command of this section prints what it printed before. Only the timings of the
+  benchmark differ.
+- 1225 tests pass (107 for v1, 1118 for v2; 12 are new). `tests/mutants.py` holds 1371
+  mutants in 2310 mutant-test pairs; 12 mutants are new, and 1 older one changed. Each of
+  those 13 ran against the tests it names, and each was caught. CI runs the whole mutation
+  run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
