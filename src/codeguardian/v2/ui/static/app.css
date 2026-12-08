@@ -99,6 +99,8 @@ time .date { color: var(--ink-2); }
 .tabs { display: flex; gap: 2px; align-self: stretch; }
 .tabs a { display: flex; align-items: center; padding: 0 12px; min-height: 44px; text-decoration: none; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .tabs a:hover { color: var(--ink); border-bottom-color: var(--line-strong); }
+/* A tab reaches the top of the window, so its ring is drawn inside it. */
+.tabs a:focus-visible { outline-offset: -3px; }
 .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .where { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--t-small); padding: 6px 0; }
 .where .mono, .where time { font-size: var(--t-small); }
@@ -194,6 +196,9 @@ a.ent:hover .mono { text-decoration-color: var(--ink); }
     linear-gradient(to left, color-mix(in oklch, var(--ink) 22%, transparent), transparent) right / 12px 100% no-repeat scroll;
 }
 .scroll:focus-visible { outline-offset: 4px; }
+/* A scroll region clips what it holds. A link in the first column sits on the region's left edge,
+   so its focus ring is drawn inside the link's box and is seen whole. */
+.scroll td:first-child a:focus-visible, .scroll th:first-child a:focus-visible { outline-offset: -2px; }
 table { border-collapse: collapse; width: 100%; font-size: var(--t-data); }
 th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
 thead th { font-weight: 500; color: var(--ink-2); border-bottom-color: var(--line-strong); white-space: nowrap; font-size: var(--t-small); }
@@ -210,6 +215,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-fam
 .arrow { color: var(--ink-2); }
 .val .mono { overflow-wrap: anywhere; }
 .ua { min-width: 30ch; max-width: 44ch; }
+/* Free text that someone in the environment chose: a label's value, a client's user agent. It is set
+   in the data face, a step down from the console's own words, between marks the stylesheet draws.
+   The marks are not part of the text, so a copy of it is the text alone. */
+.env { font-family: var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.env::before { content: "\201C"; }
+.env::after { content: "\201D"; }
 
 /* Rows that are not a whole answer sit inside a dashed frame, under their verdict. */
 .incomplete { padding: 4px 12px; border: 1px dashed var(--ne-line); border-radius: 3px; }
@@ -248,6 +259,7 @@ details[open] summary { margin-bottom: 4px; }
 .dir { color: var(--ink-2); }
 .verb { font-weight: 600; }
 .why { color: var(--ink); max-width: var(--prose); overflow-wrap: break-word; }
+.why.muted { color: var(--ink-2); }
 .gone .ent .mono, .gone .verb { color: var(--ink-2); }
 .link.gone::before { background: repeating-linear-gradient(to bottom, var(--line-strong) 0 4px, transparent 4px 8px); }
 

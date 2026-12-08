@@ -803,7 +803,7 @@ def entity(ctx, store, q):
     for etype, attr in sorted(UNKNOWN_ATTRS):
         if etype == e["type"] and attr not in e["attrs"] and not_known(etype, attr, e["attrs"]):
             rows.append([el("span", attr, cls="mono"), el("div", el("span", "absent", cls="muted"), " ", chip("not known", "noteval"))])
-    labels = [[el("div", el("span", clean(f"{group}.{k}", 300), cls="mono")), el("span", clean(v, 600))]
+    labels = [[el("div", el("span", clean(f"{group}.{k}", 300), cls="mono")), el("span", clean(v, 600), cls="env")]
               for group, values in sorted(e["labels"].items()) for k, v in sorted(values.items())]
 
     def edge_rows(direction):
@@ -879,7 +879,7 @@ def incident(ctx, store, q):
         why = "in a finding" if ev["event_id"] in in_findings else "same actor, same window"
         t_rows.append([el("div", when(ev["time"]), el("div", why, ", from ", el("span", ev["source"], cls="mono"), cls="muted small")),
                        el("div", el("span", clean(ev["action"], 200), cls="mono"),
-                          el("div", "user agent: ", clean(ua, 200), cls="muted small ua") if ua else None),
+                          el("div", "user agent: ", el("span", clean(ua, 200), cls="env"), cls="muted small ua") if ua else None),
                        ev["outcome"],
                        ent(store, ev["actor"], breaks=True) if ev["actor"] else chip("actor not resolved", "noteval"),
                        el("ul", *[el("li", ent(store, t, breaks=True)) for t in ev["targets"][:4]], cls="plain")])
