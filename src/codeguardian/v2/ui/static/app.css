@@ -159,6 +159,8 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .chip-noteval, .chip-src-never-run, .chip-src-stale, .chip-gate-not-evaluated {
   background: var(--ne-bg); color: var(--ne-ink); border: 1px dashed var(--ne-line);
 }
+/* Covered in part: the source did answer, so the border is solid, as the lamp's ring is. */
+.chip-part { background: var(--ne-bg); color: var(--ne-ink); border: 1px solid var(--ne-line); }
 .chip-st-open { color: var(--ink); border-color: var(--ink); }
 .chip-st-resolved, .chip-st-closed { color: var(--ink-2); border-color: var(--line-strong); }
 .chip-new { color: var(--bg); background: var(--ink); border-color: var(--ink); font-weight: 600; }
