@@ -3084,6 +3084,53 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     assert (BOB, DEPLOY_APP) in paths(store)
 
 
+# --- review of slice 6c: two controls with no test -------------------------------------------------
+
+def test_an_assignment_not_listed_marks_its_principal_whatever_the_case_of_its_id(tmp_path):
+    # The collector reads every ID in lower case. An assignment not listed whose principalId is in
+    # upper case marks the principal, as one in lower case does.
+    def upper(scope):
+        return lambda data: data["role_assignments"].append(
+            {"principalId": G("f4").upper(), "roleDefinitionId": UNLISTED_ID, "directoryScopeId": scope})
+    store, _ = built(tmp_path, upper("/"))
+    assert G("f4").upper() != G("f4") and roles_unread(store, CI_SP) == [NOT_LISTED]
+    # Control: the same assignment at the scope of one application marks nobody.
+    store, _ = built(tmp_path, upper(f"/{G('d3')}"))
+    assert not any(e["attrs"].get("roles_unread") for e in store.entities())
+
+
+STAFF_NOTE = NOT_KNOWN_NOTE.format("all-staff", G("c2"))
+USERS_EMPTY_ASK = {**USERS_EMPTY, "related": []}
+
+
+def test_a_group_whose_members_could_not_be_read_keeps_its_not_listed_mark_and_carries_it(tmp_path, capsys):
+    # all-staff's members were read in the first snapshot and could not be read in the second,
+    # which also holds an assignment to it, at the tenant scope, of a definition not listed.
+    def later(assigned):
+        data = fx()
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c2")(data)
+        return data
+    db = entra_db(tmp_path, (fx(), SNAPSHOT_AT), (later(True), LATER))
+    store = Store(db)
+    assert roles_unread(store, STAFF) == [NOT_LISTED]
+    # bob, a member the model keeps, holds the mark beside the kept membership.
+    assert roles_unread(store, BOB) == [KEPT_MEMBERSHIP, NOT_LISTED]
+    store.close()
+    # Whether all-staff holds a privileged role is not known, so ask names it.
+    code, lines, _ = ask_entra(tmp_path, capsys, db, USERS_EMPTY_ASK)
+    assert code == 2 and STAFF_NOTE in lines
+    # Control: the same two snapshots without the assignment. all-staff holds no role, and ask
+    # does not name it; bob is still marked for the kept membership.
+    db = entra_db(tmp_path, (fx(), SNAPSHOT_AT), (later(False), LATER), name="assigned-not")
+    store = Store(db)
+    assert roles_unread(store, STAFF) == [] and roles_unread(store, BOB) == [KEPT_MEMBERSHIP]
+    store.close()
+    code, lines, _ = ask_entra(tmp_path, capsys, db, USERS_EMPTY_ASK)
+    assert code == 2 and STAFF_NOTE not in lines
+
+
 # --- slice 6: the trust from a GitHub Actions workflow to an application ---------------------------
 
 ISSUER, AUDIENCE = "https://token.actions.githubusercontent.com", "api://AzureADTokenExchange"

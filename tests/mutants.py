@@ -4515,6 +4515,19 @@ MUTANTS += [
      [ET(L_CARRIED), ET(L_FINDINGS), ET(L_NO_MARK, "an-application")]),
 ]
 
+# Review of slice 6c: two controls with no test. The ID of an assignment not listed read as it
+# is written; a group whose members could not be read, with such an assignment.
+L_CASE = "test_an_assignment_not_listed_marks_its_principal_whatever_the_case_of_its_id"
+L_KEPT = "test_a_group_whose_members_could_not_be_read_keeps_its_not_listed_mark_and_carries_it"
+MUTANTS += [
+    ("an assignment not listed looked up by its principalId as written", ENC, L_UNLISTED,
+     L_UNLISTED.replace("entity_id(kinds[pid], pid)", 'entity_id(kinds[pid], a["principalId"])'), [ET(L_CASE)]),
+    ("the not-listed mark of a group whose members could not be read not carried", ENC, L_GROUP,
+     L_GROUP.replace("if g in unlisted:", "if g in unlisted and g not in kept:"), [ET(L_KEPT)]),
+    ("a group whose members could not be read not marked for its own assignment not listed", ENC, L_OWN,
+     L_OWN.replace("if eid in unlisted", "if eid in unlisted and eid not in kept"), [ET(L_KEPT)]),
+]
+
 # Slice 6: the trust from a GitHub Actions workflow to an Entra ID application. The two
 # not-known attrs are in UNK_ENTRIES above.
 FED = V2 + "federation.py"
