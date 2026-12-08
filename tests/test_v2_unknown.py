@@ -558,6 +558,16 @@ def _entra_kept(edit):
     return apply
 
 
+def _without(make, eid, mark):
+    """A model whose entity lacks a mark, as a model written before the mark's slice holds it.
+    No order of input reaches this: the mark is taken out of the stored entity by hand."""
+    def apply(tmp_path):
+        store = make(tmp_path)
+        store.set_attrs(eid, {k: v for k, v in store.entity(eid)["attrs"].items() if k != mark})
+        return store
+    return apply
+
+
 def _in_tier0(kind, tail):
     return lambda d: entra_group(d, "tier0-admins")["members"].append(entra_ref(kind, tail))
 
@@ -656,6 +666,22 @@ CASES = {
                                                 _entra_kept(_in_tier0("servicePrincipal", "f1")), DEPLOY_APP,
                                                 cond("privileged_roles", "nonempty")),
     ("service_principal", "privileged_roles"): (_entra(None), _entra_kept(None), CI_SP, cond("privileged_roles", "nonempty")),
+    # Slice 6b: a mark the entity lacks. The collector writes each mark on every entity of its
+    # type, and a mark it wrote is known: False, or an empty list.
+    ("entra_application", "secrets_unread"): (_entra(None), _without(_entra(None), DEPLOY_APP, "secrets_unread"),
+                                              DEPLOY_APP, cond("secrets_unread", "ne", True)),
+    ("entra_user", "roles_unread"): (_entra(None), _without(_entra(None), ALICE, "roles_unread"), ALICE,
+                                     cond("roles_unread", "empty")),
+    ("entra_group", "roles_unread"): (_entra(None), _without(_entra(None), TIER0, "roles_unread"), TIER0,
+                                      cond("roles_unread", "empty")),
+    ("entra_application", "roles_unread"): (_entra(None), _without(_entra(None), DEPLOY_APP, "roles_unread"),
+                                            DEPLOY_APP, cond("roles_unread", "empty")),
+    ("service_principal", "roles_unread"): (_entra(None), _without(_entra(None), CI_SP, "roles_unread"), CI_SP,
+                                            cond("roles_unread", "empty")),
+    ("entra_group", "members_unread"): (_entra(None), _without(_entra(None), TIER0, "members_unread"), TIER0,
+                                        cond("members_unread", "ne", True)),
+    ("repository", "unread_parts"): (_gh(None), _without(_gh(None), PAY, "unread_parts"), PAY,
+                                     cond("unread_parts", "empty")),
 }
 
 

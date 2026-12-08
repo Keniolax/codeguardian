@@ -282,6 +282,17 @@ UNKNOWN_ATTRS = {
     ("entra_group", "privileged_roles"): None,
     ("entra_application", "privileged_roles"): None,
     ("service_principal", "privileged_roles"): None,
+    # Marks that say what another attr rests on (slice 6b). The collector writes each on every
+    # entity of its type, so an entity without one was written before the mark's slice, and
+    # what the mark would say is not known. A mark that was written is known, whatever it holds.
+    # mfa_kept is not here: a tenant without it was read (KEPT_ATTRS, below).
+    ("entra_application", "secrets_unread"): None,
+    ("entra_user", "roles_unread"): None,
+    ("entra_group", "roles_unread"): None,
+    ("entra_application", "roles_unread"): None,
+    ("service_principal", "roles_unread"): None,
+    ("entra_group", "members_unread"): None,
+    ("repository", "unread_parts"): None,
 }
 
 # (entity type, attr) -> the attr that is True while the value is kept from an earlier read

@@ -2763,3 +2763,63 @@ def test_a_group_made_without_is_assignable_to_role_reads_as_not_role_assignable
         # Control: true reads true, and the group is not among those that are not role-assignable.
         assert attrs["assignable_to_role"] is True and attrs["not_evaluated"] == []
         assert (code, lines, rows) == (0, [], ["- no rows"])
+
+
+# --- slice 6b: a filter on a mark that the entity lacks -------------------------------------------
+
+def without_mark(db, eid, mark):
+    """Take a mark out of a stored entity by hand, as a model written before the mark's slice
+    holds it. No order of input reaches this state."""
+    store = Store(db)
+    store.set_attrs(eid, {k: v for k, v in store.entity(eid)["attrs"].items() if k != mark})
+    store.commit()
+    store.close()
+
+
+def mark_query(find, mark, op, value=None):
+    return {"find": find, "where": [{"attr": mark, "op": op, **({} if value is None else {"value": value})}]}
+
+
+# case -> (the entity, its mark, a filter on the mark that the entity matches as the collector wrote it)
+MISSING_MARKS = {
+    "secrets-unread": (DEPLOY_APP, "secrets_unread", mark_query("entra_application", "secrets_unread", "ne", True)),
+    "roles-unread": (CI_SP, "roles_unread", mark_query("service_principal", "roles_unread", "empty")),
+    "members-unread": (TIER0, "members_unread", mark_query("entra_group", "members_unread", "ne", True)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MISSING_MARKS))
+def test_a_filter_on_a_mark_that_an_entity_lacks_marks_the_row_and_exits_2(tmp_path, capsys, case):
+    eid, mark, query = MISSING_MARKS[case]
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT))
+    # Control: the entity as the collector wrote it. The mark is known, so the row is plain.
+    code, lines, before = ask_entra(tmp_path, capsys, db, query)
+    assert code == 0 and lines == [] and ask_row(eid) in before
+    assert not any("not evaluated" in r for r in before)
+    without_mark(db, eid, mark)
+    code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+    assert code == 2 and held_line(1, query["find"], mark) in lines
+    assert sorted(rows) == sorted(ask_row(eid, mark) if r == ask_row(eid) else r for r in before)
+
+
+def test_a_filter_on_mfa_kept_on_a_tenant_without_it_is_not_marked(tmp_path, capsys):
+    # The rework's choice: the code before it never kept the answer, so a tenant with no
+    # mfa_kept was read. The mark is not in the table.
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT))
+    without_mark(db, TENANT, "mfa_kept")
+    store = Store(db)
+    assert "mfa_kept" not in store.entity(TENANT)["attrs"]
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, mark_query("entra_tenant", "mfa_kept", "ne", True))
+    assert (code, lines, rows) == (0, [], [ask_row(TENANT)])
+
+
+def test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_before(tmp_path, capsys):
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT))
+    queries = ({"find": "entra_application"},
+               {"find": "entra_application", "where": [{"attr": "long_lived_secrets", "op": "nonempty"}]},
+               {"find": "entra_application", "where": [{"attr": "app_id", "op": "nonempty"}]})
+    before = [ask_entra(tmp_path, capsys, db, q) for q in queries]
+    assert all(code == 0 and ask_row(DEPLOY_APP) in rows for code, _, rows in before)
+    without_mark(db, DEPLOY_APP, "secrets_unread")
+    assert [ask_entra(tmp_path, capsys, db, q) for q in queries] == before

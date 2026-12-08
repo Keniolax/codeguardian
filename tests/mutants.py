@@ -285,6 +285,14 @@ UNK_ENTRIES = (
     ('("entra_group", "privileged_roles"): None,', "entra_group.privileged_roles"),
     ('("entra_application", "privileged_roles"): None,', "entra_application.privileged_roles"),
     ('("service_principal", "privileged_roles"): None,', "service_principal.privileged_roles"),
+    # Slice 6b: the marks.
+    ('("entra_application", "secrets_unread"): None,', "entra_application.secrets_unread"),
+    ('("entra_user", "roles_unread"): None,', "entra_user.roles_unread"),
+    ('("entra_group", "roles_unread"): None,', "entra_group.roles_unread"),
+    ('("entra_application", "roles_unread"): None,', "entra_application.roles_unread"),
+    ('("service_principal", "roles_unread"): None,', "service_principal.roles_unread"),
+    ('("entra_group", "members_unread"): None,', "entra_group.members_unread"),
+    ('("repository", "unread_parts"): None,', "repository.unread_parts"),
 )
 
 
@@ -1912,8 +1920,8 @@ MUTANTS = [
     ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
      'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
      [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
-    ("the table names an attr its type does not have", SCHEMA, '    ("service_principal", "privileged_roles"): None,\n}',
-     '    ("service_principal", "privileged_roles"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
+    ("the table names an attr its type does not have", SCHEMA, '    ("repository", "unread_parts"): None,\n}',
+     '    ("repository", "unread_parts"): None,\n    ("ruleset", "labels"): None,\n}', [T(UNK_TABLE, UNK)]),
     *((f"{case} not in the table", SCHEMA, f"    {line}\n", "", [T(f"{UNK_CASE}[{case}]", UNK)])
       for line, case in UNK_ENTRIES),
     # Review of 2g: a Condition on a grant of every action on every resource is not evaluated.
@@ -4411,6 +4419,25 @@ MUTANTS += [
      "            for x in members:\n"
      '                if x["id"].lower() == m["id"].lower():\n'
      '                    x["@odata.type"] = SERVICE_PRINCIPAL_TYPE\n' + S5D_SEEN, [ET(E_BOTH_TYPE)]),
+]
+
+# Slice 6b: a filter on a mark that an entity lacks. The seven marks are in UNK_ENTRIES above.
+S6B_MISSING = "test_a_filter_on_a_mark_that_an_entity_lacks_marks_the_row_and_exits_2"
+MUTANTS += [
+    ("a secrets_unread that an application lacks read as known", SCHEMA,
+     '    ("entra_application", "secrets_unread"): None,\n', "", [ET(S6B_MISSING, "secrets-unread")]),
+    ("a roles_unread that a service principal lacks read as known", SCHEMA,
+     '    ("service_principal", "roles_unread"): None,\n', "", [ET(S6B_MISSING, "roles-unread")]),
+    ("a members_unread that a group lacks read as known", SCHEMA,
+     '    ("entra_group", "members_unread"): None,\n', "", [ET(S6B_MISSING, "members-unread")]),
+    ("a tenant with no mfa_kept read as not known", SCHEMA, '    ("repository", "unread_parts"): None,\n}',
+     '    ("repository", "unread_parts"): None,\n    ("entra_tenant", "mfa_kept"): None,\n}',
+     [ET("test_a_filter_on_mfa_kept_on_a_tenant_without_it_is_not_marked")]),
+    ("a row marked for a mark the query does not filter on", ASKS,
+     '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)}',
+     '    held = {c["attr"] for c in q["where"] if undecided(q["find"], c, attrs)} | {\n'
+     '        a for t, a in UNKNOWN_ATTRS if t == q["find"] and a.endswith("_unread") and not_known(t, a, attrs)}',
+     [ET("test_a_query_that_does_not_filter_on_a_mark_reads_an_entity_without_it_as_before")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
