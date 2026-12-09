@@ -2134,16 +2134,15 @@ from commit `92b23e3` on the `v2/unjoined-mark` branch, with the same fixture.
 A review on 2026-12-09 found no fault in slice 6f's code. It found four controls with no
 test, and one sentence above that said less than the code does.
 
-- The review wrote fifteen mutations of its own in the collector's walk. Ten made a test
-  fail. Five left every test green. Three of the five were controls of this slice: no line
-  for a group when the principal also has an assignment not listed of its own; a line for a
-  group past five levels, which the walk does not pass; no line on a group whose members
-  could not be read, for a group that it is a member of. The fourth was older, from slice 5:
-  without it, a principal that the walk takes to one group at two levels holds that group's
-  line twice. Three new test cases and one new test cover the four, and each fails under
-  the mutant that names it in `tests/mutants.py`. The fifth mutation is not a control: in a
-  loop of groups, a group's line can name the group itself, as the line for a kept
-  membership can.
+- The review wrote fifteen mutations of its own in the collector. Ten made a test fail. Five
+  left every test green. Three of the five were controls of this slice: no line for a group
+  when the principal also has an assignment not listed of its own; a line for a group past
+  five levels, which the walk does not pass; no line on a group whose members could not be
+  read, for a group that it is a member of. The fourth was older, from slice 5: without it,
+  a principal that the walk takes to one group at two levels holds that group's line twice.
+  Three new test cases and one new test cover the four, and each fails under the mutant that
+  names it in `tests/mutants.py`. The fifth mutation is not a control: in a loop of groups,
+  a group's line can name the group itself, as the line for a kept membership can.
 - The text above said that a path finding that starts at the principal carries the line. A
   path finding that ends at the principal carries it too. On a path from `bob`, who holds no
   role, to a service principal with such an assignment, the line reads as if it were about
