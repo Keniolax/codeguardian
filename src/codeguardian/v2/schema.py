@@ -326,7 +326,9 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # mark says why the list is not known. NOT_LISTED
 # (slice 6c): a role assignment at the tenant scope, to the principal or to a group the walk
 # passed, names a role definition the snapshot does not list, so the principal holds a role the
-# list cannot name; the roles it does name were read in this snapshot. SHORT_MARKS are
+# list cannot name; the roles it does name were read in this snapshot. Since slice 6f such a
+# principal also says why in its not_evaluated, as for a kept membership; an application, which
+# takes the mark from its service principals, does not. SHORT_MARKS are
 # read alike. An entity with no roles_unread list (written before the rework) may hold kept
 # memberships, so its list is not known.
 KEPT_MEMBERSHIP = "kept membership"

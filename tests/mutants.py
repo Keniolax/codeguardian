@@ -4495,7 +4495,8 @@ MUTANTS += [
      [ET(L_NO_MARK, "a-principal-not-in-the-snapshot")]),
     ("a principal's own assignment not listed not named in roles_unread", ENC, L_OWN, "        why = set()\n",
      [*(ET(L_ASKS, c) for c in L_ASK_CASES), ET(L_BESIDE)]),
-    ("the not-listed mark of a group not carried to its members", ENC, L_GROUP, "", [ET(L_CARRIED), ET(L_INSIDE)]),
+    ("the not-listed mark of a group not carried to its members", ENC, L_GROUP,
+     "                if g in unlisted:\n                    pass\n", [ET(L_CARRIED), ET(L_INSIDE)]),
     ("the not-listed mark carried from the first group only", ENC, L_GROUP,
      "                if g in unlisted and g in parents.get(eid, ()):\n                    why.add(NOT_LISTED)\n",
      [ET(L_INSIDE)]),
@@ -4505,9 +4506,9 @@ MUTANTS += [
      "SHORT_MARKS = (DEEPER, UNJOINED)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
     ("the not-listed mark in other words", SCHEMA, 'NOT_LISTED = "role definition not listed"',
      'NOT_LISTED = "role definition not in the snapshot"', [ET(R_TABLES)]),
-    ("an assignment not listed leaves a note on the principal", ENC, L_UNLISTED,
+    ("an assignment not listed leaves a second note, in other words, on the principal", ENC, L_UNLISTED,
      L_UNLISTED + '                notes[entity_id(kinds[pid], pid)].append("it holds a role the snapshot does not list")\n',
-     [ET(L_FINDINGS)]),
+     [ET(L_FINDINGS), ET("test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role")]),
     ("the tenant does not name an assignment not listed", ENC, L_NOTE, "            # Tenant-wide",
      [ET(L_CARRIED), ET(L_FINDINGS), ET(L_NO_MARK, "an-application")]),
 ]
@@ -4886,6 +4887,49 @@ MUTANTS += [
      '            if attrs[aid]["privileged_roles"] or own is None'
      ' or not any(attrs[s]["app_id"] == own for s, _ in sps):\n    ' + C_MARK_LINE,
      [ET(D_BESIDE, D_DEEP), ET(D_BESIDE, D_OWN_SP)]),
+]
+
+# Slice 6f: a principal with the mark NOT_LISTED says why in its not_evaluated, so a path finding
+# that starts at it carries the line. Since this slice the 6c mutant that left a note on the
+# principal leaves a second one, in other words, and the 6c mutant that drops a group's mark
+# keeps its line.
+N_PATH = "test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role"
+N_GROUP = "test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group"
+N_GROUP_CASES = ("a-member", "a-member-of-a-group-inside-it", "a-member-of-two-groups")
+N_NO_LINE = "test_an_assignment_not_listed_that_adds_no_mark_adds_no_line"
+N_APP = "test_an_application_whose_service_principal_has_the_not_listed_mark_gets_no_line"
+N_HOSTILE = "test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the_words"
+N_WORDS = "it holds a role whose definition the snapshot does not list"
+N_OWN = f'        if eid in unlisted:\n            notes[eid].append("{N_WORDS}")\n'
+N_LINE = '                    notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")\n'
+N_APP_MARKS = ('                                             if app and attrs[sid]["app_id"] == app for w in'
+               ' attrs[sid]["roles_unread"]})\n')
+N_LISTED = "        elif privileged:\n            direct.setdefault(peid, set()).add(role)\n"
+MUTANTS += [
+    ("a principal's own assignment not listed gives it no line", ENC, N_OWN, "",
+     [ET(N_PATH), ET(L_FINDINGS), ET(N_APP), *(ET(N_NO_LINE, c) for c in ("another-scope", "an-application",
+                                                                           "a-principal-not-in-the-snapshot"))]),
+    ("a member of a group with an assignment not listed gets no line", ENC, N_LINE, "",
+     [*(ET(N_GROUP, c) for c in N_GROUP_CASES), ET(N_HOSTILE, "hostile"), ET(N_HOSTILE, "long")]),
+    ("the line of a member only for a group it is a member of itself", ENC, N_LINE,
+     "                    if g in parents.get(eid, ()):\n    " + N_LINE, [ET(N_GROUP, "a-member-of-a-group-inside-it")]),
+    ("the line of a member for the first such group only", ENC, N_LINE,
+     '                    if not any("which holds such a role" in n for n in notes[eid]):\n    ' + N_LINE,
+     [ET(N_GROUP, "a-member-of-two-groups")]),
+    ("the line of a member names the group as the export wrote it, not quoted or cut", ENC, N_LINE,
+     N_LINE.replace("{names[g]}", "{attrs[g]['name']} ({g.rsplit(':', 1)[1]})"),
+     [ET(N_HOSTILE, "hostile"), ET(N_HOSTILE, "long")]),
+    ("the line written for an assignment not listed at any scope, on any entity the snapshot holds", ENC,
+     L_UNLISTED, f'            if pid in kinds:\n                notes[entity_id(kinds[pid], pid)].append("{N_WORDS}")\n'
+     + L_UNLISTED, [ET(N_NO_LINE, "another-scope"), ET(N_NO_LINE, "an-application")]),
+    ("the line written on the tenant for a principal the snapshot does not hold", ENC, L_UNLISTED,
+     f'            tenant_notes.append(f"{{pid}}: {N_WORDS}")\n' + L_UNLISTED,
+     [ET(N_NO_LINE, "a-principal-not-in-the-snapshot")]),
+    ("an application takes the line from its service principals", ENC, N_APP_MARKS,
+     N_APP_MARKS + f'        notes[aid] += ["{N_WORDS}" for sid, _ in sps'
+     ' if app and attrs[sid]["app_id"] == app and NOT_LISTED in attrs[sid]["roles_unread"]]\n', [ET(N_APP)]),
+    ("the line on a principal that holds a listed role that is not privileged", ENC, N_LISTED,
+     N_LISTED + f'        else:\n            notes[peid].append("{N_WORDS}")\n', [ET(N_PATH), ET(N_APP)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
