@@ -2057,6 +2057,84 @@ from commit `3e11175` on `main`, with the same fixtures.
   mark on an application that holds no role. That is now the code, so the mutant is gone, and
   its reverse is one of the six.
 
+Slice 6e names a federated credential that no workflow can use. GitHub writes the `sub` claim
+of a repository's tokens in one of two forms: by name (`repo:OWNER/NAME`), or by name and ID
+(`repo:OWNER@ID/NAME@ID`). A repository's tokens carry one form at a time. A credential
+written in the other form, or with IDs that are not the repository's, matches no token. Until
+this slice the model gave such a credential no edge and said nothing more. Its owner had no
+sign that it did not work. And if the repository's subject form changes in GitHub, the
+credential starts to work with no change in Entra ID.
+
+- The link step lists each such credential in `github_trust_dead` on the application.
+  `POST-ENTRA-007` (low) opens for an application that lists one. Its note names the
+  credential, the repository, the form the subject is in, and the form the repository's
+  tokens carry.
+- A dead credential admits nothing today. The finding adds no edge and changes none.
+  `PATH-ENTRA-002` and `POST-ENTRA-006` read as before. A credential in the ID form with IDs
+  that are not the repository's opens both `POST-ENTRA-006` and `POST-ENTRA-007`: the IDs may
+  be those of a repository the model does not hold, and they are not those of the one it does.
+- The check reads a credential only if its issuer is
+  `https://token.actions.githubusercontent.com`, its subject is text in GitHub's default
+  form, and the subject names a repository the model holds, in any letter case. It lists the
+  credential only when the subject cannot read that repository's `sub` claim in either letter
+  case. So a listed credential is one that makes no edge to the repository it names.
+- What the finding does not cover. A subject in the repository's own form but in another
+  letter case keeps its edge, not evaluated, as slice 6 gave it. A subject in the right form
+  that names a branch, tag or environment which cannot exist is not listed. A credential of
+  an enterprise's issuer, of another issuer, or with no subject is noted as slice 6 notes it.
+  A credential for a repository the model does not hold stays with `POST-ENTRA-006`.
+- The list is not known (`null`) in three cases: the credentials could not be read; a
+  credential could be dead and the model holds no GitHub account; a credential names a
+  repository whose subject form the last snapshot did not read. One such repository makes
+  the whole list not known, even beside a credential that is dead, because the list may be
+  short. A filter on the attr then marks the row, and `ask` exits 2. An application with no
+  credential that the check reads lists none, whatever the model holds.
+- An open finding leaves the open list when the list becomes not known, and `findings` shows
+  it as resolved. Every posture finding does the same when its answer is not read, so
+  "resolved" here does not mean that the credential was fixed. Another finding names the
+  cause: `POST-GH-005` on the repository whose subject form was not read, or `POST-ENTRA-005`
+  for credentials that were not read. The finding opens again when the answer is read and
+  the credential is still dead.
+- A model written before this slice has no such list. It reads as not known until the next
+  snapshot writes it.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db dead.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-dead.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db dead.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db dead.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold a credential that no token can match?" --provider recorded \
+  --answer $E/ask-answer-dead.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db dead-alone.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-dead.json
+.venv/bin/python -m codeguardian ask --db dead-alone.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold a credential that no token can match?" --provider recorded \
+  --answer $E/ask-answer-dead.json; echo "exit $?"
+```
+
+`fixtures/entra/export-dead.json` is `export.json` with one more credential on `deploy-bot`.
+Its subject names `payments-api` in the name form. The tokens of `payments-api` carry the ID
+form. The saved answer is written by hand.
+
+Measured on 2026-12-09 at commit `7421754` on the `v2/dead-credential` branch, on a Mac
+(arm64, Python 3.12.14), on these recorded fixtures. The "before" figures are from commit
+`5cb8d42` on the `v2/unjoined-mark` branch, with `export.json`.
+
+- The first `ingest` opens 17 findings. `export.json` with the same GitHub export opens 16,
+  before and after the slice. The one more is `POST-ENTRA-007` on `deploy-bot`. The other 16
+  are the same, with the same notes.
+- `deploy-bot` keeps the one edge its other credential makes, from `web-frontend`. The dead
+  credential adds none.
+- The first `ask` lists `deploy-bot` and exits 0. The second, on the Entra ID export alone,
+  says that `github.state` never ran, lists the three applications that hold a credential,
+  each ending in `(not evaluated: github_trust_dead)`, and exits 2.
+- Every command block of the slices above prints what it printed before this slice, except
+  the benchmark's timings.
+- 1336 tests pass (107 for v1, 1229 for v2; 21 are new). `tests/mutants.py` holds 1513
+  mutants in 2630 mutant-test pairs; 26 mutants are new. Each of the 26 ran against the
+  tests it names, and each was caught. CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
