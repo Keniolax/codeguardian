@@ -2013,8 +2013,8 @@ A review on 2026-12-08 found one fault in slice 6, and the same fault in slice 4
   in this README prints what it printed before the review, except the benchmark's timings.
 
 Slice 6d closes a gap that the review of slice 6b found. When a service principal that cannot
-be joined to an application holds a privileged role, an application that holds none is not
-known (`null`). Its `roles_unread` stayed empty. So `ask` for applications whose
+be joined to an application holds a privileged role, or may hold one, an application that
+holds none is not known (`null`). Its `roles_unread` stayed empty. So `ask` for applications whose
 `roles_unread` is empty listed it as a plain row and exited 0, though its roles are not known.
 
 - The collector now adds `unjoined service principal` to the `roles_unread` of such an
@@ -2056,6 +2056,26 @@ from commit `3e11175` on `main`, with the same fixtures.
   in 2559 mutant-test pairs, all caught. Six mutants are new. A mutant of slice 5c put the
   mark on an application that holds no role. That is now the code, so the mutant is gone, and
   its reverse is one of the six.
+
+A review on 2026-12-09 found no fault in slice 6d's code. It found five controls with no test,
+and one sentence above that said less than the code does.
+
+- The review wrote ten mutations of its own in the lines that the slice changed. Five made a
+  test fail. The other five left every test green. Each changed what an application that
+  holds no role gets in one of two cases: it has a service principal of its own, or the
+  service principal that cannot be joined has a mark but no role. The five: the mark only
+  when that service principal holds a role; no mark beside a mark of the application's own
+  service principal; the mark in place of that mark; `[]` in place of `null`; the mark only
+  on an application that no service principal joins. `ask` reads `[]` beside a mark as not
+  known too, but the slice writes `null`. Three new test cases cover the five, and each case
+  fails under the mutants that name it in `tests/mutants.py`.
+- The text above said that such an application is not known only when the service principal
+  that cannot be joined holds a privileged role. It is also not known when that service
+  principal may hold one, for example when its list rests on a membership kept from an
+  earlier read. The review corrected the sentence.
+- After the review, at commit `f40de2c`, 1318 tests pass (107 for v1, 1211 for v2).
+  `tests/mutants.py` holds 1492 mutants in 2565 mutant-test pairs, all caught. Every command
+  in this README prints what it printed before the review, except the benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
