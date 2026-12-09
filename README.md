@@ -2229,6 +2229,11 @@ Measured on 2026-12-09 at commit `7421754` on the `v2/dead-credential` branch, o
 - 1336 tests pass (107 for v1, 1229 for v2; 21 are new). `tests/mutants.py` holds 1513
   mutants in 2630 mutant-test pairs; 26 mutants are new. Each of the 26 ran against the
   tests it names, and each was caught. CI runs the whole mutation run on Linux.
+- The branch then took the reviewed slices 6d and 6f by a merge. At commit `7331b79`, 1354
+  tests pass (107 for v1, 1247 for v2). `tests/mutants.py` holds 1533 mutants in 2664
+  mutant-test pairs. Every command block of slices 6d and 6f prints what it prints on their
+  reviewed branch, and the block above prints what it printed before the merge, except the
+  benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
