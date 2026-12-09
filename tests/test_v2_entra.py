@@ -3073,10 +3073,19 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     store, pipe = built(tmp_path, edit("/"))
     with_mark = found(store)
     assert roles_unread(store, BOB) == roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
-    # The same assignments at another scope give no mark, and the same findings and notes.
+    # The same assignments at another scope give no mark and no line, and the same findings. Since slice
+    # 6f their notes differ by the lines that say why bob and deploy-bot's service principal may hold a
+    # role, and by nothing else.
     other, _ = built(tmp_path, edit(f"/{G('d3')}"))
     assert not any(e["attrs"].get("roles_unread") for e in other.entities())
-    assert found(other) == with_mark
+    bob_line, sp_line = f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}", f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}"
+    added = {(f[2], f[3]): sorted(set(json.loads(f[5])) - set(json.loads(g[5]))) for f, g in zip(with_mark, found(other))}
+    assert {k: v for k, v in added.items() if v} == {
+        ("PATH-ENTRA-001", DEPLOY_APP): [NL_OWN_LINE], ("PATH-ENTRA-001", CI_SP): [NL_OWN_LINE],
+        ("POST-ENTRA-001", DEPLOY_SP): [NL_OWN_LINE], ("POST-ENTRA-003", TENANT): [bob_line, sp_line],
+        ("POST-ENTRA-005", TENANT): [bob_line, sp_line]}
+    lines = {NL_OWN_LINE, bob_line, sp_line}
+    assert [(*f[:5], json.dumps([n for n in json.loads(f[5]) if n not in lines])) for f in with_mark] == found(other)
     # The mark taken out by hand, and every rule run again.
     for e in store.entities():
         if e["attrs"].get("roles_unread"):
@@ -3840,6 +3849,336 @@ def test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct(tmp_p
     assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
 
 
+# Review of slice 6d. The slice's tests hold no application that holds no role beside an unjoined
+# service principal and has marks of its own, or a service principal of its own, and none where the
+# unjoined service principal has a mark but no role. The mark goes beside the marks of the
+# application's own service principals in each case, as it does beside a role (slice 5c).
+
+def _unused_sp(data):
+    """unused-app with a service principal of its own, unused-sp, which holds no role."""
+    _unused_app(data)
+    data["service_principals"].append({"service_principal": {
+        "id": G("f9"), "appId": G("e9"), "displayName": "unused-sp", "servicePrincipalType": "Application",
+        "accountEnabled": True}, "owners": []})
+
+
+def _unused_sp_deep(data):
+    """unused-sp at the bottom of a chain of six groups to tier0-admins, in place of ci-runner, which is
+    back in tier0-admins: the walk stops before it finds a role."""
+    _unused_sp(data)
+    _chain(data, 6)
+    group(data, "nest-1")["members"] = [ref("servicePrincipal", "f9")]
+    group(data, "tier0-admins")["members"].append(ref("servicePrincipal", "f4"))
+
+
+# case -> (the change to the full export, the marks of unused-sp, which unused-app takes)
+OWN_SP_CASES = {
+    "its-own-service-principal-past-five-levels": (_unused_sp_deep, [DEEPER]),
+    "its-own-service-principal-with-no-mark": (_unused_sp, []),
+}
+
+
+@pytest.mark.parametrize("case", list(OWN_SP_CASES))
+def test_the_unjoined_mark_goes_beside_the_marks_of_an_application_that_holds_no_role(tmp_path, capsys, case):
+    edit, own = OWN_SP_CASES[case]
+    data = fx()
+    edit(data)
+    _unjoined("ci-runner")(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == (None, sorted([*own, UNJOINED]))
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: ci-runner's appId read. unused-app holds no role, and its marks are those of unused-sp alone.
+    data = fx()
+    edit(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), name="joined")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], own)
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and (ask_row(UNUSED_APP) in rows) is (own == [])
+
+
+def test_an_unjoined_service_principal_with_a_mark_and_no_role_names_it_on_an_application_that_holds_none(
+        tmp_path, capsys):
+    # ci-runner, whose appId could not be read, holds no role it read, but its membership of all-staff
+    # is kept from the first read, so its list is not current: unused-app may hold more than none.
+    first = fx()
+    _member_of_all_staff_only(first)
+    _unused_app(first)
+    later = copy.deepcopy(first)
+    group(later, "all-staff")["members"] = error()
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), (later, LATER))
+    store = Store(db)
+    assert app_roles(store, CI_SP) == ([], [KEPT_MEMBERSHIP])
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: the first read alone. ci-runner's list was read whole and is empty, so it adds no mark.
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), name="first")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], [])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+
+
+# --- slice 6f: a principal with a role whose definition is not listed says so in not_evaluated -----
+
+NL_OWN_LINE = "it holds a role whose definition the snapshot does not list"
+NOT_LISTED_EXPORT = ENTRA.parent / "export-not-listed.json"
+
+
+def nl_member_line(name, tail):
+    return f"its membership of the group \"{name}\" ({G(tail)}), which holds such a role"
+
+
+def nl_lines(store):
+    """Every not_evaluated line of slice 6f in the model, as (entity, line), the tenant's included."""
+    return sorted((e["id"], n) for e in store.entities() for n in e["attrs"].get("not_evaluated", [])
+                  if NL_OWN_LINE in n or "which holds such a role" in n)
+
+
+def nl_found(store):
+    return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                   json.dumps(f["notes"])) for f in store.findings())
+
+
+def test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role(tmp_path):
+    # The review of slice 6c: bob holds no listed role and one assignment, at the tenant scope, of a
+    # role definition the snapshot does not list. He owns deploy-bot and ci-runner.
+    # The README's fixture is the export with that one assignment.
+    data = fx()
+    _not_listed("b2")(data)
+    assert json.loads(NOT_LISTED_EXPORT.read_text()) == data
+    store, pipe = model()
+    pipe.snapshot(entra=NOT_LISTED_EXPORT, at=SNAPSHOT_AT)
+    assert roles_unread(store, BOB) == [NOT_LISTED] and store.entity(BOB)["attrs"]["not_evaluated"] == [NL_OWN_LINE]
+    assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+    assert NL_OWN_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert NL_OWN_LINE in notes(store, "PATH-ENTRA-001", CI_SP)
+    # The tenant names the assignment, as before, and bob's line under his name.
+    t = notes(store, "POST-ENTRA-005", TENANT)
+    assert unlisted_note(G("b2")) in t and f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}" in t
+    assert nl_lines(store) == sorted([(BOB, NL_OWN_LINE), (TENANT, f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}")])
+    # A later snapshot lists the definition, which is not a privileged one: the line goes, from bob, his
+    # paths and the tenant, and the paths stay open.
+    data = fx()
+    _not_listed("b2", listed=True)(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert roles_unread(store, BOB) == [] and nl_lines(store) == []
+    assert NL_OWN_LINE not in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert NL_OWN_LINE not in notes(store, "PATH-ENTRA-001", CI_SP)
+    # Control: the same assignment at the scope of one application adds no line, and the path opens.
+    other, _ = built(tmp_path, _not_listed("b2", scope=f"/{G('d3')}"))
+    assert (BOB, DEPLOY_APP) in paths(other) and nl_lines(other) == []
+    # Control: with the definition listed, the findings and their notes are those of the export without
+    # the assignment.
+    listed, _ = built(tmp_path, _not_listed("b2", listed=True))
+    plain, _ = built(tmp_path)
+    assert nl_lines(listed) == [] and nl_found(listed) == nl_found(plain)
+
+
+def _staff_in_tier0(data):
+    group(data, "tier0-admins")["members"].append(ref("group", "c2"))
+
+
+def _bob_in_tier0(data):
+    group(data, "tier0-admins")["members"].append(ref("user", "b2"))
+
+
+STAFF_LINE, TIER0_LINE = nl_member_line("all-staff", "c2"), nl_member_line("tier0-admins", "c1")
+# case -> (the changes to the export, each assignment not listed, the lines each principal holds)
+NL_GROUP_CASES = {
+    # bob, dave and erin are members of all-staff; bob owns deploy-bot and ci-runner.
+    "a-member": ((), ("c2",), {STAFF: [NL_OWN_LINE], BOB: [STAFF_LINE], DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # all-staff is a member of tier0-admins, which holds the assignment: bob's line names tier0-admins.
+    "a-member-of-a-group-inside-it": (
+        (_staff_in_tier0,), ("c1",), {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE], CI_SP: [TIER0_LINE],
+                                      STAFF: [TIER0_LINE], BOB: [TIER0_LINE], DAVE: [TIER0_LINE], ERIN: [TIER0_LINE]}),
+    # bob is a member of both groups, and each holds an assignment: one line for each.
+    "a-member-of-two-groups": (
+        (_bob_in_tier0,), ("c1", "c2"), {TIER0: [NL_OWN_LINE], STAFF: [NL_OWN_LINE], ALICE: [TIER0_LINE],
+                                         CI_SP: [TIER0_LINE], BOB: sorted([STAFF_LINE, TIER0_LINE]),
+                                         DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: bob has an assignment of his own as well as all-staff's. He holds both lines.
+    "its-own-and-a-group": ((), ("b2", "c2"), {STAFF: [NL_OWN_LINE], BOB: sorted([NL_OWN_LINE, STAFF_LINE]),
+                                               DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: ci-runner reaches tier0-admins through five nested groups, six levels, past the
+    # walk. It holds the deeper line and no line of this slice; each nested group is within five levels.
+    "a-group-past-five-levels": (
+        (lambda data: _chain(data, 6),), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE],
+         **{f"entra:entra_group:{G(f'c{n}0')}": [TIER0_LINE] for n in range(1, 6)}}),
+    # Review of slice 6f: bob is a member of tier0-admins and of all-staff, which is inside it. The walk
+    # reaches tier0-admins at two levels from bob, and he holds its line once.
+    "a-member-twice": (
+        (_staff_in_tier0, _bob_in_tier0), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE], CI_SP: [TIER0_LINE], STAFF: [TIER0_LINE], BOB: [TIER0_LINE],
+         DAVE: [TIER0_LINE], ERIN: [TIER0_LINE]}),
+}
+
+
+@pytest.mark.parametrize("case", list(NL_GROUP_CASES))
+def test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group(tmp_path, case):
+    changes, tails, want = NL_GROUP_CASES[case]
+
+    def edit(listed):
+        def apply(data):
+            for change in changes:
+                change(data)
+            for tail in tails:
+                _not_listed(tail)(data)
+            if listed:
+                data["role_definitions"].append(dict(UNLISTED_DEF))
+        return apply
+
+    store, _ = built(tmp_path, edit(False))
+    got = {}
+    for eid, line in nl_lines(store):
+        got.setdefault(eid, []).append(line)
+    # The tenant names each line under its principal's name.
+    assert got.pop(TENANT) == sorted(f"{json.dumps(store.entity(e)['attrs']['name'])} ({e.rsplit(':', 1)[1]}): {line}"
+                                     for e, lines in want.items() for line in lines)
+    assert got == want
+    # A path finding from a member carries its line: bob owns deploy-bot and ci-runner, and in the first
+    # case holds no role.
+    if case == "a-member":
+        assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+        assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+        assert STAFF_LINE in notes(store, "PATH-ENTRA-001", CI_SP)
+    if case == "its-own-and-a-group":
+        assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+        for line in (NL_OWN_LINE, STAFF_LINE):
+            assert line in notes(store, "PATH-ENTRA-001", DEPLOY_APP) and line in notes(store, "PATH-ENTRA-001", CI_SP)
+    # The walk does not pass a group past five levels, so the mark there is the deeper one, as before.
+    if case == "a-group-past-five-levels":
+        assert roles_unread(store, CI_SP) == [DEEPER]
+    # Control: the same groups with the definition listed. Nobody holds a line.
+    store, _ = built(tmp_path, edit(True))
+    assert nl_lines(store) == []
+
+
+@pytest.mark.parametrize("case", sorted(NO_MARK))
+def test_an_assignment_not_listed_that_adds_no_mark_adds_no_line(tmp_path, case):
+    store, _ = built(tmp_path, NO_MARK[case])
+    assert nl_lines(store) == []
+    # Control: the same model with one assignment at the tenant scope to ci-runner, which gets the line.
+    def both(data):
+        NO_MARK[case](data)
+        _not_listed("f4")(data)
+    store, _ = built(tmp_path, both)
+    assert nl_lines(store) == sorted([(CI_SP, NL_OWN_LINE), (TENANT, f"\"ci-runner\" ({G('f4')}): {NL_OWN_LINE}")])
+
+
+def test_an_application_whose_service_principal_has_the_not_listed_mark_gets_no_line(tmp_path):
+    # deploy-bot's service principal holds an assignment not listed. The application takes the mark from
+    # it, so ask marks the application; it is not the start of a path, and it gets no line.
+    store, _ = built(tmp_path, _not_listed("f1"))
+    assert roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
+    assert store.entity(DEPLOY_SP)["attrs"]["not_evaluated"] == [NL_OWN_LINE]
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == []
+    # The tenant names the service principal's line, and none under the application, which has the same name.
+    assert nl_lines(store) == sorted([(DEPLOY_SP, NL_OWN_LINE), (TENANT, f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}")])
+    # Control: with the definition listed, neither gets a mark or a line.
+    store, _ = built(tmp_path, _not_listed("f1", listed=True))
+    assert roles_unread(store, DEPLOY_APP) == [] and nl_lines(store) == []
+
+
+@pytest.mark.parametrize("text", ["hostile", "long"])
+def test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the_words(tmp_path, text):
+    name = HOSTILE if text == "hostile" else "é" * 2000
+
+    def edit(data):
+        group(data, "all-staff")["group"]["displayName"] = name
+        _not_listed("c2")(data)
+
+    store, _ = built(tmp_path, edit)
+    shown = entra_collector._shown(name)
+    line = f"its membership of the group {shown} ({G('c2')}), which holds such a role"
+    assert shown.startswith("\"") and len(shown) <= 120 and line in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # The line on each of bob's two paths ends in the collector's own words, whatever the name.
+    assert len([n for n in lines if n.startswith("  note: its membership of the group \"")
+                and n.endswith("c2\\), which holds such a role")]) == 2
+    # Control: a plain name gives the plain line.
+    store, _ = built(tmp_path, _not_listed("c2"))
+    assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+
+
+def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment(tmp_path):
+    # all-staff's members were read in the first snapshot and could not be read in the second, which
+    # also assigns it, at the tenant scope, a role definition not listed. The model keeps bob, dave and
+    # erin as its members: each holds the line for the kept membership and the line that names the group.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c2")(data)
+        return data
+
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(True), at=LATER, name="later.json")
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"] if "all-staff" in n) == sorted(
+            [staff_kept, STAFF_LINE]), eid
+    assert NL_OWN_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    # Control: the same two snapshots without the assignment. The kept line stays; neither line of
+    # slice 6f is anywhere.
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(False), at=LATER, name="later.json")
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
+# --- review of slice 6f: three controls with no test ------------------------------------------------
+
+def test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_holds_such_a_role(tmp_path):
+    # all-staff is a member of tier0-admins. In the second snapshot all-staff's own members could not
+    # be read, and tier0-admins has an assignment, at the tenant scope, of a role definition not listed.
+    # all-staff is a principal like any other: it holds the line that names tier0-admins. Its members,
+    # kept from the first read, hold the kept line and the same line.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        _staff_in_tier0(data)
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c1")(data)
+        return data
+
+    def two(assigned):
+        store, pipe = model()
+        first = fx()
+        _staff_in_tier0(first)
+        snap(tmp_path, pipe, first)
+        snap(tmp_path, pipe, later(assigned), at=LATER, name="later.json")
+        return store
+
+    store = two(True)
+    assert roles_unread(store, STAFF) == [NOT_LISTED]
+    assert TIER0_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert f"\"all-staff\" ({G('c2')}): {TIER0_LINE}" in tenant(store)["not_evaluated"]
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"]
+                      if "all-staff" in n or "tier0-admins" in n) == sorted([staff_kept, TIER0_LINE]), eid
+    # Control: the same two snapshots without the assignment. The kept line stays, and no line of
+    # slice 6f is anywhere.
+    store = two(False)
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
 # --- slice 6e: a federated credential that no token of its repository can match -----------------------
 
 DEAD_EMPTY_ASK = {"find": "entra_application", "where": [{"attr": "github_trust_dead", "op": "empty"}]}
@@ -4130,4 +4469,3 @@ def test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_
     # The Entra ID export alone: no application's answer is known, and ask exits 2.
     code, lines, rows = ask_saved(capsys, entra_db(tmp_path, (DEAD_EXPORT, SNAPSHOT_AT)), DEAD_ANSWER)
     assert code == 2 and NEVER_GITHUB in lines and rows == [ask_row(a, "github_trust_dead") for a in ROLE_APPS]
-

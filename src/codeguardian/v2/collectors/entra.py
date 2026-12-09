@@ -561,13 +561,18 @@ def apply(store, data, at):
             owners.append((entity_id(etype, oid), target))
 
     # The privileged roles each principal holds tenant-wide, directly or through its groups, and
-    # why that list may not be whole (roles_unread, which ask reads).
+    # why that list may not be whole (roles_unread, which ask reads). Since slice 6f a principal
+    # with the mark NOT_LISTED also says why in its not_evaluated, as it does for a kept
+    # membership, so a path finding that starts at it carries the line. An application takes the
+    # mark from its service principals below and gets no line.
     for eid in attrs:
         if kinds[eid.split(":", 2)[2]] == "entra_application":
             continue
         # Groups that are members of each other end in a frontier the walk has passed.
         held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
         why = {NOT_LISTED} if eid in unlisted else set()
+        if eid in unlisted:
+            notes[eid].append("it holds a role whose definition the snapshot does not list")
         for _ in range(MAX_DEPTH):
             frontier = {g for x in frontier for g in parents.get(x, ())}
             passed |= frontier
@@ -575,6 +580,7 @@ def apply(store, data, at):
                 held |= direct.get(g, set())
                 if g in unlisted:
                     why.add(NOT_LISTED)
+                    notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")
                 if g in kept:
                     notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
                     why.add(KEPT_MEMBERSHIP)
