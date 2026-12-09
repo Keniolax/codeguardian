@@ -4939,6 +4939,27 @@ MUTANTS += [
     ("no line of its own on a group whose members could not be read", ENC, N_OWN,
      N_OWN.replace("if eid in unlisted:", "if eid in unlisted and eid not in kept:"), [ET(N_KEPT)]),
 ]
+# Review of slice 6f: three controls that no test held. Each of these left every test green.
+N_DEEP = "        if any(g not in passed for x in frontier for g in parents.get(x, ())):\n"
+N_KEPT_INSIDE = "test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_holds_such_a_role"
+MUTANTS += [
+    ("the line of a member dropped when it has an assignment not listed of its own", ENC, N_LINE,
+     "                    if eid not in unlisted:\n    " + N_LINE, [ET(N_GROUP, "its-own-and-a-group")]),
+    ("the line of a member written for a group past MAX_DEPTH levels, which the walk does not pass", ENC, N_DEEP,
+     "        for g in {g for x in frontier for g in parents.get(x, ()) if g not in passed and g in unlisted}:\n"
+     '            notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")\n' + N_DEEP,
+     [ET(N_GROUP, "a-group-past-five-levels")]),
+    ("no line on a group whose members could not be read, for a group it is a member of", ENC, N_LINE,
+     "                    if eid not in kept:\n    " + N_LINE, [ET(N_KEPT_INSIDE)]),
+]
+# Review of slice 6f: an older control (slice 5) that the group line rests on when the walk reaches one
+# group at two levels. It left every test green.
+N_ONCE = '        attrs[eid]["not_evaluated"] = sorted(set(notes[eid] + scoped[eid]))\n'
+MUTANTS += [
+    ("an entity's not_evaluated keeps a line twice", ENC, N_ONCE, N_ONCE.replace("sorted(set(notes[eid] + scoped[eid]))",
+                                                                              "sorted(notes[eid] + scoped[eid])"),
+     [ET(N_GROUP, "a-member-twice")]),
+]
 
 MUTANTS += REVIEWER_MUTANTS
 

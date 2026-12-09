@@ -4002,6 +4002,21 @@ NL_GROUP_CASES = {
         (_bob_in_tier0,), ("c1", "c2"), {TIER0: [NL_OWN_LINE], STAFF: [NL_OWN_LINE], ALICE: [TIER0_LINE],
                                          CI_SP: [TIER0_LINE], BOB: sorted([STAFF_LINE, TIER0_LINE]),
                                          DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: bob has an assignment of his own as well as all-staff's. He holds both lines.
+    "its-own-and-a-group": ((), ("b2", "c2"), {STAFF: [NL_OWN_LINE], BOB: sorted([NL_OWN_LINE, STAFF_LINE]),
+                                               DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: ci-runner reaches tier0-admins through five nested groups, six levels, past the
+    # walk. It holds the deeper line and no line of this slice; each nested group is within five levels.
+    "a-group-past-five-levels": (
+        (lambda data: _chain(data, 6),), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE],
+         **{f"entra:entra_group:{G(f'c{n}0')}": [TIER0_LINE] for n in range(1, 6)}}),
+    # Review of slice 6f: bob is a member of tier0-admins and of all-staff, which is inside it. The walk
+    # reaches tier0-admins at two levels from bob, and he holds its line once.
+    "a-member-twice": (
+        (_staff_in_tier0, _bob_in_tier0), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE], CI_SP: [TIER0_LINE], STAFF: [TIER0_LINE], BOB: [TIER0_LINE],
+         DAVE: [TIER0_LINE], ERIN: [TIER0_LINE]}),
 }
 
 
@@ -4033,6 +4048,13 @@ def test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group(t
         assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
         assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
         assert STAFF_LINE in notes(store, "PATH-ENTRA-001", CI_SP)
+    if case == "its-own-and-a-group":
+        assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+        for line in (NL_OWN_LINE, STAFF_LINE):
+            assert line in notes(store, "PATH-ENTRA-001", DEPLOY_APP) and line in notes(store, "PATH-ENTRA-001", CI_SP)
+    # The walk does not pass a group past five levels, so the mark there is the deeper one, as before.
+    if case == "a-group-past-five-levels":
+        assert roles_unread(store, CI_SP) == [DEEPER]
     # Control: the same groups with the definition listed. Nobody holds a line.
     store, _ = built(tmp_path, edit(True))
     assert nl_lines(store) == []
@@ -4116,4 +4138,42 @@ def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for
     store, pipe = model()
     snap(tmp_path, pipe, fx())
     snap(tmp_path, pipe, later(False), at=LATER, name="later.json")
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
+# --- review of slice 6f: three controls with no test ------------------------------------------------
+
+def test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_holds_such_a_role(tmp_path):
+    # all-staff is a member of tier0-admins. In the second snapshot all-staff's own members could not
+    # be read, and tier0-admins has an assignment, at the tenant scope, of a role definition not listed.
+    # all-staff is a principal like any other: it holds the line that names tier0-admins. Its members,
+    # kept from the first read, hold the kept line and the same line.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        _staff_in_tier0(data)
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c1")(data)
+        return data
+
+    def two(assigned):
+        store, pipe = model()
+        first = fx()
+        _staff_in_tier0(first)
+        snap(tmp_path, pipe, first)
+        snap(tmp_path, pipe, later(assigned), at=LATER, name="later.json")
+        return store
+
+    store = two(True)
+    assert roles_unread(store, STAFF) == [NOT_LISTED]
+    assert TIER0_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert f"\"all-staff\" ({G('c2')}): {TIER0_LINE}" in tenant(store)["not_evaluated"]
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"]
+                      if "all-staff" in n or "tier0-admins" in n) == sorted([staff_kept, TIER0_LINE]), eid
+    # Control: the same two snapshots without the assignment. The kept line stays, and no line of
+    # slice 6f is anywhere.
+    store = two(False)
     assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
