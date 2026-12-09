@@ -4965,98 +4965,98 @@ MUTANTS += [
 
 # --- slice 6e: a federated credential that no token of its repository can match --------------------
 
-D_DEAD = "test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge"
-D_NAME_FOR_ID, D_ID_FOR_NAME, D_OTHER_IDS, D_CASE = (
+DC_DEAD = "test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge"
+DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE = (
     "the-name-form-for-a-repository-that-uses-the-id-form", "the-id-form-for-a-repository-that-uses-the-name-form",
     "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-in-another-letter-case-for-the-id-form")
-D_DEADS = (D_NAME_FOR_ID, D_ID_FOR_NAME, D_OTHER_IDS, D_CASE)
-D_FIXTURE = "test_the_fixtures_hold_no_dead_credential"
-D_NOT = "test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing"
-D_NOTS = ("a-branch-name-that-git-refuses", "a-name-that-only-starts-with-the-repositorys",
+DC_DEADS = (DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE)
+DC_FIXTURE = "test_the_fixtures_hold_no_dead_credential"
+DC_NOT = "test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing"
+DC_NOTS = ("a-branch-name-that-git-refuses", "a-name-that-only-starts-with-the-repositorys",
           "a-repository-the-model-does-not-hold", "a-subject-that-is-not-in-the-default-form", "an-enterprises-issuer",
           "another-issuer", "no-subject", "the-repositorys-own-form-in-another-letter-case")
-D_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row"
-D_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
-D_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
-D_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot"
-D_GOES = "test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
-D_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
-D_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
-D_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
-D_READS = "            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):\n"
-D_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DC_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row"
+DC_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
+DC_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
+DC_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot"
+DC_GOES = "test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
+DC_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
+DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
+DC_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
+DC_READS = "            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):\n"
+DC_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
 
 MUTANTS += [
     # federation.py: which credentials are listed.
     ("no dead credential is listed", FED, "    return sorted(out)\n\n\ndef outside(", "    return []\n\n\ndef outside(",
-     [*(ET(D_DEAD, c) for c in D_DEADS), *(ET(D_NOT, c) for c in D_NOTS), ET(D_UNREAD), ET(D_NEVER), ET(D_RESOLVE),
-      ET(D_OLD), ET(D_HOSTILE), ET(D_README), ET(D_GOES)]),
+     [*(ET(DC_DEAD, c) for c in DC_DEADS), *(ET(DC_NOT, c) for c in DC_NOTS), ET(DC_UNREAD), ET(DC_NEVER), ET(DC_RESOLVE),
+      ET(DC_OLD), ET(DC_HOSTILE), ET(DC_README), ET(DC_GOES)]),
     ("a credential is listed for a repository it does not name", FED,
      "            if segment is None:\n                continue\n",
      '            if segment is None:\n                segment = (value, "name")\n',
-     [ET(D_NOT, "a-repository-the-model-does-not-hold"), ET(D_NOT, "a-name-that-only-starts-with-the-repositorys"),
-      ET(D_FIXTURE)]),
+     [ET(DC_NOT, "a-repository-the-model-does-not-hold"), ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys"),
+      ET(DC_FIXTURE)]),
     ("a name that only starts with a repository's is read as its name", FED,
      'subject.lower().startswith(head.lower() + ":")', "subject.lower().startswith(head.lower())",
-     [ET(D_NOT, "a-name-that-only-starts-with-the-repositorys")]),
-    ("a credential with no subject is checked", FED, D_ISSUER_TEST, '        if c["issuer"] not in ISSUERS:\n',
-     [ET(D_NOT, "no-subject")]),
-    ("a credential of another issuer is checked", FED, D_ISSUER_TEST, "        if not isinstance(value, str):\n",
-     [ET(D_NOT, "another-issuer"), ET(D_NOT, "an-enterprises-issuer")]),
-    ("a credential of an enterprise's issuer is checked", FED, D_ISSUER_TEST,
+     [ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys")]),
+    ("a credential with no subject is checked", FED, DC_ISSUER_TEST, '        if c["issuer"] not in ISSUERS:\n',
+     [ET(DC_NOT, "no-subject")]),
+    ("a credential of another issuer is checked", FED, DC_ISSUER_TEST, "        if not isinstance(value, str):\n",
+     [ET(DC_NOT, "another-issuer"), ET(DC_NOT, "an-enterprises-issuer")]),
+    ("a credential of an enterprise's issuer is checked", FED, DC_ISSUER_TEST,
      '        if (c["issuer"] not in ISSUERS and not ENTERPRISE.fullmatch(c["issuer"])) or not isinstance(value, str):\n',
-     [ET(D_NOT, "an-enterprises-issuer")]),
+     [ET(DC_NOT, "an-enterprises-issuer")]),
     ("a subject that is not in the default form is checked", FED,
      "        subject = oidc.Subject(\"StringEquals\", value)\n        if oidc.custom_form(subject):\n            continue\n",
      "        subject = oidc.Subject(\"StringEquals\", value)\n",
-     [ET(D_NOT, "a-subject-that-is-not-in-the-default-form")]),
-    ("a subject in the repository's form in another letter case is listed", FED, D_READS,
-     "            if oidc.after_repository(subject, a):\n", [ET(D_NOT, "the-repositorys-own-form-in-another-letter-case")]),
-    ("a subject that admits nothing for another reason is listed", FED, D_READS,
-     '            if oidc.admitted(subject, {"attrs": a}):\n', [ET(D_NOT, "a-branch-name-that-git-refuses")]),
+     [ET(DC_NOT, "a-subject-that-is-not-in-the-default-form")]),
+    ("a subject in the repository's form in another letter case is listed", FED, DC_READS,
+     "            if oidc.after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
+    ("a subject that admits nothing for another reason is listed", FED, DC_READS,
+     '            if oidc.admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
     ("a subject in the ID form names no repository", FED, "    m = oidc.ID_SEGMENT.match(subject)\n    if m:\n",
-     "    m = oidc.ID_SEGMENT.match(subject)\n    if m and False:\n", [ET(D_DEAD, D_ID_FOR_NAME), ET(D_DEAD, D_OTHER_IDS)]),
+     "    m = oidc.ID_SEGMENT.match(subject)\n    if m and False:\n", [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS)]),
     ("a subject in the ID form is said to be in the name form", FED, 'return (m.group(0)[:-1], "ID") if',
-     'return (m.group(0)[:-1], "name") if', [ET(D_DEAD, D_ID_FOR_NAME), ET(D_DEAD, D_OTHER_IDS)]),
+     'return (m.group(0)[:-1], "name") if', [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS)]),
     ("a repository's name is matched in its own letter case only", FED,
      'return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None',
-     'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(D_DEAD, D_CASE)]),
+     'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(DC_DEAD, DC_CASE)]),
     ("the form a repository uses is named as the other one", FED,
      'uses = "ID" if a["oidc_immutable_subject"] is True else "name"',
-     'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(D_DEAD, c) for c in D_DEADS]),
+     'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(DC_DEAD, c) for c in DC_DEADS]),
     ("the name of a dead credential is not cut", FED,
      "out.add(f\"federated credential {_text(c['name'], NAME_LIMIT)!r} names",
-     "out.add(f\"federated credential {c['name']!r} names", [ET(D_HOSTILE)]),
+     "out.add(f\"federated credential {c['name']!r} names", [ET(DC_HOSTILE)]),
     # federation.py: when the list is not known.
     ("credentials that were not read list no dead one", FED,
      "    if credentials is None:\n        return None\n    out = set()", "    if credentials is None:\n        return []\n    out = set()",
-     [ET(D_NEVER), ET(D_GOES)]),
+     [ET(DC_NEVER), ET(DC_GOES)]),
     ("dead credentials read with no GitHub state", FED, "        if not accounts:\n            return None\n", "",
-     [ET(D_NEVER), ET(D_README), T(f"{UNK_CASE}[entra_application.github_trust_dead]", UNK)]),
+     [ET(DC_NEVER), ET(DC_README), T(f"{UNK_CASE}[entra_application.github_trust_dead]", UNK)]),
     ("an application with no credential that could be dead reads as not known with no GitHub state", FED,
      "    out = set()\n    for c in credentials:\n        value = c.get(\"subject\")",
      "    out = set()\n    if not accounts:\n        return None\n    for c in credentials:\n        value = c.get(\"subject\")",
-     [ET(D_NEVER)]),
+     [ET(DC_NEVER)]),
     ("a repository whose subject form was not read reads as one that admits the credential", FED,
-     "            if not oidc.form_known(a):\n                return None\n", "", [ET(D_UNREAD), ET(D_GOES)]),
+     "            if not oidc.form_known(a):\n                return None\n", "", [ET(DC_UNREAD), ET(DC_GOES)]),
     ("a dead credential beside one whose repository's form was not read is listed", FED,
      "            if not oidc.form_known(a):\n                return None\n",
-     "            if not oidc.form_known(a):\n                continue\n", [ET(D_UNREAD)]),
+     "            if not oidc.form_known(a):\n                continue\n", [ET(DC_UNREAD)]),
     # The pipeline, the schema and the rule.
     ("which credentials are dead is not written", PL, '            linked["github_trust_dead"] = dead\n', "",
-     [ET(D_OLD), ET(D_FIXTURE)]),
+     [ET(DC_OLD), ET(DC_FIXTURE)]),
     ("which credentials are dead is written as none", PL, '            linked["github_trust_dead"] = dead\n',
-     '            linked["github_trust_dead"] = []\n', [ET(D_RESOLVE), ET(D_NEVER), ET(D_UNREAD)]),
+     '            linked["github_trust_dead"] = []\n', [ET(DC_RESOLVE), ET(DC_NEVER), ET(DC_UNREAD)]),
     ("a filter on dead credentials does not rest on GitHub", SCHEMA,
-     '    ("entra_application", "github_trust_dead"): ("github.state",),\n', "", [ET(D_NEVER)]),
+     '    ("entra_application", "github_trust_dead"): ("github.state",),\n', "", [ET(DC_NEVER)]),
     ("a finding does not say which credential is dead", SCHEMA, '    ("entra_application", "github_trust_dead"): "its ",\n',
-     "", [ET(D_DEAD, c) for c in D_DEADS]),
+     "", [ET(DC_DEAD, c) for c in DC_DEADS]),
     ("POST-ENTRA-007 fires on an application with no dead credential", V2 + "rules/posture.toml",
      'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "nonempty" }]',
      'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "empty" }]',
-     [ET(D_FIXTURE), ET(D_RESOLVE), ET(D_README), *(ET(D_DEAD, c) for c in D_DEADS)]),
-    ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", D_RULE,
-     'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(D_DEAD, c) for c in D_DEADS]),
+     [ET(DC_FIXTURE), ET(DC_RESOLVE), ET(DC_README), *(ET(DC_DEAD, c) for c in DC_DEADS)]),
+    ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", DC_RULE,
+     'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(DC_DEAD, c) for c in DC_DEADS]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
