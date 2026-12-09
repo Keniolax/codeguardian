@@ -27,7 +27,7 @@ from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
 from codeguardian.v2.ask import sources as ask_sources
 from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, NOT_LISTED, ROLES_ATTRS,
-                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources)
+                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources, not_known)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, GITHUB, NOW, SNAPSHOT_AT, decisions
@@ -3838,3 +3838,296 @@ def test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct(tmp_p
     assert cli(["ingest", "--db", db, "--now", NOW, "--at", "2026-11-14T10:10:00Z", "--entra", str(path)]) == 0
     code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
     assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+
+
+# --- slice 6e: a federated credential that no token of its repository can match -----------------------
+
+DEAD_EMPTY_ASK = {"find": "entra_application", "where": [{"attr": "github_trust_dead", "op": "empty"}]}
+AFTER_LATER = "2026-11-14T10:05:00Z"
+PAY_NAME, WEB_NAME = f"repo:{GH_ORG}/payments-api", f"repo:{GH_ORG}/web-frontend"
+WEB_ID = f"repo:{GH_ORG}@9001/web-frontend@7002"
+PAY_OTHER_IDS = f"repo:{GH_ORG}@9001/payments-api@7999"
+
+
+def dead_words(repo, segment, form, prefix, uses, name="test-credential"):
+    """What github_trust_dead lists for one credential."""
+    return (f"federated credential {name!r} names {GH_ORG}/{repo} as {segment!r}, in the {form} form; the tokens of that"
+            f" repository carry {prefix!r}, in the {uses} form, so no workflow can sign in with it today")
+
+
+def gh_repo(data, name):
+    return next(r for r in data["repositories"] if r["repository"]["full_name"] == f"{GH_ORG}/{name}")
+
+
+def linked(tmp_path, *credentials, github=None, at=SNAPSHOT_AT, into=None, with_github=True):
+    """A model in which deploy-bot holds these credentials, beside the GitHub fixture after an
+    edit. `into` is a model to send the snapshot to, in place of a new one."""
+    data, gh = fx(), json.loads(GITHUB.read_text())
+    creds_of("deploy-bot", *credentials)(data)
+    if github:
+        github(gh)
+    stamp = at[11:19].replace(":", "")
+    paths_ = tmp_path / f"entra-{stamp}.json", tmp_path / f"github-{stamp}.json"
+    paths_[0].write_text(json.dumps(data))
+    paths_[1].write_text(json.dumps(gh))
+    store, pipe = into or model()
+    pipe.snapshot(entra=paths_[0], github=paths_[1] if with_github else None, at=at)
+    return store, pipe
+
+
+def dead(store, application=DEPLOY_APP):
+    return store.entity(application)["attrs"]["github_trust_dead"]
+
+
+# case -> (the subject's repository segment, the repository, its ID, what the application lists,
+# the same repository's own segment)
+DEAD = {
+    "the-name-form-for-a-repository-that-uses-the-id-form": (
+        PAY_NAME, "payments-api", GH_PAY, dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID"), PAY_SUB),
+    "the-id-form-for-a-repository-that-uses-the-name-form": (
+        WEB_ID, "web-frontend", GH_WEB, dead_words("web-frontend", WEB_ID, "ID", WEB_SUB, "name"), WEB_SUB),
+    "the-id-form-with-ids-that-are-not-the-repositorys": (
+        PAY_OTHER_IDS, "payments-api", GH_PAY, dead_words("payments-api", PAY_OTHER_IDS, "ID", PAY_SUB, "ID"), PAY_SUB),
+    # The name is matched in any letter case; the ID form has no letter case to fold to.
+    "the-name-form-in-another-letter-case-for-the-id-form": (
+        f"repo:Example-Org/Payments-API", "payments-api", GH_PAY,
+        dead_words("payments-api", "repo:Example-Org/Payments-API", "name", PAY_SUB, "ID"), PAY_SUB),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DEAD))
+def test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge(tmp_path, case):
+    segment, _, repo, words, own = DEAD[case]
+    store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+    assert dead(store) == [words] and deploys(store, DEPLOY_APP) == {}
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    (f,) = store.findings(status="open", rule_id="POST-ENTRA-007")
+    assert (f["severity"], f["kind"], f["notes"]) == ("low", "posture", ["its " + words])
+    # Other IDs under a name the model holds are outside the model too, as before this slice.
+    outside = case == "the-id-form-with-ids-that-are-not-the-repositorys"
+    assert bool(store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"]) is outside
+    assert opened(store, "POST-ENTRA-006") == ([DEPLOY_APP] if outside else [])
+    # No other application lists one, and no path opens through deploy-bot.
+    assert all(dead(store, a) == [] for a in (REPORTS_APP, DOCS_APP)) and deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    # Control: the subject in the repository's own form makes the edge it made, and lists nothing.
+    store, _ = linked(tmp_path, cred(f"{own}:ref:refs/heads/main"))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(repo, DEPLOY_APP)]
+    assert opened(store, "POST-ENTRA-007") == [] and opened(store, "POST-ENTRA-006") == []
+
+
+def test_the_fixtures_hold_no_dead_credential(tmp_path):
+    # Each of the three applications of the fixture holds one credential, in its repository's own form.
+    store, _ = federated(tmp_path)
+    assert [a["attrs"]["github_trust_dead"] for a in store.entities("entra_application")] == [[]] * 3
+    assert opened(store, "POST-ENTRA-007") == []
+
+
+# case -> a credential that is not this check's, though it names payments-api in the name form
+# or admits nothing. Each is beside the control that shows the check runs.
+NOT_DEAD = {
+    "a-repository-the-model-does-not-hold": cred(f"repo:{GH_ORG}/agent-infra:ref:refs/heads/main"),
+    "no-subject": cred(None),
+    "another-issuer": cred(f"{PAY_NAME}:pull_request", issuer="https://gitlab.com"),
+    "an-enterprises-issuer": cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "/example-inc"),
+    "the-repositorys-own-form-in-another-letter-case": cred("repo:Example-Org/web-frontend:pull_request"),
+    "a-subject-that-is-not-in-the-default-form": cred(f"{PAY_NAME}:"),
+    "a-branch-name-that-git-refuses": cred(f"{WEB_SUB}:ref:refs/heads/*"),
+    "a-name-that-only-starts-with-the-repositorys": cred(f"{PAY_NAME}-old:pull_request"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_DEAD))
+def test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing(tmp_path, case):
+    store, _ = linked(tmp_path, NOT_DEAD[case])
+    assert dead(store) == [] and opened(store, "POST-ENTRA-007") == []
+    # What each opened or noted before this slice, it still does.
+    outside = case in ("a-repository-the-model-does-not-hold", "no-subject", "a-name-that-only-starts-with-the-repositorys",
+                       "a-subject-that-is-not-in-the-default-form")
+    assert opened(store, "POST-ENTRA-006") == ([DEPLOY_APP] if outside else [])
+    noted = case in ("no-subject", "another-issuer", "an-enterprises-issuer")
+    assert bool(store.entity(DEPLOY_APP)["attrs"]["not_evaluated"]) is noted
+    # Control: beside it, a credential of GitHub.com's issuer in the name form for payments-api is listed.
+    store, _ = linked(tmp_path, NOT_DEAD[case], cred(f"{PAY_NAME}:pull_request", name="dead"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="dead")]
+
+
+def gh_unread(name):
+    def edit(data):
+        gh_repo(data, name)["oidc_subject"] = {"Error": {"Code": "HTTP 403", "Message": "gh: Forbidden (HTTP 403)"}}
+    return edit
+
+
+def test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, _ = linked(tmp_path, name_form, github=gh_unread("payments-api"))
+    # The edge reads both forms of a form not read, so the credential may work: not dead, not known.
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    assert not_known("entra_application", "github_trust_dead", store.entity(DEPLOY_APP)["attrs"])
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    # A credential that is dead, beside one whose repository's form was not read: the list may
+    # be short, so it is not written as a list.
+    both = name_form, cred(f"{WEB_SUB}:pull_request", name="web")
+    store, _ = linked(tmp_path, *both, github=gh_unread("web-frontend"))
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    # A form not read of a repository that no credential names changes nothing.
+    store, _ = linked(tmp_path, name_form, github=gh_unread("web-frontend"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    # Control: every form read.
+    store, _ = linked(tmp_path, *both)
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    rows = marked(store, DEAD_EMPTY_ASK)
+    assert DEPLOY_APP not in rows and rows[REPORTS_APP] == [] and all(v == [] for v in rows.values())
+
+
+def test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read(tmp_path, capsys):
+    data = fx()
+    creds_of("deploy-bot", cred(f"{PAY_NAME}:ref:refs/heads/main"))(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), DEAD_EMPTY_ASK)
+    # deploy-bot, reports-app and docs-sync each hold a credential that names a repository: none is known.
+    assert code == 2 and NEVER_GITHUB in lines and held_line(3, "entra_application", "github_trust_dead") in lines
+    assert all(ask_row(a, "github_trust_dead") in rows for a in ROLE_APPS)
+    store, pipe = linked(tmp_path, cred(f"{PAY_NAME}:ref:refs/heads/main"), with_github=False)
+    assert all(dead(store, a) is None for a in ROLE_APPS) and opened(store, "POST-ENTRA-007") == []
+    # The GitHub snapshot that comes later decides it, with no new Entra ID snapshot.
+    pipe.snapshot(github=GITHUB, at=LATER)
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and dead(store, REPORTS_APP) == []
+    # An application with no credential that could be dead lists none, whatever the model holds.
+    for harmless in ((), (cred(None),), (cred(f"{PAY_NAME}:pull_request", issuer="https://gitlab.com"),)):
+        store, _ = linked(tmp_path, *harmless, with_github=False)
+        assert dead(store) == []
+    # Credentials that could not be read: not known, with GitHub in the model too.
+    store, _ = federated(tmp_path, lambda d: app(d, "deploy-bot").update(federated_credentials=error()))
+    assert dead(store) is None and dead(store, REPORTS_APP) == []
+    # Control: with GitHub in the model the same credential is listed and the filter is answered.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:ref:refs/heads/main"))
+    assert dead(store) != [] and DEPLOY_APP not in marked(store, DEAD_EMPTY_ASK)
+    assert marked(store, DEAD_EMPTY_ASK)[REPORTS_APP] == []
+
+
+def test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The credential is written again in the form the repository uses.
+    linked(tmp_path, cred(f"{PAY_SUB}:ref:refs/heads/main"), at=LATER, into=(store, pipe))
+    assert opened(store, "POST-ENTRA-007") == [] and dead(store) == []
+    assert [f["primary_entity"] for f in store.findings(status="resolved", rule_id="POST-ENTRA-007")] == [DEPLOY_APP]
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+
+    # The repository moves to the name form: the same credential now admits its default branch,
+    # with no change in Entra ID. That is what the finding warned of.
+    def to_name_form(data):
+        gh_repo(data, "payments-api")["oidc_subject"].update(use_immutable_subject=False, sub_claim_prefix=PAY_NAME)
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and deploys(store, DEPLOY_APP) == {}
+    linked(tmp_path, name_form, github=to_name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    # And reports-app's credential, written for the ID form, is the dead one now: its edge is gone.
+    assert opened(store, "POST-ENTRA-007") == [REPORTS_APP] and deploys(store, REPORTS_APP) == {}
+    assert dead(store, REPORTS_APP) == [dead_words("payments-api", PAY_SUB, "ID", PAY_NAME, "name", name="github-payments-main")]
+    # Control: the same later snapshots with nothing changed leave the finding open.
+    store, pipe = linked(tmp_path, name_form)
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
+def test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    words = dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")
+    # A later GitHub snapshot does not read the subject form of payments-api. Whether the
+    # credential is dead is then not known. The finding goes from the open list, as each posture
+    # finding does when its answer is not read, and POST-GH-005 on the repository names the cause.
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and opened(store, "POST-GH-005") == [GH_DOCS]
+    linked(tmp_path, name_form, github=gh_unread("payments-api"), at=LATER, into=(store, pipe))
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    assert notes(store, "POST-GH-005", GH_PAY) == [
+        "OIDC subject settings: not read (HTTP 403); the model keeps what it last read, if anything"]
+    # The form is read again and is the same: the finding opens again.
+    linked(tmp_path, name_form, at=AFTER_LATER, into=(store, pipe))
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert opened(store, "POST-GH-005") == [GH_DOCS]
+    # A later Entra ID snapshot does not read the credentials: the same, and POST-ENTRA-005 names them.
+    store, pipe = linked(tmp_path, name_form)
+    data = fx()
+    app(data, "deploy-bot").update(federated_credentials=error())
+    snap(tmp_path, pipe, data, at=LATER, name="credentials-not-read.json")
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    (note,) = [n for f in store.findings(status="open", rule_id="POST-ENTRA-005") for n in f["notes"]]
+    assert "\"deploy-bot\"" in note and "its federated credentials: not read" in note
+    # Control: a later snapshot of each source with everything read leaves the finding open.
+    store, pipe = linked(tmp_path, name_form)
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert opened(store, "POST-ENTRA-005") == []
+
+
+def test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, pipe = linked(tmp_path, name_form)
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    store.set_attrs(DEPLOY_APP, {k: v for k, v in attrs.items() if k != "github_trust_dead"})
+    assert not_known("entra_application", "github_trust_dead", store.entity(DEPLOY_APP)["attrs"])
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    # The next snapshot writes it.
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert DEPLOY_APP not in marked(store, DEAD_EMPTY_ASK)
+
+
+def test_hostile_text_in_a_dead_credential_forges_no_line(tmp_path):
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:{HOSTILE}", name=HOSTILE))
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    text = render.findings(store, NOW)
+    lines = text.splitlines()
+    assert "\x1b" not in text and "\x9b" not in text and "<b>" not in text
+    assert not any(line.startswith("- [resolved]") for line in lines)
+    assert sum("POST-ENTRA-007" in line for line in lines if line.startswith("- [")) == 1
+    # The name is cut, and the words after it stay in the note.
+    long = "n" * 5000
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", name=long))
+    (words,) = dead(store)
+    assert len(words) < 600 and words.endswith("so no workflow can sign in with it today")
+
+
+DEAD_EXPORT = ENTRA.parent / "export-dead.json"
+DEAD_ANSWER = ENTRA.parent / "ask-answer-dead.json"
+README_DEAD = cred(f"{PAY_NAME}:ref:refs/heads/main", name="github-payments-name-form")
+
+
+def ask_saved(capsys, db, answer):
+    capsys.readouterr()
+    code = cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer", str(answer)])
+    lines = capsys.readouterr().out.splitlines()
+    return code, [x for x in lines if x.startswith("note: ")], [x for x in lines if x.startswith("- ")]
+
+
+def test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says(tmp_path, capsys):
+    data = fx()
+    app(data, "deploy-bot")["federated_credentials"].append(README_DEAD)
+    assert json.loads(DEAD_EXPORT.read_text()) == data
+    assert json.loads(DEAD_ANSWER.read_text())["query"] == {**DEAD_EMPTY_ASK, "where": [
+        {"attr": "github_trust_dead", "op": "nonempty"}], "related": [], "limit": 20}
+    db = str(tmp_path / "dead.db")
+    assert cli(["ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, "--entra", str(DEAD_EXPORT),
+                "--github", str(GITHUB)]) == 0
+    store = Store(db)
+    words = dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="github-payments-name-form")
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The credential the fixture had still makes its edge, and the dead one adds none.
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_WEB, DEPLOY_APP)]
+    found = sorted((f["rule_id"], f["primary_entity"], f["notes"]) for f in store.findings(status="open"))
+    store.close()
+    assert ask_saved(capsys, db, DEAD_ANSWER) == (0, [], [ask_row(DEPLOY_APP)])
+    # Control: the export without that credential opens the same findings but this one.
+    base, _ = federated(tmp_path)
+    assert sorted((f["rule_id"], f["primary_entity"], f["notes"]) for f in base.findings(status="open")) == [
+        f for f in found if f[0] != "POST-ENTRA-007"]
+    assert len(found) == 17
+    # The Entra ID export alone: no application's answer is known, and ask exits 2.
+    code, lines, rows = ask_saved(capsys, entra_db(tmp_path, (DEAD_EXPORT, SNAPSHOT_AT)), DEAD_ANSWER)
+    assert code == 2 and NEVER_GITHUB in lines and rows == [ask_row(a, "github_trust_dead") for a in ROLE_APPS]
+

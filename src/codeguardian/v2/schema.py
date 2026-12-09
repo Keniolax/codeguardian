@@ -66,7 +66,8 @@ ENTITY_TYPES = {
                                           "roles_unread", "members_unread", "not_evaluated")),
     "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "secrets_unread",
                                                 "privileged_roles", "roles_unread", "federated_credentials",
-                                                "github_trust", "github_trust_outside", "not_evaluated")),
+                                                "github_trust", "github_trust_outside", "github_trust_dead",
+                                                "not_evaluated")),
     "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
                                                 "privileged_roles", "roles_unread", "not_evaluated")),
     "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
@@ -217,6 +218,7 @@ TYPE_SOURCES = {
 # hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
+    ("entra_application", "github_trust_dead"): ("github.state",),
     ("entra_application", "github_trust_outside"): ("github.state",),
     ("iam_role", "github_trust_outside"): ("github.state",),
 }
@@ -306,6 +308,11 @@ UNKNOWN_ATTRS = {
     # too, and while the model holds no GitHub account.
     ("entra_application", "federated_credentials"): None,
     ("entra_application", "github_trust"): None,
+    # Slice 6e. Which of its credentials no token of the repository they name can match is None
+    # while the credentials are not read, while the model holds no GitHub account, and while a
+    # repository one of them names has a subject form the last snapshot did not read. An
+    # application written before the slice has no such attr, which reads as None too.
+    ("entra_application", "github_trust_dead"): None,
     ("entra_application", "github_trust_outside"): None,
 }
 
@@ -414,6 +421,7 @@ CHILD_PARTS = {
 NOTE_ATTRS = {
     ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
     ("entra_application", "github_trust_outside"): "its federated credentials admit GitHub Actions of ",
+    ("entra_application", "github_trust_dead"): "its ",
     ("service_principal", "privileged_roles"): "holds the privileged role ",
     ("entra_user", "privileged_roles"): "holds the privileged role ",
     ("entra_application", "long_lived_secrets"): "it has a ",

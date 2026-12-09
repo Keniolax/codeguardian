@@ -231,3 +231,17 @@ title = "An Entra ID application's federated credentials admit GitHub Actions wo
 frameworks = []
 entity = "entra_application"
 where = [{ attr = "github_trust_outside", op = "nonempty" }]
+
+# Slice 6e. A federated credential names a repository the model holds in a form that
+# repository's tokens do not carry: it admits nothing today, and its owner most likely thinks
+# it works. A change of the repository's subject form would open it with no change in Entra ID.
+
+[[rule]]
+id = "POST-ENTRA-007"
+version = 1
+kind = "posture"
+severity = "low"
+title = "An Entra ID application has a federated credential that no token of the repository it names can match, so it signs no workflow in today and a change of that repository's subject form would open it"
+frameworks = []
+entity = "entra_application"
+where = [{ attr = "github_trust_dead", op = "nonempty" }]

@@ -293,6 +293,8 @@ class Pipeline:
 
         An Entra ID application is linked the same way from its federated credentials
         (federation.py, slice 6): its github_trust is None while the credentials are not read.
+        Its github_trust_dead lists the credentials that no token of the repository they name
+        can match (slice 6e), and is None while that is not known.
         An edge to an application is as new as the newest of `at` and the Entra ID collector's
         last snapshot. The caller's `at` is already the newest of this snapshot and the AWS and
         GitHub collectors' last ones."""
@@ -329,6 +331,8 @@ class Pipeline:
         entra_at = self._link_time(at, (entra_collector.SOURCE,))
         for app in self.store.entities("entra_application"):
             trust = app["attrs"].get("github_trust")
+            # Which of its credentials no token of the repository they name can match (slice 6e).
+            dead = federation.dead(app["attrs"].get("federated_credentials"), [r["attrs"] for r in repos], accounts)
             if trust is None:
                 admits = [(e["src"], federation.unread(e["attrs"], app["attrs"].get("name")))
                           for e in self.store.edges(app["id"], "deploys_to", "in") if self.store.entity(e["src"])]
@@ -346,7 +350,9 @@ class Pipeline:
                 keep.add(xid)
                 if changed:
                     delta.edge("deploys_to")
-            if self.store.set_attrs(app["id"], {**app["attrs"], "github_trust_outside": outside}):
+            linked = {**app["attrs"], "github_trust_outside": outside}
+            linked["github_trust_dead"] = dead
+            if self.store.set_attrs(app["id"], linked):
                 delta.entity(app["id"], "entra_application")
         for e in self.store.edges(etype="deploys_to"):
             if e["source"] == "link" and e["id"] not in keep and self.store.delete_edge(e["id"], at):
