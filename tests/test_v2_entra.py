@@ -3838,3 +3838,78 @@ def test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct(tmp_p
     assert cli(["ingest", "--db", db, "--now", NOW, "--at", "2026-11-14T10:10:00Z", "--entra", str(path)]) == 0
     code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
     assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+
+
+# Review of slice 6d. The slice's tests hold no application that holds no role beside an unjoined
+# service principal and has marks of its own, or a service principal of its own, and none where the
+# unjoined service principal has a mark but no role. The mark goes beside the marks of the
+# application's own service principals in each case, as it does beside a role (slice 5c).
+
+def _unused_sp(data):
+    """unused-app with a service principal of its own, unused-sp, which holds no role."""
+    _unused_app(data)
+    data["service_principals"].append({"service_principal": {
+        "id": G("f9"), "appId": G("e9"), "displayName": "unused-sp", "servicePrincipalType": "Application",
+        "accountEnabled": True}, "owners": []})
+
+
+def _unused_sp_deep(data):
+    """unused-sp at the bottom of a chain of six groups to tier0-admins, in place of ci-runner, which is
+    back in tier0-admins: the walk stops before it finds a role."""
+    _unused_sp(data)
+    _chain(data, 6)
+    group(data, "nest-1")["members"] = [ref("servicePrincipal", "f9")]
+    group(data, "tier0-admins")["members"].append(ref("servicePrincipal", "f4"))
+
+
+# case -> (the change to the full export, the marks of unused-sp, which unused-app takes)
+OWN_SP_CASES = {
+    "its-own-service-principal-past-five-levels": (_unused_sp_deep, [DEEPER]),
+    "its-own-service-principal-with-no-mark": (_unused_sp, []),
+}
+
+
+@pytest.mark.parametrize("case", list(OWN_SP_CASES))
+def test_the_unjoined_mark_goes_beside_the_marks_of_an_application_that_holds_no_role(tmp_path, capsys, case):
+    edit, own = OWN_SP_CASES[case]
+    data = fx()
+    edit(data)
+    _unjoined("ci-runner")(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == (None, sorted([*own, UNJOINED]))
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: ci-runner's appId read. unused-app holds no role, and its marks are those of unused-sp alone.
+    data = fx()
+    edit(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), name="joined")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], own)
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and (ask_row(UNUSED_APP) in rows) is (own == [])
+
+
+def test_an_unjoined_service_principal_with_a_mark_and_no_role_names_it_on_an_application_that_holds_none(
+        tmp_path, capsys):
+    # ci-runner, whose appId could not be read, holds no role it read, but its membership of all-staff
+    # is kept from the first read, so its list is not current: unused-app may hold more than none.
+    first = fx()
+    _member_of_all_staff_only(first)
+    _unused_app(first)
+    later = copy.deepcopy(first)
+    group(later, "all-staff")["members"] = error()
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), (later, LATER))
+    store = Store(db)
+    assert app_roles(store, CI_SP) == ([], [KEPT_MEMBERSHIP])
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: the first read alone. ci-runner's list was read whole and is empty, so it adds no mark.
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), name="first")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], [])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)

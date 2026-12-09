@@ -4863,6 +4863,31 @@ MUTANTS += [
      '    ("entra_application", "roles_unread"): None,\n', "", [ET(D_BEFORE)]),
 ]
 
+# Review of slice 6d: the mark beside None on an application that holds no role and has marks of
+# its own or a service principal of its own, and the mark when the unjoined service principal has
+# a mark but no role. Each of these left every older test green.
+D_BESIDE = "test_the_unjoined_mark_goes_beside_the_marks_of_an_application_that_holds_no_role"
+D_DEEP, D_OWN_SP = "its-own-service-principal-past-five-levels", "its-own-service-principal-with-no-mark"
+D_SP_MARK = "test_an_unjoined_service_principal_with_a_mark_and_no_role_names_it_on_an_application_that_holds_none"
+MUTANTS += [
+    ("beside None, the unjoined mark only when an unjoined service principal holds a role", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] for s in loose):\n    '
+     + C_MARK_LINE, [ET(D_SP_MARK)]),
+    ("beside None, no unjoined mark when the application's own service principals gave one", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or not attrs[aid]["roles_unread"]:\n    ' + C_MARK_LINE,
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside None, the unjoined mark replaces the marks of the application's own service principals", ENC,
+     C_MARK_LINE, C_MARK_LINE.replace("\n", ' if attrs[aid]["privileged_roles"] else [UNJOINED]\n'),
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside the unjoined mark and a mark of its own, an application written as holding none", ENC, D_NONE,
+     '            if not attrs[aid]["privileged_roles"] and attrs[aid]["roles_unread"] == [UNJOINED]:\n',
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside None, the unjoined mark only on an application that no service principal joins", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or own is None'
+     ' or not any(attrs[s]["app_id"] == own for s, _ in sps):\n    ' + C_MARK_LINE,
+     [ET(D_BESIDE, D_DEEP), ET(D_BESIDE, D_OWN_SP)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
