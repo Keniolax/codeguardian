@@ -4088,3 +4088,32 @@ def test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the
     # Control: a plain name gives the plain line.
     store, _ = built(tmp_path, _not_listed("c2"))
     assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+
+
+def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment(tmp_path):
+    # all-staff's members were read in the first snapshot and could not be read in the second, which
+    # also assigns it, at the tenant scope, a role definition not listed. The model keeps bob, dave and
+    # erin as its members: each holds the line for the kept membership and the line that names the group.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c2")(data)
+        return data
+
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(True), at=LATER, name="later.json")
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"] if "all-staff" in n) == sorted(
+            [staff_kept, STAFF_LINE]), eid
+    assert NL_OWN_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    # Control: the same two snapshots without the assignment. The kept line stays; neither line of
+    # slice 6f is anywhere.
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(False), at=LATER, name="later.json")
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []

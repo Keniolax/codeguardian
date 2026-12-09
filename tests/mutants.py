@@ -4931,6 +4931,14 @@ MUTANTS += [
     ("the line on a principal that holds a listed role that is not privileged", ENC, N_LISTED,
      N_LISTED + f'        else:\n            notes[peid].append("{N_WORDS}")\n', [ET(N_PATH), ET(N_APP)]),
 ]
+# Slice 6f: the 6c review's case of a group whose members could not be read, for the lines.
+N_KEPT = "test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment"
+MUTANTS += [
+    ("no line for a membership kept from an earlier read of a group with an assignment not listed", ENC, N_LINE,
+     "                    if g not in kept:\n    " + N_LINE, [ET(N_KEPT)]),
+    ("no line of its own on a group whose members could not be read", ENC, N_OWN,
+     N_OWN.replace("if eid in unlisted:", "if eid in unlisted and eid not in kept:"), [ET(N_KEPT)]),
+]
 
 MUTANTS += REVIEWER_MUTANTS
 
