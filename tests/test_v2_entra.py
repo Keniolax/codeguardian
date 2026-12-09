@@ -1713,10 +1713,13 @@ def test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_re
         return {e: store.entity(e)["attrs"]["roles_unread"] for e in every}
 
     # docs-sync's service principal holds Application Administrator and joins no application, so
-    # the two applications that hold a role may hold it too (slice 5c).
-    unjoined = {DEPLOY_APP: [UNJOINED], REPORTS_APP: [UNJOINED]}
+    # the two applications that hold a role may hold it too (slice 5c). docs-sync's application,
+    # whose own appId could not be read, holds none it can be joined to: not known, and since
+    # slice 6d it names why.
+    unjoined = {DEPLOY_APP: [UNJOINED], REPORTS_APP: [UNJOINED], DOCS_APP: [UNJOINED]}
     store, pipe = built(tmp_path, more)
     assert marks() == {**dict.fromkeys(every, []), **unjoined}
+    assert store.entity(DOCS_APP)["attrs"]["privileged_roles"] is None
     assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
     data = fx()
     more(data)
@@ -2616,11 +2619,13 @@ OWN_UNREAD = {
 
 
 @pytest.mark.parametrize("case", list(OWN_UNREAD))
-def test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark(tmp_path, case):
+def test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none(tmp_path, case):
+    # It holds no role by a join, so it never takes the mark beside a role (slice 5c). Since slice
+    # 6d it takes the mark beside None, which says why its list is not known.
     change, roles = OWN_UNREAD[case]
     store, _ = built(tmp_path, change)
     attrs = store.entity(UNUSED_APP)["attrs"]
-    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, [])
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, [UNJOINED] if roles is None else [])
     assert marked(store, APP_EMPTY)[UNUSED_APP] == (["privileged_roles"] if roles is None else [])
     # deploy-bot holds a role through its own service principal, and ci-runner joins no application.
     assert store.entity(DEPLOY_APP)["attrs"]["roles_unread"] == ([UNJOINED] if roles is None else [])
@@ -3714,3 +3719,122 @@ def test_a_filter_on_github_trust_marks_an_application_whose_credentials_were_no
     assert code == 0 and lines == [] and sorted(rows) == sorted(ask_row(a) for a in ROLE_APPS)
     code, lines, rows = ask_entra(tmp_path, capsys, db, TRUST_NONE)
     assert code == 0 and lines == [] and rows == ["- no rows"]
+
+
+# --- slice 6d: an application whose roles are not known names why in roles_unread ------------------
+
+UNJOINED_APP_EXPORT = ENTRA.parent / "export-unjoined-app.json"
+APP_MARKS_EMPTY = mark_query("entra_application", "roles_unread", "empty")
+APP_MARKS_HELD = mark_query("entra_application", "roles_unread", "nonempty")
+EVERY_APP = (*ROLE_APPS, UNUSED_APP)
+
+
+def _review_6b(data):
+    """The 6b review's case: the appId of ci-runner, which holds Privileged Authentication
+    Administrator, could not be read, and unused-app is an application no service principal joins."""
+    _unjoined("ci-runner")(data)
+    _unused_app(data)
+
+
+def app_roles(store, eid):
+    attrs = store.entity(eid)["attrs"]
+    return attrs["privileged_roles"], attrs["roles_unread"]
+
+
+def test_an_application_whose_roles_are_not_known_names_why_and_a_filter_on_the_mark_reads_it(tmp_path, capsys):
+    data = fx()
+    _review_6b(data)
+    assert json.loads(UNJOINED_APP_EXPORT.read_text()) == data
+    db = entra_db(tmp_path, (UNJOINED_APP_EXPORT, SNAPSHOT_AT))
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    store.close()
+    # Every application carries the mark, so none has an empty one.
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_HELD)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+    # The roles themselves are not known, as before the slice.
+    assert ask_entra(tmp_path, capsys, db, APP_EMPTY) == (
+        2, [held_line(1, "entra_application", "privileged_roles")], [ask_row(UNUSED_APP, "privileged_roles")])
+    # Control: every service principal joined. unused-app holds no role and its list is whole, so
+    # each query reads it as before the slice.
+    data = fx()
+    _unused_app(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), name="joined")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], [])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_HELD) == (0, [], ["- no rows"])
+    assert ask_entra(tmp_path, capsys, db, APP_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+
+
+def test_an_application_that_holds_a_role_beside_an_unjoined_service_principal_reads_as_slice_5c_left_it(tmp_path):
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_APP_EXPORT, at=SNAPSHOT_AT)
+    assert [app_roles(store, a) for a in ROLE_APPS] == [
+        ([AA], [UNJOINED]), (["Cloud Application Administrator"], [UNJOINED]), ([AA], [UNJOINED])]
+    assert marked(store, APPS_ONE_ROLE) == {a: ["privileged_roles"] for a in EVERY_APP}
+    assert marked(store, APP_ROLES) == {**{a: [] for a in ROLE_APPS}, UNUSED_APP: ["privileged_roles"]}
+    # Control: ci-runner's appId read. Each list is whole, and eq reads it.
+    store, _ = built(tmp_path, _unused_app)
+    assert [app_roles(store, a) for a in ROLE_APPS] == [
+        ([AA], []), (["Cloud Application Administrator"], []), ([AA], [])]
+    assert marked(store, APPS_ONE_ROLE) == {DEPLOY_APP: [], DOCS_APP: []}
+
+
+def test_findings_are_the_same_with_and_without_the_mark_on_an_application_whose_roles_are_not_known(tmp_path):
+    # bob, who holds no privileged role, owns unused-app too, so PATH-ENTRA-001 reaches it.
+    data = fx()
+    _review_6b(data)
+    app(data, "unused-app")["owners"] = [ref("user", "b2")]
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+
+    def found():
+        return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                       json.dumps(f["notes"])) for f in store.findings())
+
+    with_mark = found()
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    # The mark adds no line: neither the application nor the tenant names it.
+    assert store.entity(UNUSED_APP)["attrs"]["not_evaluated"] == []
+    assert not any("unused-app" in n for f in store.findings() for n in f["notes"])
+    # The model as the code before the slice wrote it: the mark empty.
+    store.set_attrs(UNUSED_APP, {**store.entity(UNUSED_APP)["attrs"], "roles_unread": []})
+    pipe.evaluate_all(SNAPSHOT_AT)
+    assert found() == with_mark and len(with_mark) == 10
+    # Control: bob's path to deploy-bot, whose list names a role, is open with the mark and without it;
+    # none reaches unused-app, whose roles are not known.
+    assert (BOB, DEPLOY_APP) in paths(store) and (BOB, UNUSED_APP) not in paths(store)
+
+
+def test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct(tmp_path, capsys):
+    db = entra_db(tmp_path, (UNJOINED_APP_EXPORT, SNAPSHOT_AT))
+    # The mark empty, as the code before the slice wrote it: ask lists the row plain until the next
+    # snapshot, and the same snapshot sent again changes nothing.
+    store = Store(db)
+    store.set_attrs(UNUSED_APP, {**store.entity(UNUSED_APP)["attrs"], "roles_unread": []})
+    store.commit()
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+    ingest = ["ingest", "--db", db, "--now", NOW, "--entra", str(UNJOINED_APP_EXPORT)]
+    assert cli([*ingest, "--at", SNAPSHOT_AT]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+    assert cli([*ingest, "--at", LATER]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # The mark missing: slice 6b marks the row until the next snapshot writes it.
+    without_mark(db, UNUSED_APP, "roles_unread")
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (
+        2, [held_line(1, "entra_application", "roles_unread")], [ask_row(UNUSED_APP, "roles_unread")])
+    assert cli([*ingest, "--at", "2026-11-14T10:05:00Z"]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: a next snapshot that reads ci-runner's appId writes an empty mark, and the row is plain.
+    data = fx()
+    _unused_app(data)
+    path = tmp_path / "joined.json"
+    path.write_text(json.dumps(data))
+    assert cli(["ingest", "--db", db, "--now", NOW, "--at", "2026-11-14T10:10:00Z", "--entra", str(path)]) == 0
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)

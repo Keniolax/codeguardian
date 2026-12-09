@@ -321,7 +321,9 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # names a role is known and an empty one is not. UNJOINED (slice 5c), on an application only: its
 # list names a role, and a service principal it cannot be joined to (an appId that could not be
 # read) holds a privileged role or has a mark of its own, so the application may hold more; what
-# the list names was read through its own service principals in this snapshot. NOT_LISTED
+# the list names was read through its own service principals in this snapshot. Since slice 6d
+# an application that holds none in that case names it too, beside privileged_roles None, so the
+# mark says why the list is not known. NOT_LISTED
 # (slice 6c): a role assignment at the tenant scope, to the principal or to a group the walk
 # passed, names a role definition the snapshot does not list, so the principal holds a role the
 # list cannot name; the roles it does name were read in this snapshot. SHORT_MARKS are

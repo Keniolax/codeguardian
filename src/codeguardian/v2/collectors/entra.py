@@ -52,6 +52,7 @@ list could not be read in this snapshot. An application that holds no role, and 
 the application of a service principal whose appId could not be read and that holds a role
 or may hold one, has privileged_roles None: not known. One that holds a role in that case
 also names "unjoined service principal" in roles_unread (slice 5c): its list may be short.
+Since slice 6d one that holds none names it too, beside the None, so the mark says why.
 A role assignment at the tenant scope that names a role definition the snapshot does not
 list is noted on the tenant, and since slice 6c the principal names "role definition not
 listed" in roles_unread, as does each principal that holds roles through it: it holds a role
@@ -595,17 +596,18 @@ def apply(store, data, at):
     # principal holds a privileged role, or its list may not be whole, an application that
     # holds none is not known to hold none (None, which ask marks). One that holds a role keeps
     # its list, read in this snapshot, and since slice 5c names UNJOINED in its roles_unread: the
-    # list may be short. An application whose own appId could not be read holds no role by a
-    # join, so it never takes the mark.
+    # list may be short. Since slice 6d one that holds none names UNJOINED too, so the mark says
+    # why its list is not known, and a filter on roles_unread does not read it as whole. An
+    # application whose own appId could not be read holds no role by a join, so it takes the
+    # mark only beside None.
     app_ids = {attrs[aid]["app_id"] for aid, _ in apps} - {None}
     for aid, _ in apps:
         own = attrs[aid]["app_id"]
         loose = [sid for sid, _ in sps if attrs[sid]["app_id"] is None
                  or (own is None and attrs[sid]["app_id"] not in app_ids)]
         if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):
-            if attrs[aid]["privileged_roles"]:
-                attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})
-            else:
+            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})
+            if not attrs[aid]["privileged_roles"]:
                 attrs[aid]["privileged_roles"] = None
     for gid, e in groups:
         attrs[gid]["members_unread"] = gid in kept

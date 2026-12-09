@@ -4092,7 +4092,7 @@ MUTANTS += [
     ("an application reaches no member list", ASKS, 'ROLE_HOLDERS = MEMBER_TYPES + ("entra_application",)',
      "ROLE_HOLDERS = MEMBER_TYPES", [ET(R_REACH, "applications"), ET(V_APPS_NOTE)]),
     ("an application that may hold a loose service principal's roles read as holding none", ENC,
-     '            attrs[aid]["privileged_roles"] = None\n', "            pass\n",
+     '                attrs[aid]["privileged_roles"] = None\n', "                pass\n",
      [ET(V_NOT_JOINED, c) for c in ("application", "service-principal", "both")]
      + [ET(V_LOOSE, c) for c in (L_OWN, L_SP_ROLE, L_SP_MARK)]),
     ("an application whose own appId is not read takes no loose service principal but one whose appId is not read",
@@ -4109,11 +4109,11 @@ MUTANTS += [
      [ET(V_LOOSE, L_SP_NONE), ET(V_LOOSE, L_OWN_NONE)]
      + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
            "app-id-null-on-a-service-principal-with-no-role-and-no-mark"),
-        ET("test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark",
+        ET("test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none",
            "no-service-principal-it-may-be-holds-a-role"),
         ET("test_an_unjoined_service_principal_whose_list_rests_on_a_kept_membership_marks_the_applications")]),
-    ("an application that holds a role made not known too", ENC, '            if attrs[aid]["privileged_roles"]:\n',
-     "            if False:\n", [ET(V_LOOSE, L_SP_ROLE)]),
+    ("an application that holds a role made not known too", ENC, '            if not attrs[aid]["privileged_roles"]:\n',
+     "            if True:\n", [ET(V_LOOSE, L_SP_ROLE)]),
     ("every service principal loose", ENC, V_LOOSE_IF,
      '        loose = [sid for sid, _ in sps if True or attrs[sid]["app_id"] is None\n',
      [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]
@@ -4179,7 +4179,7 @@ S_GROUP_ROLES = ('        roles = None if not_known("entra_group", "privileged_r
 C_FIXTURE = "test_the_recorded_unjoined_export_is_the_full_export_with_the_app_id_of_ci_runner_null"
 C_UNDECIDED = "test_a_filter_that_turns_on_the_roles_of_an_unjoined_service_principal_marks_the_application_and_exits_2"
 C_DECIDED = "test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked"
-C_OWN = "test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark"
+C_OWN = "test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none"
 C_KEPT = "test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty"
 C_FINDINGS = "test_findings_are_the_same_with_and_without_the_unjoined_mark"
 C_EMPTY = "test_an_empty_list_with_the_unjoined_mark_is_not_known"
@@ -4285,28 +4285,23 @@ MUTANTS += [
 
 # Slice 5c: an application's roles that an unjoined service principal may add read as a list that
 # may be short.
-C_MARK_LINE = '                attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
-C_IF = ('        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n'
-        '            if attrs[aid]["privileged_roles"]:\n')
+C_MARK_LINE = '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
+C_IF = '        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n' + C_MARK_LINE
 C_SHORT = "        short = isinstance(why, list) and any(mark in why for mark in SHORT_MARKS)\n"
 C_PATH_HOP = ('to = ["entra_application", "service_principal"]\n'
               'where = [{ attr = "privileged_roles", op = "nonempty" }]\n')
 
 MUTANTS += [
-    ("the unjoined mark never written", ENC, C_MARK_LINE, "                pass\n",
+    ("the unjoined mark never written", ENC, C_MARK_LINE, "            pass\n",
      [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_FIXTURE), ET(C_KEPT), ET(C_FINDINGS), ET(C_OWN, C_OWN_ROLE),
                                                     ET(R_MARKS)]),
     ("the unjoined mark replaces the marks of the application's service principals", ENC,
      '{*attrs[aid]["roles_unread"], UNJOINED}', "{UNJOINED}", [ET(C_KEPT), ET(R_MARKS)]),
     ("the unjoined mark on every application that holds a role", ENC, C_IF,
      '        if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]'
-     ' for s in loose):\n            if attrs[aid]["privileged_roles"]:\n',
+     ' for s in loose):\n' + C_MARK_LINE,
      [ET(C_DECIDED, c) for c in C_CONTROLS] + [ET(C_OWN, "no-service-principal-it-may-be-holds-a-role")]
      + [ET("test_the_unjoined_mark_is_added_beside_the_mark_an_application_takes_past_five_levels")]),
-    ("the unjoined mark on an application that holds no role", ENC,
-     '            if attrs[aid]["privileged_roles"]:\n' + C_MARK_LINE + "            else:\n",
-     '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
-     '            if not attrs[aid]["privileged_roles"]:\n', [ET(C_OWN, C_OWN_ROLE)]),
     ("a list of roles with the unjoined mark never short", SCHEMA, S_ROLES_SHORT,
      "        return isinstance(marks, list) and DEEPER in marks\n", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("an empty list with the unjoined mark read as known", SCHEMA, C_SHORT,
@@ -4840,6 +4835,32 @@ MUTANTS += [
      '    ("entra_application", "github_trust"): NOT_EVALUATED,\n', [ET(F_TRUST_ASK)]),
     ("an environment named with a star in a credential read as a git ref", ODM, "    names = subject.names(envs)\n",
      "    names = subject.refs(envs)\n", [ET(F_SUBJECT, "environment-named-with-a-star")]),
+]
+
+# Slice 6d: an application whose roles are not known names why in roles_unread. The mutant of slice
+# 5c that put the mark on an application that holds no role is this slice's code, so it is gone;
+# the first mutant below is its reverse.
+D_CASE = "test_an_application_whose_roles_are_not_known_names_why_and_a_filter_on_the_mark_reads_it"
+D_ROLE_HELD = "test_an_application_that_holds_a_role_beside_an_unjoined_service_principal_reads_as_slice_5c_left_it"
+D_FINDINGS = "test_findings_are_the_same_with_and_without_the_mark_on_an_application_whose_roles_are_not_known"
+D_BEFORE = "test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct"
+D_NONE = '            if not attrs[aid]["privileged_roles"]:\n'
+D_NONE_LINE = '                attrs[aid]["privileged_roles"] = None\n'
+MUTANTS += [
+    ("the unjoined mark only on an application that holds a role", ENC, C_MARK_LINE + D_NONE,
+     '            if attrs[aid]["privileged_roles"]:\n    ' + C_MARK_LINE + "            else:\n",
+     [ET(D_CASE), ET(D_FINDINGS), ET(D_BEFORE), ET(C_OWN, C_OWN_ROLE), ET(R_MARKS)]),
+    ("the unjoined mark on every application", ENC, C_IF,
+     C_MARK_LINE[4:] + C_IF.replace(C_MARK_LINE, "            pass\n"), [ET(D_CASE), ET(D_ROLE_HELD), ET(D_BEFORE)]),
+    ("an application that holds a role beside an unjoined service principal made not known", ENC, D_NONE,
+     "            if True:\n", [ET(D_ROLE_HELD)]),
+    ("a path rule reads the mark on an application as a role", V2 + "rules/paths.toml", C_PATH_HOP,
+     C_PATH_HOP.replace('"privileged_roles"', '"roles_unread"'), [ET(D_FINDINGS)]),
+    ("the mark on an application whose roles are not known leaves a note", ENC, D_NONE + D_NONE_LINE,
+     D_NONE + D_NONE_LINE + '                notes[aid].append("its privileged roles are not known")\n',
+     [ET(D_FINDINGS)]),
+    ("a roles_unread that an application lacks read as known", SCHEMA,
+     '    ("entra_application", "roles_unread"): None,\n', "", [ET(D_BEFORE)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
