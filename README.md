@@ -2012,6 +2012,51 @@ A review on 2026-12-08 found one fault in slice 6, and the same fault in slice 4
   `tests/mutants.py` holds 1482 mutants in 2548 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
 
+Slice 6d closes a gap that the review of slice 6b found. When a service principal that cannot
+be joined to an application holds a privileged role, an application that holds none is not
+known (`null`). Its `roles_unread` stayed empty. So `ask` for applications whose
+`roles_unread` is empty listed it as a plain row and exited 0, though its roles are not known.
+
+- The collector now adds `unjoined service principal` to the `roles_unread` of such an
+  application, beside the `null`. Slice 5c adds the same mark to an application that holds a
+  role in this case. The mark now says why a list may be short, or why it is not known.
+- An application whose own `appId` could not be read joins no service principal, so it holds
+  no role. It takes the mark beside `null` only. Slice 5c said that such an application never
+  gets the mark. That held while the mark went only on a list that names a role.
+- No rule reads the mark. `findings` lists the same 10 open findings, with the same notes, on
+  the export below before and after the slice.
+- A model written before this slice keeps the empty mark until the next snapshot. The same
+  snapshot sent again changes nothing. A newer snapshot writes the mark.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-unjoined-app.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-unjoined-app.json
+.venv/bin/python -m codeguardian ask --db entra-unjoined-app.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications have no mark on their list of privileged roles?" \
+  --provider recorded --answer $E/ask-answer-app-marks-empty.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db entra-unjoined-app.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold no privileged role?" --provider recorded \
+  --answer $E/ask-answer-app-no-role.json; echo "exit $?"
+```
+
+`fixtures/entra/export-unjoined-app.json` is `export-unjoined.json` with one more application,
+`unused-app`. No service principal in the export has its `appId`. The two saved answers are
+written by hand.
+
+Measured on 2026-12-09 at commit `5cb8d42` on the `v2/unjoined-mark` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `3e11175` on `main`, with the same fixtures.
+
+- Before, the first `ask` listed `unused-app` as a plain row and exited 0. Now it prints
+  `- no rows` and exits 0: each application in the export carries the mark.
+- The second `ask` lists `unused-app`, ending in `(not evaluated: privileged_roles)`, and
+  exits 2, before and after.
+- 1315 tests pass (107 for v1, 1208 for v2; 4 are new). `tests/mutants.py` holds 1487 mutants
+  in 2559 mutant-test pairs, all caught. Six mutants are new. A mutant of slice 5c put the
+  mark on an application that holds no role. That is now the code, so the mutant is gone, and
+  its reverse is one of the six.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
