@@ -2077,6 +2077,56 @@ and one sentence above that said less than the code does.
   `tests/mutants.py` holds 1492 mutants in 2565 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
 
+Slice 6f closes a gap that the review of slice 6c found. A principal with an assignment of a
+role definition that the snapshot does not list holds the mark `role definition not listed`
+(slice 6c). `PATH-ENTRA-001` reads such a principal as holding no role. The rule's comment says
+that "the finding notes why", but no note did: only the principal's `roles_unread` named the
+mark, and only the tenant's `POST-ENTRA-005` named the assignment.
+
+- The collector now adds a line to the `not_evaluated` of each principal that gets the mark.
+  For the principal's own assignment the line is `it holds a role whose definition the
+  snapshot does not list`. For a group that the walk passes and that has such an assignment,
+  the line is `its membership of the group "X" (ID), which holds such a role`. The collector
+  quotes and cuts the group's name, so its own words always end the line, as in the line for
+  a kept membership.
+- A path finding that starts at the principal carries the line in its notes. So does a
+  posture finding on the principal, such as `POST-ENTRA-001` on a service principal. The
+  tenant names the line under the principal's name, so `POST-ENTRA-005` and the other
+  findings on the tenant carry it too. The tenant's own line on the assignment stays.
+- A group whose members could not be read can have such an assignment too. Each member that
+  the model keeps for it then holds two lines: the line for the kept membership, and the line
+  that names the group.
+- An application takes the mark from its service principals and gets no line. It is not the
+  start of a path, and `ask` already marks it.
+- `privileged_roles`, `roles_unread`, the rows and marks of `ask` and its exit codes do not
+  change. Slice 6c gave the same findings and notes with the mark and without it. The
+  findings are still the same, and their notes now differ by these lines only.
+- A model written before this slice holds the mark and no line. The same snapshot sent again
+  changes nothing. A newer snapshot writes the line.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db entra-not-listed.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-not-listed.json
+.venv/bin/python -m codeguardian findings --db entra-not-listed.db --now 2026-11-14T10:30:00Z
+```
+
+`fixtures/entra/export-not-listed.json` is `export.json` with one more role assignment: to
+`bob`, at the tenant scope, of a role definition that the export does not list.
+
+Measured on 2026-12-09 at commit `959fc75` on the `v2/role-not-listed-note` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `92b23e3` on the `v2/unjoined-mark` branch, with the same fixture.
+
+- `findings` lists the same 10 open findings before and after, and four notes are new. The two
+  `PATH-ENTRA-001` findings from `bob`, to `deploy-bot` and to `ci-runner`, each hold `it holds
+  a role whose definition the snapshot does not list`. Before, no note of either said that
+  `bob` may hold a role. `POST-ENTRA-003` and `POST-ENTRA-005` on the tenant each hold the same
+  line after `bob`'s name.
+- 1329 tests pass (107 for v1, 1222 for v2). Eleven are new, and one test of slice 6c changed.
+  `tests/mutants.py` holds 1503 mutants in 2589 mutant-test pairs, all caught. Eleven
+  mutants are new, and two of slice 6c changed with the code.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
