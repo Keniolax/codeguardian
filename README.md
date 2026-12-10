@@ -2198,6 +2198,41 @@ No finding ID, rule or schema table changes. Measured at commit `3a6b2d4` on the
   `tests/mutants.py` holds 1532 mutants in 2627 mutant-test pairs; 25 mutants are new, in 34
   pairs. CI runs the whole mutation run on Linux.
 
+A review on 2026-12-10 found one fault that it did not fix, because the fix needs a choice that
+is the user's. It also found faults older than this slice, of the kind this slice closes, three
+controls with no test, and a figure above that no test checked.
+
+- With no group list in the IAM export, a user is read against the groups that the model kept.
+  Take a user whose group holds a policy that allows every action. If the new export narrows
+  that policy, the user's finding resolves, and no finding is open on the user, though the
+  group's own policies were not read. Before this slice, the same export opened `POST-IAM-005`
+  on the user. A user that the export's user list left out is not read again, so a policy that
+  the new export widens opens no finding on that user. How to mark both is open for the user,
+  and this slice waits for that answer.
+- A value of the wrong type in some fields of an AWS, Kubernetes, GitHub or Entra ID file
+  stopped `ingest` with a traceback, and the source was not marked failed. The review sent each
+  collector its recorded files with one field at a time changed to a value of another type:
+  17,836 files. Twelve fields stopped it, and the review found a thirteenth in the code. Each is
+  now a failed read: `ingest` exits 2, the source line says why, and the model is unchanged. A
+  new test has a case for each, and each case fails under its mutant. Feed records changed in
+  the same way (9,624) never stopped `watch`.
+- The review wrote ten mutations of its own. Five made a test fail, and five left every test
+  green. Three of the five were controls with no test. The matcher compares a letter in either
+  case by its lower case and by its upper case, and no test needed either of the two alone: a
+  long s needs the upper case, and the Kelvin sign the lower. A `StringLike` subject of a trust
+  policy read as a prefix of the service account's name, not as the whole name, passed every
+  test too; that control is older than this slice. Four table cases and two lines of a test now
+  hold the three, and each fails under the mutant that names it in `tests/mutants.py`. The
+  fourth mutation stopped the step count (next item). The fifth read the kept users again,
+  which is the open choice above, not a control.
+- The text above says that forty wildcard pairs take 2,511 steps. The test checked only that
+  the count was under its bound, so a matcher that stopped counting would have passed. It now
+  checks the exact count.
+- After the review, at commit `4d109d3`, 1361 tests pass (107 for v1, 1254 for v2; 13 are new).
+  `tests/mutants.py` holds 1548 mutants in 2644 mutant-test pairs, all caught; 16 mutants are
+  new, in 17 pairs. Every command in this README prints what it printed before the review,
+  except the benchmark's timings.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
