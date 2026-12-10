@@ -5119,6 +5119,38 @@ MUTANTS += [
      '         f"{what}: an entry has an @odata.type that is not text")\n', "", HW("entra-member-type", "entra-owner-type")),
 ]
 
+# The owner's choice on the review of slice 8a: a user that rests on a list the export does not
+# hold says so, and a user that was kept is read again.
+H_GROUP_LINE = "test_user_read_against_a_group_list_the_export_lacks_says_so_until_the_list_is_read_again"
+H_USER_LINE = "test_user_kept_without_a_user_list_is_read_again_and_says_so_until_the_list_is_read_again"
+H_ITS_GROUPS = '(store.find_by_name("iam_group", n) for n in user["attrs"].get("groups") or [])'
+
+MUTANTS += [
+    ("a user that was kept does not say that the user list was not read", AWS,
+     '    if "UserDetailList" not in read:\n        lines.append(', "    if False:\n        lines.append(",
+     [HT(H_USER_LINE)]),
+    ("a user says it was kept when the user list was read", AWS,
+     '    if "UserDetailList" not in read:\n        lines.append(', "    if True:\n        lines.append(",
+     [HT(H_USER_LINE), HT(H_GROUP_LINE)]),
+    ("a member of a group that was kept does not say that the group list was not read", AWS,
+     "        if held:\n", "        if False:\n", [HT(H_GROUP_LINE)]),
+    ("a user says its groups were kept when the group list was read", AWS,
+     '    if "GroupDetailList" not in read:\n        held = ', "    if True:\n        held = ",
+     [HT(H_GROUP_LINE)]),
+    ("a user in no group says that its groups were kept", AWS, H_ITS_GROUPS, 'store.entities("iam_group", SOURCE)',
+     [HT(H_GROUP_LINE)]),
+    ("the line of a group that was kept gives the time the user was read", AWS, 'min(g["last_seen"] for g in held)',
+     'user["last_seen"]', [HT(H_GROUP_LINE)]),
+    ("a user that was kept is not read again", AWS,
+     '        users = [u["id"] for u in store.entities("iam_user", SOURCE)]\n', "        users = []\n",
+     [HT(H_USER_LINE)]),
+    ("the line stays after the list is read again", AWS, "set(markers) | set(kept) | {",
+     'set(markers) | set(kept) | set(a.get("not_evaluated") or []) | {', [HT(H_GROUP_LINE), HT(H_USER_LINE)]),
+    ("the lines of a list that was not read are dropped", AWS, "set(markers) | set(kept) | {", "set(markers) | {",
+     [HT(H_GROUP_LINE), HT(H_USER_LINE)]),
+]
+
+
 MUTANTS += REVIEWER_MUTANTS
 
 

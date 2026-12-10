@@ -17,14 +17,17 @@ the collector does not read is named there too, so it cannot read as "no finding
 
 An export without UserDetailList or GroupDetailList did not read that list, which is not an
 empty list: the users or groups the model holds stay, unconfirmed, and the source line says
-the list is not in the export. A list that is there and empty removes them.
+the list is not in the export. A list that is there and empty removes them. A user that was kept
+is read again against this snapshot's policies and buckets, and a user read against groups that
+were kept still holds what they give; each says so in its not_evaluated, with the time the model
+last read the list, so POST-IAM-006 is open on it until the list is read again.
 """
 
 import json
 from urllib.parse import unquote
 
 from .. import oidc, policy
-from ..schema import entity_id
+from ..schema import entity_id, ts
 from . import CollectorError, Delta, need, read_json
 
 SOURCE = "aws.state"
@@ -168,6 +171,23 @@ LABELS = {"UserDetailList": "IAM users", "GroupDetailList": "IAM groups"}
 SECTION_TYPES = {"UserDetailList": "iam_user", "GroupDetailList": "iam_group"}
 
 
+USERS_KEPT = "IAM users (UserDetailList) not in the export: this user was last read at {}"
+GROUPS_KEPT = "IAM groups (GroupDetailList) not in the export: the groups of this user were last read at {}"
+
+
+def kept_lines(store, uid, read):
+    """The not_evaluated lines of a user that rests on a list this export does not hold: its own
+    entry, or the groups it is in. Fixed words and the time of the snapshot that last held them."""
+    user, lines = store.entity(uid), []
+    if "UserDetailList" not in read:
+        lines.append(USERS_KEPT.format(ts(user["last_seen"])))
+    if "GroupDetailList" not in read:
+        held = [g for g in (store.find_by_name("iam_group", n) for n in user["attrs"].get("groups") or []) if g]
+        if held:
+            lines.append(GROUPS_KEPT.format(ts(min(g["last_seen"] for g in held))))
+    return lines
+
+
 def unread(iam, read):
     """What the IAM export holds, or lacks, that the model does not read, for the source line."""
     out = [f"{LABELS[k]} (not in the export)" for k in ("UserDetailList", "GroupDetailList") if k not in iam]
@@ -260,8 +280,11 @@ def apply(store, data, at):
         delta.edge(etype)
     for rid, observed, source in roles:
         delta.merge(recompute_role(store, rid, observed, source))
+    if "UserDetailList" not in read:
+        # The users that were kept are read again: the policies and buckets are this snapshot's.
+        users = [u["id"] for u in store.entities("iam_user", SOURCE)]
     for uid in users:
-        delta.merge(recompute_role(store, uid, at, SOURCE))
+        delta.merge(recompute_role(store, uid, at, SOURCE, kept_lines(store, uid, read)))
     return delta
 
 
@@ -270,10 +293,11 @@ def keep_edges(store):
     return {e["id"] for e in store.edges(etype="has_permission")}
 
 
-def recompute_role(store, rid, at, source):
+def recompute_role(store, rid, at, source, kept=()):
     """Rebuild one role's or user's has_permission edges from the policies the model holds.
     A user's groups add their policies; a group the model does not hold is an unknown
-    document, so the user's permissions are marked not fully known."""
+    document, so the user's permissions are marked not fully known. kept holds the lines of a
+    user that rests on a list the export did not hold (kept_lines), for this read only."""
     delta = Delta()
     role = store.entity(rid)
     if role is None:
@@ -303,7 +327,7 @@ def recompute_role(store, rid, at, source):
     for e in store.edges(rid, "has_permission"):
         if e["id"] not in keep and store.delete_edge(e["id"], at):
             delta.edge("has_permission")
-    markers = sorted(set(markers) | {m["text"] for m in a.get("change_markers") or []})
+    markers = sorted(set(markers) | set(kept) | {m["text"] for m in a.get("change_markers") or []})
     derived = {"admin_wildcard": admin, "unknown_policy_documents": unknown, "not_evaluated": markers}
     if any(a.get(k) != v for k, v in derived.items()):
         store.set_attrs(rid, {**a, **derived})

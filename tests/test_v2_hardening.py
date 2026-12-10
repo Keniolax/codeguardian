@@ -377,14 +377,14 @@ def test_manifest_that_cannot_be_read_fails_its_source_and_ingest_exits_2(tmp_pa
 
 # --- 5. an IAM export without a user or a group list ---------------------------------------------
 
-def again(tmp_path, pipe, edit):
+def again(tmp_path, pipe, edit, at=LATER):
     """The fixture export with an edit, sent as a later snapshot."""
     data = json.loads((FX / "aws" / "iam-wide.json").read_text())
     edit(data)
     path = tmp_path / "later-iam.json"
     path.write_text(json.dumps(data))
-    pipe.clock.set(LATER)
-    pipe.snapshot(aws=(path, FX / "aws" / "s3-buckets.json", FX / "aws" / "s3-tags.json"), at=LATER)
+    pipe.clock.set(at)
+    pipe.snapshot(aws=(path, FX / "aws" / "s3-buckets.json", FX / "aws" / "s3-tags.json"), at=at)
 
 
 def flagged(store, rule_id):
@@ -450,6 +450,82 @@ def test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members
     again(tmp_path, pipe, lambda data: (first(data), data.update(GroupDetailList=[])))
     assert store.entity(gid("admins")) is None and store.entity(uid("alice")) is not None
     assert flagged(store, "POST-IAM-004") == [] and flagged(store, "POST-IAM-005") == [uid("alice")]
+
+
+# The review of this slice: a user that rests on a list the export does not hold says so, and a
+# user that was kept is read again against the snapshot's policies.
+OPS = f"arn:aws:iam::{ACCT}:policy/ops-access"
+EVERYTHING = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
+ONE_BUCKET = read("arn:aws:s3:::example-agent-kb/*")
+THIRD = "2026-11-14T10:25:00Z"
+# The time is that of the first snapshot (SNAPSHOT_AT), as the model writes a time.
+USERS_KEPT = "IAM users (UserDetailList) not in the export: this user was last read at 2026-11-14T09:55:00.000000Z"
+GROUPS_KEPT = ("IAM groups (GroupDetailList) not in the export: the groups of this user were last read at"
+               " 2026-11-14T09:55:00.000000Z")
+
+
+def account(document, users, groups, lacking=None):
+    """The users and groups, the managed policy OPS with this document, and one list left out."""
+    def edit(data):
+        with_iam(users, groups)(data)
+        data["Policies"].append({"PolicyName": "ops-access", "Arn": OPS, "PolicyVersionList": [
+            {"Document": document, "VersionId": "v1", "IsDefaultVersion": True}]})
+        if lacking:
+            del data[lacking]
+    return edit
+
+
+def marks(store, name):
+    return store.entity(uid(name))["attrs"]["not_evaluated"]
+
+
+def test_user_read_against_a_group_list_the_export_lacks_says_so_until_the_list_is_read_again(tmp_path):
+    # bob is in no group; his own policy reads one bucket.
+    who = ([user("alice", groups=["ops"]), user("bob", inline={"read": ONE_BUCKET})], [group("ops", attached=[OPS])])
+    for before, after, open_after in ((EVERYTHING, ONE_BUCKET, []), (ONE_BUCKET, EVERYTHING, [uid("alice")])):
+        store, pipe = build(tmp_path, edit_iam=account(before, *who))
+        assert flagged(store, "POST-IAM-004") == ([] if open_after else [uid("alice")])
+        assert statuses(store, "POST-IAM-006") == []
+        again(tmp_path, pipe, account(after, *who, lacking="GroupDetailList"))
+        # The kept group's documents count: the finding follows the policy as it is now.
+        assert flagged(store, "POST-IAM-004") == open_after
+        assert store.entity(uid("alice"))["attrs"]["admin_wildcard"] is bool(open_after)
+        assert (KB in scopes(store, "alice"), FINANCE in scopes(store, "alice")) == (True, bool(open_after))
+        # The group's own attachments were not read, and alice says so.
+        assert marks(store, "alice") == [GROUPS_KEPT] and flagged(store, "POST-IAM-006") == [uid("alice")]
+        # A user in no group rests on no group, though the model keeps one.
+        assert store.entity(gid("ops")) is not None and marks(store, "bob") == []
+        # The list is read again: the line goes and the finding resolves.
+        again(tmp_path, pipe, account(after, *who), at=THIRD)
+        assert marks(store, "alice") == [] and statuses(store, "POST-IAM-006") == ["resolved"]
+        assert flagged(store, "POST-IAM-004") == open_after
+        # Control: the same change in an export that holds the list marks no one.
+        store, pipe = build(tmp_path, edit_iam=account(before, *who))
+        again(tmp_path, pipe, account(after, *who))
+        assert flagged(store, "POST-IAM-004") == open_after and statuses(store, "POST-IAM-006") == []
+        assert marks(store, "alice") == [] and marks(store, "bob") == []
+
+
+def test_user_kept_without_a_user_list_is_read_again_and_says_so_until_the_list_is_read_again(tmp_path):
+    who = ([user("alice", attached=[OPS])], [group("staff")])
+    store, pipe = build(tmp_path, edit_iam=account(ONE_BUCKET, *who))
+    assert flagged(store, "POST-IAM-004") == [] and statuses(store, "POST-IAM-006") == []
+    assert scopes(store, "alice") == {KB: ["objects"]}
+    again(tmp_path, pipe, account(EVERYTHING, *who, lacking="UserDetailList"))
+    # Her attachment is the one the model kept; the document is this snapshot's.
+    assert store.entity(uid("alice"))["attrs"]["admin_wildcard"] is True and FINANCE in scopes(store, "alice")
+    assert flagged(store, "POST-IAM-004") == [uid("alice")]
+    assert marks(store, "alice") == [USERS_KEPT] and flagged(store, "POST-IAM-006") == [uid("alice")]
+    assert store.entity(uid("alice"))["last_seen"] < store.entity(gid("staff"))["last_seen"]
+    # The list is read again: the line goes and the finding resolves.
+    again(tmp_path, pipe, account(EVERYTHING, *who), at=THIRD)
+    assert marks(store, "alice") == [] and statuses(store, "POST-IAM-006") == ["resolved"]
+    assert flagged(store, "POST-IAM-004") == [uid("alice")]
+    # Control: the same change in an export that holds the list opens the same finding, unmarked.
+    store, pipe = build(tmp_path, edit_iam=account(ONE_BUCKET, *who))
+    again(tmp_path, pipe, account(EVERYTHING, *who))
+    assert flagged(store, "POST-IAM-004") == [uid("alice")] and statuses(store, "POST-IAM-006") == []
+    assert marks(store, "alice") == []
 
 
 # --- 6. a field of the wrong type in an export file ----------------------------------------------
