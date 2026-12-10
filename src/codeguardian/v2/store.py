@@ -11,7 +11,7 @@ import json
 import os
 import sqlite3
 
-from .schema import ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, edge_id, seconds_between
+from .schema import ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, edge_id, later_than_now, seconds_between
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entities (
@@ -232,6 +232,8 @@ class Store:
         health = self.source(collector)
         if health is None or health["status"] != "ok":
             return True
+        if later_than_now(health["last_success"], now):
+            return True  # its last snapshot is dated later than now: when its facts held is not known
         return period is not None and seconds_between(fact["last_seen"], now) > period
 
     # --- events --------------------------------------------------------------------------

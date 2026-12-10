@@ -15,8 +15,16 @@ Records arrive out of order, so each input is ordered by the time in its data:
   one for a role the model does not hold yet waits for a snapshot that brings the role.
 - A detection that cannot be evaluated yet is held, and decided after the next snapshot.
 
-Every snapshot and change record is kept in a journal, refused ones included, so the
-history of each finding can be rebuilt in data time (history.py).
+No time in the data may be later than the clock by more than a margin (schema.py,
+FUTURE_MARGIN_SECONDS). Such a snapshot is refused, and such a record is skipped when it
+carries a model change, since either would stay newer than every honest input after it. A
+record that carries none (an alert, an audit record) is processed whatever its time: a
+detection dropped is worse than one dated wrongly. A model whose last snapshot of a collector
+is dated later than the clock is reported as not current and is not changed.
+
+Every snapshot and change record is kept in a journal, refused ones included (but for a
+snapshot dated later than the clock, which is only counted), so the history of each finding
+can be rebuilt in data time (history.py).
 """
 
 import hashlib
@@ -33,7 +41,7 @@ from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
-from .schema import NOT_EVALUATED, entity_id, finding_id, ts
+from .schema import FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, finding_id, later_than_now, ts
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
@@ -100,6 +108,12 @@ class Pipeline:
             try:
                 loaded[name] = load()
             except CollectorError as exc:
+                if later_than_now(at, self.clock.now()):
+                    # Its time is not one to keep: a failure recorded at it would outlast
+                    # every honest snapshot after it.
+                    self.store.bump("snapshot_future_failed")
+                    errors.append(f"{exc} ({self._future(name, at)}; nothing changed)")
+                    continue
                 last = (self.store.source(name) or {}).get("last_success")
                 if last is not None and at < last:
                     # Older than the last good snapshot: it could not change the model, so
@@ -114,22 +128,43 @@ class Pipeline:
         # A failed collector makes its facts stale, which the rules' notes must show.
         changes = self.apply_snapshot(contents, at, reevaluate=marked)
         self.store.commit()
+        # A snapshot dated later than now is an error of this run, not a refusal a script may
+        # pass over. The source is not marked failed: the model's facts are as good as before.
+        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"] if verdict == "future"]
+        changes["refused"] = [r for r in changes["refused"] if r[1] != "future"]
         if errors:
             exc = CollectorError("; ".join(errors))
             exc.changes, exc.marked_stale = changes, marked
             raise exc
         return changes
 
+    def _future(self, source, at):
+        """The words for a snapshot dated later than now. Both times are normalised ones."""
+        return f"the snapshot of {source} is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"
+
     def _admit(self, source, at, content):
-        """Whether a snapshot may change the model: apply, unchanged, older or conflict.
+        """Whether a snapshot may change the model: apply, unchanged, older, conflict or future.
 
         A repeat is the last snapshot applied, sent again. A snapshot applied before a newer
         one is older now and is refused like any older one, though the journal holds its
         exact content: the model no longer holds it, so "unchanged" would tell a script its
         old export is current. The journal keeps one entry per snapshot (source, time and
         digest), so that refusal adds none, and every other snapshot that is not a repeat
-        goes into it."""
+        goes into it.
+
+        A snapshot dated later than now is refused before anything else and is not journaled,
+        only counted: it says nothing of what held at its time, so it is no conflict with
+        another snapshot at that time, and the same snapshot sent again once the clock has
+        reached it is a new snapshot.
+
+        A last applied snapshot that is itself dated later than now (the clock reads early, or
+        the model was written before this check) still orders the others: an honest snapshot
+        older than it is refused as older, and nothing is rewritten."""
         d = digest(content)
+        now = self.clock.now()
+        if later_than_now(at, now):
+            self.store.bump("snapshot_future")
+            return "future", self._future(source, at) + "; refused"
         same_time = self.store.snapshot_entries(source, at)
         health = self.store.source(source)
         last = health["last_success"] if health else None
@@ -151,7 +186,7 @@ class Pipeline:
             verdict, reason = "older", f"is older than the last applied snapshot of {source}, taken at {last}"
         else:
             verdict, reason = "applied", None
-        self.store.add_snapshot(source, at, d, verdict, self.clock.now(), json.dumps(content, sort_keys=True))
+        self.store.add_snapshot(source, at, d, verdict, now, json.dumps(content, sort_keys=True))
         if verdict != "applied":
             self.store.bump(f"snapshot_{verdict}")
         return verdict, reason
@@ -534,6 +569,15 @@ class Pipeline:
             self.store.bump("unparseable")
             self.store.commit()
             return {"status": "unparseable", "error": str(exc)}
+        if change is not None and later_than_now(ev["time"], self.clock.now()):
+            # A record that carries a model change is skipped as one that cannot be read: applied,
+            # it would stay newer than every snapshot after it. A record that carries none is
+            # processed as any other. The time in the message is the parsed one, not the record's text.
+            self.store.bump("unparseable")
+            self.store.bump("record_future")
+            self.store.commit()
+            return {"status": "unparseable", "error": f"{ev['source']} record: dated {ev['time']},"
+                                                      f" {FUTURE_MARGIN_TEXT} ({self.clock.now()})"}
         if self.store.has_event(ev["event_id"]):
             self.store.bump("duplicates")
             return {"status": "duplicate", "event_id": ev["event_id"]}

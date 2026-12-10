@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco or hardening files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening or time-bounds files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -723,7 +723,7 @@ MUTANTS = [
      "        store.db.execute(\"UPDATE entities SET source='kept' WHERE id=?\", (gid,))",
      [T("test_next_snapshot_drops_a_bucket_and_a_group_and_moves_a_group", USERS)]),
     ("group names not checked as strings", AWS,
-     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "                 ,",
+     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "                ,",
      [T("test_malformed_entry_refuses_the_snapshot_and_the_model_stands", USERS)]),
     ("user or group ARN not checked as a string", AWS,
      '            need(isinstance(e, dict) and isinstance(e.get(name_key), str) and isinstance(e.get("Arn"), str)',
@@ -5391,6 +5391,97 @@ MUTANTS += [
 ]
 
 
+# Slice 8b: no time in the data may be later than the clock by more than a margin.
+TB = "tests/test_v2_time_bounds.py"
+STORE_PY = V2 + "store.py"
+TB_MARGIN = "test_margin_is_ten_minutes_and_a_time_at_the_margin_is_not_later_than_now"
+TB_REFUSED = "test_snapshot_dated_later_than_now_is_refused_with_both_times_and_the_next_honest_one_applies"
+TB_KINDS = "test_every_collector_refuses_a_snapshot_dated_later_than_now_and_takes_one_at_the_margin"
+TB_KIND_CASES = ("ai", "aws", "entra", "github", "k8s")
+TB_NO_ENTRY = "test_refused_snapshot_dated_later_than_now_leaves_no_journal_entry_and_is_a_new_snapshot_later"
+TB_BROKEN = "test_broken_export_dated_later_than_now_does_not_mark_the_source_failed"
+TB_RECORD = "test_record_dated_later_than_now_is_skipped_and_counted_and_the_records_around_it_are_processed"
+TB_NO_CHANGE = ("test_record_with_no_model_change_dated_later_than_now_is_processed_and_a_falco_alert_opens_its"
+                "_detection")
+TB_TEXT = "test_refusal_messages_are_built_from_parsed_times_not_from_the_text_given"
+TB_SAYS = "test_model_holding_a_snapshot_dated_later_than_now_says_so_and_counts_as_not_current"
+TB_EARLY = "test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_once_the_clock_is_right"
+
+
+def BT(name, case=None):
+    return f"{TB}::{name}" + (f"[{case}]" if case else "")
+
+
+TB_EVERY_KIND = [BT(TB_KINDS, c) for c in TB_KIND_CASES]
+TB_LATER = "    return value > shift(now, FUTURE_MARGIN_SECONDS)"
+TB_ADMIT = '        if later_than_now(at, now):\n            self.store.bump("snapshot_future")'
+TB_COUNT = '            self.store.bump("snapshot_future")\n'
+TB_ERRORS = ('        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"]'
+             ' if verdict == "future"]\n')
+TB_SKIP = '        if change is not None and later_than_now(ev["time"], self.clock.now()):\n'
+TB_LAST = '        last = health["last_success"] if health else None\n'
+MUTANTS += [
+    ("a time at the margin counts as later than now", SCHEMA, TB_LATER, TB_LATER.replace(" > ", " >= "),
+     [BT(TB_MARGIN)] + TB_EVERY_KIND),
+    ("the margin is an hour", SCHEMA, "FUTURE_MARGIN_SECONDS = 600", "FUTURE_MARGIN_SECONDS = 3600",
+     [BT(TB_MARGIN)] + TB_EVERY_KIND),
+    ("no time is later than now", SCHEMA, TB_LATER, "    return False",
+     [BT(TB_MARGIN), BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_BROKEN), BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT),
+      BT(TB_SAYS), BT(TB_EARLY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if later_than_now(at, now):", "if False:"),
+     [BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_TEXT)] + TB_EVERY_KIND),
+    ("a refused snapshot dated later than now is written to the journal", PL, TB_COUNT,
+     '            self.store.add_snapshot(source, at, d, "future", now, json.dumps(content, sort_keys=True))\n' + TB_COUNT,
+     [BT(TB_REFUSED), BT(TB_NO_ENTRY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is not counted", PL, TB_COUNT, "", [BT(TB_REFUSED), BT(TB_NO_ENTRY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is not an error of the run", PL, TB_ERRORS, "",
+     [BT(TB_REFUSED)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is also listed as a refusal", PL,
+     '        changes["refused"] = [r for r in changes["refused"] if r[1] != "future"]\n', "",
+     [BT(TB_REFUSED)] + TB_EVERY_KIND),
+    ("the refusal of a snapshot dated later than now does not name now", PL,
+     'is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"', 'is dated {at}, {FUTURE_MARGIN_TEXT}"',
+     [BT(TB_REFUSED), BT(TB_TEXT)] + TB_EVERY_KIND),
+    ("a snapshot's time is kept as the text given", PL, "        at = ts(at) if at else self.clock.now()",
+     "        at = at if at else self.clock.now()", [BT(TB_TEXT)]),
+    ("a broken export dated later than now marks the source failed", PL,
+     "                if later_than_now(at, self.clock.now()):\n                    # Its time is not one to keep",
+     "                if False:\n                    # Its time is not one to keep", [BT(TB_BROKEN)]),
+    ("a broken export dated later than now is also recorded", PL,
+     '; nothing changed)")\n                    continue\n', '; nothing changed)")\n', [BT(TB_BROKEN)]),
+    ("a broken export dated later than now is not counted", PL,
+     '                    self.store.bump("snapshot_future_failed")\n', "", [BT(TB_BROKEN)]),
+    ("a record that carries a model change and is dated later than now is processed", PL, TB_SKIP, "        if False:\n",
+     [BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT)]),
+    ("a record that carries no model change is skipped when dated later than now", PL, TB_SKIP,
+     TB_SKIP.replace("change is not None and ", ""), [BT(TB_NO_CHANGE)]),
+    ("a record dated later than now is not counted as unparseable", PL,
+     '            self.store.bump("unparseable")\n            self.store.bump("record_future")\n',
+     '            self.store.bump("record_future")\n', [BT(TB_RECORD)]),
+    ("a record dated later than now has no counter of its own", PL, '            self.store.bump("record_future")\n', "",
+     [BT(TB_RECORD), BT(TB_NO_CHANGE)]),
+    ("the message on a record dated later than now holds the record's text", PL, "record: dated {ev['time']},",
+     "record: dated {raw.get('eventTime')},", [BT(TB_TEXT)]),
+    ("the message on a record dated later than now does not name now", PL,
+     "f\" {FUTURE_MARGIN_TEXT} ({self.clock.now()})\"}", "f\" {FUTURE_MARGIN_TEXT}\"}", [BT(TB_RECORD), BT(TB_TEXT)]),
+    ("a source whose last snapshot is dated later than now reads ok", REN,
+     '    elif later_than_now(s["last_success"], now):\n', "    elif False:\n", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("a source whose last snapshot is dated later than now counts as current", REN,
+     '" rebuilt by ingesting into a new database file."), False', '" rebuilt by ingesting into a new database file."), True',
+     [BT(TB_SAYS)]),
+    ("the line on a source dated later than now promises that the next snapshot replaces it", REN,
+     "in which case the model is", "and the next snapshot replaces it; if not, the model is", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("facts of a source whose last snapshot is dated later than now are not stale", STORE_PY,
+     '        if later_than_now(health["last_success"], now):\n            return True',
+     "        if False:\n            return True", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("an honest snapshot is admitted over a last one dated later than now", PL, TB_LAST,
+     '        last = health["last_success"] if health and not later_than_now(health["last_success"], now) else None\n',
+     [BT(TB_EARLY)]),
+    ("a broken export of an honest time marks a source failed whose last snapshot is dated later than now", PL,
+     "                if last is not None and at < last:",
+     "                if last is not None and at < last and not later_than_now(last, self.clock.now()):", [BT(TB_EARLY)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -5407,7 +5498,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -5415,7 +5506,7 @@ def chain_tests():
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True), (HD, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5441,9 +5532,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5476,7 +5567,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

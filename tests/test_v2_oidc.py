@@ -1131,6 +1131,7 @@ def test_edges_follow_both_sources_in_either_order_and_go_when_the_trust_stops_a
     later.write_text(json.dumps(data))
     store, pipe = run([("aws", SNAPSHOT_AT), ("github", SNAPSHOT_AT)])
     before = paths(store)
+    pipe.clock.set("2026-11-14T11:00:00Z")  # a snapshot dated later than now is refused (slice 8b)
     pipe.snapshot(aws=(later, *aws[1:]), at="2026-11-14T11:00:00Z")
     assert ("web-frontend", "web-deploy") not in deploys(store)
     assert ("web-frontend", "web-deploy", "example-finance-records") in before

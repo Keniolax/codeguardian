@@ -563,6 +563,20 @@ def seconds_between(a, b):
     return (parse_ts(b) - parse_ts(a)).total_seconds()
 
 
+# How far past the clock a time in the data may be and still be taken. A snapshot, or a record
+# that carries a model change, dated later than now by more than this is refused: once applied
+# it would stay newer than every honest input after it. Ten minutes covers a host whose clock is a little off (an
+# export is stamped on one machine and ingested on another), and is well under the shortest
+# refresh period (one hour), so a time taken inside the margin cannot hide a stale source.
+FUTURE_MARGIN_SECONDS = 600
+FUTURE_MARGIN_TEXT = f"more than {FUTURE_MARGIN_SECONDS // 60} minutes later than now"
+
+
+def later_than_now(value, now):
+    """Whether a normalised time (ts) is later than now by more than the margin."""
+    return value > shift(now, FUTURE_MARGIN_SECONDS)
+
+
 class FixedClock:
     """The only clock the logic sees. Tests and replays set it; the CLI may pass --now."""
 

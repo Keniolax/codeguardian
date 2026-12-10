@@ -13,7 +13,7 @@ import json
 
 from ..render import safe as markdown_safe
 from . import respond
-from .schema import REFRESH_SECONDS, seconds_between
+from .schema import FUTURE_MARGIN_TEXT, REFRESH_SECONDS, later_than_now, seconds_between
 from .correlate import all_entities, members, timeline
 
 COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
@@ -58,12 +58,19 @@ def _list(values, limit=400):
 def source_status(name, s, now):
     """The words `sources` prints for one collector (s is its row, or None), and whether
     results that depend on it hold now. They do not when it never ran, its last run
-    failed, or its last good run is older than its refresh period."""
+    failed, its last good run is dated later than now (the clock reads early, or the model
+    was written before such a snapshot was refused), or its last good run is older than its
+    refresh period."""
     if s is None:
         return f"source {name}: NEVER RUN. Nothing from it is in the model; findings do not cover it.", False
     elif s["status"] != "ok":
         return (f"source {name}: FAILED at {s['last_attempt']}: {safe(s['error'] or '')}."
                 " Its facts are stale; results that depend on it are incomplete."), False
+    elif later_than_now(s["last_success"], now):
+        return (f"source {name}: NOT CURRENT, its last applied snapshot is dated {s['last_success']},"
+                f" {FUTURE_MARGIN_TEXT} ({now}). When its facts held is not known: either the clock of"
+                " this machine reads early, or the snapshot was dated wrongly, in which case the model is"
+                " rebuilt by ingesting into a new database file."), False
     elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:
         return (f"source {name}: STALE, last good run {s['last_success']}, older than its refresh"
                 f" period of {REFRESH_SECONDS[name] // 3600} h."), False

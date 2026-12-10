@@ -49,7 +49,8 @@ def add_subcommands(sub):
     p.epilog = ("exit status: 0 every snapshot applied or already in the model, 1 the options were refused"
                 " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
-                " snapshot was refused")
+                " snapshot was refused; a snapshot dated later than now is refused with exit status 2 and"
+                " changes nothing")
 
     p = common(sub.add_parser("watch", help="process events one by one as they arrive"))
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
