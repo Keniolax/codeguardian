@@ -33,7 +33,8 @@ def read(directory, kind):
     what = f"{kind} export in {d}"
     try:
         m = json.loads((d / MANIFEST[kind]).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # ValueError: not JSON, not UTF-8, or a number of more digits than Python reads.
         raise CollectorError(f"{what}: no readable {MANIFEST[kind]}: {exc}") from exc
     if not isinstance(m, dict) or m.get("format") != FORMAT or m.get("kind") != kind:
         raise CollectorError(f"{what}: {MANIFEST[kind]} is not a {FORMAT} {kind} manifest")

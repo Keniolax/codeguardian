@@ -14,6 +14,10 @@ Bucket sensitivity comes from the tag `data-classification`.
 A user's permissions are its own policies plus those of its groups. Access keys are not in
 this export, so the source line says they were not read. Any other part of the IAM export
 the collector does not read is named there too, so it cannot read as "no findings".
+
+An export without UserDetailList or GroupDetailList did not read that list, which is not an
+empty list: the users or groups the model holds stay, unconfirmed, and the source line says
+the list is not in the export. A list that is there and empty removes them.
 """
 
 import json
@@ -37,7 +41,8 @@ def decode_document(doc):
     for text in (doc, unquote(doc)):
         try:
             value = json.loads(text)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            # Not JSON, a number of more digits than Python reads, or nested too deep.
             continue
         if isinstance(value, dict):
             return value
@@ -157,6 +162,7 @@ def _users(store, entries, at, delta, seen, principals):
 # Parts of the IAM export beyond roles and policies, each with the code that reads it.
 SECTIONS = (("GroupDetailList", _groups), ("UserDetailList", _users))
 LABELS = {"UserDetailList": "IAM users", "GroupDetailList": "IAM groups"}
+SECTION_TYPES = {"UserDetailList": "iam_user", "GroupDetailList": "iam_group"}
 
 
 def unread(iam, read):
@@ -238,6 +244,11 @@ def apply(store, data, at):
         if key in data["iam"]:
             section(store, data["iam"][key], at, delta, seen_entities, users)
             read.add(key)
+        else:
+            # A list the export does not hold was not read, which is not an empty list: its
+            # entities stay as the model holds them. They are not confirmed, so they go
+            # stale, but they are not deleted, and the source line names the list.
+            seen_entities.update(e["id"] for e in store.entities(SECTION_TYPES[key], SOURCE))
     store.set_setting(f"unread:{SOURCE}", json.dumps(unread(data["iam"], read)))
     gone_entities, gone_edges = store.sweep(SOURCE, seen_entities, keep_edges(store), at)
     for eid, etype in gone_entities:

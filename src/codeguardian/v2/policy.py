@@ -22,21 +22,53 @@ What it does not handle, and how each shows up instead of a silent allow or deny
   ACLs, and access points. Output that lists permissions says so.
 """
 
-import re
 from functools import lru_cache
 
 S3_PREFIX = "arn:aws:s3:::"
 NOT_IN_DATA = "SCPs, session policies and bucket policies are not in the data and were not evaluated"
 
 
+def _scan(pattern, text, ignore_case):
+    """(whether the pattern matches the whole text, the steps it took).
+
+    "*" is any run of characters and "?" exactly one; neither takes a line break. Every other
+    character is itself, in either letter case when ignore_case is set. The text is read once,
+    and after each character the scan holds the set of places in the pattern it can stand at.
+    So it takes at most len(pattern) steps for each character of the text and never goes back
+    over the text, however many "*" the pattern holds. A policy file sets the pattern."""
+    n = len(pattern)
+    at = [True] + [False] * n
+    steps = n
+    for i in range(n):
+        at[i + 1] = at[i] and pattern[i] == "*"  # a "*" can match nothing
+    for c in text:
+        nxt, alive = [False] * (n + 1), False
+        for i in range(n):
+            steps += 1
+            p = pattern[i]
+            if at[i]:
+                if p == "*":
+                    nxt[i] = nxt[i] or c != "\n"
+                elif p == c or (p == "?" and c != "\n") or (
+                        ignore_case and (p.lower() == c.lower() or p.upper() == c.upper())):
+                    nxt[i + 1] = True
+            if nxt[i]:
+                alive = True
+                if p == "*":
+                    nxt[i + 1] = True
+        at = nxt
+        if not (alive or at[n]):
+            return False, steps
+    return at[n], steps
+
+
 @lru_cache(maxsize=4096)
-def _glob(pattern, ignore_case):
-    rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
-    return re.compile(rx, re.IGNORECASE if ignore_case else 0)
+def _glob(pattern, text, ignore_case):
+    return _scan(pattern, text, ignore_case)[0]
 
 
 def action_matches(pattern, action):
-    return _glob(pattern, True).fullmatch(action) is not None
+    return _glob(pattern, action, True)
 
 
 def _list(value):
@@ -49,14 +81,12 @@ def _bucket_scope(resource, bucket):
     """Does a Resource pattern reach this bucket, and at what level?"""
     if resource == "*":
         return "bucket-and-objects"
-    if not resource.startswith(S3_PREFIX):
-        if _glob(resource, False).fullmatch(S3_PREFIX + bucket):
-            return "bucket"
-        return None
-    rest = resource[len(S3_PREFIX):]
-    # Bucket names cannot hold "/", so the part before the first "/" names the bucket.
-    name, slash, key = rest.partition("/")
-    if not _glob(name, False).fullmatch(bucket):
+    # Bucket names cannot hold "/", so the part before the first "/" names the bucket. It is
+    # matched whole against the bucket's ARN, so a wildcard in the partition, region or
+    # account fields ("arn:*:s3:::name/*") reaches the bucket as the written-out form does,
+    # and a Resource of another service does not.
+    head, slash, key = resource.partition("/")
+    if not _glob(head, S3_PREFIX + bucket, False):
         return None
     if not slash:
         return "bucket"
@@ -231,6 +261,6 @@ def trusts_service_account(subjects, namespace, name):
         op, _, value = s.partition(":")
         if op == "StringEquals" and value == sub:
             return True
-        if op == "StringLike" and _glob(value, False).fullmatch(sub):
+        if op == "StringLike" and _glob(value, sub, False):
             return True
     return False

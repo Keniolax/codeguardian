@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID or Falco files, has no mutant, or
-any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP,
-order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco files every
-parametrized case must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco or hardening files, has no
+mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening
+files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -4961,6 +4961,111 @@ MUTANTS += [
      [ET(N_GROUP, "a-member-twice")]),
 ]
 
+# --- slice 8a: hostile and broken input ----------------------------------------------------------
+# A wildcard pattern matched in bounded steps, a Resource with a wildcard before the bucket name,
+# a feed record or a file that cannot be read, and an IAM export without a user or a group list.
+HD = "tests/test_v2_hardening.py"
+COLLECTORS = V2 + "collectors/__init__.py"
+MANIFESTS = V2 + "collectors/manifest.py"
+H_TABLE = "test_wildcard_matcher_decides_every_listed_case_as_the_regex_it_replaced_did"
+H_RANDOM = "test_wildcard_matcher_agrees_with_the_reference_regex_on_random_short_inputs"
+H_BOUND = "test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps"
+H_SCOPE = "test_resource_with_a_wildcard_before_the_bucket_name_reaches_the_bucket_at_the_scope_its_key_gives"
+H_TYPE = "test_record_with_a_field_of_the_wrong_type_is_skipped_and_the_next_record_is_read"
+H_NUMBER = "test_line_with_a_number_too_long_to_read_is_skipped_and_the_next_record_is_read"
+H_DOC = "test_change_record_whose_policy_document_cannot_be_read_leaves_it_unknown_and_the_next_record_is_read"
+H_FILE = "test_data_file_that_cannot_be_read_fails_its_source_and_ingest_exits_2"
+H_MANIFEST = "test_manifest_that_cannot_be_read_fails_its_source_and_ingest_exits_2"
+H_USERS = "test_iam_export_without_a_user_list_keeps_the_users_and_their_findings_open"
+H_GROUPS = "test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members_hold"
+H_SCAN = "    n = len(pattern)\n    at = [True] + [False] * n\n"
+# A matcher that tries each length of each "*" in turn, as the regex did. It stops counting at
+# 100000 steps, so the run of this mutant ends: the test must fail on the count, not hang.
+H_BACKTRACK = ('    count = [0]\n\n    def back(i, j):\n        count[0] += 1\n        if count[0] > 100000:\n'
+               '            return False\n        if i == len(pattern):\n            return j == len(text)\n'
+               '        if pattern[i] == "*":\n'
+               '            return back(i + 1, j) or (j < len(text) and back(i, j + 1))\n'
+               '        return j < len(text) and pattern[i] in ("?", text[j]) and back(i + 1, j + 1)\n\n'
+               '    if "*" in pattern:\n        return back(0, 0), count[0]\n')
+H_KEPT = "store.entities(SECTION_TYPES[key], SOURCE)"
+H_KEEP = ("        else:\n"
+          "            # A list the export does not hold was not read, which is not an empty list: its\n"
+          "            # entities stay as the model holds them. They are not confirmed, so they go\n"
+          "            # stale, but they are not deleted, and the source line names the list.\n"
+          f"            seen_entities.update(e[\"id\"] for e in {H_KEPT})\n")
+H_NUMBER_CLAUSE = ('    except ValueError as exc:\n        # A number of more digits than Python reads.\n'
+                   '        raise CollectorError(f"{what}: {path} holds JSON that cannot be read: {str(exc)[:200]}")'
+                   ' from exc\n')
+H_DEEP_CLAUSE = ('    except RecursionError as exc:\n'
+                 '        raise CollectorError(f"{what}: {path} holds JSON nested too deep to read") from exc\n')
+
+
+def HT(name, case=None):
+    return f"{HD}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The matcher.
+    ("the matcher tries each length of each wildcard in turn", POL, H_SCAN, H_BACKTRACK + H_SCAN, [HT(H_BOUND)]),
+    ("a * takes a line break", POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     "                    nxt[i] = True\n", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a ? takes a line break", POL, '(p == "?" and c != "\\n")', '(p == "?")', [HT(H_TABLE), HT(H_RANDOM)]),
+    ("letter case ignored where it was not asked for", POL, "                        ignore_case and (p.lower()",
+     "                        (p.lower()", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a * must take a character", POL, '        at[i + 1] = at[i] and pattern[i] == "*"  # a "*" can match nothing\n',
+     "        at[i + 1] = False\n", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a * takes one character at most", POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     '                    nxt[i + 1] = nxt[i + 1] or c != "\\n"\n', [HT(H_TABLE), HT(H_RANDOM), HT(H_BOUND)]),
+    ("actions matched with letter case", POL, "    return _glob(pattern, action, True)",
+     "    return _glob(pattern, action, False)", [HT(H_TABLE)]),
+    ("a bucket matched without letter case", POL, "_glob(head, S3_PREFIX + bucket, False)",
+     "_glob(head, S3_PREFIX + bucket, True)", [HT(H_TABLE)]),
+    ("a service-account subject matched without letter case", POL, "_glob(value, sub, False)",
+     "_glob(value, sub, True)", [HT(H_TABLE)]),
+    # The Resource of a statement.
+    ("a Resource that does not start with the S3 prefix matched whole, key and all", POL,
+     '    head, slash, key = resource.partition("/")\n',
+     '    head, slash, key = resource.partition("/") if resource.startswith(S3_PREFIX) else (resource, "", "")\n',
+     [HT(H_SCOPE)]),
+    ("only the last field of a Resource matched, so one of another service reaches the bucket", POL,
+     "    if not _glob(head, S3_PREFIX + bucket, False):", '    if not _glob(head.rsplit(":", 1)[-1], bucket, False):',
+     [HT(H_SCOPE)]),
+    # A feed record that cannot be read.
+    ("a record with a field of the wrong type stops watch", EVENTS,
+     "    except (AttributeError, KeyError, TypeError, ValueError) as exc:",
+     "    except (KeyError, TypeError, ValueError) as exc:", [HT(H_TYPE)]),
+    ("a line with a number too long to read stops watch", CLI,
+     "            except ValueError as exc:  # not JSON, or a number of more digits than Python reads\n",
+     "            except json.JSONDecodeError as exc:\n", [HT(H_NUMBER)]),
+    ("a policy document with a number too long to read stops watch", AWS,
+     "        except (ValueError, RecursionError):\n", "        except (json.JSONDecodeError, RecursionError):\n",
+     [HT(H_DOC)]),
+    ("a policy document nested too deep stops watch", AWS, "        except (ValueError, RecursionError):\n",
+     "        except ValueError:\n", [HT(H_DOC)]),
+    # A file that cannot be read.
+    ("a data file that is not UTF-8 is no failed read", COLLECTORS, "    except (OSError, UnicodeDecodeError) as exc:",
+     "    except OSError as exc:", [HT(H_FILE, "not-utf-8")]),
+    ("a data file with a number too long to read is no failed read", COLLECTORS, H_NUMBER_CLAUSE, "",
+     [HT(H_FILE, "number-too-long")]),
+    ("a data file nested too deep is no failed read", COLLECTORS, H_DEEP_CLAUSE, "", [HT(H_FILE, "nested-too-deep")]),
+    ("a manifest that is not UTF-8, or with a number too long to read, is no failed read", MANIFESTS,
+     "    except (OSError, ValueError, RecursionError) as exc:",
+     "    except (OSError, json.JSONDecodeError, RecursionError) as exc:",
+     [HT(H_MANIFEST, "not-utf-8"), HT(H_MANIFEST, "number-too-long")]),
+    ("a manifest nested too deep is no failed read", MANIFESTS, "    except (OSError, ValueError, RecursionError) as exc:",
+     "    except (OSError, ValueError) as exc:", [HT(H_MANIFEST, "nested-too-deep")]),
+    # An IAM export without a user or a group list.
+    ("a list the IAM export does not hold read as an empty one", AWS, H_KEEP, "", [HT(H_USERS), HT(H_GROUPS)]),
+    ("only the users kept when a list is not in the export", AWS, H_KEPT, 'store.entities("iam_user", SOURCE)',
+     [HT(H_GROUPS)]),
+    ("only the groups kept when a list is not in the export", AWS, H_KEPT, 'store.entities("iam_group", SOURCE)',
+     [HT(H_USERS)]),
+    ("an empty list read as one the export does not hold", AWS, '        if key in data["iam"]:\n            section(store',
+     '        if data["iam"].get(key):\n            section(store', [HT(H_USERS), HT(H_GROUPS)]),
+    ("every entity of the source kept when a list is not in the export", AWS, H_KEPT, "store.entities(None, SOURCE)",
+     [HT(H_USERS)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -4977,15 +5082,15 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco test, and every
-    ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening test,
+    and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5011,9 +5116,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5046,7 +5151,8 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco and hardening tests,"
+          " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

@@ -1,0 +1,442 @@
+"""Slice 8a: input that is hostile or broken must cost little and must never read as a clean
+environment. A wildcard pattern from a policy file is matched in bounded steps; a Resource with
+a wildcard before the bucket name still reaches the bucket; a feed record or a file that cannot
+be read is counted as that and the rest is read; an IAM export without a user or group list
+keeps the users and groups the model holds. Everything here is written by hand."""
+
+import copy
+import json
+import random
+import re
+
+import pytest
+
+from codeguardian.cli import main as cli
+from codeguardian.v2 import policy, render
+from codeguardian.v2.collectors import events, manifest
+from codeguardian.v2.store import Store
+from v2_helpers import ACCT, CONTROL_ROLE, FINANCE, FX, KB, NOW, SNAPSHOT_AT, build, find_event, iam_event
+
+LATER = "2026-11-14T10:20:00Z"
+ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess"
+
+
+# --- 1. the wildcard matcher ---------------------------------------------------------------------
+
+def reference(pattern, text, ignore_case):
+    """The matcher this slice replaced: a backtracking regular expression. It stays here only as
+    the answer the new matcher must give; it is never run on a hostile pattern."""
+    rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
+    return re.compile(rx, re.IGNORECASE if ignore_case else 0).fullmatch(text) is not None
+
+
+# (pattern, text, ignore case, whether the old matcher matched)
+DECIDED = (
+    ("", "", False, True), ("", "a", False, False), ("a", "", False, False),
+    ("*", "", False, True), ("*", "anything at all", False, True), ("**", "", False, True),
+    ("?", "", False, False), ("?", "a", False, True), ("?", "ab", False, False), ("??", "ab", False, True),
+    ("a*", "a", False, True), ("*a", "a", False, True), ("a*b", "ab", False, True), ("a*b", "a-x-b", False, True),
+    ("a*b", "a-x-b-", False, False), ("a?b", "ab", False, False), ("*?", "", False, False), ("*?", "a", False, True),
+    ("s3:Get*", "s3:GetObject", False, True), ("s3:Get*", "s3:PutObject", False, False),
+    # Characters a regular expression reads as more than themselves are themselves here.
+    ("a.c", "a.c", False, True), ("a.c", "abc", False, False), ("[ab]", "[ab]", False, True), ("[ab]", "a", False, False),
+    ("(a)", "(a)", False, True), ("(a)", "a", False, False), ("a\\b", "a\\b", False, True), ("\\d", "1", False, False),
+    ("a+", "a+", False, True), ("a+", "aa", False, False), ("a|b", "a", False, False), ("^a$", "a", False, False),
+    ("a{2}", "aa", False, False), ("a{2}", "a{2}", False, True), ("\\*", "\\anything", False, True),
+    # A line break in the text: neither wildcard takes it, and a literal one is itself.
+    ("*", "a\nb", False, False), ("?", "\n", False, False), ("a\nb", "a\nb", False, True), ("a*", "a\n", False, False),
+    ("*\n*", "a\nb", False, True), ("a", "a\n", False, False),
+    # Letter case: only when asked for, and never for a wildcard's sake.
+    ("S3:getobject", "s3:GetObject", True, True), ("S3:getobject", "s3:GetObject", False, False),
+    ("s3:GET*", "s3:getObject", True, True), ("s3:GET*", "s3:getObject", False, False),
+    ("A?c", "abC", True, True), ("A?c", "abC", False, False),
+)
+
+
+def test_wildcard_matcher_decides_every_listed_case_as_the_regex_it_replaced_did():
+    for pattern, text, ignore_case, expected in DECIDED:
+        case = (pattern, text, ignore_case)
+        # The table is what the old matcher said, not what this file's author thinks it said.
+        assert reference(*case) is expected, case
+        assert policy._glob(*case) is expected, case
+    # Each caller: actions without letter case, resources and service-account subjects with it.
+    assert policy.action_matches("S3:GETOBJECT", "s3:GetObject")
+    assert not policy.action_matches("s3:GetObjec", "s3:GetObject")
+    assert policy._bucket_scope("arn:aws:s3:::Secret-*", "Secret-bucket") == "bucket"
+    assert policy._bucket_scope("arn:aws:s3:::secret-*", "Secret-bucket") is None
+    assert policy.trusts_service_account(["StringLike:system:serviceaccount:agents:*"], "agents", "reader")
+    assert not policy.trusts_service_account(["StringLike:system:serviceaccount:Agents:*"], "agents", "reader")
+    # StringEquals reads a wildcard as itself, as before.
+    assert not policy.trusts_service_account(["StringEquals:system:serviceaccount:agents:*"], "agents", "reader")
+
+
+def test_wildcard_matcher_agrees_with_the_reference_regex_on_random_short_inputs():
+    rng = random.Random(20261209)
+    alphabet = "abAB.\n"
+    matched = with_break = 0
+    for n in range(6000):
+        pattern = "".join(rng.choice(alphabet + "**??") for _ in range(rng.randrange(0, 8)))
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randrange(0, 8)))
+        ignore_case = bool(n % 2)
+        want = reference(pattern, text, ignore_case)
+        assert policy._scan(pattern, text, ignore_case)[0] is want, (pattern, text, ignore_case)
+        matched += want
+        with_break += "\n" in text
+    # The comparison is of both answers, and of texts with and without a line break.
+    assert 300 < matched < 5700 and 300 < with_break < 5700
+
+
+def hostile(stars):
+    return "*?" * stars + "!"
+
+
+def test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps():
+    text = "a" * 30
+    for stars in (10, 40):
+        pattern = hostile(stars)
+        found, steps = policy._scan(pattern, text, False)
+        # One pass: at most one step for each place in the pattern, for each character and once
+        # before the first. The regex took three times longer for each "*?" (447 ms at ten).
+        assert not found and steps <= len(pattern) * (len(text) + 1), (stars, steps)
+        assert policy._scan(pattern, text, True) == (False, steps)
+    # Control: the same wildcards with an end the text has do match, at the same cost.
+    found, steps = policy._scan("*?" * 10 + "a", text, False)
+    assert found and steps <= 21 * 31
+    assert not policy._scan("*?" * 31, text, False)[0] and policy._scan("*?" * 30, text, False)[0]
+    # Every caller takes the forty-star pattern from a policy file and answers.
+    big = hostile(40)
+    assert not policy.action_matches(big, "s3:GetObject")
+    assert policy._bucket_scope(big, "secret-bucket") is None
+    assert policy._bucket_scope("arn:aws:s3:::" + big + "/*", "secret-bucket") is None
+    assert not policy.trusts_service_account(["StringLike:" + big], "agents", "a" * 30)
+    doc = {"Statement": [{"Effect": "Allow", "Action": [big, "s3:GetObject"],
+                          "Resource": [big, "arn:aws:s3:::" + big, "arn:aws:s3:::secret-bucket/*"]}]}
+    grants, markers, admin, unknown = policy.resolve([("inline:hostile", doc)], ["secret-bucket", "a" * 30])
+    assert sorted(grants) == ["secret-bucket"] and grants["secret-bucket"]["scopes"] == ["objects"]
+    assert (markers, admin, unknown) == ([], False, [])
+
+
+# --- 2. a Resource with a wildcard before the bucket name ----------------------------------------
+
+def user(name, groups=(), attached=(), inline=None):
+    u = {"Path": "/", "UserName": name, "UserId": f"EXAMPLE-USER-{name.upper()}",
+         "Arn": f"arn:aws:iam::{ACCT}:user/{name}", "CreateDate": "2026-09-01T12:00:00+00:00",
+         "GroupList": list(groups), "Tags": [],
+         "AttachedManagedPolicies": [{"PolicyName": a.rsplit("/", 1)[-1], "PolicyArn": a} for a in attached]}
+    if inline:
+        u["UserPolicyList"] = [{"PolicyName": n, "PolicyDocument": d} for n, d in inline.items()]
+    return u
+
+
+def group(name, attached=()):
+    return {"Path": "/", "GroupName": name, "GroupId": f"EXAMPLE-GROUP-{name.upper()}",
+            "Arn": f"arn:aws:iam::{ACCT}:group/{name}", "CreateDate": "2026-09-01T12:00:00+00:00",
+            "AttachedManagedPolicies": [{"PolicyName": a.rsplit("/", 1)[-1], "PolicyArn": a} for a in attached]}
+
+
+def with_iam(users=(), groups=()):
+    def apply(data):
+        data["UserDetailList"], data["GroupDetailList"] = list(users), list(groups)
+    return apply
+
+
+def uid(name):
+    return f"aws:iam_user:arn:aws:iam::{ACCT}:user/{name}"
+
+
+def gid(name):
+    return f"aws:iam_group:arn:aws:iam::{ACCT}:group/{name}"
+
+
+def read(resource):
+    return {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": resource}]}
+
+
+def scopes(store, name):
+    return {e["dst"]: e["attrs"]["scopes"] for e in store.edges(uid(name), "has_permission")}
+
+
+def test_resource_with_a_wildcard_before_the_bucket_name_reaches_the_bucket_at_the_scope_its_key_gives(tmp_path):
+    scope = policy._bucket_scope
+    # The written-out form, and the same Resource with a wildcard in a field before the name.
+    for name in ("arn:aws:s3:::secret-bucket", "arn:*:s3:::secret-bucket", "arn:aws:s3:*:*:secret-bucket",
+                 "arn:aws:*:::secret-bucket", "*:secret-bucket", "*secret-bucket", "arn:*:s3:::secret-*",
+                 "arn:?ws:s3:::secret-bucket", "**"):
+        assert scope(name, "secret-bucket") == "bucket", name
+        assert scope(name + "/*", "secret-bucket") == "objects", name
+        assert scope(name + "/reports/*", "secret-bucket") == "objects-prefix", name
+    assert scope("*", "secret-bucket") == "bucket-and-objects"
+    # Controls: another bucket, another service, and a head that is not the whole ARN.
+    for resource in ("arn:*:s3:::other-bucket/*", "arn:*:s3:::secret-bucket-2/*", "arn:*:s3:::secret/*",
+                     f"arn:aws:iam::{ACCT}:role/secret-bucket", f"arn:aws:iam::{ACCT}:role/*",
+                     "arn:aws:sqs:::secret-bucket/*", "arn:aws:sqs:::secret-bucket", "secret-bucket/*", "arn:*:s3:::/*",
+                     "arn:aws:s3::secret-bucket/*", "/*", ""):
+        assert scope(resource, "secret-bucket") is None, resource
+    # Through the collector: the grant gives the edge the written-out form gives, to that bucket only.
+    finance = FINANCE.rsplit(":", 1)[1]
+    store, _ = build(tmp_path, edit_iam=with_iam(users=[
+        user("any-partition", inline={"read": read(f"arn:*:s3:::{finance}/*")}),
+        user("written-out", inline={"read": read(f"arn:aws:s3:::{finance}/*")}),
+        user("another-service", inline={"read": read(f"arn:*:sqs:::{finance}/*")})]))
+    assert scopes(store, "any-partition") == scopes(store, "written-out") == {FINANCE: ["objects"]}
+    assert scopes(store, "another-service") == {}
+
+
+# --- 3. a feed record that cannot be read --------------------------------------------------------
+
+def model(tmp_path):
+    db = tmp_path / "m.db"
+    assert cli(["ingest", "--db", str(db), "--now", NOW, "--at", SNAPSHOT_AT, "--aws-iam", str(FX / "aws/iam.json"),
+                "--aws-buckets", str(FX / "aws/s3-buckets.json"), "--aws-tags", str(FX / "aws/s3-tags.json"),
+                "--k8s", str(FX / "k8s/state.json"), "--ai", str(FX / "ai/inventory.json")]) == 0
+    return db
+
+
+def alert(minute):
+    a = find_event(lambda e: e.get("rule") == "Read service account token")
+    a["time"] = f"2026-11-14T10:{minute:02d}:00Z"
+    a.pop("uuid", None)
+    return a
+
+
+def audit(username):
+    return {"apiVersion": "audit.k8s.io/v1", "kind": "Event", "auditID": f"audit-{username}",
+            "stage": "ResponseComplete", "verb": "get", "user": {"username": username},
+            "objectRef": {"resource": "pods", "namespace": "agents", "name": "sentinel-agent-7d9f"},
+            "requestReceivedTimestamp": "2026-11-14T10:02:00Z", "responseStatus": {"code": 200}}
+
+
+def watch(db, tmp_path, lines, capsys):
+    feed = tmp_path / "feed.ndjson"
+    feed.write_text("".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines))
+    capsys.readouterr()
+    code = cli(["watch", "--db", str(db), "--now", NOW, "--input", str(feed)])
+    return code, capsys.readouterr().err
+
+
+def stored(db, raw):
+    return Store(str(db)).has_event(events.parse(copy.deepcopy(raw), "lab")[0]["event_id"])
+
+
+def test_record_with_a_field_of_the_wrong_type_is_skipped_and_the_next_record_is_read(tmp_path, capsys):
+    db = model(tmp_path)
+    identity = iam_event("PutRolePolicy")
+    identity.update(eventID="identity-a-string", userIdentity="root")
+    before, between, after = alert(1), alert(2), alert(3)
+    code, err = watch(db, tmp_path, [before, identity, between, audit(7), after], capsys)
+    assert code == 0 and "Traceback" not in err
+    assert "records read 5, duplicates 0, skipped 2" in err, err
+    assert err.count("skipped a record: aws\\.cloudtrail record: ") == 1
+    assert err.count("skipped a record: k8s\\.audit record: ") == 1
+    assert all(stored(db, a) for a in (before, between, after))
+    assert Store(str(db)).counters()["unparseable"] == 2
+    # Control: the audit record with a name that is text is read, not skipped.
+    good = audit("system:serviceaccount:agents:sentinel-agent")
+    code, err = watch(db, tmp_path, [good], capsys)
+    assert code == 0 and "records read 1, duplicates 0, skipped 0" in err and stored(db, good)
+
+
+def test_line_with_a_number_too_long_to_read_is_skipped_and_the_next_record_is_read(tmp_path, capsys):
+    db = model(tmp_path)
+    before, after = alert(1), alert(2)
+    long_number = json.dumps(alert(3))[:-1] + ', "n": ' + "1" * 5000 + "}"
+    code, err = watch(db, tmp_path, [before, long_number, after], capsys)
+    assert code == 0 and "Traceback" not in err
+    assert "records read 2, duplicates 0, skipped 1" in err and err.count("skipped a line that is not JSON") == 1, err
+    assert stored(db, before) and stored(db, after)
+    # Control: the same line with a number Python reads is a record.
+    code, err = watch(db, tmp_path, [long_number.replace("1" * 5000, "1" * 40)], capsys)
+    assert code == 0 and "records read 1, duplicates 0, skipped 0" in err
+
+
+def test_change_record_whose_policy_document_cannot_be_read_leaves_it_unknown_and_the_next_record_is_read(
+        tmp_path, capsys):
+    role = CONTROL_ROLE
+
+    def put(doc):
+        ev = iam_event("PutRolePolicy")
+        ev.update(eventID=f"put-{len(doc)}", eventTime="2026-11-14T10:05:00Z")
+        ev["requestParameters"].update(roleName="finance-reports", policyName="from-the-feed", policyDocument=doc)
+        return ev
+
+    readable = json.dumps(read("arn:aws:s3:::example-agent-kb/*"))
+    for name, doc in (("number", readable[:-1] + ', "n": ' + "1" * 5000 + "}"),
+                      ("nested", '{"Statement": ' + "[" * 100000 + "]" * 100000 + "}")):
+        (tmp_path / name).mkdir()
+        db = model(tmp_path / name)
+        after = alert(6)
+        code, err = watch(db, tmp_path, [put(doc), after], capsys)
+        assert code == 0 and "Traceback" not in err and "records read 2, duplicates 0, skipped 0" in err, (name, err)
+        assert stored(db, after)
+        attrs = Store(str(db)).entity(role)["attrs"]
+        # A document that was not read is not an empty one: the role names it as unknown.
+        assert attrs["inline_policies"]["from-the-feed"] is None, name
+        assert "inline:from-the-feed" in attrs["unknown_policy_documents"], name
+    # Control: the same record with a document that can be read gives the role its grant.
+    (tmp_path / "control").mkdir()
+    db = model(tmp_path / "control")
+    code, err = watch(db, tmp_path, [put(readable)], capsys)
+    assert code == 0
+    store = Store(str(db))
+    assert store.entity(role)["attrs"]["inline_policies"]["from-the-feed"] == json.loads(readable)
+    assert "inline:from-the-feed" not in store.entity(role)["attrs"]["unknown_policy_documents"]
+    assert KB in [e["dst"] for e in store.edges(role, "has_permission")]
+
+
+# --- 4. a file that cannot be read ---------------------------------------------------------------
+
+UNREADABLE = {
+    "not-utf-8": b'{"RoleDetailList": [], "Policies": [], "note": "caf\xe9"}',
+    "nested-too-deep": b'{"RoleDetailList": [], "Policies": [], "deep": ' + b"[" * 100000 + b"]" * 100000 + b"}",
+    "number-too-long": b'{"RoleDetailList": [], "Policies": [], "n": ' + b"1" * 5000 + b"}",
+}
+# The same bytes in a form that can be read, so only the unreadable part differs.
+READABLE = {
+    "not-utf-8": UNREADABLE["not-utf-8"].replace(b"\xe9", b"e"),
+    "nested-too-deep": UNREADABLE["nested-too-deep"].replace(b"[" * 100000 + b"]" * 100000, b"[]"),
+    "number-too-long": UNREADABLE["number-too-long"].replace(b"1" * 5000, b"1"),
+}
+
+
+def aws_export(directory, exported_at, iam=None, manifest_bytes=None):
+    """An AWS export directory in the form the export command writes: three files and a manifest
+    that names each with its SHA-256."""
+    directory.mkdir(exist_ok=True)
+    files = {"iam.json": (FX / "aws" / "iam-wide.json").read_bytes() if iam is None else iam,
+             "s3-buckets.json": (FX / "aws" / "s3-buckets.json").read_bytes(),
+             "s3-tags.json": (FX / "aws" / "s3-tags.json").read_bytes()}
+    for name, data in files.items():
+        (directory / name).write_bytes(data)
+    m = {"format": manifest.FORMAT, "kind": "aws", "exported_at": exported_at, "account_id": ACCT,
+         "files": {name: manifest.sha256(data) for name, data in files.items()}, "not_evaluated": {}}
+    (directory / "aws-manifest.json").write_bytes(json.dumps(m).encode() if manifest_bytes is None else manifest_bytes)
+    return directory
+
+
+def ingest_export(db, directory, capsys):
+    capsys.readouterr()
+    code = cli(["ingest", "--db", str(db), "--now", NOW, "--aws-export", str(directory)])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def model_state(db):
+    store = Store(str(db))
+    return (sorted(e["id"] for e in store.entities()), sorted((f["rule_id"], f["status"]) for f in store.findings()))
+
+
+@pytest.mark.parametrize("case", sorted(UNREADABLE))
+def test_data_file_that_cannot_be_read_fails_its_source_and_ingest_exits_2(tmp_path, capsys, case):
+    db = tmp_path / "m.db"
+    assert ingest_export(db, aws_export(tmp_path / "first", SNAPSHOT_AT), capsys)[0] == 0
+    before = model_state(db)
+    assert before[0] and Store(str(db)).source("aws.state")["status"] == "ok"
+    # The file's bytes are the ones its manifest names, so only reading it can refuse it.
+    code, out, err = ingest_export(db, aws_export(tmp_path / "bad", LATER, iam=UNREADABLE[case]), capsys)
+    assert code == 2 and "Traceback" not in err, err
+    assert err.count("collector failed: aws iam: ") == 1 and "iam.json" in err and "marked stale" in err
+    source = Store(str(db)).source("aws.state")
+    assert source["status"] == "failed" and source["error"].startswith("aws iam: ")
+    # Nothing was written or swept: a file that cannot be read is not an empty account.
+    assert model_state(db) == before
+    # Control: the same bytes without the part that cannot be read reach the shape check, which
+    # names what the file lacks; the read itself no longer fails.
+    (tmp_path / "control").mkdir()
+    db2 = tmp_path / "control" / "m.db"
+    code, out, err = ingest_export(db2, aws_export(tmp_path / "good", LATER, iam=READABLE[case]), capsys)
+    assert code == 0 and "collector failed" not in err, err
+    assert Store(str(db2)).source("aws.state")["status"] == "ok"
+
+
+@pytest.mark.parametrize("case", sorted(UNREADABLE))
+def test_manifest_that_cannot_be_read_fails_its_source_and_ingest_exits_2(tmp_path, capsys, case):
+    db = tmp_path / "m.db"
+    assert ingest_export(db, aws_export(tmp_path / "first", SNAPSHOT_AT), capsys)[0] == 0
+    before = model_state(db)
+    code, out, err = ingest_export(db, aws_export(tmp_path / "bad", LATER, manifest_bytes=UNREADABLE[case]), capsys)
+    assert code == 2 and "Traceback" not in err, err
+    assert err.count("collector failed: aws export in ") == 1 and "no readable aws-manifest.json" in err
+    source = Store(str(db)).source("aws.state")
+    assert source["status"] == "failed" and "no readable aws-manifest.json" in source["error"]
+    assert model_state(db) == before
+    # Control: the same bytes without the part that cannot be read are read, and then refused as
+    # JSON that is not a manifest, in other words.
+    code, out, err = ingest_export(db, aws_export(tmp_path / "plain", LATER, manifest_bytes=READABLE[case]), capsys)
+    assert code == 2 and "is not a codeguardian.export/v1 aws manifest" in err and "no readable" not in err
+
+
+# --- 5. an IAM export without a user or a group list ---------------------------------------------
+
+def again(tmp_path, pipe, edit):
+    """The fixture export with an edit, sent as a later snapshot."""
+    data = json.loads((FX / "aws" / "iam-wide.json").read_text())
+    edit(data)
+    path = tmp_path / "later-iam.json"
+    path.write_text(json.dumps(data))
+    pipe.clock.set(LATER)
+    pipe.snapshot(aws=(path, FX / "aws" / "s3-buckets.json", FX / "aws" / "s3-tags.json"), at=LATER)
+
+
+def flagged(store, rule_id):
+    return sorted(f["primary_entity"] for f in store.findings(status="open", rule_id=rule_id))
+
+
+def statuses(store, rule_id):
+    return sorted(f["status"] for f in store.findings(rule_id=rule_id))
+
+
+def aws_line(store):
+    return next(line for line in render.sources(store, NOW) if line.startswith("- source aws.state"))
+
+
+def test_iam_export_without_a_user_list_keeps_the_users_and_their_findings_open(tmp_path):
+    first = with_iam(users=[user("ops-admin", attached=[ADMIN]), user("kb-reader", inline={"read": read(
+        "arn:aws:s3:::example-agent-kb/*")})], groups=[group("staff")])
+
+    def lacking(data):
+        first(data)
+        del data["UserDetailList"]
+        # A role the export leaves out of a list it does hold is still gone.
+        data["RoleDetailList"] = [r for r in data["RoleDetailList"] if r["RoleName"] != "finance-reports"]
+
+    store, pipe = build(tmp_path, edit_iam=first)
+    assert flagged(store, "POST-IAM-004") == [uid("ops-admin")] and store.entity(CONTROL_ROLE) is not None
+    again(tmp_path, pipe, lacking)
+    assert store.entity(uid("ops-admin")) is not None and store.entity(uid("kb-reader")) is not None
+    assert flagged(store, "POST-IAM-004") == [uid("ops-admin")] and statuses(store, "POST-IAM-004") == ["open"]
+    assert scopes(store, "kb-reader") == {KB: ["objects"]} and FINANCE in scopes(store, "ops-admin")
+    # The users were kept, not read: the entity keeps the time of the snapshot that held it, and
+    # the source line says the list is not in the export.
+    assert store.entity(uid("ops-admin"))["last_seen"] < store.entity(gid("staff"))["last_seen"]
+    assert aws_line(store).endswith("; not evaluated: IAM users \\(not in the export\\)."), aws_line(store)
+    assert store.entity(CONTROL_ROLE) is None
+    # Control: an export that holds the list, empty, says there are no users.
+    store, pipe = build(tmp_path, edit_iam=first)
+    again(tmp_path, pipe, lambda data: (first(data), data.update(UserDetailList=[])))
+    assert store.entity(uid("ops-admin")) is None and store.entity(uid("kb-reader")) is None
+    assert flagged(store, "POST-IAM-004") == [] and statuses(store, "POST-IAM-004") == ["resolved"]
+    assert "not in the export" not in aws_line(store)
+
+
+def test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members_hold(tmp_path):
+    first = with_iam(users=[user("alice", groups=["admins"])], groups=[group("admins", attached=[ADMIN])])
+
+    def lacking(data):
+        first(data)
+        del data["GroupDetailList"]
+
+    store, pipe = build(tmp_path, edit_iam=first)
+    assert flagged(store, "POST-IAM-004") == [uid("alice")] and flagged(store, "POST-IAM-005") == []
+    again(tmp_path, pipe, lacking)
+    assert store.entity(gid("admins")) is not None and store.entity(uid("alice")) is not None
+    assert flagged(store, "POST-IAM-004") == [uid("alice")] and statuses(store, "POST-IAM-004") == ["open"]
+    assert flagged(store, "POST-IAM-005") == []
+    assert store.entity(gid("admins"))["last_seen"] < store.entity(uid("alice"))["last_seen"]
+    assert aws_line(store).endswith("; not evaluated: IAM groups \\(not in the export\\), access keys of 1 IAM user"
+                                    " \\(not in this export\\)."), aws_line(store)
+    # Control: an export that holds the list, empty, says there are no groups, so the group is
+    # gone and what its member holds through it is no longer known.
+    store, pipe = build(tmp_path, edit_iam=first)
+    again(tmp_path, pipe, lambda data: (first(data), data.update(GroupDetailList=[])))
+    assert store.entity(gid("admins")) is None and store.entity(uid("alice")) is not None
+    assert flagged(store, "POST-IAM-004") == [] and flagged(store, "POST-IAM-005") == [uid("alice")]

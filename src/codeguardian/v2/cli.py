@@ -444,7 +444,7 @@ def _watch(a, store, pipe):
                 continue
             try:
                 raw = json.loads(line)
-            except json.JSONDecodeError as exc:
+            except ValueError as exc:  # not JSON, or a number of more digits than Python reads
                 bad += 1
                 print(f"skipped a line that is not JSON: {exc}", file=sys.stderr)
                 continue

@@ -42,12 +42,17 @@ class Delta:
 def read_json(path, what):
     try:
         text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CollectorError(f"{what}: cannot read {path}: {exc}") from exc
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
         raise CollectorError(f"{what}: {path} is not JSON: {exc}") from exc
+    except ValueError as exc:
+        # A number of more digits than Python reads.
+        raise CollectorError(f"{what}: {path} holds JSON that cannot be read: {str(exc)[:200]}") from exc
+    except RecursionError as exc:
+        raise CollectorError(f"{what}: {path} holds JSON nested too deep to read") from exc
 
 
 def need(cond, what, message):
