@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds or estate files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate or exit-code files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -689,12 +689,15 @@ MUTANTS = [
      "f\"  id {f['finding_id']}; primary {safe(f['primary_entity'], 300)}\"",
      "f\"  id {f['finding_id']}; primary {f['primary_entity']}\"", [T("test_user_arn_from_the_export_cannot_forge_a_finding_line", USERS)]),
     ("model file left readable by others", V2 + "store.py",
-     "            os.chmod(path, 0o600)", "            pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS)]),
+     "                os.fchmod(fd, 0o600)", "                pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS),
+                                                              T("test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only", "tests/test_v2_exit_codes.py")]),
     ("cannot-match warning names one of the types the walk is at", V2 + "ask.py",
      '            here = " or ".join(sorted(at))', "            here = sorted(at)[0]",
      [T("test_cannot_match_warning_names_every_type_the_walk_is_at", USERS)]),
     ("model file not created owner-only first", V2 + "store.py",
-     "            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))", "            pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS)]),
+     "                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if create else 0), 0o600)",
+     "                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW, 0o600)", [T("test_model_database_file_is_readable_by_its_owner_only", USERS),
+                                                                              T("test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only", "tests/test_v2_exit_codes.py")]),
     # iam-users review of 2026-11-24: faults found by input, and controls that had no test.
     ("user finding drops what the resolver did not evaluate", V2 + "posture.py",
      '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []',
@@ -723,7 +726,7 @@ MUTANTS = [
      "        store.db.execute(\"UPDATE entities SET source='kept' WHERE id=?\", (gid,))",
      [T("test_next_snapshot_drops_a_bucket_and_a_group_and_moves_a_group", USERS)]),
     ("group names not checked as strings", AWS,
-     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "               ,",
+     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "              ,",
      [T("test_malformed_entry_refuses_the_snapshot_and_the_model_stands", USERS)]),
     ("user or group ARN not checked as a string", AWS,
      '            need(isinstance(e, dict) and isinstance(e.get(name_key), str) and isinstance(e.get("Arn"), str)',
@@ -5587,6 +5590,142 @@ MUTANTS += [
      ES_MORE + '        if changes["refused"]:\n            break\n', ES(ES_TWO)),
 ]
 
+
+# Slice 8d: what a scheduler reads from the exit status and the files of each verb.
+XC = "tests/test_v2_exit_codes.py"
+STORE = V2 + "store.py"
+X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench")
+X_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
+X_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
+             "k8s", "ai", "github", "entra")
+X_STRICT = ("never-run", "failed", "stale", "conflict")
+X_SIX = "test_the_verbs_that_only_read_are_the_six_that_write_nothing"
+X_MISSING = "test_a_read_verb_refuses_a_db_that_does_not_exist_and_creates_none"
+X_EMPTY = "test_a_read_verb_reads_an_empty_file_as_a_model_with_nothing_in_it"
+X_MEMORY = "test_a_read_verb_refuses_a_model_in_memory_and_a_write_verb_takes_it_as_before"
+X_ESCAPED = "test_a_refused_db_path_cannot_forge_a_line_or_send_a_control_code"
+X_CREATES = "test_a_write_verb_still_creates_the_db_owner_only"
+X_STORE = "test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only"
+X_LINK = "test_every_verb_refuses_a_link_at_db_and_leaves_its_target"
+X_STRICT_2 = "test_findings_strict_exits_2_when_a_source_is_not_current"
+X_STRICT_0 = "test_findings_strict_exits_0_when_every_source_is_current"
+X_EXPLAIN = "test_explain_failed_model_call_is_no_explanation_and_exits_2"
+X_NO_SOURCE = "test_ingest_with_no_source_is_refused_and_creates_no_db"
+X_ONE_SOURCE = "test_ingest_with_any_one_source_option_is_not_refused_as_having_none"
+X_HELP = "test_every_v2_verb_help_states_its_exit_status"
+X_READ_LINE = 'READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")\n'
+X_OPTIONS_LINES = ('SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets",'
+                   ' "aws_tags",\n                  "k8s", "ai", "github", "entra")\n')
+X_STRICT_LINE = ("        return 2 if a.strict and any(render.not_current(store, name, now) for name in render.COLLECTORS)"
+                 " else 0\n")
+X_ASK_REFUSAL = '            print(f"codeguardian ask: error: {exc}", file=sys.stderr)\n            return 2\n'
+# verb -> the words its epilog starts with, as cli.py holds them
+X_EPILOGS = {
+    "ingest": 'p.epilog = ("exit status: 0 every snapshot', "watch": '"exit status: 0 the input was read',
+    "findings": '"exit status: 0 the findings were printed', "incidents": '"exit status: 0 the incidents were printed',
+    "plan": '"exit status: 0 the plan was printed', "explain": '"exit status: 0 an explanation was printed',
+    "ask": 'epilog="exit status: 0 an answer from', "reach": 'epilog="exit status: 0 allowed',
+    "bench": '"exit status: 0 the replay ran',
+}
+
+
+def XT(name, case=None):
+    return f"{XC}::{name}" + (f"[{case}]" if case else "")
+
+
+def _tuple_without(lines, name, value):
+    """The source of a tuple of strings with one value left out."""
+    head, body = lines.split(" = (", 1)
+    assert name == head
+    values = [v for v in body.replace("\n", " ").rstrip(") ").replace('"', "").replace(",", " ").split() if v != value]
+    return f"{name} = (" + ", ".join(f'"{v}"' for v in values) + ")\n"
+
+
+MUTANTS += [
+    (f"{verb} creates the database it was asked to read", CLI, X_READ_LINE,
+     _tuple_without(X_READ_LINE, "READ_ONLY", verb),
+     [XT(X_SIX), XT(X_MISSING, verb)] + ([XT(X_EMPTY, verb)] if verb in ("findings", "incidents") else []))
+    for verb in X_READ
+] + [
+    ("every verb may create the database", CLI, "        return Store(path, create=cmd not in READ_ONLY)",
+     "        return Store(path, create=True)",
+     [XT(X_MISSING, v) for v in X_READ] + [XT(X_EMPTY, "findings"), XT(X_EMPTY, "incidents"), XT(X_ESCAPED)]),
+    ("a reader's missing file is not refused by the store", STORE,
+     "            except FileNotFoundError:\n                if create:\n",
+     "            except FileNotFoundError:\n                if True:\n",
+     [XT(X_STORE)] + [XT(X_MISSING, v) for v in X_READ]),
+    ("a writer's missing directory is refused as a reader's missing file", STORE,
+     "            except FileNotFoundError:\n                if create:\n",
+     "            except FileNotFoundError:\n                if False:\n", [XT(X_STORE)]),
+    ("a read verb reads a model in memory", CLI, '        if cmd in READ_ONLY and path == ":memory:":',
+     "        if False:", [XT(X_MEMORY)]),
+    ("a refused --db path printed raw", CLI, '        raise StoreError(f"--db {exc}: {term(path)}") from None',
+     '        raise StoreError(f"--db {exc}: {path}") from None', [XT(X_ESCAPED)]),
+    ("ask exits 1 on a refused --db path", CLI, X_ASK_REFUSAL, X_ASK_REFUSAL.replace("return 2", "return 1"),
+     [XT(X_MISSING, "ask"), XT(X_LINK, "ask"), XT(X_ESCAPED)]),
+    ("ask's refused --db path leaves as the other verbs' does", CLI,
+     '        if a.cmd == "ask":  # for ask, 1 is not a status: its refusals exit 2',
+     "        if False:", [XT(X_MISSING, "ask"), XT(X_LINK, "ask"), XT(X_ESCAPED)]),
+    ("a refused --db path escapes as an error", CLI,
+     "            return 2\n        raise SystemExit(str(exc)) from None\n", "            return 2\n        raise\n",
+     [XT(X_MISSING, v) for v in ("findings", "incidents", "plan", "explain")]
+     + [XT(X_LINK, v) for v in ("ingest", "watch", "findings", "incidents", "plan", "explain")]
+     + [XT(X_EMPTY, "findings"), XT(X_EMPTY, "incidents"), XT(X_MEMORY), XT(X_ESCAPED)]),
+    ("bench's refused --db path escapes as an error", CLI,
+     "included\n        raise SystemExit(str(exc)) from None\n", "included\n        raise\n", [XT(X_LINK, "bench")]),
+    ("ingest does not create the database", CLI, X_READ_LINE,
+     X_READ_LINE.replace('("findings"', '("ingest", "findings"'), [XT(X_CREATES, "ingest"), XT(X_MEMORY)]),
+    ("watch does not create the database", CLI, X_READ_LINE,
+     X_READ_LINE.replace('("findings"', '("watch", "findings"'), [XT(X_CREATES, "watch")]),
+    ("bench does not create the database", CLI, '        store = _open("bench", db)', '        store = _open("reach", db)',
+     [XT(X_CREATES, "bench")]),
+    ("the store follows a link", STORE, "os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT", "os.O_RDWR | (os.O_CREAT",
+     [XT(X_STORE)] + [XT(X_LINK, v) for v in X_VERBS] + [XT(X_ESCAPED)]),
+    ("a link leaves the store as the system's error", STORE,
+     "                if exc.errno != errno.ELOOP:\n                    raise\n", "                raise\n",
+     [XT(X_STORE)] + [XT(X_LINK, v) for v in X_VERBS]),
+    ("every failure to open is refused as a link", STORE, "                if exc.errno != errno.ELOOP:",
+     "                if False:", [XT(X_STORE)]),
+    ("--strict ignored", CLI, X_STRICT_LINE, X_STRICT_LINE.replace("return 2 if", "return 0 if"),
+     [XT(X_STRICT_2, c) for c in X_STRICT] + [XT(X_STRICT_0)]),
+    ("findings exits 2 without --strict", CLI, X_STRICT_LINE, X_STRICT_LINE.replace("a.strict and any(", "any("),
+     [XT(X_STRICT_2, c) for c in X_STRICT]),
+    ("--strict exits 2 whatever the sources say", CLI, X_STRICT_LINE,
+     "        return 2 if a.strict else 0\n", [XT(X_STRICT_0)]),
+    ("--strict reads the source's last run only, not a conflict", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("any(render.not_current(store, name, now)",
+                           "any(not render.source_status(name, store.source(name), now)[1]"),
+     [XT(X_STRICT_2, "conflict")]),
+    ("--strict reads the first collector only", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("render.COLLECTORS)", "render.COLLECTORS[:1])"), [XT(X_STRICT_2, c) for c in X_STRICT]),
+    ("explain's failed model call escapes as an error", CLI,
+     "            except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read\n",
+     "            except ZeroDivisionError as exc:  # as for ask: a failed model call, or an answer that cannot be read\n",
+     [XT(X_EXPLAIN)]),
+    ("explain's failed model call exits 0", CLI,
+     "                return 2\n            sys.stdout.write(render.explanation(result))",
+     "                return 0\n            sys.stdout.write(render.explanation(result))", [XT(X_EXPLAIN)]),
+    ("explain's failed model call's error not escaped", CLI,
+     "{render.term(type(exc).__name__)}: {render.term(exc)}", "{type(exc).__name__}: {exc}", [XT(X_EXPLAIN)]),
+    ("ingest with no source runs", CLI,
+     '    if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):', "    if False:",
+     [XT(X_NO_SOURCE)] + [XT(X_ONE_SOURCE, o) for o in X_OPTIONS]),
+] + [
+    (f"ingest with --{option.replace('_', '-')} alone refused as having no source", CLI, X_OPTIONS_LINES,
+     _tuple_without(X_OPTIONS_LINES, "SOURCE_OPTIONS", option),
+     [XT(X_ONE_SOURCE, option), XT(X_NO_SOURCE)] + ([XT(X_CREATES, "ingest")] if option == "ai" else []))
+    for option in X_OPTIONS
+] + [
+    (f"{verb} --help does not state its exit status", CLI, words, words.replace("exit status: 0", "exits: 0"),
+     [XT(X_HELP, verb)])
+    for verb, words in X_EPILOGS.items()
+] + [
+    ("findings --help does not say what --strict exits with", CLI, "2 with --strict a source is not",
+     "2 a source is not", [XT(X_HELP, "findings")]),
+    ("explain --help does not name the status of a failed model call", CLI, '2 no explanation (the model"',
+     '2 nothing (the model"', [XT(X_HELP, "explain")]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -5603,7 +5742,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -5611,7 +5750,7 @@ def chain_tests():
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5637,9 +5776,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5672,7 +5811,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

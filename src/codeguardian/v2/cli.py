@@ -13,6 +13,10 @@ FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
 # read a failure or "not evaluated" as an answer.
 REACH_EXIT = {"allowed": 0, "denied": 1, "not evaluated": 2}
 NO_ANSWER = 3
+# The verbs that only read the model. They open the file --db names and never create it.
+READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")
+SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
+                  "k8s", "ai", "github", "entra")
 
 
 def add_subcommands(sub):
@@ -55,15 +59,31 @@ def add_subcommands(sub):
     p = common(sub.add_parser("watch", help="process events one by one as they arrive"))
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
     p.add_argument("--follow", action="store_true", help="keep reading a file as it grows")
+    p.epilog = ("exit status: 0 the input was read to its end or the command was interrupted (a line or record"
+                " that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"
+                " understood")
 
     p = common(sub.add_parser("findings", help="list findings"))
     p.add_argument("--status", choices=["open", "resolved"])
     p.add_argument("--history", action="store_true",
                    help="also show each finding's status changes in data time, rebuilt from the journal")
-    common(sub.add_parser("incidents", help="list incidents with their timelines"))
+    p.add_argument("--strict", action="store_true",
+                   help="exit 2 when a source is not current; the output is the same")
+    p.epilog = ("exit status: 0 the findings were printed (without --strict that says nothing of the sources: read"
+                " their lines), 1 the --db path was refused and nothing was read, 2 with --strict a source is not"
+                " current (it never ran, its last run failed, it is past its refresh period, or a snapshot of it"
+                " was refused as a conflict), or the command line was not understood")
+    p = common(sub.add_parser("incidents", help="list incidents with their timelines"))
+    p.epilog = ("exit status: 0 the incidents were printed, 1 the --db path was refused and nothing was read, 2 the"
+                " command line was not understood")
     p = common(sub.add_parser("plan", help="print the dry-run response plan for an incident"))
     p.add_argument("--incident", required=True, help="incident ID or a unique prefix of it")
+    p.epilog = ("exit status: 0 the plan was printed, 1 the --db path was refused or no single incident matches"
+                " --incident, 2 the command line was not understood")
     p = common(sub.add_parser("explain", help="ask the model to explain an incident"))
+    p.epilog = ("exit status: 0 an explanation was printed, 1 the options were refused (the --db path, --provider"
+                " recorded with no --answer, or no single incident matches --incident), 2 no explanation (the model"
+                " call failed or its answer could not be read), or the command line was not understood")
     p.add_argument("--incident", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -94,6 +114,8 @@ def add_subcommands(sub):
     p.add_argument("--fixtures", default=str(FIXTURES))
     p.add_argument("--db", help="SQLite file; default: a new file in a temporary directory")
     p.add_argument("--write-events", help="also save the generated NDJSON here")
+    p.epilog = ("exit status: 0 the replay ran and its timings were printed, 1 the --db path was refused and nothing"
+                " was written, 2 the command line was not understood")
 
 
 def _no_answer(parser):
@@ -114,14 +136,27 @@ def refuse_extra(a, extra):
         raise SystemExit(NO_ANSWER)
 
 
+def _open(cmd, path):
+    """The store at the path --db gives. A verb that only reads does not create it, and no
+    verb follows a link. StoreError says why a path was refused, and names it, escaped."""
+    from .render import term
+    from .store import Store, StoreError
+
+    try:
+        if cmd in READ_ONLY and path == ":memory:":
+            raise StoreError("does not exist, and reading a model creates none")
+        return Store(path, create=cmd not in READ_ONLY)
+    except StoreError as exc:
+        raise StoreError(f"--db {exc}: {term(path)}") from None
+
+
 def _setup(a):
     from .pipeline import Pipeline
     from .rules import load_rules
     from .schema import FixedClock, SystemClock
-    from .store import Store
 
     clock = FixedClock(a.now) if a.now else SystemClock()
-    store = Store(a.db)
+    store = _open(a.cmd, a.db)
     cluster = a.cluster or store.setting("cluster") or "lab"
     return store, Pipeline(store, load_rules(), clock, cluster), clock
 
@@ -140,8 +175,18 @@ def run(a):
         return _reach(a)
     from . import render
     from .collectors import CollectorError
+    from .store import StoreError
 
-    store, pipe, clock = _setup(a)
+    if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):
+        raise SystemExit("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export,"
+                         " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github or --entra")
+    try:
+        store, pipe, clock = _setup(a)
+    except StoreError as exc:  # the path names no model to read, or is a link: refused, nothing changed
+        if a.cmd == "ask":  # for ask, 1 is not a status: its refusals exit 2
+            print(f"codeguardian ask: error: {exc}", file=sys.stderr)
+            return 2
+        raise SystemExit(str(exc)) from None
     if a.cmd == "ingest":
         return _ingest(a, store, pipe, clock)
     if a.cmd == "watch":
@@ -152,8 +197,11 @@ def run(a):
             from .history import history
 
             hist = history(store, pipe.rules, clock.now())
-        sys.stdout.write(render.findings(store, clock.now(), a.status, hist))
-        return 0
+        now = clock.now()
+        sys.stdout.write(render.findings(store, now, a.status, hist))
+        # The default status is 0 whatever the sources say. --strict is for a scheduler: the
+        # same notion of "not current" that ask and reach exit 2 on.
+        return 2 if a.strict and any(render.not_current(store, name, now) for name in render.COLLECTORS) else 0
     if a.cmd == "incidents":
         sys.stdout.write(render.incidents(store))
         return 0
@@ -178,8 +226,13 @@ def run(a):
                 return 2
             raise SystemExit("--provider recorded needs --answer")
         if a.cmd == "explain":
-            p = provider()
-            sys.stdout.write(render.explanation(explain(store, _incident(store, a.incident), p)))
+            incident = _incident(store, a.incident)
+            try:
+                result = explain(store, incident, provider())
+            except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read
+                print(f"no explanation: {render.term(type(exc).__name__)}: {render.term(exc)}", file=sys.stderr)
+                return 2
+            sys.stdout.write(render.explanation(result))
             return 0
         from .ask import QueryError, ask, sources
         from .collectors.github import PARTS
@@ -486,14 +539,17 @@ def _bench(a):
     from .pipeline import Pipeline
     from .rules import load_rules
     from .schema import FixedClock
-    from .store import Store
+    from .store import StoreError
 
+    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")
+    try:
+        store = _open("bench", db)
+    except StoreError as exc:  # refused before anything is written, --write-events included
+        raise SystemExit(str(exc)) from None
     fx = Path(a.fixtures)
     lines = generate((fx / "events" / "chain.ndjson").read_text(encoding="utf-8").splitlines(), a.events, a.seed)
     if a.write_events:
         Path(a.write_events).write_text("".join(lines), encoding="utf-8")
-    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")
-    store = Store(db)
     pipe = Pipeline(store, load_rules(), FixedClock("2026-11-14T10:30:00Z"))
     pipe.snapshot(aws=(fx / "aws" / "iam.json", fx / "aws" / "s3-buckets.json", fx / "aws" / "s3-tags.json"),
                   k8s=fx / "k8s" / "state.json", ai=fx / "ai" / "inventory.json", at="2026-11-14T09:00:00.000000Z")

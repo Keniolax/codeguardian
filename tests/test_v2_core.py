@@ -245,6 +245,7 @@ def test_unknown_option_of_a_command_is_refused_with_exit_2(tmp_path, capsys):
     from codeguardian.cli import main as cli
 
     db = str(tmp_path / "m.db")
+    (tmp_path / "m.db").write_bytes(b"")  # an empty model: findings does not create the file
     with pytest.raises(SystemExit) as stop:
         cli(["findings", "--db", db, "--now", NOW, "--statuss", "open"])
     assert stop.value.code == 2

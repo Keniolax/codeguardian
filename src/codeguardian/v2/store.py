@@ -7,6 +7,7 @@ Staleness is worked out on read from the source's last good run and refresh peri
 collector that stops working makes its facts stale without any write.
 """
 
+import errno
 import json
 import os
 import sqlite3
@@ -73,12 +74,30 @@ FINDING_JSON = ("entities", "path", "events", "frameworks", "notes")
 INCIDENT_JSON = ("finding_ids", "entities")
 
 
+class StoreError(Exception):
+    """The path is not one the store opens. The message goes after the name of the path."""
+
+
 class Store:
-    def __init__(self, path=":memory:"):
+    def __init__(self, path=":memory:", create=True):
         if str(path) != ":memory:":
             # The model holds the same real data as the export files, so it gets their mode.
-            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-            os.chmod(path, 0o600)
+            # Like the export, the store does not follow a link: the mode is set on the file
+            # that was opened, never on a link's target. A reader passes create=False.
+            try:
+                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if create else 0), 0o600)
+            except FileNotFoundError:
+                if create:
+                    raise
+                raise StoreError("does not exist, and reading a model creates none") from None
+            except OSError as exc:
+                if exc.errno != errno.ELOOP:
+                    raise
+                raise StoreError("is a symbolic link, which the store does not follow") from None
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
