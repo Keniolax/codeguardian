@@ -2399,7 +2399,6 @@ No finding ID, rule or schema table changes. Measured at commit `3a6b2d4` on the
 - 1348 tests pass (107 for v1, 1241 for v2; 15 are new, in `tests/test_v2_hardening.py`).
   `tests/mutants.py` holds 1532 mutants in 2627 mutant-test pairs; 25 mutants are new, in 34
   pairs. CI runs the whole mutation run on Linux.
-
 A review on 2026-12-10 found one fault that it did not fix, because the fix needs a choice that
 is the user's. It also found faults older than this slice, of the kind this slice closes, three
 controls with no test, and a figure above that no test checked.
@@ -2483,6 +2482,38 @@ It found no fault in the code and seven controls with no test.
 - At commit `85125d5`, 1404 tests pass (107 for v1, 1297 for v2; 2 are new). `tests/mutants.py`
   holds 1620 mutants in 2785 mutant-test pairs, all caught; 7 mutants are new. Every command in
   this README prints what it printed before the review, except the benchmark's timings.
+
+Slice 8b closes a fault that a review of the tool's own security found on 2026-12-10: no time
+in the data was compared with the clock. A snapshot dated years ahead was applied, every later snapshot of its collector was then
+refused as older, and the source never went stale. A policy change record dated ahead was
+applied over every snapshot after it.
+
+- **A snapshot dated later than the clock is refused.** The margin is ten minutes, which covers
+  an export stamped on one machine and ingested on another, and is well under the shortest
+  refresh period. Nothing in the model changes, the error names both times, and `ingest` exits 2.
+  The source is not marked failed: its facts are as good as before. The refused snapshot is
+  counted and not kept in the journal, so the same file sent again once the clock has reached it
+  is a new snapshot. An export that cannot be read and is dated ahead records no failure at that
+  time either.
+- **A record that carries a model change and is dated that late is skipped** and counted, and
+  the next record is read. A record that carries none, such as a Falco alert or an audit record,
+  is processed whatever its time: a detection dropped is worse than one dated wrongly.
+- **A model whose last snapshot is dated later than the clock says so.** Its source line reads
+  `NOT CURRENT`, its facts count as stale, and `reach`, `ask` and `ingest` exit 2 where they rest
+  on it. Nothing in it is rewritten, and a snapshot older than that one is still refused as
+  older. This is also what a clock that reads early looks like, and such a model reads normally
+  again once the clock is right. A database that took a wrongly dated snapshot before this slice
+  is mended by ingesting into a new file.
+
+No finding ID, rule or schema table changes. The branch is built on slice 8a's. Measured at commit `0f0cd31` on the
+`v2/time-bounds` branch (arm64, macOS, Python 3.12):
+
+- Every command block of the slices above prints what it printed before this slice, except the
+  benchmark's timings.
+- 1418 tests pass (107 for v1, 1311 for v2; 14 are new, in `tests/test_v2_time_bounds.py`).
+  `tests/mutants.py` holds 1645 mutants in 2875 mutant-test pairs; 25 mutants are new, in 90
+  pairs. CI runs the whole mutation run on Linux.
+- One existing test changed by one line: it applied a snapshot dated 30 minutes after its clock.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
