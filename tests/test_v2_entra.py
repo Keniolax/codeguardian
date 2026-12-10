@@ -18,6 +18,7 @@ import pytest
 from codeguardian import export
 from codeguardian.cli import main as cli
 from codeguardian.export.__main__ import main as export_main
+from codeguardian.v2 import paths as path_rules
 from codeguardian.v2 import render
 from codeguardian.v2.collectors import CollectorError
 from codeguardian.v2.collectors import entra as entra_collector
@@ -4177,3 +4178,143 @@ def test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_h
     # slice 6f is anywhere.
     store = two(False)
     assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
+# --- slice 6g: a deploy path to an application whose roles are not known is a finding ----------------
+
+ROLES_UNKNOWN_EXPORT = ENTRA.parent / "export-roles-unknown.json"
+MARK_NOTE = "the application's privileged roles are not known; roles_unread names "
+WEB_GATE = (f"the trust subject StringEquals:{WEB_SUB}:ref:refs/heads/main admits main, the default branch"
+            f" of {GH_ORG}/web-frontend, and no ruleset or branch protection requires a status check on it")
+
+
+def _no_deploy_bot_role(data):
+    """deploy-bot's service principal loses its own assignment, Application Administrator, the one
+    role deploy-bot held."""
+    data["role_assignments"].remove(assignment(data, G("f1"), APP_ADMIN))
+
+
+def _edits(*edits):
+    def edit(data):
+        for e in edits:
+            e(data)
+    return edit
+
+
+def unknown_paths(store):
+    return sorted(tuple(f["path"]) for f in store.findings(status="open", rule_id="PATH-ENTRA-003"))
+
+
+def test_a_deploy_path_to_an_application_whose_roles_are_not_known_opens_path_entra_003(tmp_path):
+    # The review of slice 6: the appId of ci-runner, which holds Privileged Authentication
+    # Administrator, could not be read, and deploy-bot's own assignment is taken out. deploy-bot holds
+    # no role that was read and may hold ci-runner's. web-frontend can sign in as it from its default
+    # branch, on which no status check is required. The README's fixture is that export.
+    data = fx()
+    _edits(_unjoined("ci-runner"), _no_deploy_bot_role)(data)
+    assert json.loads(ROLES_UNKNOWN_EXPORT.read_text()) == data
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, github=GITHUB, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    assert deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]["gate"] == "open"
+    (f,) = store.findings(status="open", rule_id="PATH-ENTRA-003")
+    assert (f["severity"], f["primary_entity"], f["path"], f["entities"]) == (
+        "high", DEPLOY_APP, [GH_WEB, DEPLOY_APP], sorted([GH_WEB, DEPLOY_APP]))
+    assert f["title"].endswith("an Entra ID application whose privileged roles are not known")
+    # The notes give the gate's reason and the mark, so the reader sees why the roles are not known.
+    assert f["notes"] == sorted([MARK_NOTE + UNJOINED, WEB_GATE])
+    # PATH-ENTRA-002 does not open on deploy-bot. It opens as before on docs-site's path to docs-app,
+    # which holds a role.
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    # Control: a later snapshot reads ci-runner's appId. deploy-bot holds [] and [], so the finding
+    # resolves and neither rule opens on it.
+    data = fx()
+    _no_deploy_bot_role(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert unknown_paths(store) == [] and deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    assert [x["status"] for x in store.findings(rule_id="PATH-ENTRA-003")] == ["resolved"]
+
+
+def test_an_application_that_holds_a_role_opens_path_entra_002_and_never_path_entra_003(tmp_path):
+    # Control: deploy-bot's own assignment put back (export-unjoined.json). Its list names a role and
+    # may be short. PATH-ENTRA-002 opens, with its notes as before, and PATH-ENTRA-003 does not.
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, github=GITHUB, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == ([AA], [UNJOINED])
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)] and unknown_paths(store) == []
+    assert notes(store, "PATH-ENTRA-002", DEPLOY_APP) == [WEB_GATE]
+    # The full export: every list is read whole.
+    store, _ = federated(tmp_path)
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)] and unknown_paths(store) == []
+
+
+def test_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_003(tmp_path):
+    # Slice 6c's mark: deploy-bot's service principal holds no listed role and one assignment, at the
+    # tenant scope, of a role definition that the snapshot does not list. deploy-bot's list is read,
+    # empty, and may be short.
+    store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1")))
+    assert app_roles(store, DEPLOY_APP) == ([], [NOT_LISTED])
+    assert unknown_paths(store) == [(GH_WEB, DEPLOY_APP)] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([MARK_NOTE + NOT_LISTED, WEB_GATE])
+    # Control: without that assignment the list is whole and empty, and neither rule opens.
+    store, _ = federated(tmp_path, _no_deploy_bot_role)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert unknown_paths(store) == [] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+
+
+def test_path_entra_003_names_every_mark_of_the_application(tmp_path):
+    # Both causes at once: deploy-bot's service principal has the not-listed mark and no role, and the
+    # appId of ci-runner could not be read.
+    store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1"), _unjoined("ci-runner")))
+    assert app_roles(store, DEPLOY_APP) == (None, [NOT_LISTED, UNJOINED])
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted(
+        [MARK_NOTE + NOT_LISTED, MARK_NOTE + UNJOINED, WEB_GATE])
+
+
+def test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does(tmp_path):
+    # deploy-bot's roles are not known, as in the review's case, and its one credential changes.
+    def case(subject):
+        edit = _edits(_unjoined("ci-runner"), _no_deploy_bot_role, creds_of("deploy-bot", cred(subject)))
+        return federated(tmp_path, edit)[0]
+
+    # A branch other than the default branch: what holds it back is not in the model, so the gate is
+    # not evaluated. Only "closed" closes the hop, so the path stays open and the edge says why, as
+    # for PATH-ENTRA-002 (slice 6).
+    store = case(f"{WEB_SUB}:ref:refs/heads/release")
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "not evaluated" and len(attrs["not_evaluated"]) == 1
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([*attrs["not_evaluated"], MARK_NOTE + UNJOINED])
+    # Control: the default branch of payments-api, on which a status check is required. The gate is
+    # closed, and neither rule opens on deploy-bot.
+    store = case(f"{PAY_SUB}:ref:refs/heads/main")
+    assert deploys(store, DEPLOY_APP)[(GH_PAY, DEPLOY_APP)]["gate"] == "closed"
+    assert unknown_paths(store) == [] and all(p[1] != DEPLOY_APP for p in deploy_paths(store))
+
+
+def test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    # The slice adds a rule and the notes of PATH_NOTE_ATTRS. On each export, with the GitHub fixture,
+    # every other finding and its notes are the same with both and without both.
+    exports = {"review-case": ROLES_UNKNOWN_EXPORT, "full": ENTRA, "unjoined": UNJOINED_EXPORT,
+               "not-listed": NOT_LISTED_EXPORT}
+
+    def found(rules):
+        out = {}
+        for name, path in exports.items():
+            store = Store()
+            Pipeline(store, rules, FixedClock(NOW)).snapshot(entra=path, github=GITHUB, at=SNAPSHOT_AT)
+            out[name] = sorted((f["finding_id"], f["status"], f["rule_id"], json.dumps(f["path"]),
+                                json.dumps(f["notes"])) for f in store.findings())
+        return out
+
+    after = found(load_rules())
+    monkeypatch.setattr(path_rules, "PATH_NOTE_ATTRS", {})
+    before = found([r for r in load_rules() if r["id"] != "PATH-ENTRA-003"])
+    assert {k: [f for f in v if f[2] != "PATH-ENTRA-003"] for k, v in after.items()} == before
+    # What the slice adds: one finding, on the review's case.
+    assert {k: [json.loads(f[3]) for f in v if f[2] == "PATH-ENTRA-003"] for k, v in after.items()} == {
+        "review-case": [[GH_WEB, DEPLOY_APP]], "full": [], "unjoined": [], "not-listed": []}
+    # The older path findings the comparison holds: PATH-ENTRA-002 to an application with a mark, and
+    # PATH-ENTRA-001 to a service principal that holds a role.
+    assert any(f[2] == "PATH-ENTRA-002" and json.loads(f[3]) == [GH_WEB, DEPLOY_APP] for f in after["unjoined"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, CI_SP] for f in after["full"])

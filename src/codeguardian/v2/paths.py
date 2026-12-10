@@ -1,6 +1,8 @@
 """Path rules: a fixed sequence of typed hops, walked depth-first from every live entity of
 the start type. Each complete walk is one finding. A rule's own notes go on each of its
-findings (the `-NP` twins in rules.py carry theirs this way).
+findings (the `-NP` twins in rules.py carry theirs this way). When a hop's `where` tests a
+list attr of PATH_NOTE_ATTRS on the entity it enters, each item of that list is a note too
+(slice 6g: why an application's privileged roles are not known).
 
 The rule loader caps a rule at MAX_HOPS hops, so every walk is bounded. A node is never
 entered twice in one walk, so a rule whose hops lead back to a node it passed (out over
@@ -9,7 +11,7 @@ one edge type and back over another) cannot loop.
 
 from . import rules as R
 from .policy import NOT_IN_DATA, action_matches
-from .schema import finding_id
+from .schema import PATH_NOTE_ATTRS, finding_id
 
 # Types whose not_evaluated notes go on every path finding that passes them.
 NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")
@@ -85,6 +87,13 @@ def evaluate(store, rule, now):
                 notes.add(f"stale: {n} not confirmed recently")
             if ent and ent["type"] in NODE_NOTES:
                 notes.update(ent["attrs"].get("not_evaluated", []))
+        # A list attr a hop tests on the entity it enters, whose items say why the path stands.
+        for hop, n in zip(hops, nodes[1:]):
+            ent = store.entity(n)
+            for c in hop.get("where", []):
+                prefix = PATH_NOTE_ATTRS.get((ent["type"], c["attr"]))
+                if prefix:
+                    notes.update(prefix + str(item) for item in ent["attrs"].get(c["attr"]) or [])
         primary = nodes[-1]
         out.append({
             "finding_id": finding_id(rule["id"], primary, nodes), "kind": "path", "rule_id": rule["id"],

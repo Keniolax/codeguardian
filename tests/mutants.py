@@ -4961,6 +4961,51 @@ MUTANTS += [
      [ET(N_GROUP, "a-member-twice")]),
 ]
 
+# Slice 6g: a deploy path to an application whose privileged roles are not known opens PATH-ENTRA-003,
+# whose notes give the marks in its roles_unread (PATH_NOTE_ATTRS).
+PATHS = V2 + "paths.py"
+G_CASE = "test_a_deploy_path_to_an_application_whose_roles_are_not_known_opens_path_entra_003"
+G_ROLE_HELD = "test_an_application_that_holds_a_role_opens_path_entra_002_and_never_path_entra_003"
+G_NOT_LISTED = "test_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_003"
+G_MARKS = "test_path_entra_003_names_every_mark_of_the_application"
+G_GATE = "test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does"
+G_SAME = "test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice"
+G_GATE_LINE = 'edge_where = [{ attr = "gate", op = "ne", value = "closed" }]\n'
+G_WHERE = 'where = [{ attr = "privileged_roles", op = "empty" }, { attr = "roles_unread", op = "nonempty" }]\n'
+G_HOP = 'to = "entra_application"\n' + G_GATE_LINE + G_WHERE
+G_NOTE = '                    notes.update(prefix + str(item) for item in ent["attrs"].get(c["attr"]) or [])\n'
+MUTANTS += [
+    ("PATH-ENTRA-003 opens on a closed gate", V2 + "rules/paths.toml", G_HOP, 'to = "entra_application"\n' + G_WHERE,
+     [ET(G_GATE)]),
+    ("PATH-ENTRA-003 reads a gate that is not evaluated as closed (the loader refuses the rule)", V2 + "rules/paths.toml",
+     G_HOP, 'to = "entra_application"\nedge_where = [{ attr = "gate", op = "ne", value = "closed" },'
+     ' { attr = "gate", op = "ne", value = "not evaluated" }]\n' + G_WHERE, [ET(G_GATE)]),
+    ("PATH-ENTRA-003 opens on an application that holds a privileged role", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "roles_unread", op = "nonempty" }]\n',
+     [ET(G_CASE), ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("PATH-ENTRA-003 opens on an application whose list was read whole", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "privileged_roles", op = "empty" }]\n',
+     [ET(G_CASE), ET(G_NOT_LISTED)]),
+    ("PATH-ENTRA-003 as critical as PATH-ENTRA-002", V2 + "rules/paths.toml",
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "high"',
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "critical"', [ET(G_CASE)]),
+    ("op empty reads only null, not an empty list", RULES, '    if op == "empty":\n        return not value\n',
+     '    if op == "empty":\n        return value is None\n', [ET(G_NOT_LISTED)]),
+    ("a path finding does not name the marks in an application's roles_unread", SCHEMA,
+     '    ("entra_application", "roles_unread"): "the application\'s privileged roles are not known; roles_unread names ",\n',
+     "", [ET(G_CASE), ET(G_NOT_LISTED), ET(G_MARKS), ET(G_GATE)]),
+    ("the marks read from the entity a hop leaves, not the one it enters", PATHS,
+     "        for hop, n in zip(hops, nodes[1:]):\n", "        for hop, n in zip(hops, nodes):\n", [ET(G_CASE)]),
+    ("only the first mark named", PATHS, G_NOTE,
+     G_NOTE.replace('in ent["attrs"].get(c["attr"]) or [])', 'in (ent["attrs"].get(c["attr"]) or [])[:1])'),
+     [ET(G_MARKS)]),
+    ("the marks named on every path finding that enters an application", PATHS,
+     '            for c in hop.get("where", []):\n', '            for c in [*hop.get("where", []), {"attr": "roles_unread"}]:\n',
+     [ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("a hop's list attrs named as a posture finding names them", PATHS, "from .schema import PATH_NOTE_ATTRS, finding_id\n",
+     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id\n", [ET(G_SAME)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

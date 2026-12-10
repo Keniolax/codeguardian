@@ -421,6 +421,14 @@ NOTE_ATTRS = {
     ("entra_application", "long_lived_secrets"): "it has a ",
 }
 
+# (entity type, attr) -> the words before each item of a list attr that a path finding names
+# when a hop of its rule tests that attr on the entity the hop enters (slice 6g: the marks that
+# say why an application's privileged roles are not known). Kept apart from NOTE_ATTRS, whose
+# privileged_roles entries PATH-ENTRA-001's hop tests too, so no older path finding changes.
+PATH_NOTE_ATTRS = {
+    ("entra_application", "roles_unread"): "the application's privileged roles are not known; roles_unread names ",
+}
+
 
 def not_known(etype, attr, attrs):
     """Whether an entity of etype, with these attrs, holds no known value of attr."""
