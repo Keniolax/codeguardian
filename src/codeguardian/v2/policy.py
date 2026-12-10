@@ -28,14 +28,17 @@ S3_PREFIX = "arn:aws:s3:::"
 NOT_IN_DATA = "SCPs, session policies and bucket policies are not in the data and were not evaluated"
 
 
-def _scan(pattern, text, ignore_case):
+def _scan(pattern, text, ignore_case, places=None):
     """(whether the pattern matches the whole text, the steps it took).
 
     "*" is any run of characters and "?" exactly one; neither takes a line break. Every other
     character is itself, in either letter case when ignore_case is set. The text is read once,
     and after each character the scan holds the set of places in the pattern it can stand at.
     So it takes at most len(pattern) steps for each character of the text and never goes back
-    over the text, however many "*" the pattern holds. A policy file sets the pattern."""
+    over the text, however many "*" the pattern holds. A policy file sets the pattern.
+
+    places, when given, is a set that takes the places the scan can stand at after the text: the
+    rest of the pattern from any of them is what a longer text would still have to match."""
     n = len(pattern)
     at = [True] + [False] * n
     steps = n
@@ -59,6 +62,8 @@ def _scan(pattern, text, ignore_case):
         at = nxt
         if not (alive or at[n]):
             return False, steps
+    if places is not None:
+        places.update(i for i in range(n + 1) if at[i])
     return at[n], steps
 
 
@@ -78,19 +83,42 @@ def _list(value):
 
 
 def _bucket_scope(resource, bucket):
-    """Does a Resource pattern reach this bucket, and at what level?"""
+    """The scopes at which a Resource pattern reaches this bucket, as IAM reads the pattern;
+    none when it does not. A "*" is any run of characters and a "?" any one, "/" included, so a
+    wildcard in or after the bucket's name can take in the "/" and part of an object's key.
+
+    The pattern is held against the bucket's ARN and against the ARN of each of its objects (the
+    bucket's, "/", and a key of one character or more, taken to hold no line break):
+    it matches the bucket's ARN and every object's: "bucket-and-objects";
+    the bucket's ARN alone: "bucket"; every object's: "objects"; some object's and not every
+    one's: "objects-prefix"; the bucket's ARN and some object's: "bucket" and "objects-prefix"."""
     if resource == "*":
-        return "bucket-and-objects"
-    # Bucket names cannot hold "/", so the part before the first "/" names the bucket. It is
-    # matched whole against the bucket's ARN, so a wildcard in the partition, region or
-    # account fields ("arn:*:s3:::name/*") reaches the bucket as the written-out form does,
-    # and a Resource of another service does not.
-    head, slash, key = resource.partition("/")
-    if not _glob(head, S3_PREFIX + bucket, False):
-        return None
-    if not slash:
-        return "bucket"
-    return "objects" if key == "*" else "objects-prefix"
+        return ("bucket-and-objects",)
+    name = S3_PREFIX + bucket
+    fields = resource.split(":", 5)
+    if len(fields) == 6:
+        # The five fields before the name are matched one by one, so a wildcard in the partition,
+        # region or account field ("arn:*:s3:::name/*") reaches the bucket as the written-out
+        # form does and cannot take in a key, and a Resource of another service reaches nothing.
+        # A Resource of fewer fields has none to hold it to: it is matched whole.
+        if not all(_glob(field, part, False) for field, part in zip(fields, S3_PREFIX.split(":")[:5])):
+            return ()
+        resource, name = fields[5], bucket
+    n, places = len(resource), set()
+    _scan(resource, name + "/", False, places)
+    whole = _glob(resource, name, False)
+    # Some object: after the bucket and the "/" some of the pattern is left to match a key.
+    some = any(i < n for i in places)
+    # Every object: a key of characters the pattern does not name is matched by wildcards only,
+    # and then only its length counts. From a place where only wildcards are left and one is a
+    # "*", every key at least as long as the "?" left is matched; a shorter key needs a place
+    # where exactly that many "?" are left and nothing else.
+    star, wild = resource.rfind("*"), len(resource.rstrip("*?"))
+    held = [i for i in places if wild <= i <= star]
+    every = bool(held) and all(n - k in places for k in range(1, resource.count("?", max(held))))
+    if whole and every:
+        return ("bucket-and-objects",)
+    return (("bucket",) if whole else ()) + (("objects",) if every else ("objects-prefix",) if some else ())
 
 
 def _could_be_s3(action):
@@ -149,14 +177,14 @@ def resolve(policies, buckets, has_boundary=False):
             for bucket in buckets:
                 for res in resources:
                     scope = _bucket_scope(res, bucket)
-                    if scope is None:
+                    if not scope:
                         continue
                     g = grants.setdefault(bucket, {"actions": set(), "resources": set(), "policies": set(),
                                                    "scopes": set(), "not_evaluated": set()})
                     g["actions"].update(s3_actions)
                     g["resources"].add(res)
                     g["policies"].add(ref)
-                    g["scopes"].add(scope)
+                    g["scopes"].update(scope)
                     if conditional:
                         g["not_evaluated"].add(f"Condition in {where} not evaluated")
     if deny_refs:

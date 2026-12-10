@@ -5,6 +5,7 @@ be read is counted as that and the rest is read; an IAM export without a user or
 keeps the users and groups the model holds. Everything here is written by hand."""
 
 import copy
+import itertools
 import json
 import random
 import re
@@ -15,7 +16,8 @@ from codeguardian.cli import main as cli
 from codeguardian.v2 import policy, render
 from codeguardian.v2.collectors import events, manifest
 from codeguardian.v2.store import Store
-from v2_helpers import ACCT, CONTROL_ROLE, FINANCE, FX, KB, NOW, SNAPSHOT_AT, build, find_event, iam_event
+from v2_helpers import (ACCT, CONTROL_ROLE, FINANCE, FX, KB, NOW, ROLE, SNAPSHOT_AT, build, find_event, iam_event,
+                        role_entry)
 
 LATER = "2026-11-14T10:20:00Z"
 ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess"
@@ -66,8 +68,8 @@ def test_wildcard_matcher_decides_every_listed_case_as_the_regex_it_replaced_did
     # Each caller: actions without letter case, resources and service-account subjects with it.
     assert policy.action_matches("S3:GETOBJECT", "s3:GetObject")
     assert not policy.action_matches("s3:GetObjec", "s3:GetObject")
-    assert policy._bucket_scope("arn:aws:s3:::Secret-*", "Secret-bucket") == "bucket"
-    assert policy._bucket_scope("arn:aws:s3:::secret-*", "Secret-bucket") is None
+    assert policy._bucket_scope("arn:aws:s3:::Secret-*", "Secret-bucket") == ("bucket-and-objects",)
+    assert policy._bucket_scope("arn:aws:s3:::secret-*", "Secret-bucket") == ()
     assert policy.trusts_service_account(["StringLike:system:serviceaccount:agents:*"], "agents", "reader")
     assert not policy.trusts_service_account(["StringLike:system:serviceaccount:Agents:*"], "agents", "reader")
     # A StringLike value matches the whole subject: one that names a shorter account is not a prefix.
@@ -97,7 +99,22 @@ def hostile(stars):
     return "*?" * stars + "!"
 
 
-def test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps():
+def scope_cost(monkeypatch, resource, bucket):
+    """(the scopes of the Resource on the bucket, the steps of every scan that decided them)."""
+    steps, real = [], policy._scan
+
+    def counted(*args):
+        out = real(*args)
+        steps.append(out[1])
+        return out
+
+    policy._glob.cache_clear()  # an answer kept from an earlier call would cost nothing here
+    with monkeypatch.context() as m:
+        m.setattr(policy, "_scan", counted)
+        return policy._bucket_scope(resource, bucket), sum(steps)
+
+
+def test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps(monkeypatch):
     text = "a" * 30
     for stars in (10, 40):
         pattern = hostile(stars)
@@ -116,13 +133,27 @@ def test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps():
     # Every caller takes the forty-star pattern from a policy file and answers.
     big = hostile(40)
     assert not policy.action_matches(big, "s3:GetObject")
-    assert policy._bucket_scope(big, "secret-bucket") is None
-    assert policy._bucket_scope("arn:aws:s3:::" + big + "/*", "secret-bucket") is None
     assert not policy.trusts_service_account(["StringLike:" + big], "agents", "a" * 30)
+    # A Resource is held against the bucket's ARN and against the bucket's ARN and a "/": two scans
+    # of the whole pattern when it has no fields, each of at most one step for each place and
+    # character, and here of exactly that. The pattern does reach an object: one whose key ends "!".
+    arn = policy.S3_PREFIX + "secret-bucket"
+    for pattern in (big, "*?" * 40 + "*", "?*" * 40):
+        found, steps = scope_cost(monkeypatch, pattern, "secret-bucket")
+        assert steps == len(pattern) * (2 * len(arn) + 3), (pattern, steps)
+        assert found == ("objects-prefix",), (pattern, found)
+    # With fields, the last one is scanned against the name, and each field before it against its own.
+    for pattern, reach in (("arn:aws:s3:::" + big, ("objects-prefix",)), ("arn:aws:s3:::" + big + "/*", ("objects-prefix",)),
+                           ("arn:aws:s3:::" + "*?" * 13 + "*", ("bucket-and-objects",)),
+                           ("arn:aws:sqs:::" + big, ()), (":".join([big] * 6), ())):
+        found, steps = scope_cost(monkeypatch, pattern, "secret-bucket")
+        assert 0 < steps <= len(pattern) * (2 * len(arn) + 3), (pattern, steps)
+        assert found == reach, (pattern, found)
     doc = {"Statement": [{"Effect": "Allow", "Action": [big, "s3:GetObject"],
-                          "Resource": [big, "arn:aws:s3:::" + big, "arn:aws:s3:::secret-bucket/*"]}]}
+                          "Resource": [big, "arn:aws:sqs:::" + big, "arn:aws:s3:::secret-bucket/*"]}]}
     grants, markers, admin, unknown = policy.resolve([("inline:hostile", doc)], ["secret-bucket", "a" * 30])
-    assert sorted(grants) == ["secret-bucket"] and grants["secret-bucket"]["scopes"] == ["objects"]
+    assert {b: g["scopes"] for b, g in grants.items()} == {"secret-bucket": ["objects", "objects-prefix"],
+                                                           "a" * 30: ["objects-prefix"]}
     assert (markers, admin, unknown) == ([], False, [])
 
 
@@ -169,19 +200,23 @@ def scopes(store, name):
 def test_resource_with_a_wildcard_before_the_bucket_name_reaches_the_bucket_at_the_scope_its_key_gives(tmp_path):
     scope = policy._bucket_scope
     # The written-out form, and the same Resource with a wildcard in a field before the name.
-    for name in ("arn:aws:s3:::secret-bucket", "arn:*:s3:::secret-bucket", "arn:aws:s3:*:*:secret-bucket",
-                 "arn:aws:*:::secret-bucket", "*:secret-bucket", "*secret-bucket", "arn:*:s3:::secret-*",
-                 "arn:?ws:s3:::secret-bucket", "**"):
-        assert scope(name, "secret-bucket") == "bucket", name
-        assert scope(name + "/*", "secret-bucket") == "objects", name
-        assert scope(name + "/reports/*", "secret-bucket") == "objects-prefix", name
-    assert scope("*", "secret-bucket") == "bucket-and-objects"
+    # Since slice 8k a wildcard that can take in the "/" and a key reaches objects as well: one at
+    # the end of the name every object, and one in a Resource of no fields those whose key ends so.
+    for name, alone in (("arn:aws:s3:::secret-bucket", ("bucket",)), ("arn:*:s3:::secret-bucket", ("bucket",)),
+                        ("arn:aws:s3:*:*:secret-bucket", ("bucket",)), ("arn:aws:*:::secret-bucket", ("bucket",)),
+                        ("arn:?ws:s3:::secret-bucket", ("bucket",)), ("*:secret-bucket", ("bucket", "objects-prefix")),
+                        ("*secret-bucket", ("bucket", "objects-prefix")), ("arn:*:s3:::secret-*", ("bucket-and-objects",)),
+                        ("**", ("bucket-and-objects",))):
+        assert scope(name, "secret-bucket") == alone, name
+        assert scope(name + "/*", "secret-bucket") == ("objects",), name
+        assert scope(name + "/reports/*", "secret-bucket") == ("objects-prefix",), name
+    assert scope("*", "secret-bucket") == ("bucket-and-objects",)
     # Controls: another bucket, another service, and a head that is not the whole ARN.
     for resource in ("arn:*:s3:::other-bucket/*", "arn:*:s3:::secret-bucket-2/*", "arn:*:s3:::secret/*",
                      f"arn:aws:iam::{ACCT}:role/secret-bucket", f"arn:aws:iam::{ACCT}:role/*",
                      "arn:aws:sqs:::secret-bucket/*", "arn:aws:sqs:::secret-bucket", "secret-bucket/*", "arn:*:s3:::/*",
                      "arn:aws:s3::secret-bucket/*", "/*", ""):
-        assert scope(resource, "secret-bucket") is None, resource
+        assert scope(resource, "secret-bucket") == (), resource
     # Through the collector: the grant gives the edge the written-out form gives, to that bucket only.
     finance = FINANCE.rsplit(":", 1)[1]
     store, _ = build(tmp_path, edit_iam=with_iam(users=[
@@ -672,3 +707,239 @@ def _at(data, where):
     for key in where:
         data = data[key]
     return data
+
+
+# --- 6. slice 8k: a wildcard in a Resource takes in the "/" --------------------------------------
+# IAM reads "*" in a Resource as any run of characters and "?" as any one, "/" included. A Resource
+# was split at its first "/" and the part before it held against the bucket's ARN, so a wildcard in
+# or after the name was read as stopping at the "/": a grant read as narrower than it is.
+
+B, BO, O, OP = "bucket", "bucket-and-objects", "objects", "objects-prefix"
+APP = "arn:aws:s3:::app"
+# (Resource, bucket name, the scopes at which the one reaches the other)
+REACH = (
+    (APP, "app", (B,)), (APP + "/*", "app", (O,)), (APP + "/reports/*", "app", (OP,)), (APP + "/*.csv", "app", (OP,)),
+    # A wildcard after the name takes in the "/" and the key: the bucket and every object of it.
+    (APP + "*", "app", (BO,)), (APP + "*", "apple", (BO,)), (APP + "*", "ap", ()), ("arn:aws:s3:::*", "app", (BO,)),
+    (APP + "?", "app", ()), (APP + "?", "apps", (B,)), (APP + "?x", "app", (OP,)), (APP + "?x", "appx", ()),
+    ("arn:aws:s3:::a*p", "app", (B, OP)), ("arn:aws:s3:::a*p", "apq", (OP,)), ("arn:aws:s3:::a*p", "bpp", ()),
+    # A wildcard before a "/" reaches into the key of a bucket the part before the "/" does not name.
+    ("arn:aws:s3:::*/*", "app", (O,)), ("arn:aws:s3:::*-logs/*", "app", (OP,)), ("arn:aws:s3:::*-logs/*", "app-logs", (O,)),
+    ("arn:aws:s3:::app-*.csv", "app-data", (OP,)), ("arn:aws:s3:::app-*.csv", "app", ()),
+    ("arn:aws:s3:::ap?/x", "app", (OP,)), ("arn:aws:s3:::ap?/x", "ap", (OP,)), ("arn:aws:s3:::ap?/x", "a", ()),
+    # Every object or only some: what is left of the pattern after the bucket and the "/".
+    (APP + "/", "app", ()), (APP + "/?", "app", (OP,)), (APP + "/?*", "app", (O,)), (APP + "/*?", "app", (O,)),
+    (APP + "/??*", "app", (OP,)), (APP + "*??", "app", (O,)), (APP + "*?*?", "app", (O,)), (APP + "*?*?*", "app", (O,)),
+    (APP + "/a*", "app", (OP,)),
+    (APP + "/**", "app", (O,)), (APP + "/*/*", "app", (OP,)), (APP + "/a:b", "app", (OP,)), (APP + "/*:*", "app", (OP,)),
+    # Another bucket, another letter case, another service.
+    ("arn:aws:s3:::appx", "app", ()), ("arn:aws:s3:::appx/*", "app", ()), ("arn:aws:s3:::APP/*", "app", ()),
+    ("arn:AWS:s3:::app/*", "app", ()), ("ARN:aws:S3:::app", "app", ()),
+    ("arn:aws:sqs:::app", "app", ()), ("arn:aws:sqs:::app*", "app", ()), ("arn:aws:sqs:::*", "app", ()),
+    ("arn:aws:s3-object-lambda:::app/*", "app", ()), ("arn:aws:s3-object-lambda:us-east-1:111122223333:accesspoint/app", "app", ()),
+    ("arn:aws:s3:us-east-1::app", "app", ()), ("arn:aws:s3::111122223333:app", "app", ()), ("arn:aws:s3::app", "app", ()),
+    # A wildcard in a field before the name stays in its field: it reaches the bucket named, and no key.
+    ("arn:*:s3:::app/*", "app", (O,)), ("arn:aws:s3:*:*:app*", "app", (BO,)), ("arn:*:s3:::app", "app", (B,)),
+    ("arn:*:s3:::other/*", "app", ()), ("arn:*:sqs:::app/*", "app", ()), ("arn:*:*:*:*:*", "app", (BO,)),
+    ("arn:*:s3:::app/a:b", "app", (OP,)), ("arn:*:s3:::app/a:b", "other", ()),
+    ("arn:aws:s?:::app", "app", (B,)), ("arn:aws:s3*:::app", "app", (B,)), ("arn:aws:*3:::app/*", "app", (O,)),
+    # A Resource of fewer fields has none to hold it to, so it is matched whole, as a string.
+    ("*", "app", (BO,)), ("*", "odd\nname", (BO,)), ("**", "app", (BO,)), ("*??", "app", (BO,)), ("*app", "app", (B, OP)),
+    ("*:app", "app", (B, OP)), ("*/x", "app", (OP,)), ("arn:aws:s3*", "app", (BO,)), ("arn:aws:s3::*", "app", (BO,)),
+    ("arn:aws:sqs*", "app", ()), ("app", "app", ()), ("app/*", "app", ()), ("", "app", ()),
+    # So a wildcard at its start takes in the bucket and part of a key, whatever it names after that,
+    ("*other/*", "app", (OP,)), ("*:sqs:::app/*", "app", (OP,)), ("*:sqs:::app/*", "other", (OP,)),
+    # until it holds five ":", which make it a Resource of six fields whose first is not "arn".
+    ("*app/a:b:c:d:e", "app", (OP,)), ("*app/a:b:c:d:e:f", "app", ()),
+)
+
+
+def test_resource_pattern_reaches_a_bucket_and_its_objects_as_iam_reads_its_wildcards():
+    for resource, bucket, reach in REACH:
+        assert policy._bucket_scope(resource, bucket) == reach, (resource, bucket)
+    # Each answer the code can give is in the table, and so is no reach at all.
+    assert {reach for _, _, reach in REACH} == {(), (B,), (O,), (OP,), (BO,), (B, OP)}
+
+
+def grant(resource, action="s3:GetObject"):
+    return [("inline:p", {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": action, "Resource": resource}]})]
+
+
+def reached(resource, buckets=("app", "app-logs", "other")):
+    return {b: g["scopes"] for b, g in policy.resolve(grant(resource), list(buckets))[0].items()}
+
+
+def test_wildcard_in_or_after_a_bucket_name_reaches_the_objects_it_takes_in(tmp_path):
+    # The three readings that were too narrow, each with the Resource it was read as beside it.
+    # "arn:aws:s3:::*" was read as every bucket and no object.
+    assert reached("arn:aws:s3:::*") == {"app": [BO], "app-logs": [BO], "other": [BO]}
+    # "*-logs/*" was read as reaching no bucket but one named so; it reaches app/x-logs/y.
+    assert reached("arn:aws:s3:::*-logs/*") == {"app": [OP], "app-logs": [O], "other": [OP]}
+    # "app*" was read as the bucket alone; it reaches every object of app, and of app-logs.
+    assert reached("arn:aws:s3:::app*") == {"app": [BO], "app-logs": [BO]}
+    # Controls: the same three with no wildcard to take in the "/" are read as before.
+    assert reached("arn:aws:s3:::app") == {"app": [B]}
+    assert reached("arn:aws:s3:::app-logs/*") == {"app-logs": [O]}
+    assert reached("arn:aws:s3:::app/x") == {"app": [OP]}
+    # A Resource that reaches the bucket and only some of its objects says both.
+    assert reached("arn:aws:s3:::a*p") == {"app": [B, OP], "app-logs": [OP]}
+    assert reached(["arn:aws:s3:::other", "arn:aws:s3:::a*p", "arn:aws:s3:::app/*"]) == {
+        "app": [B, O, OP], "app-logs": [OP], "other": [B]}
+
+    # Through the collector, to the edge that carries the scopes and the finding that rests on the edge.
+    # example-*.csv names no bucket, and reaches example-finance-records/q3.csv.
+    def csv(pattern):
+        def apply(data):
+            role_entry(data, "sentinel-agent")["RolePolicyList"].append({"PolicyName": "csv-read", "PolicyDocument": read(pattern)})
+            with_iam(users=[user("every-bucket", inline={"read": read("arn:aws:s3:::*")}),
+                            user("by-prefix", inline={"read": read("arn:aws:s3:::example-fin*")}),
+                            user("by-name", inline={"read": read("arn:aws:s3:::example-finance-records")})])(data)
+        return apply
+
+    store, _ = build(tmp_path, iam="aws/iam.json", edit_iam=csv("arn:aws:s3:::example-*.csv"))
+    edges = {e["dst"]: e["attrs"] for e in store.edges(ROLE, "has_permission")}
+    assert {dst: a["scopes"] for dst, a in edges.items()} == {
+        KB: [B, O, OP], FINANCE: [OP], "aws:s3_bucket:arn:aws:s3:::example-web-assets": [OP]}
+    assert edges[FINANCE]["resources"] == ["arn:aws:s3:::example-*.csv"] and edges[FINANCE]["policies"] == ["inline:csv-read"]
+    found = store.findings(status="open", rule_id="PATH-AI-001")
+    assert len(found) == 1 and found[0]["path"][-2:] == [ROLE, FINANCE]
+    assert sorted(scopes(store, "every-bucket").values()) == [[BO]] * 3
+    assert scopes(store, "by-prefix") == {FINANCE: [BO]} and scopes(store, "by-name") == {FINANCE: [B]}
+    # Control: the same policy for files of buckets named otherwise gives no edge and no finding.
+    (tmp_path / "control").mkdir()
+    store, _ = build(tmp_path / "control", iam="aws/iam.json", edit_iam=csv("arn:aws:s3:::sample-*.csv"))
+    assert {e["dst"]: e["attrs"]["scopes"] for e in store.edges(ROLE, "has_permission")} == {KB: [B, O]}
+    assert store.findings(rule_id="PATH-AI-001") == []
+
+
+def every_key(resource, bucket, keys):
+    """(the bucket, every object, some object): the answer by trying the bucket's ARN and each
+    key in turn, with the regular expression slice 8a's matcher replaced."""
+    fields = resource.split(":", 5)
+    name = policy.S3_PREFIX + bucket
+    if len(fields) == 6:
+        if not all(reference(f, part, False) for f, part in zip(fields, ("arn", "aws", "s3", "", ""))):
+            return False, False, False
+        resource, name = fields[5], bucket
+    rx = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in resource))
+    hits = sum(rx.fullmatch(f"{name}/{key}") is not None for key in keys)
+    return rx.fullmatch(name) is not None, hits == len(keys), hits > 0
+
+
+def test_scopes_of_random_short_resources_are_those_found_by_trying_every_key():
+    rng = random.Random(20261210)
+    # Every key of up to five characters: one the patterns name, the "/", the ":" and one they do
+    # not name. No pattern here leaves more than four characters for the key, so a key it matches
+    # at all is among them, and one of five characters no pattern names is matched only by a "*".
+    keys = ["".join(k) for n in range(1, 6) for k in itertools.product("a/:z", repeat=n)]
+    heads = ("arn:aws:s3:::", "arn:aws:s3:::", "arn:aws:s3:::", "arn:*:s3:::", "arn:aws:s?:*:*:", "arn:aws:sqs:::",
+             "arn:aws:s3::", "arn:aws:s3*", "*:", "*", "")
+    seen = {}
+    for _ in range(600):
+        bucket = rng.choice(("a", "aa"))
+        tail = "".join(rng.choice("aa/:**??") for _ in range(rng.randrange(0, 5)))
+        if rng.random() < 0.6:
+            tail = (bucket + tail)[:4]
+        resource = rng.choice(heads) + tail
+        whole, every, some = every_key(resource, bucket, keys)
+        want = (BO,) if whole and every else ((B,) if whole else ()) + ((O,) if every else (OP,) if some else ())
+        assert policy._bucket_scope(resource, bucket) == want, (resource, bucket)
+        seen[want] = seen.get(want, 0) + 1
+    # Every answer was compared, each more than a few times.
+    assert set(seen) == {(), (B,), (O,), (OP,), (BO,), (B, OP)} and min(seen.values()) >= 15, seen
+
+
+# What the unchanged resolver (dc05394) gave for every principal of every AWS IAM fixture, on the
+# three buckets of the fixtures: printed by it, not written by hand.
+SCOPES_BEFORE = {
+    'chain/aws/iam-trust-unread.json:role/deployer': {"example-agent-kb": ["bucket-and-objects"], "example-finance-records": ["bucket-and-objects"], "example-web-assets": ["bucket-and-objects"]},
+    'chain/aws/iam-trust-unread.json:role/finance-reports': {"example-finance-records": ["bucket", "objects", "objects-prefix"]},
+    'chain/aws/iam-trust-unread.json:role/sentinel-agent': {"example-agent-kb": ["bucket", "objects"], "example-finance-records": ["objects"], "example-web-assets": ["objects"]},
+    'chain/aws/iam-wide.json:role/deployer': {"example-agent-kb": ["bucket-and-objects"], "example-finance-records": ["bucket-and-objects"], "example-web-assets": ["bucket-and-objects"]},
+    'chain/aws/iam-wide.json:role/finance-reports': {"example-finance-records": ["bucket", "objects", "objects-prefix"]},
+    'chain/aws/iam-wide.json:role/sentinel-agent': {"example-agent-kb": ["bucket", "objects"], "example-finance-records": ["objects"], "example-web-assets": ["objects"]},
+    'chain/aws/iam.json:role/deployer': {"example-agent-kb": ["bucket-and-objects"], "example-finance-records": ["bucket-and-objects"], "example-web-assets": ["bucket-and-objects"]},
+    'chain/aws/iam.json:role/finance-reports': {"example-finance-records": ["bucket", "objects", "objects-prefix"]},
+    'chain/aws/iam.json:role/sentinel-agent': {"example-agent-kb": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/docs-preview': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/infra-deploy': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/org-assets': {"example-web-assets": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/payments-deploy': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/payments-release': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam-trust-unread.json:role/web-deploy': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam.json:role/docs-preview': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam.json:role/infra-deploy': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam.json:role/org-assets': {"example-web-assets": ["bucket", "objects"]},
+    'oidc/iam.json:role/payments-deploy': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam.json:role/payments-release': {"example-finance-records": ["bucket", "objects"]},
+    'oidc/iam.json:role/web-deploy': {"example-finance-records": ["bucket", "objects"]},
+}
+
+# The same for every Resource written anywhere in the fixtures, the feed's policy documents
+# included, on each of the three buckets in turn: what the unchanged _bucket_scope gave.
+RESOURCES_BEFORE = {
+    '*': ('bucket-and-objects', 'bucket-and-objects', 'bucket-and-objects'),
+    'arn:aws:iam::111122223333:role/sentinel-agent': (None, None, None),
+    'arn:aws:s3:::example-*/*': ('objects', 'objects', 'objects'),
+    'arn:aws:s3:::example-agent-kb': ('bucket', None, None),
+    'arn:aws:s3:::example-agent-kb/*': ('objects', None, None),
+    'arn:aws:s3:::example-finance-records': (None, 'bucket', None),
+    'arn:aws:s3:::example-finance-records/*': (None, 'objects', None),
+    'arn:aws:s3:::example-finance-records/exports/*': (None, 'objects-prefix', None),
+    'arn:aws:s3:::example-web-assets': (None, None, 'bucket'),
+    'arn:aws:s3:::example-web-assets/*': (None, None, 'objects'),
+}
+
+
+def resources_in(value):
+    """Every Resource in a parsed fixture, and in a policy document it holds as a string."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key == "Resource":
+                yield from ([inner] if isinstance(inner, str) else inner)
+            yield from resources_in(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from resources_in(inner)
+    elif isinstance(value, str) and '"Resource"' in value:
+        yield from resources_in(json.loads(value))
+
+
+def test_every_scope_the_fixtures_produce_is_what_it_was_before_slice_8k():
+    root = FX.parent
+    buckets = sorted(b["Name"] for b in json.loads((FX / "aws/s3-buckets.json").read_text())["Buckets"])
+    assert buckets == ["example-agent-kb", "example-finance-records", "example-web-assets"]
+    files, now = [], {}
+    for path in sorted(root.rglob("*.json")):
+        data = json.loads(path.read_text())
+        if not (isinstance(data, dict) and "RoleDetailList" in data):
+            continue
+        files.append(str(path.relative_to(root)))
+        managed = {p["Arn"]: next(v["Document"] for v in p["PolicyVersionList"] if v["IsDefaultVersion"])
+                   for p in data.get("Policies", [])}
+        groups = {g["GroupName"]: g for g in data.get("GroupDetailList", [])}
+        for kind, name, inline in (("role", "RoleName", "RolePolicyList"), ("user", "UserName", "UserPolicyList")):
+            for entry in data.get(f"{kind.capitalize()}DetailList", []):
+                holders = [(entry, inline)] + [(groups[g], "GroupPolicyList") for g in entry.get("GroupList", [])]
+                pols = [(f"{n}:inline:{p['PolicyName']}", p["PolicyDocument"])
+                        for n, (holder, key) in enumerate(holders) for p in holder.get(key, [])]
+                pols += [(f"{n}:{a['PolicyArn']}", managed.get(a["PolicyArn"]))
+                         for n, (holder, _) in enumerate(holders) for a in holder.get("AttachedManagedPolicies", [])]
+                grants = policy.resolve(pols, buckets)[0]
+                now[f"{files[-1]}:{kind}/{entry[name]}"] = {b: g["scopes"] for b, g in grants.items()}
+    assert files == ["chain/aws/iam-trust-unread.json", "chain/aws/iam-wide.json", "chain/aws/iam.json",
+                     "oidc/iam-trust-unread.json", "oidc/iam.json"]
+    assert now == SCOPES_BEFORE
+    written, in_feed = set(), set()
+    for path in sorted(p for p in root.rglob("*") if p.suffix in (".json", ".ndjson")):
+        for text in (path.read_text().splitlines() if path.suffix == ".ndjson" else [path.read_text()]):
+            found = set(resources_in(json.loads(text))) if text.strip() else set()
+            written |= found
+            in_feed |= found if path.suffix == ".ndjson" else set()
+    assert in_feed == {"arn:aws:s3:::example-*/*"} and written == set(RESOURCES_BEFORE)
+    for resource, before in RESOURCES_BEFORE.items():
+        assert tuple(policy._bucket_scope(resource, b) for b in buckets) == tuple((b,) if b else () for b in before), resource
+    # Control: the comparison is of real answers, and a wider reading of one Resource would show in it.
+    assert sum(map(len, now.values())) == 31 and {s for g in now.values() for v in g.values() for s in v} == {B, BO, O, OP}
+    wide = policy.resolve(grant("arn:aws:s3:::example-finance-records*"), buckets)[0]
+    assert {b: g["scopes"] for b, g in wide.items()} == {"example-finance-records": [BO]} != now["chain/aws/iam.json:role/finance-reports"]

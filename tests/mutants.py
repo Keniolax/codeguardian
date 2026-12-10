@@ -5236,18 +5236,19 @@ MUTANTS += [
      '                    nxt[i + 1] = nxt[i + 1] or c != "\\n"\n', [HT(H_TABLE), HT(H_RANDOM), HT(H_BOUND)]),
     ("actions matched with letter case", POL, "    return _glob(pattern, action, True)",
      "    return _glob(pattern, action, False)", [HT(H_TABLE)]),
-    ("a bucket matched without letter case", POL, "_glob(head, S3_PREFIX + bucket, False)",
-     "_glob(head, S3_PREFIX + bucket, True)", [HT(H_TABLE)]),
+    # Since slice 8k the name is held against the Resource in _bucket_scope's own lines.
+    ("a bucket matched without letter case", POL, "    whole = _glob(resource, name, False)\n",
+     "    whole = _glob(resource, name, True)\n", [HT(H_TABLE)]),
     ("a service-account subject matched without letter case", POL, "_glob(value, sub, False)",
      "_glob(value, sub, True)", [HT(H_TABLE)]),
     # The Resource of a statement.
-    ("a Resource that does not start with the S3 prefix matched whole, key and all", POL,
-     '    head, slash, key = resource.partition("/")\n',
-     '    head, slash, key = resource.partition("/") if resource.startswith(S3_PREFIX) else (resource, "", "")\n',
-     [HT(H_SCOPE)]),
+    # Since slice 8k a Resource is read by its fields, not split at its first "/": these two are
+    # the same faults in the lines that replaced the ones they were written for.
+    ("a Resource with a wildcard in a field before the name matched whole, key and all", POL,
+     "    if len(fields) == 6:\n", "    if False:\n", [HT(H_SCOPE)]),
     ("only the last field of a Resource matched, so one of another service reaches the bucket", POL,
-     "    if not _glob(head, S3_PREFIX + bucket, False):", '    if not _glob(head.rsplit(":", 1)[-1], bucket, False):',
-     [HT(H_SCOPE)]),
+     "            return ()\n        resource, name = fields[5], bucket\n",
+     "            pass\n        resource, name = fields[5], bucket\n", [HT(H_SCOPE)]),
     # A feed record that cannot be read.
     ("a record with a field of the wrong type stops watch", EVENTS,
      "    except (AttributeError, KeyError, TypeError, ValueError) as exc:",
@@ -5945,6 +5946,73 @@ MUTANTS += [
      "received_at, content, TOOL_VERSION_NOT_KNOWN))", [VT(SV_ROW)]),
     ("the tool's version is the words for not known", SCHEMA, 'TOOL_VERSION = "0.1.0"\n',
      'TOOL_VERSION = "not known"\n', [VT(SV_ROW)]),
+]
+
+# Slice 8k: a wildcard in a Resource takes in the "/", so the Resource is held against the bucket's
+# ARN and against the ARN of each of its objects.
+W_TABLE = "test_resource_pattern_reaches_a_bucket_and_its_objects_as_iam_reads_its_wildcards"
+W_FAULT = "test_wildcard_in_or_after_a_bucket_name_reaches_the_objects_it_takes_in"
+W_ORACLE = "test_scopes_of_random_short_resources_are_those_found_by_trying_every_key"
+W_FIXTURES = "test_every_scope_the_fixtures_produce_is_what_it_was_before_slice_8k"
+W_WHOLE = "    whole = _glob(resource, name, False)\n"
+W_SOME = "    some = any(i < n for i in places)\n"
+W_HELD = "    held = [i for i in places if wild <= i <= star]\n"
+W_EVERY = '    every = bool(held) and all(n - k in places for k in range(1, resource.count("?", max(held))))\n'
+W_PLACES = '    _scan(resource, name + "/", False, places)\n'
+W_FIELDS = '        if not all(_glob(field, part, False) for field, part in zip(fields, S3_PREFIX.split(":")[:5])):\n'
+W_LAST = "        resource, name = fields[5], bucket\n"
+
+MUTANTS += [
+    # The three answers: the bucket, every object, some object.
+    ("the bucket's own ARN is not held against the Resource", POL, W_WHOLE, "    whole = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES), HT(H_SCOPE)]),
+    ("every object read as some", POL, W_EVERY, "    every = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("some objects read as none", POL, W_SOME, "    some = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("the bucket and every object given as two scopes", POL,
+     '    if whole and every:\n        return ("bucket-and-objects",)\n    return', "    return",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(H_SCOPE)]),
+    ('the shortcut for "*" gone, so it reaches a bucket only if the name has no line break', POL,
+     '    if resource == "*":\n        return ("bucket-and-objects",)\n', "", [HT(W_TABLE)]),
+    # The wildcards and the "/".
+    ('a * does not take a "/"', POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     '                    nxt[i] = nxt[i] or c not in "\\n/"\n', [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE)]),
+    ('a ? does not take a "/"', POL, '(p == "?" and c != "\\n")', '(p == "?" and c not in "\\n/")',
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    # Some object: what is left of the pattern after the bucket and the "/".
+    ("a key of no character counted as an object", POL, W_SOME, "    some = bool(places)\n", [HT(W_TABLE), HT(W_ORACLE)]),
+    ("every place of the pattern taken as open after the bucket", POL,
+     "        places.update(i for i in range(n + 1) if at[i])\n", "        places.update(range(n + 1))\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("the key matched without letter case", POL, W_PLACES, W_PLACES.replace("False", "True"), [HT(W_TABLE), HT(H_TABLE)]),
+    # Every object.
+    ("every object, from a place where part of a key is still named", POL, W_HELD,
+     "    held = [i for i in places if i <= star]\n", [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("every object, from a place with no * left", POL, W_HELD, "    held = [i for i in places if wild <= i]\n",
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    ("a key shorter than the ? left taken as matched", POL, W_EVERY, "    every = bool(held)\n", [HT(W_TABLE)]),
+    ("a key shorter than the ? left never matched by ? alone", POL, W_EVERY, W_EVERY.replace("n - k in places", "False"),
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    ("the ? left counted from the first place that holds, not the last", POL, W_EVERY,
+     W_EVERY.replace("max(held)", "min(held)"), [HT(W_TABLE)]),
+    # The fields before the name.
+    ("a Resource of another service reaches the bucket", POL, W_FIELDS, W_FIELDS.replace("zip(fields,", "zip(fields[:2],"),
+     [HT(W_TABLE), HT(W_ORACLE), HT(H_SCOPE)]),
+    ("a field before the name matched without letter case", POL, W_FIELDS,
+     W_FIELDS.replace("_glob(field, part, False)", "_glob(field, part, True)"), [HT(W_TABLE)]),
+    ('a ":" in a key counted as the end of a field', POL, '    fields = resource.split(":", 5)\n',
+     '    fields = resource.split(":")\n', [HT(W_TABLE)]),
+    ("a Resource of fewer fields reaches nothing", POL, W_LAST, W_LAST + "    else:\n        return ()\n",
+     [HT(W_TABLE), HT(W_ORACLE), HT(H_SCOPE), HT(H_BOUND)]),
+    # What resolve keeps.
+    ("only the first scope of a Resource kept", POL, '                    g["scopes"].update(scope)\n',
+     '                    g["scopes"].add(scope[0])\n', [HT(W_FAULT)]),
+    ("a bucket the Resource does not reach given a grant of no scope", POL,
+     "                    if not scope:\n", "                    if scope is None:\n", [HT(W_FAULT), HT(W_FIXTURES)]),
+    # The cost.
+    ("each place found by a scan of its own from the start of the pattern", POL, W_PLACES,
+     '    places.update(i for i in range(n + 1) if _scan(resource[:i], name + "/", False)[0])\n', [HT(H_BOUND)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
