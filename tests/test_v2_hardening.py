@@ -50,6 +50,10 @@ DECIDED = (
     ("S3:getobject", "s3:GetObject", True, True), ("S3:getobject", "s3:GetObject", False, False),
     ("s3:GET*", "s3:getObject", True, True), ("s3:GET*", "s3:getObject", False, False),
     ("A?c", "abC", True, True), ("A?c", "abC", False, False),
+    # Two letters whose case partner the old expression found by one side only: a long s, whose
+    # upper case is S, and the Kelvin sign, whose lower case is k.
+    ("\u017f3:GetObject", "s3:GetObject", True, True), ("\u017f3:GetObject", "s3:GetObject", False, False),
+    ("\u212aMS:Decrypt", "kms:Decrypt", True, True), ("\u212aMS:Decrypt", "kms:Decrypt", False, False),
 )
 
 
@@ -66,6 +70,9 @@ def test_wildcard_matcher_decides_every_listed_case_as_the_regex_it_replaced_did
     assert policy._bucket_scope("arn:aws:s3:::secret-*", "Secret-bucket") is None
     assert policy.trusts_service_account(["StringLike:system:serviceaccount:agents:*"], "agents", "reader")
     assert not policy.trusts_service_account(["StringLike:system:serviceaccount:Agents:*"], "agents", "reader")
+    # A StringLike value matches the whole subject: one that names a shorter account is not a prefix.
+    assert policy.trusts_service_account(["StringLike:system:serviceaccount:agents:read?r"], "agents", "reader")
+    assert not policy.trusts_service_account(["StringLike:system:serviceaccount:agents:read"], "agents", "reader")
     # StringEquals reads a wildcard as itself, as before.
     assert not policy.trusts_service_account(["StringEquals:system:serviceaccount:agents:*"], "agents", "reader")
 
@@ -98,6 +105,9 @@ def test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps():
         # One pass: at most one step for each place in the pattern, for each character and once
         # before the first. The regex took three times longer for each "*?" (447 ms at ten).
         assert not found and steps <= len(pattern) * (len(text) + 1), (stars, steps)
+        # Every place of the pattern stays open to the end here, so the scan takes the whole bound:
+        # 2,511 steps for forty pairs. A count that stopped counting would pass the line above.
+        assert steps == len(pattern) * (len(text) + 1), (stars, steps)
         assert policy._scan(pattern, text, True) == (False, steps)
     # Control: the same wildcards with an end the text has do match, at the same cost.
     found, steps = policy._scan("*?" * 10 + "a", text, False)
@@ -440,3 +450,88 @@ def test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members
     again(tmp_path, pipe, lambda data: (first(data), data.update(GroupDetailList=[])))
     assert store.entity(gid("admins")) is None and store.entity(uid("alice")) is not None
     assert flagged(store, "POST-IAM-004") == [] and flagged(store, "POST-IAM-005") == [uid("alice")]
+
+
+# --- 6. a field of the wrong type in an export file ----------------------------------------------
+# Found by the review of this slice, older than it: each of these stopped ingest half-way with a
+# traceback, and the source was not marked failed, as a file that cannot be read did (part 4).
+
+# case: (option, fixture, where in the file, a value of the wrong type there, words of the refusal)
+WRONG_TYPE = {
+    "aws-policy-version": ("--aws-iam", "chain/aws/iam-wide.json", ("Policies", 0, "PolicyVersionList", 0), None,
+                           "an entry of PolicyVersionList is not an object"),
+    "aws-tags": ("--aws-iam", "chain/aws/iam-wide.json", ("RoleDetailList", 0, "Tags"), 1.5, "Tags is not a list"),
+    "k8s-containers": ("--k8s", "chain/k8s/state.json", ("items", 4, "spec", "containers"), 1.5,
+                       "has containers that are not a list"),
+    "k8s-container": ("--k8s", "chain/k8s/state.json", ("items", 4, "spec", "containers", 0), "sentinel-agent",
+                      "has a container that is not an object"),
+    "k8s-security-context": ("--k8s", "chain/k8s/state.json", ("items", 7, "spec", "containers", 0, "securityContext"),
+                             "privileged", "has a bad securityContext"),
+    "k8s-ports": ("--k8s", "chain/k8s/state.json", ("items", 4, "spec", "containers", 0, "ports"), 8080,
+                  "has container ports that are not a list"),
+    "k8s-status": ("--k8s", "chain/k8s/state.json", ("items", 8, "status"), "ready", "has a bad status"),
+    "k8s-load-balancer": ("--k8s", "chain/k8s/state.json", ("items", 8, "status", "loadBalancer"), "203.0.113.10",
+                          "has a bad status.loadBalancer"),
+    "k8s-selector": ("--k8s", "chain/k8s/state.json", ("items", 8, "spec", "selector"), ["app=sentinel-agent"],
+                     "has a bad selector"),
+    "k8s-source-ranges": ("--k8s", "chain/k8s/state.json", ("items", 8, "spec", "loadBalancerSourceRanges"), 1.5,
+                          "has loadBalancerSourceRanges that are not a list"),
+    "github-listing": ("--github", "github/export.json", ("listing",), ["organization"], "listing must be one of"),
+    "entra-member-type": ("--entra", "entra/export.json", ("groups", 0, "members", 0, "@odata.type"),
+                          ["#microsoft.graph.user"], "an entry has an @odata.type that is not text"),
+    "entra-owner-type": ("--entra", "entra/export.json", ("applications", 0, "owners", 0, "@odata.type"),
+                         {"type": "#microsoft.graph.user"}, "an entry has an @odata.type that is not text"),
+}
+SOURCE_OF = {"--aws-iam": "aws.state", "--k8s": "k8s.state", "--github": "github.state", "--entra": "entra.state"}
+
+
+def with_value(data, where, value):
+    data = copy.deepcopy(data)
+    place = data
+    for key in where[:-1]:
+        place = place[key]
+    place[where[-1]] = value
+    return data
+
+
+def ingest_file(db, option, data, at, path, capsys):
+    path.write_text(json.dumps(data))
+    args = [option, str(path)]
+    if option == "--aws-iam":
+        args += ["--aws-buckets", str(FX / "aws/s3-buckets.json"), "--aws-tags", str(FX / "aws/s3-tags.json")]
+    capsys.readouterr()
+    code = cli(["ingest", "--db", str(db), "--now", NOW, "--at", at, *args])
+    return code, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("case", sorted(WRONG_TYPE))
+def test_export_file_with_a_field_of_the_wrong_type_fails_its_source_and_ingest_exits_2(tmp_path, capsys, case):
+    option, rel, where, value, words = WRONG_TYPE[case]
+    data = json.loads((FX.parent / rel).read_text())
+    db = tmp_path / "m.db"
+    assert ingest_file(db, option, data, SNAPSHOT_AT, tmp_path / "first.json", capsys)[0] == 0
+    before = model_state(db)
+    assert before[0] and Store(str(db)).source(SOURCE_OF[option])["status"] == "ok"
+    code, err = ingest_file(db, option, with_value(data, where, value), LATER, tmp_path / "bad.json", capsys)
+    assert code == 2 and "Traceback" not in err, err
+    assert err.count("collector failed: ") == 1 and words in err, err
+    assert Store(str(db)).source(SOURCE_OF[option])["status"] == "failed"
+    # Nothing was written or swept: a file that cannot be read whole is not an empty source.
+    assert model_state(db) == before
+    # Control: the same file with the value the fixture holds there is applied.
+    db2 = tmp_path / "control.db"
+    assert ingest_file(db2, option, data, SNAPSHOT_AT, tmp_path / "first.json", capsys)[0] == 0
+    good = with_value(data, where, GOOD[case] if case in GOOD else _at(data, where))
+    code, err = ingest_file(db2, option, good, LATER, tmp_path / "good.json", capsys)
+    assert code == 0 and "collector failed" not in err, err
+    assert Store(str(db2)).source(SOURCE_OF[option])["status"] == "ok"
+
+
+# The fixture holds no source ranges, so the control writes a list of one.
+GOOD = {"k8s-source-ranges": ["0.0.0.0/0"]}
+
+
+def _at(data, where):
+    for key in where:
+        data = data[key]
+    return data

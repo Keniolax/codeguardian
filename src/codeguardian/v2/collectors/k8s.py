@@ -42,7 +42,29 @@ def load(path):
         if item["kind"] in KINDS:
             need(isinstance(md.get("namespace"), str), "k8s", f"{item['kind']} {md['name']!r} lacks a namespace")
             need(isinstance(item.get("spec", {}), dict), "k8s", f"{item['kind']} {md['name']!r} has a bad spec")
+            _check_shape(item, f"{item['kind']} {md['name']!r}")
     return data
+
+
+def _check_shape(item, what):
+    """The parts of a pod or a Service that apply reads beyond its metadata. A value of the
+    wrong type there would stop the collector half-way, with no source marked failed, so
+    each refuses the snapshot instead."""
+    spec = item.get("spec") or {}
+    if item["kind"] == "Pod":
+        containers = spec.get("containers") or []
+        need(isinstance(containers, list), "k8s", f"{what} has containers that are not a list")
+        need(all(isinstance(c, dict) for c in containers), "k8s", f"{what} has a container that is not an object")
+        for c in containers:
+            need(isinstance(c.get("securityContext") or {}, dict), "k8s", f"{what} has a bad securityContext")
+            need(isinstance(c.get("ports") or [], list), "k8s", f"{what} has container ports that are not a list")
+    elif item["kind"] == "Service":
+        status = item.get("status") or {}
+        need(isinstance(status, dict), "k8s", f"{what} has a bad status")
+        need(isinstance(status.get("loadBalancer") or {}, dict), "k8s", f"{what} has a bad status.loadBalancer")
+        need(isinstance(spec.get("selector") or {}, dict), "k8s", f"{what} has a bad selector")
+        need(isinstance(spec.get("loadBalancerSourceRanges") or [], list), "k8s",
+             f"{what} has loadBalancerSourceRanges that are not a list")
 
 
 def _native(cluster, md):

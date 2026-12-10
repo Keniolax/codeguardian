@@ -160,6 +160,9 @@ def _strings(value):
 def _refs(items, what):
     need(isinstance(items, list) and all(isinstance(i, dict) and _guid(i.get("id")) for i in items), "entra",
          f"{what} must be a list of objects with an id of GUID form")
+    # apply looks the type up in a table, so a list or an object there would stop it half-way.
+    need(all(i.get("@odata.type") is None or isinstance(i["@odata.type"], str) for i in items), "entra",
+         f"{what}: an entry has an @odata.type that is not text")
 
 
 def load(path):

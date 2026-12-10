@@ -52,8 +52,8 @@ def decode_document(doc):
 def _check_entry(key, e, pol_key, arns):
     """The parts of one role, user or group entry that apply reads. An entry listed twice,
     or two inline policies of one name, would read as one, so the last would hide the
-    first; a policy entry or boundary that is not an object would stop the collector
-    half-way. Each refuses the snapshot instead."""
+    first; a policy entry or boundary that is not an object, or tags that are not a list,
+    would stop the collector half-way. Each refuses the snapshot instead."""
     arn = e["Arn"]
     need(arn not in arns, "aws iam", f"{key} lists {arn!r} twice")
     arns.add(arn)
@@ -64,6 +64,7 @@ def _check_entry(key, e, pol_key, arns):
     need(all(isinstance(p, dict) and isinstance(p.get("PolicyArn"), str) for p in e.get("AttachedManagedPolicies") or []),
          "aws iam", f"{arn!r}: an entry of AttachedManagedPolicies is not an object with a PolicyArn")
     need(isinstance(e.get("PermissionsBoundary") or {}, dict), "aws iam", f"{arn!r}: PermissionsBoundary is not an object")
+    need(isinstance(e.get("Tags") or [], list), "aws iam", f"{arn!r}: Tags is not a list")
 
 
 def load(iam_path, buckets_path, tags_path):
@@ -86,6 +87,8 @@ def load(iam_path, buckets_path, tags_path):
         need(isinstance(p, dict) and isinstance(p.get("Arn"), str) and isinstance(p.get("PolicyVersionList"), list),
              "aws iam", "a policy entry lacks Arn or PolicyVersionList")
         need(p["Arn"] not in policies, "aws iam", f"Policies lists {p['Arn']!r} twice")
+        need(all(isinstance(v, dict) for v in p["PolicyVersionList"]), "aws iam",
+             f"{p['Arn']!r}: an entry of PolicyVersionList is not an object")
         policies.add(p["Arn"])
     # AWS leaves out a user's or group's policy list when it is empty.
     for key, name_key, pol_key in (("UserDetailList", "UserName", "UserPolicyList"),

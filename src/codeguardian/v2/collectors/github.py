@@ -180,7 +180,8 @@ def load(path):
     acct = data.get("account")
     need(isinstance(acct, dict) and _str(acct.get("login")) and acct.get("type") in ACCOUNT_TYPES, "github",
          "the account needs a login and a type of User or Organization")
-    need(data.get("listing") in LISTINGS, "github", f"listing must be one of {sorted(LISTINGS)}")
+    need(isinstance(data.get("listing"), str) and data["listing"] in LISTINGS, "github",
+         f"listing must be one of {sorted(LISTINGS)}")
     # Only a user's own token can list its private repositories; an organisation's are listed
     # as far as the token can see them.
     need((data["listing"] == "organization") == (acct["type"] == "Organization"), "github",

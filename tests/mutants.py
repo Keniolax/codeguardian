@@ -5066,6 +5066,59 @@ MUTANTS += [
      [HT(H_USERS)]),
 ]
 
+
+# The review of slice 8a: a field of the wrong type in an export file fails its source.
+H_WRONG = "test_export_file_with_a_field_of_the_wrong_type_fails_its_source_and_ingest_exits_2"
+
+
+def HW(*cases):
+    return [HT(H_WRONG, c) for c in cases]
+
+
+MUTANTS += [
+    ("a policy version that is not an object stops ingest", AWS,
+     '        need(all(isinstance(v, dict) for v in p["PolicyVersionList"]), "aws iam",\n'
+     "             f\"{p['Arn']!r}: an entry of PolicyVersionList is not an object\")\n", "", HW("aws-policy-version")),
+    ("tags that are not a list stop ingest", AWS,
+     '    need(isinstance(e.get("Tags") or [], list), "aws iam", f"{arn!r}: Tags is not a list")\n', "",
+     HW("aws-tags")),
+    ("a pod's containers that are not a list stop ingest", K8S,
+     '        need(isinstance(containers, list), "k8s", f"{what} has containers that are not a list")\n', "",
+     HW("k8s-containers")),
+    ("a container that is not an object stops ingest", K8S,
+     '        need(all(isinstance(c, dict) for c in containers), "k8s", f"{what} has a container that is not an object")\n',
+     "", HW("k8s-container")),
+    ("a securityContext that is not an object stops ingest", K8S,
+     '            need(isinstance(c.get("securityContext") or {}, dict), "k8s", f"{what} has a bad securityContext")\n',
+     "", HW("k8s-security-context")),
+    ("container ports that are not a list stop ingest", K8S,
+     '            need(isinstance(c.get("ports") or [], list), "k8s", f"{what} has container ports that are not a list")\n',
+     "", HW("k8s-ports")),
+    ("a Service status that is not an object stops ingest", K8S,
+     '        need(isinstance(status, dict), "k8s", f"{what} has a bad status")\n', "", HW("k8s-status")),
+    ("a load balancer status that is not an object stops ingest", K8S,
+     '        need(isinstance(status.get("loadBalancer") or {}, dict), "k8s", f"{what} has a bad status.loadBalancer")\n',
+     "", HW("k8s-load-balancer")),
+    ("a selector that is not an object stops ingest", K8S,
+     '        need(isinstance(spec.get("selector") or {}, dict), "k8s", f"{what} has a bad selector")\n', "",
+     HW("k8s-selector")),
+    ("source ranges that are not a list stop ingest", K8S,
+     '        need(isinstance(spec.get("loadBalancerSourceRanges") or [], list), "k8s",\n'
+     '             f"{what} has loadBalancerSourceRanges that are not a list")\n', "", HW("k8s-source-ranges")),
+    ("a listing that is not text stops ingest", GHC, 'need(isinstance(data.get("listing"), str) and data["listing"] in LISTINGS',
+     'need(data.get("listing") in LISTINGS', HW("github-listing")),
+    ("letter case found by the lower case of each letter only", POL,
+     "(p.lower() == c.lower() or p.upper() == c.upper())", "(p.lower() == c.lower())", [HT(H_TABLE)]),
+    ("letter case found by the upper case of each letter only", POL,
+     "(p.lower() == c.lower() or p.upper() == c.upper())", "(p.upper() == c.upper())", [HT(H_TABLE)]),
+    ("the scan's steps not counted", POL, "            steps += 1\n", "", [HT(H_BOUND)]),
+    ("a StringLike subject matched as a prefix of the service account's", POL, "_glob(value, sub, False)",
+     '_glob(value + "*", sub, False)', [HT(H_TABLE)]),
+    ("a member or owner type that is not text stops ingest", ENC,
+     '    need(all(i.get("@odata.type") is None or isinstance(i["@odata.type"], str) for i in items), "entra",\n'
+     '         f"{what}: an entry has an @odata.type that is not text")\n', "", HW("entra-member-type", "entra-owner-type")),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
