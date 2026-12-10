@@ -300,6 +300,10 @@ def _ingest(a, store, pipe, clock):
             print(f"AWS export of account {term(m.get('account_id'))} taken at {m['exported_at']}")
             for bucket, code in sorted((m.get("not_evaluated") or {}).items()):
                 print(f"bucket {term(bucket)}: tags not read ({term(code)}); shown as not evaluated")
+        # The estate the manifest names, which the pipeline checks against the one the model holds.
+        # An AWS export of an account with no role, user, group or policy of its own names none.
+        named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
+        jobs[-1]["identities"] = {source: named if isinstance(named, str) else None}
     typed = {"aws": aws if all(aws) else None, "k8s": a.k8s, "ai": a.ai, "github": a.github, "entra": a.entra}
     if any(typed.values()):
         jobs.append({**typed, "at": a.at and _ts(a.at)})
@@ -312,9 +316,11 @@ def _ingest(a, store, pipe, clock):
             errors.append(str(exc))
             stale = stale or getattr(exc, "marked_stale", True)
             changes = getattr(exc, "changes", None) or {"opened": [], "resolved": [], "refused": [], "unchanged": [],
-                                                        "applied": []}
+                                                        "applied": [], "unchecked": []}
         opened, resolved = opened + len(changes["opened"]), resolved + len(changes["resolved"])
         refused += changes["refused"]
+        for name, line in changes["unchecked"]:  # the pipeline escaped and cut the name in the line
+            print(f"note: {name}: {line}")
         for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"] or n in changes["applied"]]:
             repeat = name in changes["unchanged"]
             if repeat:

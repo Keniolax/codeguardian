@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening or time-bounds files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds or estate files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -723,7 +723,7 @@ MUTANTS = [
      "        store.db.execute(\"UPDATE entities SET source='kept' WHERE id=?\", (gid,))",
      [T("test_next_snapshot_drops_a_bucket_and_a_group_and_moves_a_group", USERS)]),
     ("group names not checked as strings", AWS,
-     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "                ,",
+     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "               ,",
      [T("test_malformed_entry_refuses_the_snapshot_and_the_model_stands", USERS)]),
     ("user or group ARN not checked as a string", AWS,
      '            need(isinstance(e, dict) and isinstance(e.get(name_key), str) and isinstance(e.get("Arn"), str)',
@@ -5482,6 +5482,111 @@ MUTANTS += [
      "                if last is not None and at < last and not later_than_now(last, self.clock.now()):", [BT(TB_EARLY)]),
 ]
 
+
+# Slice 8c: one database holds one estate (tests/test_v2_estate.py).
+EST = "tests/test_v2_estate.py"
+SCHEMA = V2 + "schema.py"
+
+
+def ES(name, *cases):
+    return [f"{EST}::{name}[{c}]" for c in cases] or [f"{EST}::{name}"]
+
+
+ES_REFUSED = "test_newer_snapshot_of_another_estate_is_refused_with_exit_3_and_changes_nothing"
+ES_UNREAD = "test_snapshot_of_another_estate_is_refused_before_its_files_are_read"
+ES_CASE = "test_owner_or_tenant_in_another_letter_case_is_the_same_estate"
+ES_UNNAMED = "test_snapshot_that_names_no_estate_is_applied_with_a_line_that_it_was_not_checked"
+ES_NEXT = "test_model_that_holds_no_estate_takes_it_from_the_next_applied_snapshot_only"
+ES_HOSTILE = "test_hostile_estate_name_in_a_refused_manifest_forges_no_line_and_is_cut"
+ES_HELD = "test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_shown"
+ES_TWO = "test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_other"
+ES_KINDS = ("aws", "k8s", "github", "entra")
+ES_HOSTILE_CASES = ("k8s-cluster", "github-owner", "aws-account-id", "entra-tenant-id")
+ES_UNNAMED_CASES = ("aws-account-id-null", "aws-account-id-not-text", "aws-manifest-without-the-key",
+                    "aws-files-one-by-one", "k8s-file", "github-file", "entra-file")
+ES_NOT_CHECKED = "        if identity is None or held is None:\n            return None\n"
+ES_SKIP = "        loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]\n"
+ES_SET = "            if held is None and named is not None:\n"
+ES_GIVEN = "        identities = identities or {}\n"
+ES_SHOWN = "        if estate is not None:\n"
+ES_MORE = '        refused += changes["refused"]\n'
+MUTANTS += [
+    ("a snapshot of another estate is not refused", PL, ES_NOT_CHECKED, "        if True:\n            return None\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_UNREAD) + ES(ES_CASE, "k8s-cluster-is-not", "aws-account-is-compared-whole")
+     + ES(ES_NEXT) + ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD) + ES(ES_TWO)),
+    ("the files of another estate's snapshot are read, and applied, though it is listed as refused", PL, ES_SKIP,
+     "        loaders = list(loaders)\n", ES(ES_REFUSED, *ES_KINDS) + ES(ES_UNREAD)),
+    ("ingest does not pass on the cluster a k8s manifest names", CLI, '{"k8s": "cluster", ', '{"k8s": "none", ',
+     ES(ES_REFUSED, "k8s") + ES(ES_CASE, "k8s-cluster-is-not") + ES(ES_HOSTILE, "k8s-cluster")),
+    ("ingest does not pass on the owner a GitHub manifest names", CLI, ' "github": "owner", ', ' "github": "none", ',
+     ES(ES_REFUSED, "github") + ES(ES_CASE, "github-owner") + ES(ES_HOSTILE, "github-owner")),
+    ("ingest does not pass on the tenant an Entra ID manifest names", CLI, ' "entra": "tenant_id"}[kind]',
+     ' "entra": "none"}[kind]', ES(ES_REFUSED, "entra") + ES(ES_CASE, "entra-tenant") + ES(ES_HOSTILE, "entra-tenant-id")),
+    ("ingest does not pass on the account an AWS manifest names", CLI, ' "aws": "account_id", ', ' "aws": "none", ',
+     ES(ES_REFUSED, "aws") + ES(ES_CASE, "aws-account-is-compared-whole")
+     + ES(ES_HOSTILE, "aws-account-id")),
+    ("a GitHub owner is compared with regard to letter case", SCHEMA,
+     'ESTATE_ANY_CASE = ("github.state", "entra.state")', 'ESTATE_ANY_CASE = ("entra.state",)',
+     ES(ES_CASE, "github-owner")),
+    ("an Entra ID tenant is compared with regard to letter case", SCHEMA,
+     'ESTATE_ANY_CASE = ("github.state", "entra.state")', 'ESTATE_ANY_CASE = ("github.state",)',
+     ES(ES_CASE, "entra-tenant")),
+    ("the estate the model holds is compared as it is spelled, the snapshot's in small letters", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower() == held if",
+     ES(ES_CASE, "github-owner-held-in-capitals", "entra-tenant-held-in-capitals")),
+    ("the snapshot's estate is compared as it is spelled, the model's in small letters", PL,
+     "same = identity.lower() == held.lower() if", "same = identity == held.lower() if",
+     ES(ES_CASE, "github-owner", "entra-tenant")),
+    ("the estate is added after the full stop of a source line that ends in one", V2 + "render.py",
+     'lines[-1] = lines[-1].rstrip(".") + f"; holds', 'lines[-1] = lines[-1] + f"; holds', ES(ES_UNREAD)),
+    ("an older snapshot of another estate is read and journalled as older", PL, ES_SKIP,
+     ES_SKIP.replace("for e in estate}]", "for e in estate}\n                   or at < ((self.store.source(name)"
+                                          " or {}).get(\"last_success\") or \"\")]"),
+     ES(ES_REFUSED, *ES_KINDS)),
+    ("every kind of estate is compared without regard to letter case", PL,
+     "if source in ESTATE_ANY_CASE else identity == held", "if True else identity == held",
+     ES(ES_CASE, "k8s-cluster-is-not")),
+    ("an estate whose name starts with the one held counts as the same", PL,
+     "if source in ESTATE_ANY_CASE else identity == held",
+     "if source in ESTATE_ANY_CASE else identity.startswith(held)", ES(ES_CASE, "aws-account-is-compared-whole")),
+    ("a snapshot that names no estate is refused by a model that holds one", PL, ES_NOT_CHECKED,
+     "        if held is None:\n            return None\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
+    ("no line for an applied snapshot that names no estate", PL,
+     "            elif held is not None and named is None:\n", "            elif False:\n",
+     ES(ES_UNNAMED, *ES_UNNAMED_CASES) + ES(ES_HELD)),
+    ("ingest does not print the line of a snapshot that was not checked", CLI,
+     '            print(f"note: {name}: {line}")\n', "            pass\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
+    ("an account_id that is not text is taken as the estate", CLI,
+     "{source: named if isinstance(named, str) else None}", "{source: named}", ES(ES_UNNAMED, "aws-account-id-not-text")),
+    ("the model never takes an estate", PL, ES_SET, "            if False:\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_NEXT)),
+    ("a later snapshot replaces the estate the model holds with its own spelling", PL, ES_SET,
+     "            if named is not None:\n", ES(ES_CASE, "github-owner", "entra-tenant")),
+    ("the estate is set when a snapshot is given, before it is applied, refused or failed", PL, ES_GIVEN,
+     ES_GIVEN + "        for n, i in identities.items():\n"
+                '            if i is not None and self.store.setting(f"identity:{n}") is None:\n'
+                '                self.store.set_setting(f"identity:{n}", i)\n', ES(ES_NEXT)),
+    ("the refused snapshot's estate is not escaped or cut in the refusal", PL,
+     'f"is of {kind} {term(identity, ESTATE_LIMIT)}, but', 'f"is of {kind} {identity}, but',
+     ES(ES_HOSTILE, *ES_HOSTILE_CASES)),
+    ("the estate the model holds is not escaped or cut in the refusal", PL,
+     'f" {term(held, ESTATE_LIMIT)}; one database', 'f" {held}; one database', ES(ES_HELD)),
+    ("the estate the model holds is not escaped or cut in the line of a snapshot not checked", PL,
+     'this database holds, {term(held, ESTATE_LIMIT)}"', 'this database holds, {held}"', ES(ES_HELD)),
+    ("the estate the model holds is not escaped or cut in its source line", V2 + "render.py",
+     "{safe(estate, ESTATE_LIMIT)}.", "{estate}.", ES(ES_HELD)),
+    ("an estate's name is shown up to 5000 characters", SCHEMA, "ESTATE_LIMIT = 100\n", "ESTATE_LIMIT = 5000\n",
+     ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD)),
+    ("the source line never names the estate the model holds", V2 + "render.py", ES_SHOWN, "        if False:\n",
+     ES(ES_NEXT) + ES(ES_HELD)),
+    ("the source line of a model that holds no estate names one", V2 + "render.py", ES_SHOWN, "        if True:\n",
+     ES(ES_NEXT)),
+    ("one refusal for the estate stops the other collectors of the same pipeline call", PL, ES_SKIP,
+     "        loaders = [] if estate else loaders\n", ES(ES_TWO)),
+    ("ingest stops at the first export that is refused", CLI, ES_MORE,
+     ES_MORE + '        if changes["refused"]:\n            break\n', ES(ES_TWO)),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -5498,7 +5603,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -5506,7 +5611,7 @@ def chain_tests():
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5532,9 +5637,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5567,7 +5672,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening and time-bounds tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds and estate tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

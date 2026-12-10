@@ -11,6 +11,9 @@ Records arrive out of order, so each input is ordered by the time in its data:
   changes nothing, even one that was applied before a newer one came. The last one
   applied, sent again, is a no-op. Other content at the time of a snapshot already
   taken is refused and marked.
+- A snapshot whose export names another estate (AWS account, cluster, GitHub owner, Entra ID
+  tenant) than the one the model holds for its collector is refused before it is read, and
+  changes nothing: one model holds one estate.
 - An IAM change record older than the snapshot that last confirmed its role is history;
   one for a role the model does not hold yet waits for a snapshot that brings the role.
 - A detection that cannot be evaluated yet is held, and decided after the next snapshot.
@@ -41,7 +44,9 @@ from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
-from .schema import FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, finding_id, later_than_now, ts
+from .render import term
+from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, finding_id,
+                     later_than_now, ts)
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
@@ -81,14 +86,47 @@ class Pipeline:
 
     # --- snapshots -----------------------------------------------------------------------
 
-    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None):
+    def _other_estate(self, source, identity):
+        """Why a snapshot is of another estate than the one the model holds for its collector,
+        or None. A snapshot that names no estate, or a model that holds none, is not checked."""
+        held = self.store.setting(f"identity:{source}")
+        if identity is None or held is None:
+            return None
+        same = identity.lower() == held.lower() if source in ESTATE_ANY_CASE else identity == held
+        if same:
+            return None
+        kind = ESTATE[source]
+        return (f"is of {kind} {term(identity, ESTATE_LIMIT)}, but this database holds {kind}"
+                f" {term(held, ESTATE_LIMIT)}; one database holds one estate, so another estate goes into"
+                " another database file (--db)")
+
+    def _hold_estates(self, applied, identities):
+        """After snapshots were applied: the first one of a collector that names its estate sets
+        the one the model holds. Returns a line for each applied to a model that holds an estate
+        without naming one, so that nothing checked it."""
+        unchecked = []
+        for name in applied:
+            held, named = self.store.setting(f"identity:{name}"), identities.get(name)
+            if held is None and named is not None:
+                self.store.set_setting(f"identity:{name}", named)
+            elif held is not None and named is None:
+                unchecked.append((name, f"this snapshot names no {ESTATE[name]}, so it could not be checked against"
+                                        f" the {ESTATE[name]} this database holds, {term(held, ESTATE_LIMIT)}"))
+        return unchecked
+
+    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None, identities=None):
         """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github and entra
-        are paths.
+        are paths. identities = source -> the estate its export names, for the ones that name one.
+
+        A snapshot of another estate than the model holds is refused before its files are read,
+        so it changes nothing, whether or not they are whole: it is not journalled, and its
+        source is neither swept nor marked failed.
 
         A collector that fails is recorded as failed, so its facts read as stale, and the
         others still run. The errors are raised together at the end, with the changes on
         the exception. Returns opened and resolved finding IDs, and the sources whose
-        snapshot was refused (with the reason), was already applied, or was applied now.
+        snapshot was refused (with the reason), was already applied, or was applied now, and
+        of the applied ones those that no estate could be checked for (with a line).
         """
         at = ts(at) if at else self.clock.now()
         loaded, errors = {}, []
@@ -103,6 +141,10 @@ class Pipeline:
             loaders.append((github_collector.SOURCE, lambda: github_collector.load(github)))
         if entra is not None:
             loaders.append((entra_collector.SOURCE, lambda: entra_collector.load(entra)))
+        identities = identities or {}
+        estate = [(name, "estate", reason) for name, _ in loaders
+                  if (reason := self._other_estate(name, identities.get(name))) is not None]
+        loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]
         marked = False
         for name, load in loaders:
             try:
@@ -127,6 +169,8 @@ class Pipeline:
         contents = {name: snapshot_content(name, data, self.cluster, self.outside) for name, data in loaded.items()}
         # A failed collector makes its facts stale, which the rules' notes must show.
         changes = self.apply_snapshot(contents, at, reevaluate=marked)
+        changes["refused"] = estate + changes["refused"]
+        changes["unchecked"] = self._hold_estates(changes["applied"], identities)
         self.store.commit()
         # A snapshot dated later than now is an error of this run, not a refusal a script may
         # pass over. The source is not marked failed: the model's facts are as good as before.

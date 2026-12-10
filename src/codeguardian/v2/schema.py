@@ -483,6 +483,19 @@ REFRESH_SECONDS = {
     "link": None,
 }
 
+# What pins a collector's part of the model to one estate, in words: a snapshot of another one
+# would sweep everything the first one brought. Only an export's manifest names it.
+ESTATE = {
+    "aws.state": "AWS account",
+    "k8s.state": "Kubernetes cluster",
+    "github.state": "GitHub owner",
+    "entra.state": "Entra ID tenant",
+}
+# GitHub compares logins without regard to letter case, and a GUID reads the same in either.
+ESTATE_ANY_CASE = ("github.state", "entra.state")
+# How much of an estate's name a line shows, so that the words after it are never cut off.
+ESTATE_LIMIT = 100
+
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 OUTCOMES = ("success", "failure", "unknown")
 

@@ -205,7 +205,8 @@ def test_every_collector_refuses_a_snapshot_dated_later_than_now_and_takes_one_a
         assert str(exc) == f"{source}: the snapshot of {source} is dated {at}, {LATER_THAN_NOW} ({NOW_TS}); refused"
         # Not marked stale, and neither applied nor passed over as a refusal a script may ignore.
         assert exc.marked_stale is False
-        assert exc.changes == {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": []}
+        assert exc.changes == {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": [],
+                               "unchecked": []}
         assert store.entities() == [] and store.edges() == [] and store.findings() == [] and store.sources() == []
         assert store.counters() == {"snapshot_future": n}
     assert _journal(store) == []
