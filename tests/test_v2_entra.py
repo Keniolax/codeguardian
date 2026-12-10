@@ -4500,6 +4500,48 @@ def test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_
     assert opened(store, "POST-ENTRA-007") == []
 
 
+# The review of slice 6e, for what a trust admits outside the model: the leading repo: of the ID form, as written.
+REPO_SPELLINGS = {"capitals": "REPO:", "mixed-case": "Repo:"}
+
+
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside(tmp_path, case):
+    def read(segment):
+        store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+        return store, store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"]
+
+    repo_ = REPO_SPELLINGS[case]
+    # web-frontend uses the name form: no token of it matches this subject, and the model holds it. It was listed as
+    # "example-org@9001/web-frontend@7002, a repository the GitHub model does not hold".
+    segment = f"{repo_}{GH_ORG}@9001/web-frontend@7002"
+    store, outside = read(segment)
+    assert outside == [] and opened(store, "POST-ENTRA-006") == [] and deploys(store, DEPLOY_APP) == {}
+    # The credential is still the dead one POST-ENTRA-007 names.
+    assert dead(store) == [dead_words("web-frontend", segment, "ID", WEB_SUB, "name")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # Other IDs under a name the model holds in the ID form are outside it, in the words the lower-case repo: gets.
+    for spelling in (repo_, "repo:"):
+        segment = f"{spelling}{GH_ORG}@9001/payments-api@7999"
+        store, outside = read(segment)
+        assert outside == [
+            f"{GH_ORG}/payments-api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model does"
+            f" not hold: the IDs differ from those of {PAY_SUB}, so the name may have been used again"
+            f" (StringEquals:{segment}:ref:refs/heads/main)"], spelling
+        assert opened(store, "POST-ENTRA-006") == [DEPLOY_APP], spelling
+    # Control: the same subject for a repository the model does not hold is listed, and POST-ENTRA-006 opens.
+    for spelling in (repo_, "repo:"):
+        segment = f"{spelling}{GH_ORG}@9001/agent-infra@7555"
+        store, outside = read(segment)
+        assert outside == [f"{GH_ORG}@9001/agent-infra@7555, a repository the GitHub model does not hold"
+                           f" (StringEquals:{segment}:ref:refs/heads/main)"], spelling
+        assert opened(store, "POST-ENTRA-006") == [DEPLOY_APP] and opened(store, "POST-ENTRA-007") == [], spelling
+        assert notes(store, "POST-ENTRA-006", DEPLOY_APP) == [
+            f"its federated credentials admit GitHub Actions of {outside[0]}"], spelling
+    # Control: the lower-case repo: for web-frontend reads as it did.
+    store, outside = read(WEB_ID)
+    assert outside == [] and opened(store, "POST-ENTRA-006") == [] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
 def test_a_dead_credential_keeps_the_words_after_names_that_escape_long(tmp_path):
     # A credential name and a repository name of characters that are not printable: before the review each was
     # cut to its limit and then written by repr, ten characters for one, so the note that findings shows lost
