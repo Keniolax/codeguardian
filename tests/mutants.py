@@ -4620,7 +4620,7 @@ MUTANTS += [
     ("the issuer with a slash at its end not read as GitHub's", FED, 'ISSUERS = (ISSUER, ISSUER + "/")',
      "ISSUERS = (ISSUER,)", [ET(F_SLASH)]),
     ("a credential of another issuer not noted", FED,
-     '            notes.append(f"{label}: its issuer {_text(c[\'issuer\'])!r} is not the issuer of GitHub.com, so who it"\n'
+     '            notes.append(f"{label}: its issuer {_quoted(c[\'issuer\'])} is not the issuer of GitHub.com, so who it"\n'
      '                         " admits was not evaluated")\n', "", [ET(F_ISSUER, c) for c in F_ISSUERS]),
     ("another audience read as the audience", FED, F_AUDIENCE_TEST, "        if False:\n",
      [*(ET(F_AUD, c) for c in F_AUDS), ET(F_AUD_CLOSED)]),
@@ -4969,12 +4969,14 @@ DC_DEAD = "test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens
 DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE = (
     "the-name-form-for-a-repository-that-uses-the-id-form", "the-id-form-for-a-repository-that-uses-the-name-form",
     "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-in-another-letter-case-for-the-id-form")
-DC_DEADS = (DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE)
+DC_ID_CASE = "the-id-form-in-another-letter-case-for-the-name-form"
+DC_DEADS = (DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE, DC_ID_CASE)
 DC_FIXTURE = "test_the_fixtures_hold_no_dead_credential"
 DC_NOT = "test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing"
 DC_NOTS = ("a-branch-name-that-git-refuses", "a-name-that-only-starts-with-the-repositorys",
           "a-repository-the-model-does-not-hold", "a-subject-that-is-not-in-the-default-form", "an-enterprises-issuer",
-          "another-issuer", "no-subject", "the-repositorys-own-form-in-another-letter-case")
+          "another-issuer", "no-subject", "the-repositorys-own-form-in-another-letter-case",
+          "the-id-form-of-another-owner-with-the-same-name")
 DC_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row"
 DC_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
 DC_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
@@ -4985,6 +4987,14 @@ DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_a
 DC_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
 DC_READS = "            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):\n"
 DC_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DC_ID_MATCH = '    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None\n'
+# The review of slice 6e.
+DC_CAPS = "test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does"
+DC_ESCAPE = "test_a_dead_credential_keeps_the_words_after_names_that_escape_long"
+DC_NOTE_ESCAPE = "test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_long"
+DC_NOTE_CASES = ("another-issuer", "other-audiences")
+DC_SLASH = "test_a_dead_credential_of_githubs_issuer_with_a_slash_at_its_end_is_listed"
+DC_TWO = "test_an_application_with_two_dead_credentials_lists_both_and_its_finding_names_both"
 
 MUTANTS += [
     # federation.py: which credentials are listed.
@@ -4995,7 +5005,7 @@ MUTANTS += [
      "            if segment is None:\n                continue\n",
      '            if segment is None:\n                segment = (value, "name")\n',
      [ET(DC_NOT, "a-repository-the-model-does-not-hold"), ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys"),
-      ET(DC_FIXTURE)]),
+      ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name"), ET(DC_FIXTURE)]),
     ("a name that only starts with a repository's is read as its name", FED,
      'subject.lower().startswith(head.lower() + ":")', "subject.lower().startswith(head.lower())",
      [ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys")]),
@@ -5014,10 +5024,11 @@ MUTANTS += [
      "            if oidc.after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
     ("a subject that admits nothing for another reason is listed", FED, DC_READS,
      '            if oidc.admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
-    ("a subject in the ID form names no repository", FED, "    m = oidc.ID_SEGMENT.match(subject)\n    if m:\n",
-     "    m = oidc.ID_SEGMENT.match(subject)\n    if m and False:\n", [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS)]),
-    ("a subject in the ID form is said to be in the name form", FED, 'return (m.group(0)[:-1], "ID") if',
-     'return (m.group(0)[:-1], "name") if', [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS)]),
+    ("a subject in the ID form names no repository", FED, DC_ID_MATCH + "    if m:\n", DC_ID_MATCH + "    if m and False:\n",
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
+    ("a subject in the ID form is said to be in the name form", FED, 'return (subject[:m.end() - 1], "ID") if',
+     'return (subject[:m.end() - 1], "name") if',
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
     ("a repository's name is matched in its own letter case only", FED,
      'return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None',
      'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(DC_DEAD, DC_CASE)]),
@@ -5025,7 +5036,7 @@ MUTANTS += [
      'uses = "ID" if a["oidc_immutable_subject"] is True else "name"',
      'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(DC_DEAD, c) for c in DC_DEADS]),
     ("the name of a dead credential is not cut", FED,
-     "out.add(f\"federated credential {_text(c['name'], NAME_LIMIT)!r} names",
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
      "out.add(f\"federated credential {c['name']!r} names", [ET(DC_HOSTILE)]),
     # federation.py: when the list is not known.
     ("credentials that were not read list no dead one", FED,
@@ -5057,6 +5068,40 @@ MUTANTS += [
      [ET(DC_FIXTURE), ET(DC_RESOLVE), ET(DC_README), *(ET(DC_DEAD, c) for c in DC_DEADS)]),
     ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", DC_RULE,
      'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(DC_DEAD, c) for c in DC_DEADS]),
+    # The review of slice 6e.
+    ("the leading repo: of the ID form read in lower case only", FED, DC_ID_MATCH,
+     "    m = oidc.ID_SEGMENT.match(subject)\n", [ET(DC_CAPS)]),
+    ("the owner and the name of the ID form read in their own letter case only", FED,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'f"{m.group(1)}/{m.group(3)}" == name',
+     [ET(DC_DEAD, DC_ID_CASE)]),
+    ("the ID form read by the repository's name alone, not its owner", FED,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'm.group(3).lower() == name.lower().partition("/")[2]',
+     [ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name")]),
+    ("the issuer with a slash at its end not read by the check", FED, DC_ISSUER_TEST,
+     '        if c["issuer"] != ISSUER or not isinstance(value, str):\n', [ET(DC_SLASH)]),
+    ("only the first dead credential of an application listed", FED, '            out.add(f"federated credential',
+     '            if out:\n                continue\n            out.add(f"federated credential', [ET(DC_TWO)]),
+    ("a quoted value cut before repr only", FED, "    return repr(_text(value, limit))[:limit + 2]\n",
+     "    return repr(_text(value, limit))\n", [ET(DC_ESCAPE), *(ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES)]),
+    ("a dead credential's name cut before repr only", FED,
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
+     "out.add(f\"federated credential {_text(c['name'], NAME_LIMIT)!r} names", [ET(DC_ESCAPE)]),
+    ("a dead credential's name cut at 200 characters, not Entra ID's 120", FED,
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
+     "out.add(f\"federated credential {_quoted(c['name'])} names", [ET(DC_ESCAPE)]),
+    ("a dead credential's subject cut before repr only", FED, 'f" {_quoted(segment[0])}, in the',
+     'f" {_text(segment[0])!r}, in the', [ET(DC_ESCAPE)]),
+    ("the subject form a dead credential's repository uses cut before repr only", FED,
+     "f\" {_quoted(a['oidc_subject_prefix'])}, in the", "f\" {_text(a['oidc_subject_prefix'])!r}, in the", [ET(DC_ESCAPE)]),
+    ("a federated credential's name cut before repr only, in a note", FED,
+     "        label = f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"\n",
+     "        label = f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"\n",
+     [ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES]),
+    ("a federated credential's issuer cut before repr only, in a note", FED, "its issuer {_quoted(c['issuer'])} is not",
+     "its issuer {_text(c['issuer'])!r} is not", [ET(DC_NOTE_ESCAPE, "another-issuer")]),
+    ("a federated credential's audiences cut before repr only, in a note", FED,
+     "its audiences {_quoted(', '.join(c['audiences']))} are not", "its audiences {_text(', '.join(c['audiences']))!r} are not",
+     [ET(DC_NOTE_ESCAPE, "other-audiences")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

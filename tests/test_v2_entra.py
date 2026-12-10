@@ -4231,6 +4231,10 @@ DEAD = {
     "the-name-form-in-another-letter-case-for-the-id-form": (
         f"repo:Example-Org/Payments-API", "payments-api", GH_PAY,
         dead_words("payments-api", "repo:Example-Org/Payments-API", "name", PAY_SUB, "ID"), PAY_SUB),
+    # The review of slice 6e: the owner and the name of the ID form are read in any letter case too.
+    "the-id-form-in-another-letter-case-for-the-name-form": (
+        "repo:Example-Org@9001/Web-Frontend@7002", "web-frontend", GH_WEB,
+        dead_words("web-frontend", "repo:Example-Org@9001/Web-Frontend@7002", "ID", WEB_SUB, "name"), WEB_SUB),
 }
 
 
@@ -4272,6 +4276,8 @@ NOT_DEAD = {
     "a-subject-that-is-not-in-the-default-form": cred(f"{PAY_NAME}:"),
     "a-branch-name-that-git-refuses": cred(f"{WEB_SUB}:ref:refs/heads/*"),
     "a-name-that-only-starts-with-the-repositorys": cred(f"{PAY_NAME}-old:pull_request"),
+    # The review of slice 6e: the ID form names the owner too, so another owner's payments-api is not ours.
+    "the-id-form-of-another-owner-with-the-same-name": cred("repo:other-org@9002/payments-api@7001:pull_request"),
 }
 
 
@@ -4281,7 +4287,7 @@ def test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_not
     assert dead(store) == [] and opened(store, "POST-ENTRA-007") == []
     # What each opened or noted before this slice, it still does.
     outside = case in ("a-repository-the-model-does-not-hold", "no-subject", "a-name-that-only-starts-with-the-repositorys",
-                       "a-subject-that-is-not-in-the-default-form")
+                       "a-subject-that-is-not-in-the-default-form", "the-id-form-of-another-owner-with-the-same-name")
     assert opened(store, "POST-ENTRA-006") == ([DEPLOY_APP] if outside else [])
     noted = case in ("no-subject", "another-issuer", "an-enterprises-issuer")
     assert bool(store.entity(DEPLOY_APP)["attrs"]["not_evaluated"]) is noted
@@ -4469,3 +4475,99 @@ def test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_
     # The Entra ID export alone: no application's answer is known, and ask exits 2.
     code, lines, rows = ask_saved(capsys, entra_db(tmp_path, (DEAD_EXPORT, SNAPSHOT_AT)), DEAD_ANSWER)
     assert code == 2 and NEVER_GITHUB in lines and rows == [ask_row(a, "github_trust_dead") for a in ROLE_APPS]
+
+
+# --- the review of slice 6e -------------------------------------------------------------------------
+
+# repr writes this character, which is not printable, as an escape ten characters long.
+LONG_ESCAPE = "\U000e0001"
+
+
+def test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does(tmp_path):
+    # The name form read the leading repo: in any letter case; the ID form read it in lower case only, so this
+    # subject, which no token of web-frontend can match, was not listed.
+    segment = f"REPO:{GH_ORG}@9001/web-frontend@7002"
+    store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+    assert dead(store) == [dead_words("web-frontend", segment, "ID", WEB_SUB, "name")] and deploys(store, DEPLOY_APP) == {}
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The name form in capitals, for a repository that uses the ID form, was listed before the review too.
+    store, _ = linked(tmp_path, cred(f"REPO:{GH_ORG}/payments-api:pull_request"))
+    assert dead(store) == [dead_words("payments-api", f"REPO:{GH_ORG}/payments-api", "name", PAY_SUB, "ID")]
+    # Control: the same capitals in payments-api's own form, IDs included, make the edge slice 6 gives a subject in
+    # another letter case, and list nothing.
+    store, _ = linked(tmp_path, cred(f"REPO:{GH_ORG}@9001/payments-api@7001:ref:refs/heads/main"))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    assert opened(store, "POST-ENTRA-007") == []
+
+
+def test_a_dead_credential_keeps_the_words_after_names_that_escape_long(tmp_path):
+    # A credential name and a repository name of characters that are not printable: before the review each was
+    # cut to its limit and then written by repr, ten characters for one, so the note that findings shows lost
+    # the form the repository's tokens carry and the reason.
+    long = LONG_ESCAPE * 100
+
+    def renamed(data):
+        r = gh_repo(data, "payments-api")
+        r["repository"].update(full_name=f"{GH_ORG}/{long}", name=long)
+        r["oidc_subject"]["sub_claim_prefix"] = f"repo:{GH_ORG}@9001/{long}@7001"
+    store, _ = linked(tmp_path, cred(f"repo:{GH_ORG}/{long}:pull_request", name=LONG_ESCAPE * 120), github=renamed)
+    (words,) = dead(store)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and len(words) < 900
+    (line,) = [x for x in render.findings(store, NOW).splitlines() if x.startswith("  note: its federated credential ")]
+    assert line.endswith("in the ID form, so no workflow can sign in with it today")
+    # Each value is still named, cut: the credential at Entra ID's 120 characters and its quotes, the subject's
+    # segment and the repository's.
+    assert words.startswith(f"federated credential {repr(LONG_ESCAPE * 120)[:122]} names ")
+    assert f" as {repr('repo:' + GH_ORG + '/')[:-1]}{repr(LONG_ESCAPE * 10)[1:-1]}" in words
+    assert f"carry {repr('repo:' + GH_ORG + '@9001/')[:-1]}{repr(LONG_ESCAPE * 10)[1:-1]}" in words
+
+
+def test_a_dead_credential_of_githubs_issuer_with_a_slash_at_its_end_is_listed(tmp_path):
+    # Slice 6 reads GitHub's issuer with a slash at its end as GitHub's, so the check reads it too.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "/"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # Control: with two slashes at its end the issuer is not GitHub's; slice 6 notes it, and the check lists nothing.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "//"))
+    assert dead(store) == [] and opened(store, "POST-ENTRA-007") == []
+    assert any("is not the issuer of GitHub.com" in n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"])
+
+
+def test_an_application_with_two_dead_credentials_lists_both_and_its_finding_names_both(tmp_path):
+    # Each case of the slice had one dead credential, so a list that stopped at the first passed every test.
+    pay, web = (cred(f"{PAY_NAME}:pull_request", name="old-payments"),
+                cred(f"repo:{GH_ORG}@9001/web-frontend@7002:pull_request", name="old-web"))
+    words = sorted([dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="old-payments"),
+                    dead_words("web-frontend", f"repo:{GH_ORG}@9001/web-frontend@7002", "ID", WEB_SUB, "name",
+                               name="old-web")])
+    for order in ((pay, web), (web, pay)):
+        store, _ = linked(tmp_path, *order)
+        assert dead(store) == words
+        (f,) = store.findings(status="open", rule_id="POST-ENTRA-007")
+        assert f["notes"] == ["its " + w for w in words]
+    # Control: the second written in its repository's own form, the list holds the first alone.
+    store, _ = linked(tmp_path, pay, cred(f"{WEB_SUB}:pull_request", name="old-web"))
+    assert dead(store) == [words[0]] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
+ESCAPING = {
+    "another-issuer": (cred(f"{PAY_NAME}:pull_request", name=LONG_ESCAPE * 120, issuer=LONG_ESCAPE * 200),
+                       "so who it admits was not evaluated"),
+    "other-audiences": (cred(f"{WEB_SUB}:pull_request", name=LONG_ESCAPE * 120, audiences=(LONG_ESCAPE * 200,)),
+                        "which workflows ask GitHub for a token with them was not evaluated"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ESCAPING))
+def test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_long(tmp_path, case):
+    # Older than slice 6e (slice 6), and the same fault: the notes read() writes on the application.
+    credential, reason = ESCAPING[case]
+    store, _ = linked(tmp_path, credential)
+    (note,) = [n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] if n.startswith("federated credential ")]
+    assert note.endswith(reason) and len(note) < render.NOTE_LIMIT
+    lines = [x for x in render.findings(store, NOW).splitlines() if x.startswith("  note: federated credential ")]
+    assert lines and all(x.endswith(reason) for x in lines)
+    # Control: the same credential with a name of letters gives the same note after the name.
+    store, _ = linked(tmp_path, {**credential, "name": "plain"})
+    (plain,) = [n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] if n.startswith("federated credential ")]
+    assert plain.split(":", 1)[1] == note.split(":", 1)[1] and plain.startswith("federated credential 'plain':")

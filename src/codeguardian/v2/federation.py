@@ -61,6 +61,14 @@ def _text(value, limit=VALUE_LIMIT):
     return value[:limit] if isinstance(value, str) else repr(value)[:limit]
 
 
+def _quoted(value, limit=VALUE_LIMIT):
+    """_text in quotes, as repr writes it, cut again to the limit and the two quotes. repr writes
+    a character that is not printable as an escape of up to ten characters, so a value cut only
+    before repr can still push the words after it out of the note that findings shows
+    (render.NOTE_LIMIT; the review of slice 6e)."""
+    return repr(_text(value, limit))[:limit + 2]
+
+
 def read(credentials):
     """The GitHub trust of an application's federated credentials, in the form oidc.py reads
     (read_trust), and what the collector notes on the application. A credential with no
@@ -68,10 +76,10 @@ def read(credentials):
     and outside() here read it."""
     trust, notes = [], []
     for c in credentials:
-        label = f"federated credential {_text(c['name'], NAME_LIMIT)!r}"
+        label = f"federated credential {_quoted(c['name'], NAME_LIMIT)}"
         slug = ENTERPRISE.fullmatch(c["issuer"])
         if c["issuer"] not in ISSUERS and not slug:
-            notes.append(f"{label}: its issuer {_text(c['issuer'])!r} is not the issuer of GitHub.com, so who it"
+            notes.append(f"{label}: its issuer {_quoted(c['issuer'])} is not the issuer of GitHub.com, so who it"
                          " admits was not evaluated")
             continue
         narrowed = []
@@ -79,7 +87,7 @@ def read(credentials):
             narrowed.append(f"{label}: its issuer is GitHub's for the enterprise {slug.group(1)!r}; whether the tokens"
                             " of a repository carry that issuer is not in the GitHub export")
         if c["audiences"] != [AUDIENCE]:
-            narrowed.append(f"{label}: its audiences {_text(', '.join(c['audiences']))!r} are not {AUDIENCE} alone;"
+            narrowed.append(f"{label}: its audiences {_quoted(', '.join(c['audiences']))} are not {AUDIENCE} alone;"
                             " which workflows ask GitHub for a token with them was not evaluated")
         if c.get("subject") is None:
             blind = (f"{label} has no subject (it may match claims by an expression, which the export does not"
@@ -126,11 +134,12 @@ def unread(attrs, name):
 
 def _segment(subject, name):
     """The repository segment of a subject in GitHub's default form that names this repository
-    by its name, in any letter case, and the form it is in; or None. The name form is matched
-    as oidc._held matches it: a name the model holds may hold a colon."""
-    m = oidc.ID_SEGMENT.match(subject)
+    by its name, in any letter case, and the form it is in; or None. In both forms the leading
+    repo: is read in any letter case too, as the edge reads it (the review of slice 6e). The
+    name form is matched as oidc._held matches it: a name the model holds may hold a colon."""
+    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None
     if m:
-        return (m.group(0)[:-1], "ID") if f"{m.group(1)}/{m.group(3)}".lower() == name.lower() else None
+        return (subject[:m.end() - 1], "ID") if f"{m.group(1)}/{m.group(3)}".lower() == name.lower() else None
     head = f"repo:{name}"
     return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None
 
@@ -174,9 +183,9 @@ def dead(credentials, repos, accounts):
             if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):
                 continue
             uses = "ID" if a["oidc_immutable_subject"] is True else "name"
-            out.add(f"federated credential {_text(c['name'], NAME_LIMIT)!r} names {_text(a['name'])} as"
-                    f" {_text(segment[0])!r}, in the {segment[1]} form; the tokens of that repository carry"
-                    f" {_text(a['oidc_subject_prefix'])!r}, in the {uses} form, so no workflow can sign in with it"
+            out.add(f"federated credential {_quoted(c['name'], NAME_LIMIT)} names {_text(a['name'])} as"
+                    f" {_quoted(segment[0])}, in the {segment[1]} form; the tokens of that repository carry"
+                    f" {_quoted(a['oidc_subject_prefix'])}, in the {uses} form, so no workflow can sign in with it"
                     " today")
     return sorted(out)
 
