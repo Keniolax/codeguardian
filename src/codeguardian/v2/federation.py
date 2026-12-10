@@ -35,6 +35,12 @@ What a credential says beyond that, and how each shows instead of a silent deny:
 - A list of credentials that could not be read: the trust is None, as an IAM role's is when
   its trust policy cannot be read. The edges its last readable list gave stay, not evaluated
   and marked.
+- A subject that names a repository the model holds, in a form that repository's tokens do
+  not carry (slice 6e): it admits nothing, so it makes no edge, and dead() lists it. A
+  repository's sub claim is in the name form (repo:OWNER/NAME) or in the ID form
+  (repo:OWNER@ID/NAME@ID), never both (slice 3b). A credential written for the other form, or
+  for other IDs, signs no workflow in today; a change of the repository's form would open it
+  with no change in Entra ID.
 """
 
 import re
@@ -55,6 +61,14 @@ def _text(value, limit=VALUE_LIMIT):
     return value[:limit] if isinstance(value, str) else repr(value)[:limit]
 
 
+def _quoted(value, limit=VALUE_LIMIT):
+    """_text in quotes, as repr writes it, cut again to the limit and the two quotes. repr writes
+    a character that is not printable as an escape of up to ten characters, so a value cut only
+    before repr can still push the words after it out of the note that findings shows
+    (render.NOTE_LIMIT; the review of slice 6e)."""
+    return repr(_text(value, limit))[:limit + 2]
+
+
 def read(credentials):
     """The GitHub trust of an application's federated credentials, in the form oidc.py reads
     (read_trust), and what the collector notes on the application. A credential with no
@@ -62,10 +76,10 @@ def read(credentials):
     and outside() here read it."""
     trust, notes = [], []
     for c in credentials:
-        label = f"federated credential {_text(c['name'], NAME_LIMIT)!r}"
+        label = f"federated credential {_quoted(c['name'], NAME_LIMIT)}"
         slug = ENTERPRISE.fullmatch(c["issuer"])
         if c["issuer"] not in ISSUERS and not slug:
-            notes.append(f"{label}: its issuer {_text(c['issuer'])!r} is not the issuer of GitHub.com, so who it"
+            notes.append(f"{label}: its issuer {_quoted(c['issuer'])} is not the issuer of GitHub.com, so who it"
                          " admits was not evaluated")
             continue
         narrowed = []
@@ -73,7 +87,7 @@ def read(credentials):
             narrowed.append(f"{label}: its issuer is GitHub's for the enterprise {slug.group(1)!r}; whether the tokens"
                             " of a repository carry that issuer is not in the GitHub export")
         if c["audiences"] != [AUDIENCE]:
-            narrowed.append(f"{label}: its audiences {_text(', '.join(c['audiences']))!r} are not {AUDIENCE} alone;"
+            narrowed.append(f"{label}: its audiences {_quoted(', '.join(c['audiences']))} are not {AUDIENCE} alone;"
                             " which workflows ask GitHub for a token with them was not evaluated")
         if c.get("subject") is None:
             blind = (f"{label} has no subject (it may match claims by an expression, which the export does not"
@@ -116,6 +130,64 @@ def unread(attrs, name):
     return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],
             "triggers": [{**t, "gate": NOT_EVALUATED} for t in attrs.get("triggers") or []],
             "not_evaluated": sorted({*(attrs.get("not_evaluated") or []), note})}
+
+
+def _segment(subject, name):
+    """The repository segment of a subject in GitHub's default form that names this repository
+    by its name, in any letter case, and the form it is in; or None. In both forms the leading
+    repo: is read in any letter case too, as the edge reads it (the review of slice 6e). The
+    name form is matched as oidc._held matches it: a name the model holds may hold a colon."""
+    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None
+    if m:
+        return (subject[:m.end() - 1], "ID") if f"{m.group(1)}/{m.group(3)}".lower() == name.lower() else None
+    head = f"repo:{name}"
+    return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None
+
+
+def dead(credentials, repos, accounts):
+    """The federated credentials that no token of the repository they name can match (slice
+    6e), as the words a finding shows; None when that is not known. repos are the attrs of the
+    repositories the model holds; accounts are lowercase logins.
+
+    A credential is listed when its issuer is GitHub.com's, its subject is in GitHub's default
+    form and names a repository the model holds by its name, and the subject cannot read the
+    repository segment of that repository's sub claim, in its own letter case or in another
+    (oidc.after_repository, which the edge reads too): so the credential is listed only when
+    it makes no edge to that repository. A credential of another issuer or of an enterprise's
+    issuer, one with no subject, and one that names a repository the model does not hold are
+    not this check's: the first three are noted by read(), the last by outside().
+
+    Not known (None): the credentials were not read; or a credential could be dead and the
+    model holds no GitHub account, so GitHub never ran; or a credential names a repository
+    whose subject form the last snapshot did not read. One such credential makes the whole
+    list not known, a dead one beside it included: a list that may be short is not written as
+    a list."""
+    if credentials is None:
+        return None
+    out = set()
+    for c in credentials:
+        value = c.get("subject")
+        if c["issuer"] not in ISSUERS or not isinstance(value, str):
+            continue
+        subject = oidc.Subject("StringEquals", value)
+        if oidc.custom_form(subject):
+            continue
+        if not accounts:
+            return None
+        for a in repos:
+            segment = _segment(value, a["name"])
+            if segment is None:
+                continue
+            if not oidc.form_known(a):
+                return None
+            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):
+                continue
+            uses = "ID" if a["oidc_immutable_subject"] is True else "name"
+            out.add(f"federated credential {_quoted(c['name'], NAME_LIMIT)} names {_text(a['name'])} as"
+                    f" {_quoted(segment[0])}, in the {segment[1]} form; the tokens of that repository carry"
+                    f" {_quoted(a['oidc_subject_prefix'])}, in the {uses} form, so no workflow can sign in with it"
+                    " today")
+    return sorted(out)
 
 
 def outside(trust, repos, accounts):
