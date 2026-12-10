@@ -2169,8 +2169,9 @@ credential starts to work with no change in Entra ID.
   that are not the repository's opens both `POST-ENTRA-006` and `POST-ENTRA-007`: the IDs may
   be those of a repository the model does not hold, and they are not those of the one it does.
 - The check reads a credential only if its issuer is
-  `https://token.actions.githubusercontent.com`, its subject is text in GitHub's default
-  form, and the subject names a repository the model holds, in any letter case. It lists the
+  `https://token.actions.githubusercontent.com`, with or without a slash at its end, its
+  subject is text in GitHub's default form, and the subject names a repository the model
+  holds, in any letter case. It lists the
   credential only when the subject cannot read that repository's `sub` claim in either letter
   case. So a listed credential is one that makes no edge to the repository it names.
 - What the finding does not cover. A subject in the repository's own form but in another
@@ -2234,6 +2235,36 @@ Measured on 2026-12-09 at commit `7421754` on the `v2/dead-credential` branch, o
   mutant-test pairs. Every command block of slices 6d and 6f prints what it prints on their
   reviewed branch, and the block above prints what it printed before the merge, except the
   benchmark's timings.
+
+A review on 2026-12-10 found two faults in slice 6e, one of them older, five controls with
+no test, and one sentence above that said less than the code does.
+
+- A subject in the ID form that began `REPO:` in capitals was not listed, but the name form
+  in capitals was. Neither can match a token: GitHub writes `repo:` in lower case, and Entra
+  ID compares the subject in its own letter case. The check now reads the `repo:` of both
+  forms in any letter case, as the edge does. `POST-ENTRA-006` still opens for such a
+  subject in the ID form, as before this slice.
+- `repr` writes a character that is not printable as an escape of up to ten characters. Each
+  value in the note was cut before `repr` only. A credential name of 120 such characters,
+  beside a repository name of 100, pushed the end of the note past the 1500 characters that
+  `findings` shows. The note lost the form the repository's tokens carry, and the reason.
+  Two notes of slice 6, for another issuer and for other audiences, lost their reason in the
+  same way. Each quoted value is now cut after `repr` too.
+- The review wrote twelve mutations of its own in the code that the slice added or changed.
+  Six made a test fail. Six left every test green. Five of the six were controls with no
+  test: the owner and the name of the ID form read in their own letter case only; the ID
+  form read by the repository's name without its owner; GitHub's issuer with a slash at its
+  end not read by the check; only the first dead credential of an application listed; a
+  credential's name cut at 200 characters, not Entra ID's 120. A test or a test case covers
+  each, and each fails under the mutant that names it in `tests/mutants.py`. The sixth
+  mutation kept the list from before when the credentials could not be read. It changes
+  nothing: a snapshot writes the application's attrs anew, so there is no list to keep.
+- The text above said that the check reads the issuer without a slash at its end. It reads
+  both forms, as slice 6 does. The review corrected the sentence.
+- After the review, at commit `fba4431`, 1362 tests pass (107 for v1, 1255 for v2).
+  `tests/mutants.py` holds 1546 mutants in 2691 mutant-test pairs, all caught. Every
+  command in this README prints what it printed before the review, except the benchmark's
+  timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
