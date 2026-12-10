@@ -2615,6 +2615,35 @@ No finding ID, rule or schema table changes. The branch is built on slice 8d's. 
   `tests/mutants.py` holds 1761 mutants in 3186 mutant-test pairs; 34 mutants are new, in 73
   pairs. CI runs the whole mutation run on Linux.
 
+Slice 8f makes the model file say which layout it holds. A review of readiness found that the
+store made its tables when they were missing and recorded no version, so a file written by an
+older or a newer version of the tool was opened as if it were current.
+
+- The file holds the version of its layout in SQLite's `user_version`. This slice's layout is
+  version 1. Every file written before it holds 0.
+- A file of a newer version is refused by every verb: the message gives both numbers, the
+  file's bytes are unchanged, and the verb exits as it does for any database it cannot use.
+- A model of version 0 is brought up to date by a verb that writes (`ingest`, `watch`), in
+  one transaction: all of it or none. No row changes. A verb that only reads refuses it and
+  leaves its bytes as they were; the message says to run `ingest` or `watch` on it once.
+- Each journal row now names the version of the tool that wrote it (`0.1.0`, one constant
+  until the tool is packaged). A row written before this slice holds `not known`: no version
+  is made up for it. The version is stored and not yet shown.
+- A file that is not a model is treated as before this slice.
+- `fixtures/v2/model-3170fd5.sqlite` is a model written by the code of `main` at `3170fd5`;
+  the text file beside it gives the commands that made it. A test brings a copy up to date and
+  compares every row and what `findings` prints with what that older code printed.
+
+Measured at commit `4b96c4b` on the `v2/schema-version` branch, on an Apple M-series
+laptop (macOS, Python 3.12.14). The "before" figures are from the `v2/explain-egress` branch,
+which this branch is built on.
+
+- 1545 tests pass (107 for v1, 1438 for v2; 28 are new, in
+  `tests/test_v2_schema_version.py`). `tests/mutants.py` holds 1786 mutants in 3273 mutant-test
+  pairs; 25 mutants are new, in 87 pairs. Before: 1517 tests, 1761 mutants, 3186 pairs. One
+  older mutant is caught on Linux only; CI runs the whole mutation run on Linux. Every command
+  in this README prints what it printed before, except the benchmark's timings.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
