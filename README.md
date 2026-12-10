@@ -2515,6 +2515,40 @@ No finding ID, rule or schema table changes. The branch is built on slice 8a's. 
   pairs. CI runs the whole mutation run on Linux.
 - One existing test changed by one line: it applied a snapshot dated 30 minutes after its clock.
 
+Slice 8c makes one database hold one estate. Nothing said whose data a model holds. A newer
+snapshot of another AWS account, cluster, GitHub owner or Entra ID tenant was applied: the sweep
+removed everything the first one brought, and its findings showed as resolved, with exit status
+0. Two scheduled jobs on one database made findings flip between open and resolved.
+
+- The model keeps the estate that the first applied export of each collector names in its
+  manifest: the account ID, the cluster name, the owner's login, the tenant ID.
+- An export that names another is refused before its files are read. Nothing is swept, no
+  finding resolves, the source is not marked failed, nothing goes into the journal, and `ingest`
+  exits 3 with a line that names both estates and says that another estate goes into another
+  database file. Another kind given in the same run is still applied, as with any refusal.
+- A GitHub owner and a tenant ID are compared without regard to letter case. An account ID and a
+  cluster name are compared whole.
+- Only a manifest names an estate. A snapshot from raw files, and an AWS export of an account
+  that names no ID, is applied as before; when the model holds an estate for that collector,
+  `ingest` prints a note that the snapshot could not be checked against it. So `--k8s FILE
+  --cluster other` can still replace the cluster a model holds.
+- The source line of `findings` names the estate the model holds, when it holds one. A model
+  written before this slice holds none until the next export is applied.
+- Not in this slice: the Falco export still does not record the kubectl context it read, and an
+  export of another estate whose manifest cannot be read is marked failed before its estate is
+  known.
+
+No finding ID, rule or schema table changes. The branch is built on slice 8b's. Measured at commit `d5ffe28` on the
+`v2/estate-identity` branch (arm64, macOS, Python 3.12):
+
+- Every command block of the slices above prints what it printed before this slice, except the
+  benchmark's timings.
+- 1443 tests pass (107 for v1, 1336 for v2; 25 are new, in `tests/test_v2_estate.py`).
+  `tests/mutants.py` holds 1675 mutants in 2967 mutant-test pairs; 30 mutants are new, in 92
+  pairs. CI runs the whole mutation run on Linux.
+- One test of slice 8b changed by one field: it compares the whole result of a snapshot, which
+  now also lists the snapshots that could not be checked.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
