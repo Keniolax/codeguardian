@@ -2185,9 +2185,8 @@ one let a file or a feed record that the tool reads stop it, or make it read les
   no `GroupDetailList` did not read that list. The collector treated it as an empty list, removed
   the users or groups, and their findings showed as resolved. It now keeps what the model holds,
   with their open findings, and the source line still says that the list is not in the export. A
-  list that is there and empty removes them, as before. The kept users are not evaluated again
-  against the new snapshot's policies and buckets, and with no group list a user is read against
-  the groups the model already holds.
+  list that is there and empty removes them, as before. What a kept user and a user in a kept
+  group then show is in the last part below.
 
 No finding ID, rule or schema table changes. Measured at commit `3a6b2d4` on the
 `v2/hardening-inputs` branch (arm64, macOS, Python 3.12):
@@ -2207,8 +2206,8 @@ controls with no test, and a figure above that no test checked.
   that policy, the user's finding resolves, and no finding is open on the user, though the
   group's own policies were not read. Before this slice, the same export opened `POST-IAM-005`
   on the user. A user that the export's user list left out is not read again, so a policy that
-  the new export widens opens no finding on that user. How to mark both is open for the user,
-  and this slice waits for that answer.
+  the new export widens opens no finding on that user. The user chose to mark both; the
+  part after this one says how.
 - A value of the wrong type in some fields of an AWS, Kubernetes, GitHub or Entra ID file
   stopped `ingest` with a traceback, and the source was not marked failed. The review sent each
   collector its recorded files with one field at a time changed to a value of another type:
@@ -2232,6 +2231,26 @@ controls with no test, and a figure above that no test checked.
   `tests/mutants.py` holds 1548 mutants in 2644 mutant-test pairs, all caught; 16 mutants are
   new, in 17 pairs. Every command in this README prints what it printed before the review,
   except the benchmark's timings.
+
+The user answered that choice on 2026-12-10: mark both.
+
+- A user that the export's user list left out is read again against the snapshot's policies and
+  buckets, with the attachments and documents the model holds for it. Its `not_evaluated` holds
+  the line "IAM users (UserDetailList) not in the export: this user was last read at" and the
+  time. So a policy that the new export widens opens `POST-IAM-004` on it.
+- A user in a group that the export's group list left out is read against the kept group, and
+  its `not_evaluated` holds "IAM groups (GroupDetailList) not in the export: the groups of this
+  user were last read at" and the earliest time among its groups. A user in no group that the
+  model holds takes no line.
+- `POST-IAM-006` is open on each such user until the list is read again. Its title speaks of
+  policy statements that were not evaluated; here the cause is the list, and the line on the
+  user says so.
+- An export that holds both lists reads as before, and so does a first snapshot without one:
+  there is nothing to keep.
+- At commit `e10c1e4`, 1363 tests pass (107 for v1, 1256 for v2; 2 are new).
+  `tests/mutants.py` holds 1557 mutants in 2656 mutant-test pairs; 9 mutants are new, in 12
+  pairs. Every command in this README prints what it printed before, except the benchmark's
+  timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
