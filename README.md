@@ -2581,6 +2581,40 @@ No finding ID, rule or schema table changes. The branch is built on slice 8c's. 
 - Two existing tests changed: each relied on a read verb creating its database, and now writes
   an empty file first.
 
+Slice 8e makes `explain` say what it sends, and to whom. `explain` put an incident's
+entities, their labels and annotations, and the fields of its events in the model's input, and
+`--provider` defaulted to the Claude API. A tool that only reads an estate sent role names,
+addresses and bucket names off the machine without a word.
+
+- **`explain --provider` has no default.** A command without it is refused with exit status 2,
+  before the database is opened, and the message names the three choices: `recorded` replays a
+  saved answer and sends nothing; `ollama` sends to `OLLAMA_HOST`, which is this machine unless
+  it is set to another; `anthropic` sends to the Claude API.
+- **Before an input leaves the machine, `explain` says so** on stderr: the provider, the number
+  of findings, entities and timeline events, and the size in bytes. The counts are read back
+  from the input that is handed to the provider, not from the model, and a test holds the
+  provider's input against them. An Ollama host that is not `localhost` or a loopback address
+  counts as another machine.
+- **No value can close the data block.** A `<` in the data is written as the JSON escape
+  `\u003c`, which reads back as the same value. A name or a label that held the block's closing
+  tag could pass the text after it as the tool's own.
+- **The `kubectl.kubernetes.io/last-applied-configuration` annotation is not kept.** It holds a
+  copy of the whole object, env values and all. The export already removed it; raw `kubectl`
+  output given to `ingest --k8s` still carried it into the model and into `explain`'s input.
+  The journal still keeps each raw snapshot whole, so a raw file's copy stays in the database
+  file: use the export, which strips it.
+- `ask` is as it was. It sends the question and the schema, and no data of the estate; its
+  default provider is still the Claude API.
+
+No finding ID, rule or schema table changes. The branch is built on slice 8d's. Measured at commit `81db383` on the
+`v2/explain-egress` branch (arm64, macOS, Python 3.12):
+
+- Every command block of the slices above prints what it printed before this slice, except the
+  benchmark's timings. The one `explain` block already named `--provider recorded`.
+- 1517 tests pass (107 for v1, 1410 for v2; 23 are new, in `tests/test_v2_egress.py`).
+  `tests/mutants.py` holds 1761 mutants in 3186 mutant-test pairs; 34 mutants are new, in 73
+  pairs. CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
