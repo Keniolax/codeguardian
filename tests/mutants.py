@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code or egress files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress or schema-version files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -5850,6 +5850,103 @@ MUTANTS += [
      EG_KEEP.replace("if k != LAST_APPLIED", 'if not k.startswith("kubectl.")'), [XT(EG_ANNOTATION, c) for c in EG_OBJECTS]),
 ]
 
+# Slice 8f: the store records the version of its layout, and each journal row the tool's version.
+SV = "tests/test_v2_schema_version.py"
+SV_WATCH = "test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row"
+SV_ROW = "test_a_new_journal_row_names_the_tool_version_and_a_migrated_one_says_not_known"
+SV_WRITERS = "test_every_verb_that_writes_brings_an_older_model_up_to_date"
+SV_READERS = "test_a_verb_that_only_reads_refuses_an_older_model_and_leaves_its_bytes"
+SV_EARLY = "test_a_model_from_before_the_journal_is_refused_by_a_reader_and_given_its_tables_by_a_writer"
+SV_NEWER = "test_every_verb_refuses_a_model_of_a_newer_version_and_leaves_its_bytes"
+SV_FAILS = "test_a_migration_that_fails_midway_leaves_the_file_as_it_was"
+SV_TWICE = "test_bringing_a_model_up_to_date_twice_changes_nothing_the_second_time"
+SV_NEW = "test_a_new_database_is_at_this_version_and_its_journal_has_the_column"
+SV_OTHER = "test_a_file_that_is_no_model_is_treated_as_before_and_never_as_an_older_one"
+SV_WRITE = ("ingest", "watch", "bench")
+SV_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
+SV_CASES = ("new-file", "empty-file", "empty-file-read", "in-memory")
+SV_SCRIPT = '            self.db.executescript(f"BEGIN IMMEDIATE;\\n{steps}PRAGMA user_version={SCHEMA_VERSION};\\nCOMMIT;\\n")\n'
+SV_OLDER = '        if older and not write:\n'
+SV_STEPS = '        steps = (JOURNAL_TO_1 if older and "snapshots" in tables else "") + SCHEMA\n'
+SV_INSERT = ('        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",\n'
+             "                        (source, at, digest, status, received_at, content, TOOL_VERSION))")
+
+
+def VT(name, case=None):
+    return f"{SV}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # A new database is at this version.
+    ("the version is not set when the layout is written", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace("PRAGMA user_version={SCHEMA_VERSION};\\n", ""),
+     [VT(SV_NEW, c) for c in SV_CASES] + [VT(SV_WATCH), VT(SV_WRITERS, "watch"), VT(SV_TWICE)]),
+    ("the journal of a new database has no column for the tool's version", STORE,
+     'content TEXT NOT NULL, """ + WRITTEN_BY + """,\n', "content TEXT NOT NULL,\n",
+     [VT(SV_NEW, c) for c in SV_CASES]),
+    # A newer model is refused, with both numbers, before anything is written.
+    ("a model of a newer version is opened as this one", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if False:\n", [VT(SV_NEWER, v) for v in sorted(SV_WRITE + SV_READ)]),
+    ("only a model two versions newer is refused", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if version > SCHEMA_VERSION + 1:\n", [VT(SV_NEWER, "findings"), VT(SV_NEWER, "ingest")]),
+    ("a newer model is refused only for a reader", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if version > SCHEMA_VERSION and not write:\n", [VT(SV_NEWER, v) for v in SV_WRITE]),
+    ("the refusal of a newer model does not give its version", STORE,
+     "(its schema version is {version}, and\"\n                             f\" this tool reads version {SCHEMA_VERSION}), so it is not read",
+     "(this tool reads version {SCHEMA_VERSION}), so it is not read", [VT(SV_NEWER, "findings")]),
+    ("the journal mode is set before the version is read", STORE,
+     "        self.db.row_factory = sqlite3.Row\n        try:\n",
+     '        self.db.row_factory = sqlite3.Row\n        self.db.execute("PRAGMA journal_mode=DELETE")\n        try:\n',
+     [VT(SV_NEWER, "findings"), VT(SV_READERS, "findings")]),
+    # An older model: a writer brings it up to date, a reader does not.
+    ("an older model is stamped with this version and not changed", STORE, SV_STEPS, "        steps = SCHEMA\n",
+     [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a writer opens an older model as it is", STORE, "        if version == SCHEMA_VERSION:\n",
+     "        if version == SCHEMA_VERSION or write and version == 0 and self.db.execute(\"SELECT 1 FROM sqlite_master\").fetchone():\n",
+     [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a reader brings an older model up to date", STORE, SV_OLDER, "        if False:\n",
+     [VT(SV_READERS, v) for v in SV_READ] + [VT(SV_EARLY), VT(SV_OTHER)]),
+    ("a reader opens an older model as it is", STORE, SV_OLDER,
+     "        if older and not write:\n            return\n        if False:\n",
+     [VT(SV_READERS, v) for v in SV_READ]),
+    ("a writer is refused an older model too", STORE, SV_OLDER, "        if older:\n",
+     [VT(SV_WATCH), VT(SV_WRITERS, "bench"), VT(SV_FAILS)]),
+    ("an older model is known by its journal, which the first ones did not have", STORE,
+     '        older = "entities" in tables\n', '        older = "snapshots" in tables\n', [VT(SV_EARLY), VT(SV_OTHER)]),
+    ("a file of something else is refused for a reader as an older model", STORE,
+     '        older = "entities" in tables\n', "        older = bool(tables)\n", [VT(SV_OTHER)]),
+    ("the journal's column is added to a table of a file that is no model", STORE, SV_STEPS,
+     SV_STEPS.replace("older and ", ""), [VT(SV_OTHER)]),
+    ("the journal's column is added to a model that has no journal", STORE, SV_STEPS,
+     "        steps = JOURNAL_TO_1 + SCHEMA\n", [VT(SV_EARLY), VT(SV_OTHER)] + [VT(SV_NEW, c) for c in SV_CASES]),
+    ("a model at this version is brought up to date again", STORE, "        if version == SCHEMA_VERSION:\n",
+     "        if False:\n", [VT(SV_TWICE), VT(SV_NEW, "new-file")]),
+    # All of it or none, and no traceback.
+    ("the migration is not one transaction", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace("BEGIN IMMEDIATE;\\n", "").replace("COMMIT;\\n", ""), [VT(SV_FAILS)]),
+    ("the migration commits after its first step", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace("{steps}", "{steps.replace(JOURNAL_TO_1, JOURNAL_TO_1 + 'COMMIT; BEGIN;')}"), [VT(SV_FAILS)]),
+    ("a refused file is left open, with what was done to it not yet undone", STORE,
+     "        except StoreError:\n            self.db.close()\n            raise\n",
+     "        except StoreError:\n            raise\n", [VT(SV_FAILS)]),
+    ("a migration that fails is SQLite's error, not a refusal", STORE,
+     "        except sqlite3.Error as exc:  # the caller", "        except sqlite3.IntegrityError as exc:  # the caller",
+     [VT(SV_FAILS)]),
+    # What a journal row says of the tool that wrote it.
+    ("a migrated journal row is given this tool's version", STORE,
+     "WRITTEN_BY = f\"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'\"",
+     "WRITTEN_BY = f\"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION}'\"",
+     [VT(SV_WATCH), VT(SV_ROW), VT(SV_EARLY)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a new journal row does not name the tool's version", STORE, SV_INSERT,
+     '        self.db.execute("INSERT OR IGNORE INTO snapshots (source, at, digest, status, received_at, content)"\n'
+     '                        " VALUES (?,?,?,?,?,?)", (source, at, digest, status, received_at, content))',
+     [VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE] + [VT(SV_NEW, c) for c in SV_CASES]),
+    ("a new journal row says its version is not known", STORE, "received_at, content, TOOL_VERSION))",
+     "received_at, content, TOOL_VERSION_NOT_KNOWN))", [VT(SV_ROW)]),
+    ("the tool's version is the words for not known", SCHEMA, 'TOOL_VERSION = "0.1.0"\n',
+     'TOOL_VERSION = "not known"\n', [VT(SV_ROW)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -5866,7 +5963,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -5874,7 +5971,8 @@ def chain_tests():
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
+                       (SV, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5900,9 +5998,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5935,7 +6033,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

@@ -590,6 +590,14 @@ def later_than_now(value, now):
     return value > shift(now, FUTURE_MARGIN_SECONDS)
 
 
+# The version of the tool, which the store writes on each journal row. It is this one constant,
+# not read from the package: the packaging slice will point it at the package's version.
+TOOL_VERSION = "0.1.0"
+# What a journal row written before the store recorded versions holds instead: which version
+# wrote it is not known, and none is made up for it.
+TOOL_VERSION_NOT_KNOWN = "not known"
+
+
 class FixedClock:
     """The only clock the logic sees. Tests and replays set it; the CLI may pass --now."""
 

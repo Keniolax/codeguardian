@@ -1,0 +1,57 @@
+Sources:
+- source aws.state: ok, last good run 2026-11-14T09:55:00.000000Z
+- source k8s.state: ok, last good run 2026-11-14T09:55:00.000000Z
+- source ai.inventory: ok, last good run 2026-11-14T09:55:00.000000Z
+- source github.state: NEVER RUN. Nothing from it is in the model; findings do not cover it.
+- source entra.state: NEVER RUN. Nothing from it is in the model; findings do not cover it.
+
+Findings:
+- [open] high POST-IAM-001 v1: A role policy allows every action on every resource
+  id 2cb4975574a24aec0b1f5a6d21618ab0; primary aws:iam\_role:arn:aws:iam::111122223333:role/deployer
+  first seen 2026-11-14T09:55:00.000000Z, last seen 2026-11-14T09:55:00.000000Z, events 0
+- [open] high POST-K8S-001 v1: A pod runs a privileged container
+  id 46593474dd5015e2fb4d4eca96711a52; primary k8s:pod:lab/monitoring/node\-exporter\-x2kq
+  first seen 2026-11-14T09:55:00.000000Z, last seen 2026-11-14T09:55:00.000000Z, events 0
+- [open] medium PATH-EXPOSED-001 v1: A pod reachable from the internet through a Service
+  id 6fbaf4c8bf16a32d63bc618f358bfac5; primary k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  path: net:internet:any -> k8s:service:lab/agents/sentinel\-agent -> k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  first seen 2026-11-14T09:55:00.000000Z, last seen 2026-11-14T09:55:00.000000Z, events 0
+- [open] medium PATH-EXPOSED-001 v1: A pod reachable from the internet through a Service
+  id f71a3bb67a3d735b0afb9685a81c40ed; primary k8s:pod:lab/web/frontend\-6f8c
+  path: net:internet:any -> k8s:service:lab/web/frontend -> k8s:pod:lab/web/frontend\-6f8c
+  first seen 2026-11-14T09:55:00.000000Z, last seen 2026-11-14T09:55:00.000000Z, events 0
+- [resolved] critical PATH-AI-001 v2: An AI agent reachable from the internet runs with an identity that can read sensitive data
+  id 5e4a4aa3e338397a66b571032c5a7b10; primary aws:s3\_bucket:arn:aws:s3:::example\-finance\-records
+  path: net:internet:any -> k8s:service:lab/agents/sentinel\-agent -> k8s:pod:lab/agents/sentinel\-agent\-7d9f -> k8s:service\_account:lab/agents/sentinel\-agent -> aws:iam\_role:arn:aws:iam::111122223333:role/sentinel\-agent -> aws:s3\_bucket:arn:aws:s3:::example\-finance\-records
+  note: SCPs, session policies and bucket policies are not in the data and were not evaluated
+  first seen 2026-11-14T10:00:00.000000Z, last seen 2026-11-14T10:20:00.000000Z, events 0
+- [open] high DET-AI-002 v1: Permissions were added to a role that an AI agent runs as
+  id 7234b18cb5e0d7741d9a4174415d578d; primary aws:iam\_role:arn:aws:iam::111122223333:role/deployer
+  path: aws:iam\_role:arn:aws:iam::111122223333:role/sentinel\-agent
+  frameworks: T1098\.003
+  first seen 2026-11-14T10:00:00.000000Z, last seen 2026-11-14T10:00:00.000000Z, events 1
+- [open] medium DET-K8S-001 v1: Someone ran a command in a pod through the API server \(pods/exec\)
+  id 23cc2ebc79917b3a1aed1ce30d3dcc33; primary k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  path: k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  frameworks: T1609
+  first seen 2026-11-14T10:01:10.012000Z, last seen 2026-11-14T10:01:10.012000Z, events 1
+- [open] medium DET-RT-001 v1: A shell started in a container
+  id 0ca2ff6fbb0809efe96ac082d8b596ea; primary k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  frameworks: T1059\.004
+  first seen 2026-11-14T10:01:12.481516Z, last seen 2026-11-14T10:01:12.481516Z, events 1
+- [open] high DET-RT-002 v1: A process read a service account token in a pod
+  id da877bc5b2785b401ab9a2715780a47e; primary k8s:pod:lab/agents/sentinel\-agent\-7d9f
+  frameworks: T1528
+  first seen 2026-11-14T10:01:40.102030Z, last seen 2026-11-14T10:01:40.102030Z, events 1
+- [open] high DET-AI-001 v1: An AI agent's role read an S3 bucket that none of the agent's tools declares
+  id 7a9000714e94b2429587908e69e2ebe9; primary aws:iam\_role:arn:aws:iam::111122223333:role/sentinel\-agent
+  path: aws:s3\_bucket:arn:aws:s3:::example\-finance\-records
+  frameworks: ASI02, T1530
+  first seen 2026-11-14T10:03:00.000000Z, last seen 2026-11-14T10:03:00.000000Z, events 1
+- [open] medium DET-RT-001 v1: A shell started in a container
+  id dc1d2502d81ffab813cea2382f75b28d; primary k8s:pod:lab/agents/report\-builder\-5c2b
+  frameworks: T1059\.004
+  first seen 2026-11-14T10:03:30.000000Z, last seen 2026-11-14T10:03:30.000000Z, events 1
+
+Not evaluated:
+- events whose actor was not resolved: 2

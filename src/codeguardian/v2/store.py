@@ -5,6 +5,10 @@ A fact is never deleted because nobody looked. It is marked deleted only when a 
 snapshot from its own collector no longer lists it, or when an event says it was removed.
 Staleness is worked out on read from the source's last good run and refresh period, so a
 collector that stops working makes its facts stale without any write.
+
+The file records the version of its layout in SQLite's user_version. A file of a newer version
+is refused, as its layout is not known here. A file of an older one is brought to this version
+in one transaction by a verb that writes, and refused by a verb that only reads.
 """
 
 import errno
@@ -12,7 +16,16 @@ import json
 import os
 import sqlite3
 
-from .schema import ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, edge_id, later_than_now, seconds_between
+from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id,
+                     later_than_now, seconds_between)
+
+# The version of the layout below. A file written before the store recorded one holds 0.
+#   1: each journal row (snapshots) names the version of the tool that wrote it.
+SCHEMA_VERSION = 1
+WRITTEN_BY = f"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'"
+# Version 0 to 1, for a model that holds a journal: its rows were written by a tool that did not
+# say which version it was. A table the model lacks is made by SCHEMA, at this version.
+JOURNAL_TO_1 = f"ALTER TABLE snapshots ADD COLUMN {WRITTEN_BY};\n"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entities (
@@ -47,7 +60,8 @@ CREATE TABLE IF NOT EXISTS sources (
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS snapshots (
   source TEXT NOT NULL, at TEXT NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL,
-  received_at TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (source, at, digest));
+  received_at TEXT NOT NULL, content TEXT NOT NULL, """ + WRITTEN_BY + """,
+  PRIMARY KEY (source, at, digest));
 CREATE TABLE IF NOT EXISTS model_changes (
   event_id TEXT PRIMARY KEY, time TEXT NOT NULL, change TEXT NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS held (
@@ -100,9 +114,39 @@ class Store:
                 os.close(fd)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        try:
+            self._layout(create)
+        except StoreError:
+            self.db.close()
+            raise
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
-        self.db.executescript(SCHEMA)
+
+    def _layout(self, write):
+        """Leave the file at SCHEMA_VERSION, or refuse it before anything is written to it. A
+        file with no model in it is given the layout, by a reader too, and no table it holds is
+        changed. A model of version 0 (every one written before the version was recorded holds
+        entities) is brought up to date only when write is true. The change is one transaction:
+        all of it or none."""
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version == SCHEMA_VERSION:
+            return
+        if version > SCHEMA_VERSION:
+            raise StoreError(f"was written by a newer version of the tool (its schema version is {version}, and"
+                             f" this tool reads version {SCHEMA_VERSION}), so it is not read")
+        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        older = "entities" in tables
+        if older and not write:
+            raise StoreError(f"was written by an older version of the tool (its schema version is {version}, and"
+                             f" this tool reads version {SCHEMA_VERSION}), and a verb that only reads does not"
+                             " change it; run ingest or watch on it once to bring it up to date (watch with an"
+                             " empty --input changes nothing else)")
+        steps = (JOURNAL_TO_1 if older and "snapshots" in tables else "") + SCHEMA
+        try:
+            self.db.executescript(f"BEGIN IMMEDIATE;\n{steps}PRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;\n")
+        except sqlite3.Error as exc:  # the caller closes the connection, which rolls the transaction back
+            raise StoreError(f"could not be brought to schema version {SCHEMA_VERSION}"
+                             f" ({type(exc).__name__}); nothing in it was changed") from None
 
     def commit(self):
         self.db.commit()
@@ -332,8 +376,8 @@ class Store:
         return [dict(r) for r in rows]
 
     def add_snapshot(self, source, at, digest, status, received_at, content):
-        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?)",
-                        (source, at, digest, status, received_at, content))
+        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",
+                        (source, at, digest, status, received_at, content, TOOL_VERSION))
 
     def snapshots(self, statuses=None):
         rows = [dict(r) for r in self.db.execute("SELECT * FROM snapshots ORDER BY at, source, digest")]
