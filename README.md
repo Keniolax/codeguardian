@@ -2316,6 +2316,10 @@ from commit `3170fd5` on the `v2/role-not-listed-note` branch, with the same fix
   line that `findings` prints is the same as before.
 - 1339 tests pass (107 for v1, 1232 for v2; 6 are new). `tests/mutants.py` holds 1518 mutants
   in 2611 mutant-test pairs, all caught. Eleven mutants are new.
+- Slice 6e, reviewed, was merged into this branch on 2026-12-10 before its review, at commit
+  `ca7ca73`. With both, 1368 tests pass (107 for v1, 1261 for v2), and `tests/mutants.py` holds
+  1557 mutants in 2709 mutant-test pairs. The command above still opens 15 findings, and no
+  `POST-ENTRA-007` among them.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
