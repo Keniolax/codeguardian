@@ -2152,6 +2152,57 @@ test, and one sentence above that said less than the code does.
   `tests/mutants.py` holds 1507 mutants in 2593 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
 
+Slice 6g closes a gap that the review of slice 6 found. `PATH-ENTRA-002` opens only on an
+application whose `privileged_roles` names a role. An application whose roles are not known
+opened no path, even when a repository could sign in as it, and no finding named the
+repository and the application together.
+
+- A new rule, `PATH-ENTRA-003` (high), opens when a repository has a `deploys_to` edge to an
+  Entra ID application, the edge's gate is not closed, the application's `privileged_roles`
+  is empty or `null`, and its `roles_unread` names at least one mark, such as `unjoined
+  service principal` (slices 5c and 6d) or `role definition not listed` (slice 6c).
+- The rule does not say that the application holds a privileged role. It says that a
+  workflow can sign in as the application, and that the model cannot tell which roles the
+  application holds.
+- The finding's path is the repository and the application. Its notes give the gate's
+  reason and one line for each mark, for example `the application's privileged roles are not
+  known; roles_unread names unjoined service principal`.
+- The gate reads as in `PATH-ENTRA-002`. A closed gate closes the path. A gate that is not
+  evaluated keeps it open, and the edge's note says why.
+- An application whose list names a role opens `PATH-ENTRA-002` and never `PATH-ENTRA-003`,
+  even when its list may be short. An application with an empty list and no mark opens
+  neither.
+- A path finding takes these lines only from a hop that tests `roles_unread` on the
+  application that the hop enters. No older rule tests it, so every other finding and its
+  notes stay as they were.
+- `PATH-ENTRA-001`, from an owner, reads an application whose roles are not known as before.
+  Whether it gets a second rule of the same kind is a question for the user.
+- A model written before slice 6d can hold an application with `null` and an empty
+  `roles_unread`. It opens no `PATH-ENTRA-003` until a newer Entra ID snapshot writes the
+  mark.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db roles-unknown.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-roles-unknown.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db roles-unknown.db --now 2026-11-14T10:30:00Z
+```
+
+`fixtures/entra/export-roles-unknown.json` is `export-unjoined.json`, in which the `appId` of
+`ci-runner` is null, without the role assignment of `deploy-bot`'s own service principal.
+`ci-runner` holds Privileged Authentication Administrator, so `deploy-bot` may hold it too.
+
+Measured on 2026-12-10 at commit `fdbe004` on the `v2/deploy-roles-unknown` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `3170fd5` on the `v2/role-not-listed-note` branch, with the same fixtures.
+
+- `ingest` opens 15 findings. Before, it opened 14. The new one is `PATH-ENTRA-003` from
+  `web-frontend` to `deploy-bot`. Its notes are the gate's reason (the default branch, on
+  which no status check is required) and the mark `unjoined service principal`. Every other
+  line that `findings` prints is the same as before.
+- 1339 tests pass (107 for v1, 1232 for v2; 6 are new). `tests/mutants.py` holds 1518 mutants
+  in 2611 mutant-test pairs, all caught. Eleven mutants are new.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
