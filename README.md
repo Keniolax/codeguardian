@@ -2266,6 +2266,29 @@ no test, and one sentence above that said less than the code does.
   command in this README prints what it printed before the review, except the benchmark's
   timings.
 
+Slice 8l corrects a wrong reason that the review of slice 6e found in an older check. A trust
+subject can name a repository by name and ID (`repo:OWNER@ID/NAME@ID`). The check that lists
+what a trust admits outside the model read the leading `repo:` in lower case only, while the
+rest of the tool reads it in any letter case.
+
+- A subject written `REPO:` or `Repo:` in that form, for a repository the model holds, was
+  listed as "a repository the GitHub model does not hold". `POST-ENTRA-006` opened on the
+  application, or `POST-DEPLOY-001` on the IAM role, with that reason. No finding was hidden.
+- The leading `repo:` is now read in any letter case there too. Such a subject is no longer
+  listed. Slice 6e's `POST-ENTRA-007` reads it as before.
+- A subject for a repository the model does not hold is still listed, in either spelling. One
+  whose IDs differ from the held repository's now gets the same words as its lower-case
+  spelling: the name may have been used again.
+- No fixture holds such a subject, so every command in this README prints what it printed.
+
+Measured at commit `fe07d00` on the `v2/repo-case-outside` branch, on an Apple M-series
+laptop (macOS, Python 3.12.14). The "before" figures are from commit `9580e11` on `main`.
+
+- 1366 tests pass (107 for v1, 1259 for v2; 4 are new: two tests of two cases each).
+  `tests/mutants.py` holds 1550 mutants in 2705 mutant-test pairs; 4 mutants are new, in 14
+  pairs. Before: 1362 tests, 1546 mutants, 2691 pairs. One older mutant is caught on Linux
+  only; CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
