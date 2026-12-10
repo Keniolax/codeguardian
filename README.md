@@ -2549,6 +2549,38 @@ No finding ID, rule or schema table changes. The branch is built on slice 8b's. 
 - One test of slice 8b changed by one field: it compares the whole result of a snapshot, which
   now also lists the snapshots that could not be checked.
 
+Slice 8d makes the exit status of every verb an answer a scheduler can trust.
+
+- **A verb that only reads creates no database.** `findings`, `incidents`, `plan`, `explain`,
+  `ask` and `reach` created the file `--db` named when it did not exist, and printed an empty
+  answer with exit status 0. Each now refuses a path that does not exist, in one line, and
+  creates nothing. The status is 1, but 2 for `ask` and 3 for `reach`, whose status 1 means
+  something else. A file that is there and empty still reads as a model with nothing in it.
+  `ingest`, `watch` and `bench` create the file as before.
+- **No verb follows a symbolic link at `--db`.** The store opens the path without following a
+  link and sets the mode on the file it opened, as the export does. A link is refused.
+- **`findings --strict` exits 2 when a source is not current**: it never ran, its last run
+  failed, it is past its refresh period, or a snapshot of it was refused as a conflict. That is
+  the test `ask` and `reach` use. The output is the same with and without the flag, and without
+  it the status is 0 as before, so a scheduled job should pass it. With the flag, `--s` and
+  `--st` no longer stand for `--status`.
+- **`explain` handles a failed model call as `ask` does**: one line and exit status 2. It left a
+  traceback.
+- **`ingest` with no source is refused** with status 1 before a database is made. It printed
+  "opened 0, resolved 0 findings" and exited 0.
+- **Every v2 verb states its exit statuses in its `--help`.**
+
+No finding ID, rule or schema table changes. The branch is built on slice 8c's. Measured at commit `7c49c0b` on the
+`v2/exit-codes` branch (arm64, macOS, Python 3.12):
+
+- Every command block of the slices above prints what it printed before this slice, with the
+  same exit status, except the benchmark's timings.
+- 1494 tests pass (107 for v1, 1387 for v2; 51 are new, in `tests/test_v2_exit_codes.py`).
+  `tests/mutants.py` holds 1727 mutants in 3113 mutant-test pairs; 52 mutants and 146 pairs are
+  new. CI runs the whole mutation run on Linux.
+- Two existing tests changed: each relied on a read verb creating its database, and now writes
+  an empty file first.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
