@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate or exit-code files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code or egress files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -726,7 +726,7 @@ MUTANTS = [
      "        store.db.execute(\"UPDATE entities SET source='kept' WHERE id=?\", (gid,))",
      [T("test_next_snapshot_drops_a_bucket_and_a_group_and_moves_a_group", USERS)]),
     ("group names not checked as strings", AWS,
-     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "              ,",
+     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "             ,",
      [T("test_malformed_entry_refuses_the_snapshot_and_the_model_stands", USERS)]),
     ("user or group ARN not checked as a string", AWS,
      '            need(isinstance(e, dict) and isinstance(e.get(name_key), str) and isinstance(e.get("Arn"), str)',
@@ -5726,6 +5726,130 @@ MUTANTS += [
      '2 nothing (the model"', [XT(X_HELP, "explain")]),
 ]
 
+
+# Slice 8e: what explain sends, to whom, and what it says first.
+EG = "tests/test_v2_egress.py"
+EXPL = V2 + "explain.py"
+EG_REFUSED = "test_explain_without_a_provider_is_refused_and_sends_nothing"
+EG_WIRE = "test_explain_hands_the_provider_exactly_the_input_and_says_so_first"
+EG_OTHER = "test_the_notice_is_of_the_input_handed_over_not_of_another"
+EG_RECORDED = "test_recorded_hands_nothing_to_a_provider_and_prints_no_notice"
+EG_OLLAMA = "test_ollama_prints_the_notice_unless_its_host_is_this_machine"
+EG_HOSTILE = "test_a_hostile_value_cannot_close_the_data_block_or_put_a_tag_in_it"
+EG_READS_BACK = "test_the_data_block_reads_back_to_the_data_and_the_catalog_is_as_it_was"
+EG_ANNOTATION = "test_the_last_applied_annotation_is_not_stored_and_not_sent"
+EG_KEPT = "test_every_other_label_and_annotation_is_kept_and_the_model_is_the_same_without_it"
+EG_HERE = ("not-set", "localhost", "ipv4-loopback", "ipv6-loopback")
+EG_AWAY = ("private-address", "another-host", "localhost-in-a-longer-name", "localhost-as-the-user", "no-scheme")
+EG_PLANTS = ("name", "label-key", "label-value", "event-attr", "finding-note")
+EG_OBJECTS = ("pod", "namespace", "service-account")
+EG_BEFORE = "    if before:\n        before(user)\n    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n"
+EG_ESCAPE = '"timeline": events}, indent=1, sort_keys=True).replace("<", "\\\\u003c")'
+EG_KEEP = '            "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}\n'
+
+
+def XT(name, case=None):
+    return f"{EG}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The provider is named by the person, never picked.
+    ("explain with no provider goes on to one", CLI, '    if a.cmd == "explain" and a.provider is None:\n',
+     "    if False:\n", [XT(EG_REFUSED)]),
+    ("explain takes anthropic when no provider is given", CLI,
+     '    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"],\n                   help="required.',
+     '    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"], default="anthropic",\n'
+     '                   help="required.', [XT(EG_REFUSED)]),
+    ("the model is opened before explain refuses a missing provider", CLI,
+     '        print(NO_PROVIDER, file=sys.stderr)\n        return 2\n',
+     '        print(NO_PROVIDER, file=sys.stderr)\n        _setup(a)\n        return 2\n', [XT(EG_REFUSED)]),
+    ("the refusal does not say that recorded sends nothing", CLI,
+     "recorded (replays a saved answer;\"\n               \" nothing leaves this machine), ollama",
+     "recorded (replays a saved answer),\"\n               \" ollama", [XT(EG_REFUSED)]),
+    ("ask no longer takes anthropic when no provider is given", CLI,
+     '    p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])\n',
+     '    p.add_argument("--provider", default="ollama", choices=["anthropic", "ollama", "recorded"])\n',
+     [XT(EG_REFUSED)]),
+    # The notice: before the call, and of the input handed over.
+    ("the notice printed after the provider has the input", EXPL, EG_BEFORE,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n    if before:\n        before(user)\n",
+     [XT(EG_WIRE), XT(EG_OTHER), XT(EG_OLLAMA, "another-host")]),
+    ("the notice counts an input built a second time, not the one handed over", EXPL, "        before(user)\n",
+     "        before(build_input(store, incident))\n", [XT(EG_OTHER)]),
+    ("the provider gets an input built a second time, not the one the notice counted", EXPL,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n",
+     "    raw, meta = provider.complete_json(SYSTEM, build_input(store, incident), SCHEMA)\n", [XT(EG_OTHER)]),
+    ("the notice counts the entities as the findings", EXPL, '    return {"findings": len(data["findings"]),',
+     '    return {"findings": len(data["entities"]),', [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the findings as the entities", EXPL, '"entities": len(data["entities"]),',
+     '"entities": len(data["findings"]),', [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the entities as the timeline events", EXPL, '"timeline": len(data["timeline"]),',
+     '"timeline": len(data["entities"]),', [XT(EG_OTHER)]),
+    ("the notice gives the size of the data block, not of the input", EXPL, '"bytes": len(user.encode("utf-8"))}',
+     '"bytes": len(user.split(DATA_OPEN, 1)[1].split(DATA_CLOSE, 1)[0].encode("utf-8"))}',
+     [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the store, not the input", CLI, "        n = sent(user)\n",
+     '        n = {"findings": 8, "entities": 7, "timeline": 7, "bytes": len(user.encode("utf-8"))}\n',
+     [XT(EG_OTHER)]),
+    ("the notice does not name the provider", CLI, "to the provider {name}:", "to the provider:",
+     [XT(EG_WIRE), XT(EG_OLLAMA, "private-address")]),
+    ("the notice goes to stdout", CLI, "bytes in all\", file=sys.stderr, flush=True)", "bytes in all\", flush=True)",
+     [XT(EG_WIRE)]),
+    ("no notice for a provider that is neither recorded nor ollama", CLI,
+     '        return _loopback(getattr(provider, "host", None))\n    return False\n',
+     '        return _loopback(getattr(provider, "host", None))\n    return True\n', [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the provider is handed more than the input that was built and counted", EXPL,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n",
+     '    raw, meta = provider.complete_json(SYSTEM, user + "\\n", SCHEMA)\n', [XT(EG_WIRE)]),
+    # recorded sends nothing.
+    ("a recorded answer counts as leaving the machine", CLI, '    if name == "recorded":\n        return True\n',
+     '    if name == "recorded":\n        return False\n', [XT(EG_RECORDED)]),
+    ("recorded goes to the real providers", CLI,
+     '            if a.provider == "recorded":\n                return RecordedProvider(a.answer)\n', "",
+     [XT(EG_RECORDED)]),
+    # Ollama: here only when its host is a loopback address.
+    ("every Ollama host counts as this machine", CLI,
+     '        return _loopback(getattr(provider, "host", None))\n', "        return True\n",
+     [XT(EG_OLLAMA, c) for c in EG_AWAY]),
+    ("no Ollama host counts as this machine", CLI,
+     '        return _loopback(getattr(provider, "host", None))\n', "        return False\n",
+     [XT(EG_OLLAMA, c) for c in EG_HERE]),
+    ("a private address counts as this machine", CLI, "ipaddress.ip_address(host).is_loopback",
+     "ipaddress.ip_address(host).is_private", [XT(EG_OLLAMA, "private-address")]),
+    ("an Ollama host with localhost anywhere in it counts as this machine", CLI,
+     '        return host == "localhost" or ipaddress', '        return "localhost" in url or ipaddress',
+     [XT(EG_OLLAMA, "localhost-in-a-longer-name"), XT(EG_OLLAMA, "localhost-as-the-user")]),
+    ("an Ollama host that starts with localhost counts as this machine", CLI,
+     '        return host == "localhost" or ipaddress', '        return host.startswith("localhost") or ipaddress',
+     [XT(EG_OLLAMA, "localhost-in-a-longer-name")]),
+    ("the name localhost does not count as this machine", CLI,
+     '        return host == "localhost" or ipaddress', "        return ipaddress",
+     [XT(EG_OLLAMA, "not-set"), XT(EG_OLLAMA, "localhost")]),
+    ("an Ollama host that cannot be read counts as this machine", CLI,
+     "    except (TypeError, ValueError):\n        return False\n", "    except (TypeError, ValueError):\n        return True\n",
+     [XT(EG_OLLAMA, "another-host"), XT(EG_OLLAMA, "no-scheme")]),
+    # No value can close the data block.
+    ("a < in the data is sent as it is", EXPL, EG_ESCAPE, '"timeline": events}, indent=1, sort_keys=True)',
+     [XT(EG_HOSTILE, c) for c in EG_PLANTS]),
+    ("a < in the data is sent as an HTML entity, which is another value", EXPL, EG_ESCAPE,
+     EG_ESCAPE.replace("\\\\u003c", "&lt;"), [XT(EG_HOSTILE, c) for c in EG_PLANTS] + [XT(EG_READS_BACK)]),
+    ("only the first < in the data is written another way", EXPL, EG_ESCAPE,
+     EG_ESCAPE.replace('"\\\\u003c")', '"\\\\u003c", 1)'), [XT(EG_HOSTILE, c) for c in EG_PLANTS]),
+    ("the catalog is written on one line", EXPL, "json.dumps(catalog, indent=1)", "json.dumps(catalog)",
+     [XT(EG_READS_BACK), XT(EG_HOSTILE, "name")]),
+    ("the catalog's tags are written another way too", EXPL,
+     '        + "\\n</action_catalog>\\n\\nReturn JSON',
+     '        + "\\n\\\\u003c/action_catalog>\\n\\nReturn JSON', [XT(EG_READS_BACK)]),
+    # The copy of the whole object is not stored.
+    ("the last-applied annotation is kept", K8S, EG_KEEP,
+     '            "annotations": dict(md.get("annotations") or {})}\n',
+     [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
+    ("every annotation is dropped", K8S, EG_KEEP, '            "annotations": {}}\n',
+     [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
+    ("every annotation of kubectl is dropped", K8S, EG_KEEP,
+     EG_KEEP.replace("if k != LAST_APPLIED", 'if not k.startswith("kubectl.")'), [XT(EG_ANNOTATION, c) for c in EG_OBJECTS]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -5742,7 +5866,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -5750,7 +5874,7 @@ def chain_tests():
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -5776,9 +5900,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -5811,7 +5935,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate and exit-code tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code and egress tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

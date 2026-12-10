@@ -1,11 +1,13 @@
 """Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench."""
 
+import ipaddress
 import json
 import platform
 import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench")
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
@@ -85,7 +87,10 @@ def add_subcommands(sub):
                 " recorded with no --answer, or no single incident matches --incident), 2 no explanation (the model"
                 " call failed or its answer could not be read), or the command line was not understood")
     p.add_argument("--incident", required=True)
-    p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
+    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"],
+                   help="required. recorded replays a saved answer and sends nothing; ollama sends the"
+                        " incident's data to OLLAMA_HOST, which is this machine unless it is set to another;"
+                        " anthropic sends it to the Claude API")
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
 
     p = common(sub.add_parser("ask", help="ask a question; the model writes a query, code checks and runs it",
@@ -173,6 +178,10 @@ def run(a):
         return _bench(a)
     if a.cmd == "reach":
         return _reach(a)
+    if a.cmd == "explain" and a.provider is None:
+        # explain sends the incident's data to the provider, so it never picks one itself.
+        print(NO_PROVIDER, file=sys.stderr)
+        return 2
     from . import render
     from .collectors import CollectorError
     from .store import StoreError
@@ -228,7 +237,9 @@ def run(a):
         if a.cmd == "explain":
             incident = _incident(store, a.incident)
             try:
-                result = explain(store, incident, provider())
+                p = provider()
+                notice = None if _stays_here(a.provider, p) else _leaving(a.provider)
+                result = explain(store, incident, p, notice)
             except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read
                 print(f"no explanation: {render.term(type(exc).__name__)}: {render.term(exc)}", file=sys.stderr)
                 return 2
@@ -266,6 +277,43 @@ def run(a):
         # one with a row whose filtered attr the model does not know.
         return 2 if held or result["cannot_match"] or result["not_evaluated"] else 0
     return 1
+
+
+NO_PROVIDER = ("codeguardian explain: error: --provider is required, one of: recorded (replays a saved answer;"
+               " nothing leaves this machine), ollama (the incident's data goes to OLLAMA_HOST, which is this"
+               " machine unless it is set to another), anthropic (the incident's data goes to the Claude API)")
+
+
+def _stays_here(name, provider):
+    """Whether the input stays on this machine: a recorded answer sends nothing, and Ollama
+    keeps it here only when its host is a loopback address. Anything else leaves."""
+    if name == "recorded":
+        return True
+    if name == "ollama":
+        return _loopback(getattr(provider, "host", None))
+    return False
+
+
+def _loopback(url):
+    """Whether a URL names this machine: the host localhost or a loopback address. A host that
+    cannot be read does not."""
+    try:
+        host = urlsplit(url).hostname
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except (TypeError, ValueError):
+        return False
+
+
+def _leaving(name):
+    """The notice explain prints before an input leaves this machine, counted from that input."""
+    def notice(user):
+        from .explain import sent
+
+        n = sent(user)
+        print(f"notice: explain is about to send this incident's data off this machine, to the provider {name}:"
+              f" {n['findings']} findings, {n['entities']} entities and {n['timeline']} timeline events,"
+              f" {n['bytes']} bytes in all", file=sys.stderr, flush=True)
+    return notice
 
 
 # term() keeps the first 500 characters of a note. The note on a list that could not be read

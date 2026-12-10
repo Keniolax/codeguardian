@@ -81,8 +81,14 @@ def _container_ports(spec):
     return out
 
 
+# kubectl apply keeps a copy of the whole object in this annotation, env values and all. The
+# export removes it; raw kubectl output still carries it, so it is dropped here as well.
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
 def _labels(md):
-    return {"labels": dict(md.get("labels") or {}), "annotations": dict(md.get("annotations") or {})}
+    return {"labels": dict(md.get("labels") or {}),
+            "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}
 
 
 def _selects(selector, labels):

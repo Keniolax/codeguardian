@@ -58,6 +58,9 @@ FINDING_FIELDS = ("finding_id", "kind", "rule_id", "severity", "title", "status"
                   "frameworks", "notes", "first_seen", "last_seen")
 
 
+DATA_OPEN, DATA_CLOSE = "<untrusted_environment_data>\n", "\n</untrusted_environment_data>"
+
+
 def build_input(store, incident):
     findings = [{k: f[k] for k in FINDING_FIELDS} for f in members(store, incident)]
     ents = []
@@ -68,11 +71,14 @@ def build_input(store, incident):
     events = [{k: ev[k] for k in ("time", "source", "action", "actor", "targets", "outcome", "attrs")}
               for ev in timeline(store, incident)]
     catalog = {k: {"summary": v["summary"], "params": sorted(v["params"])} for k, v in respond.CATALOG.items()}
+    # json.dumps leaves "<" as it is, so a name, tag or log field holding the closing tag would
+    # end the data block and the text after it would read as ours. Written as \u003c it is the
+    # same JSON value, and no value can hold a "<": the only tags in the input are the ones here.
+    data = json.dumps({"incident_id": incident["incident_id"], "findings": findings, "entities": ents,
+                       "timeline": events}, indent=1, sort_keys=True).replace("<", "\\u003c")
     return (
-        "<untrusted_environment_data>\n"
-        + json.dumps({"incident_id": incident["incident_id"], "findings": findings, "entities": ents,
-                      "timeline": events}, indent=1, sort_keys=True)
-        + "\n</untrusted_environment_data>\n\n<action_catalog>\n" + json.dumps(catalog, indent=1)
+        DATA_OPEN + data
+        + DATA_CLOSE + "\n\n<action_catalog>\n" + json.dumps(catalog, indent=1)
         + "\n</action_catalog>\n\nReturn JSON with a summary, one entry per finding_id above, and any actions."
     )
 
@@ -117,8 +123,21 @@ def join(store, incident, raw):
             "actions": actions, "dropped": dropped}
 
 
-def explain(store, incident, provider):
-    raw, meta = provider.complete_json(SYSTEM, build_input(store, incident), SCHEMA)
+def sent(user):
+    """What an input built by build_input holds, read back from the input itself: the number
+    of findings, entities and timeline events in its data block, and its size in bytes."""
+    data = json.loads(user.split(DATA_OPEN, 1)[1].split(DATA_CLOSE, 1)[0])
+    return {"findings": len(data["findings"]), "entities": len(data["entities"]),
+            "timeline": len(data["timeline"]), "bytes": len(user.encode("utf-8"))}
+
+
+def explain(store, incident, provider, before=None):
+    """before, if given, is called with the input, after it is built and before the provider
+    gets it: the caller can say what is about to leave the machine."""
+    user = build_input(store, incident)
+    if before:
+        before(user)
+    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)
     result = join(store, incident, raw)
     result.update(model=meta.get("model"), served_by=meta.get("served_by"), usage=meta.get("usage", {}))
     return result
