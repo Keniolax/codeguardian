@@ -2644,6 +2644,46 @@ which this branch is built on.
   older mutant is caught on Linux only; CI runs the whole mutation run on Linux. Every command
   in this README prints what it printed before, except the benchmark's timings.
 
+Slice 8k corrects how the resolver reads a wildcard in an S3 Resource. The fault is older than
+slice 8a, whose build found it. The resolver split a Resource at its first `/` and matched the
+part before it against the bucket's ARN. In IAM a `*` is any run of characters and a `?` any
+one character, `/` included. So three kinds of Resource were read as less than they grant:
+
+- `arn:aws:s3:::*` read as the bucket alone. It reaches every object of every bucket too.
+- `arn:aws:s3:::app*` read as the bucket `app` alone. It reaches the objects of `app` too.
+- `arn:aws:s3:::*-logs/*` reached no bucket named `app`. It matches the object `x-logs/y` in
+  it, so a path to a sensitive bucket could be missed.
+
+A Resource is now held against the bucket's ARN and against the ARNs of the bucket's objects.
+
+- The scope words are the same: `bucket`, `objects`, `objects-prefix` (some objects, not all)
+  and `bucket-and-objects`. A Resource that matches the bucket and only some of its objects
+  gives two of them, `bucket` and `objects-prefix`.
+- The five fields before the resource (`arn`, the partition, `s3`, the region, the account) are
+  matched one by one. So a Resource of another service or of another bucket reaches nothing,
+  and `arn:*:s3:::name/*` reads as the written-out form does, as before.
+- A Resource with fewer than five colons, such as `*name`, has no fields, and is matched
+  whole.
+- AWS's reference says that a `*` at the end of a field "can expand to match beyond the colon
+  boundaries". This slice does not read it so: for `arn:*:s3:::other/*` it would mean an
+  object of any bucket whose key holds `:s3:::other/`. This is a known limit, and whether to
+  mark such a Resource as not evaluated is an open choice.
+- `arn:aws:s3:::name/`, with nothing after the `/`, names no object and now reaches nothing.
+- The matcher is slice 8a's, so a hostile pattern still takes a bounded number of steps, and a
+  test now counts them through this path.
+- Every scope that the fixtures give is what it was. A test compares each with the value the
+  code gave before this slice, so every command in this README prints what it printed.
+
+Measured at commit `876be19` on the `v2/s3-resource-wildcards` branch, on an Apple
+M-series laptop (macOS, Python 3.12.14). The "before" figures are from the `v2/schema-version`
+branch, which this branch is built on.
+
+- 1549 tests pass (107 for v1, 1442 for v2; 4 are new, and 3 tests of slice 8a changed: a
+  scope is now a list, and four of their patterns reach more). `tests/mutants.py` holds 1808
+  mutants in 3327 mutant-test pairs; 22 mutants are new. Before: 1545 tests, 1786 mutants,
+  3273 pairs. One older mutant is caught on Linux only; CI runs the whole mutation run on
+  Linux. A test checks 600 short patterns against a search over every short key.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
