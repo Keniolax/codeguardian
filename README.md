@@ -2152,6 +2152,52 @@ test, and one sentence above that said less than the code does.
   `tests/mutants.py` holds 1507 mutants in 2593 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
 
+Slice 8a is the first of the slices that make the tool fit to run unattended on someone else's
+estate. It closes five faults that a review of the tool's own security found on 2026-12-10. Each
+one let a file or a feed record that the tool reads stop it, or make it read less than was there.
+
+- **A wildcard pattern is matched in one pass.** IAM actions, S3 resources and the `StringLike`
+  subjects of a trust policy were matched by a regular expression built from the pattern. A
+  pattern with many wildcards could take that matcher longer than any run would wait, and a
+  policy file sets the pattern. The matcher now reads the text once and holds the set of places
+  in the pattern it can stand at, so its work is at most the length of the pattern times the
+  length of the text. It decides every case as the old one did: `*` is any run of characters,
+  `?` is exactly one, neither takes a line break, and actions are matched in either letter case.
+  A table of cases and 6,000 seeded random cases compare it with the old expression, which the
+  tests keep as a reference. A pattern of 40 wildcard pairs is matched in 2,511 steps.
+- **A Resource with a wildcard before the bucket name reaches the bucket.**
+  `arn:*:s3:::payments-data/*` was read as no grant, because only a Resource that began with
+  `arn:aws:s3:::` was split at its first `/`. Every Resource is now split there, and the part
+  before it is matched against the bucket's ARN. A Resource of another service still reaches no
+  bucket. Two readings are as they were, and are not right yet: a `*` before the first `/` that
+  would have to take in a `/` (`arn:aws:s3:::*-logs/*` read against a key) and a Resource with no
+  `/` that ends in `*` (`arn:aws:s3:::*`), which reads as the buckets and not their objects.
+- **A feed record that cannot be read is skipped, and the next one is read.** A record with a
+  field of the wrong type, a line that holds a number of more digits than Python reads, and a
+  policy change whose document cannot be decoded each ended `watch` with a traceback. The first
+  two are now counted as skipped. The third leaves the policy as "document not read", as any
+  other unreadable document does.
+- **A file that cannot be read fails its source.** A data file or a manifest that is not UTF-8,
+  that is nested too deep, or that holds such a number left `ingest` as a traceback, and the
+  source was not marked failed. Each is now a failed read: `ingest` exits 2, the source line says
+  why, and the model is unchanged.
+- **An IAM export without a user list keeps the users.** An export with no `UserDetailList` or
+  no `GroupDetailList` did not read that list. The collector treated it as an empty list, removed
+  the users or groups, and their findings showed as resolved. It now keeps what the model holds,
+  with their open findings, and the source line still says that the list is not in the export. A
+  list that is there and empty removes them, as before. The kept users are not evaluated again
+  against the new snapshot's policies and buckets, and with no group list a user is read against
+  the groups the model already holds.
+
+No finding ID, rule or schema table changes. Measured at commit `3a6b2d4` on the
+`v2/hardening-inputs` branch (arm64, macOS, Python 3.12):
+
+- Every command block of the slices above prints what it printed before this slice, except the
+  benchmark's timings.
+- 1348 tests pass (107 for v1, 1241 for v2; 15 are new, in `tests/test_v2_hardening.py`).
+  `tests/mutants.py` holds 1532 mutants in 2627 mutant-test pairs; 25 mutants are new, in 34
+  pairs. CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
