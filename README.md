@@ -2684,6 +2684,46 @@ branch, which this branch is built on.
   3273 pairs. One older mutant is caught on Linux only; CI runs the whole mutation run on
   Linux. A test checks 600 short patterns against a search over every short key.
 
+Slice 8m marks the Resource that slice 8k left as a known limit. The user chose this on
+2026-12-11. AWS's reference says that a `*` at the end of a field of a Resource ARN "can expand
+to match beyond the colon boundaries". The resolver reads the five fields before an S3 name one
+by one, so it reads `arn:*:s3:::other/*` as the bucket `other`. Read as AWS says, the Resource
+may also reach, in any bucket, the objects whose key holds `:s3:::other/`. The tool cannot tell
+which objects those are, so it now says so.
+
+- A role or user that holds such a Resource in an Allow statement on S3 actions carries a
+  `not_evaluated` line: "S3 Resource 'arn:*:s3:::other/*' in policy 'deploy': a '*' at the end
+  of an ARN field may reach past the colon, so the objects it may reach in any bucket by a ':'
+  in their key were not read". `POST-IAM-003` opens on the role, or `POST-IAM-006` on the user.
+  A user takes the line from each group policy that reaches it.
+- The grant itself is read as slice 8k reads it. No path finding changes.
+- A Resource is marked when it has five colons or more, one of its five leading fields ends in
+  a `*`, and the fields up to there can match an S3 ARN. `arn:*:s3:::other/*` and
+  `arn:aws:s3:*:*:b/*` are marked. So is `arn:*:sqs:::q/*` in a statement whose action can be
+  an S3 action, since past the colon it may reach an S3 object.
+- It is not marked when the fields read one by one already reach the same objects:
+  `arn:*:s3:::*` and `arn:*:s3:::*.csv` take in every key that the wider reading adds. It is
+  not marked when no S3 ARN can get that far (`arn:aws:iam::*:role/x`), when the `*` does not
+  end its field (`a*s`), or when the field ends in `?` alone: AWS's words name only a `*` that
+  ends the field. A Resource with fewer than five colons is matched whole, as before.
+- A Deny statement takes no line: the tool does not subtract a Deny, and says so on the role
+  already. A NotResource statement keeps the marker it had.
+- The policy name and the Resource come from a file. Each is cut to 200 characters and written
+  in quotes with control characters escaped. A policy with many such Resources gives ten lines
+  and one that counts the rest.
+- When the policy changes to a Resource without the form, the line goes and the finding
+  resolves. No Resource in the fixtures has the form, and a test holds that, so every command
+  in this README prints what it printed.
+
+Measured at commit `61b4119` on the `v2/arn-field-wildcard-mark` branch, on an Apple M-series
+laptop (macOS, Python 3.12.14). The "before" figures are from the `v2/s3-resource-wildcards`
+branch, which this branch is built on.
+
+- 1558 tests pass (107 for v1, 1451 for v2; 9 are new, in `tests/test_v2_arn_field_mark.py`).
+  `tests/mutants.py` holds 1843 mutants in 3393 mutant-test pairs; 35 mutants are new, in 66
+  pairs. Before: 1549 tests, 1808 mutants, 3327 pairs. CI runs the whole mutation run on
+  Linux. A test holds the rule against a wider reading of 1,500 random Resources.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
