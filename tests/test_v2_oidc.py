@@ -1507,6 +1507,9 @@ H_ARNS = {
     # As long as IAM's quotas let a role's ARN be: a path of 512 characters and a name of 64. Read on
     # 2026-12-11 in the IAM User Guide, "IAM and AWS STS quotas".
     "longest-arn": ("r" * 64, f"arn:aws:iam::{ACCT}:role/" + "p" * 510 + "/" + "r" * 64),
+    # A path IAM accepts may hold " and \ (CreateRole's Path pattern, ! to ~, read on 2026-12-11).
+    # JSON writes each as two characters, so this ARN of 552 characters is 1062 as JSON, and it is cut.
+    "escaped-path": ("web-deploy", f"arn:aws:iam::{ACCT}:role/" + '"\\' * 255 + "/web-deploy"),
     # Text no export of IAM holds: the export's text is the environment's all the same.
     "hostile-arn": (HOSTILE, f"arn:aws:iam::{ACCT}:role/{HOSTILE}" + "é" * 5000),
 }
@@ -1536,6 +1539,12 @@ def test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn
         assert shown_name == json.dumps(HOSTILE)
         assert arn.startswith(json.loads(f'"{shown_arn}"')) and 700 <= len(shown_arn) <= 718
         assert all(c.isprintable() for c in line)
+    elif case == "escaped-path":
+        # The ARN is cut by its length as JSON: its start shows, escaped, and its end, the role's name, does not.
+        # The role's line still ends the note, after its name in quotes.
+        assert shown_name == json.dumps(name) and len(arn) <= 613 < len(json.dumps(arn))
+        assert arn.startswith(json.loads(f'"{shown_arn}"')) and 700 <= len(shown_arn) <= 718
+        assert not shown_arn.endswith("web-deploy") and shown_arn.startswith(f"arn:aws:iam::{ACCT}:role/\\\"\\\\")
     else:
         assert line == f"{json.dumps(name)} ({arn}): {BOUNDARY_LINE}"
     out = render.findings(store, NOW)

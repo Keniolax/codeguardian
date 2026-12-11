@@ -5056,3 +5056,34 @@ def test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut(tmp_path, c
     plain, _ = built(tmp_path, _deeper_case)
     assert decisions(store) == decisions(plain)
     assert notes(plain, "PATH-ENTRA-001", CI_SP) == [named_line("ci-runner", "f4", DEEPER_LINE)]
+
+
+H_STALE = ("a-day-later", "a-failed-snapshot")
+
+
+@pytest.mark.parametrize("case", H_STALE)
+def test_a_stale_entity_on_a_path_still_names_itself_before_its_lines(tmp_path, case):
+    # The review of slice 6h: an entity whose facts are stale is still passed, so its lines still name it. bob
+    # owns ci-runner, which holds an assignment not listed; the Entra ID facts go stale a day later with no
+    # snapshot, or at once when the next snapshot cannot be read.
+    data = fx()
+    _not_listed("f4")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    line = named_line("ci-runner", "f4", NL_OWN_LINE)
+    # Control: before the facts go stale, the path holds the named line and no stale line.
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == [line]
+    if case == "a-day-later":
+        pipe.clock.set("2026-11-15T10:00:00Z")
+        pipe.evaluate_all("2026-11-15T10:00:00Z")
+    else:
+        (tmp_path / "truncated.json").write_text(json.dumps(data)[:5000])
+        with pytest.raises(CollectorError):
+            pipe.snapshot(entra=tmp_path / "truncated.json", at=LATER)
+        assert store.source("entra.state")["status"] == "failed"
+    got = notes(store, "PATH-ENTRA-001", CI_SP)
+    assert f"stale: {CI_SP} not confirmed recently" in got and f"stale: {BOB} not confirmed recently" in got
+    assert line in got and NL_OWN_LINE not in got
+    assert [n for n in got if not n.startswith("stale: ")] == [line]
+    # The entity keeps its own line as it was.
+    assert store.entity(CI_SP)["attrs"]["not_evaluated"] == [NL_OWN_LINE]

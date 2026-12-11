@@ -5467,6 +5467,14 @@ MUTANTS += [
     ("a path finding's ID takes its notes, so a new text is a new finding", PATHS,
      '"finding_id": finding_id(rule["id"], primary, nodes),',
      '"finding_id": finding_id(rule["id"], primary, nodes + sorted(notes)),', [ET(H_OPEN)]),
+    # The review of slice 6h: IAM accepts " and \ in a role's path, and JSON writes each as two characters.
+    ("the ID before a line cut by its characters only, so an ARN that JSON writes longer is not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{__import__('json').dumps(native[:ID_LIMIT])[1:-1]}"),
+     [OT(H_IAM, "escaped-path"), OT(H_IAM, "hostile-arn")]),
+    ("the lines of an entity whose facts are stale not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '("" if store.is_stale(ent, now) else named(ent)) + line'),
+     [ET("test_a_stale_entity_on_a_path_still_names_itself_before_its_lines", c)
+      for c in ("a-day-later", "a-failed-snapshot")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

@@ -21,7 +21,9 @@ from .schema import PATH_NOTE_ATTRS, finding_id
 NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")
 # How much of an entity's native ID goes before its lines. An Entra ID object's is a GUID; an
 # IAM role's is its ARN, at most about 613 characters (a path of 512 and a name of 64, IAM's
-# quotas page), but the export's text is the environment's.
+# quotas page), but the export's text is the environment's. The cut counts the ID as JSON, and
+# IAM lets a path hold a quote or a backslash, which JSON writes as two characters: an ARN with
+# many of them is cut too (the review of slice 6h).
 ID_LIMIT = 700
 
 
@@ -29,7 +31,8 @@ def named(ent):
     """The words before each not_evaluated line a path finding takes from ent: its name, quoted
     and cut by the collector's _shown, then its native ID in brackets, the form the Entra ID
     collector uses on the tenant ("ci-runner" (ID): ...). The ID goes through _shown too, less
-    its quotes, so a GUID or an ARN reads as it is and any other stays one bounded value."""
+    its quotes, so a GUID, or an ARN with no quote or backslash, reads as it is, and any other
+    stays one bounded value."""
     native = ent["id"].split(":", 2)[2]
     return f"{_shown(ent['attrs'].get('name'))} ({_shown(native, ID_LIMIT)[1:-1]}): "
 
