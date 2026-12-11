@@ -337,7 +337,11 @@ def test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_t
     db = work / "m.db"
     done = run(bin_ / "codeguardian", "ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, *SOURCES, cwd=work,
                env=env)
-    assert (done.returncode, done.stdout, done.stderr) == (0, "opened 4, resolved 0 findings\n", "")
+    assert (done.returncode, done.stderr) == (0, "")
+    # The count, then one line for each finding opened (slice 8h): four lines, each with a different id.
+    first, *opened = done.stdout.splitlines()
+    assert first == "opened 4, resolved 0 findings" and len(set(opened)) == 4
+    assert all(re.fullmatch(r"opened: [0-9a-f]{32}", line) for line in opened), done.stdout
     done = run(bin_ / "codeguardian", "findings", "--db", db, "--now", NOW, cwd=work, env=env)
     assert done.returncode == 0 and done.stderr == ""
     assert KNOWN_LINE in done.stdout and f"  id {KNOWN};" in done.stdout
