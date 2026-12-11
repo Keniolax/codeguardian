@@ -2524,7 +2524,7 @@ removed everything the first one brought, and its findings showed as resolved, w
   manifest: the account ID, the cluster name, the owner's login, the tenant ID.
 - An export that names another is refused before its files are read. Nothing is swept, no
   finding resolves, the source is not marked failed, nothing goes into the journal, and `ingest`
-  exits 3 with a line that names both estates and says that another estate goes into another
+  exits 4 with a line that names both estates and says that another estate goes into another
   database file. Another kind given in the same run is still applied, as with any refusal.
 - A GitHub owner and a tenant ID are compared without regard to letter case. An account ID and a
   cluster name are compared whole.
@@ -2548,6 +2548,30 @@ No finding ID, rule or schema table changes. The branch is built on slice 8b's. 
   pairs. CI runs the whole mutation run on Linux.
 - One test of slice 8b changed by one field: it compares the whole result of a snapshot, which
   now also lists the snapshots that could not be checked.
+
+A review on 2026-12-11 found four faults in this slice and three controls with no test. It fixed
+all of them.
+
+- The slice was to give a refusal for the estate an exit status of its own. It exited 3, as the
+  refusal of an older snapshot does, and a script may pass over 3. It now exits 4. When one run
+  has more than one outcome, 2 comes before 4, and 4 before 3. `ingest --help` says so.
+- An export whose manifest names another estate was read before it was refused. When a file of
+  it was missing or changed, or its time could not be read, its collector failed, and the source
+  of the estate held showed as failed. Such an export is now refused for its estate, and nothing
+  changes.
+- The line of a refusal could lose the estate held and the advice when the names were made of
+  characters that are not printable. Each such character shows as an escape of up to eight
+  characters, and the line was cut at 500. It is now cut at 2,000.
+- On the source line of `findings`, a held name that ends in a full stop lost it when the list of
+  what is not evaluated came after it. The line is now built from its parts.
+- The review made ten small changes to the slice's code, each of which a test should catch. Seven
+  made a test fail. Each of the other three now makes a new test fail: a cluster name compared
+  with the spaces at its ends taken off, an owner whose name begins with the one held read as
+  the same, and the note of a snapshot not checked lost when another collector of the run fails.
+- At commit `62bae58` (x86_64, Linux, Python 3.13), 1453 tests pass (107 for v1, 1346 for v2; 10
+  are new). `tests/mutants.py` holds 1691 mutants in 2995 mutant-test pairs, all caught; 16
+  mutants are new. Every command in this README prints what it printed before the review, except
+  the benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
