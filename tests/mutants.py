@@ -5365,6 +5365,31 @@ MUTANTS += [
      [HT(H_GROUP_LINE), HT(H_USER_LINE)]),
 ]
 
+# The second review of slice 8a: both lists left out of one export, a list read more than once
+# before it is left out, and a user in a group the model never read beside a group it kept.
+H_BOTH = "test_user_with_both_lists_left_out_says_each_with_its_last_read_and_each_line_goes_with_its_list"
+H_NEVER = "test_user_in_a_kept_group_and_in_a_group_never_read_says_both"
+H_HELD = ' for n in user["attrs"].get("groups") or []) if g]'
+
+MUTANTS += [
+    ("a user kept from both lists says only that the user list was not read", AWS,
+     '        lines.append(USERS_KEPT.format(ts(user["last_seen"])))\n    if "GroupDetailList" not in read:',
+     '        lines.append(USERS_KEPT.format(ts(user["last_seen"])))\n    elif "GroupDetailList" not in read:',
+     [HT(H_BOTH)]),
+    ("only the first line of a kept user reaches not_evaluated", AWS, "set(markers) | set(kept) | {",
+     "set(markers) | set(list(kept)[:1]) | {", [HT(H_BOTH)]),
+    ("the line of a kept user gives the time the user was first read", AWS,
+     'USERS_KEPT.format(ts(user["last_seen"]))', 'USERS_KEPT.format(ts(user["first_seen"]))', [HT(H_BOTH)]),
+    ("the line of a kept group gives the time the groups were first read", AWS,
+     'min(g["last_seen"] for g in held)', 'min(g["first_seen"] for g in held)', [HT(H_BOTH)]),
+    ("a group the model never read counts as a kept group", AWS, H_HELD,
+     ' for n in user["attrs"].get("groups") or [])]', [HT(H_NEVER)]),
+    ("a user in a kept group says so only when every group of the user is kept", AWS, "        if held:\n",
+     '        if held and len(held) == len(user["attrs"].get("groups") or []):\n', [HT(H_NEVER)]),
+    ("only the first group of a user is looked for among the kept groups", AWS, H_HELD,
+     ' for n in (user["attrs"].get("groups") or [])[:1]) if g]', [HT(H_NEVER)]),
+]
+
 
 MUTANTS += REVIEWER_MUTANTS
 

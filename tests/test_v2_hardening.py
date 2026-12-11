@@ -528,6 +528,67 @@ def test_user_kept_without_a_user_list_is_read_again_and_says_so_until_the_list_
     assert marks(store, "alice") == []
 
 
+# The second review of this slice: both lists left out of one export, a list read more than once
+# before it is left out, and a user in a group the model never read beside a group it kept.
+FOURTH, FIFTH = "2026-11-14T10:27:00Z", "2026-11-14T10:29:00Z"
+
+
+def kept_at(line, when):
+    """The line, with the time the model last read the list."""
+    return line.replace("2026-11-14T09:55:00.000000Z", when)
+
+
+def test_user_with_both_lists_left_out_says_each_with_its_last_read_and_each_line_goes_with_its_list(tmp_path):
+    who = ([user("alice", groups=["ops"]), user("bob", inline={"read": ONE_BUCKET})], [group("ops", attached=[OPS])])
+
+    def both(data):
+        account(ONE_BUCKET, *who)(data)
+        del data["UserDetailList"], data["GroupDetailList"]
+
+    for lacking in (True, False):
+        # Read twice, so the first read (09:55) and the last (10:20) differ.
+        store, pipe = build(tmp_path, edit_iam=account(EVERYTHING, *who))
+        again(tmp_path, pipe, account(EVERYTHING, *who))
+        assert flagged(store, "POST-IAM-004") == [uid("alice")]
+        again(tmp_path, pipe, both if lacking else account(ONE_BUCKET, *who), at=THIRD)
+        # The kept group's policy is this export's, narrowed: POST-IAM-004 resolves either way.
+        assert flagged(store, "POST-IAM-004") == [] and statuses(store, "POST-IAM-004") == ["resolved"]
+        if not lacking:
+            # Control: an export that holds both lists marks no one.
+            assert marks(store, "alice") == [] and marks(store, "bob") == []
+            assert statuses(store, "POST-IAM-006") == []
+            continue
+        # Each line names its list and the time the model last read it, not the first.
+        last = "2026-11-14T10:20:00.000000Z"
+        users, groups = kept_at(USERS_KEPT, last), kept_at(GROUPS_KEPT, last)
+        assert marks(store, "alice") == [groups, users] and marks(store, "bob") == [users]
+        assert flagged(store, "POST-IAM-006") == [uid("alice"), uid("bob")]
+        # The user list is read again, the group list is not: only the group line stays.
+        again(tmp_path, pipe, account(ONE_BUCKET, *who, lacking="GroupDetailList"), at=FOURTH)
+        assert marks(store, "alice") == [groups] and marks(store, "bob") == []
+        assert flagged(store, "POST-IAM-006") == [uid("alice")]
+        # Both lists are read again: no line, and POST-IAM-006 resolves on both.
+        again(tmp_path, pipe, account(ONE_BUCKET, *who), at=FIFTH)
+        assert marks(store, "alice") == [] and statuses(store, "POST-IAM-006") == ["resolved", "resolved"]
+
+
+def test_user_in_a_kept_group_and_in_a_group_never_read_says_both(tmp_path):
+    first = account(EVERYTHING, [user("alice", groups=["ops"])], [group("ops", attached=[OPS])])
+    # The next export has no group list, and alice is now in audit too, a group the model never read.
+    # audit sorts before ops, so it is the first of her groups.
+    for groups, line in ((["audit", "ops"], [GROUPS_KEPT]), (["audit"], [])):
+        store, pipe = build(tmp_path, edit_iam=first)
+        again(tmp_path, pipe, account(ONE_BUCKET, [user("alice", groups=groups)], [group("ops", attached=[OPS])],
+                                      lacking="GroupDetailList"))
+        attrs = store.entity(uid("alice"))["attrs"]
+        # The group never read is a document not in the model, as before: POST-IAM-005 opens.
+        assert attrs["unknown_policy_documents"] == ["group:audit"] and flagged(store, "POST-IAM-005") == [uid("alice")]
+        # The kept group is read as the model holds it, and the line says so. Control: in the group
+        # never read alone, no group of hers was kept, so she takes no line.
+        assert attrs["not_evaluated"] == line
+        assert flagged(store, "POST-IAM-006") == ([uid("alice")] if line else [])
+
+
 # --- 6. a field of the wrong type in an export file ----------------------------------------------
 # Found by the review of this slice, older than it: each of these stopped ingest half-way with a
 # traceback, and the source was not marked failed, as a file that cannot be read did (part 4).
