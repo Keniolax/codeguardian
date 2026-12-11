@@ -4870,6 +4870,9 @@ H_CASES = {
     "end-deeper": (_deeper_case, [named_line("ci-runner", "f4", DEEPER_LINE)]),
     # Slice 6f's line on ci-runner, from an assignment not listed of its own.
     "end-not-listed": (_not_listed("f4"), [named_line("ci-runner", "f4", NL_OWN_LINE)]),
+    # An entity with no display name is named null, as the tenant names it.
+    "end-no-name": (_edits(_deeper_case, lambda d: sp(d, "ci-runner")["service_principal"].update(displayName=None)),
+                    [f"null ({G('f4')}): {DEEPER_LINE}"]),
     # A line about bob, the path's start, names him too: option (a), not (b).
     "start-not-listed": (_not_listed("b2"), [named_line("Bob", "b2", NL_OWN_LINE)]),
 }
