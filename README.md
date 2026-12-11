@@ -2756,6 +2756,11 @@ No finding ID, rule or schema table changes. The branch is built on slice 8c's. 
   new. CI runs the whole mutation run on Linux.
 - Two existing tests changed: each relied on a read verb creating its database, and now writes
   an empty file first.
+- The reviewed heads of slices 8b and 8c, and `main` with slices 8l and 6h, were merged into
+  this branch on 2026-12-11 before its review, at commits `fa5111d`, `7378d17` and `89615c5`.
+  With them, 1534 tests pass (107 for v1, 1427 for v2), and `tests/mutants.py` holds 1777
+  mutants in 3203 mutant-test pairs. One test of slice 8b's review now reads exit 3 in the help
+  of `ingest` in the words that slice 8c's review gave it.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
