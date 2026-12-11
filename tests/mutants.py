@@ -5391,6 +5391,32 @@ MUTANTS += [
 ]
 
 
+# --- slice 8l: what a trust admits outside the model reads the leading repo: of the ID form in any letter case ---
+
+RC_AWS = "test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_ENTRA = "test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_LATER = "test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names"
+RC_CASES = ("capitals", "mixed-case")
+RC_ALL = [*(OT(RC_AWS, c) for c in RC_CASES), *(ET(RC_ENTRA, c) for c in RC_CASES)]
+RC_MATCH = "                m = ID_SEGMENT.match(head[:5].lower() + head[5:])\n"
+
+MUTANTS += [
+    ("the leading repo: of the ID form compared in its own letter case, in what a trust admits outside the model", ODM,
+     RC_MATCH, "                m = ID_SEGMENT.match(head)\n", RC_ALL),
+    ("only REPO: in capitals read as repo:, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match(head[:5].replace("REPO:", "repo:") + head[5:])\n',
+     [OT(RC_AWS, "mixed-case"), ET(RC_ENTRA, "mixed-case")]),
+    # The controls of the two tests.
+    ("the lower-case repo: of the ID form not read, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match("repo:" + head[5:]) if head[:5] != "repo:" else None\n', RC_ALL),
+    ("a subject in the ID form for a repository the model does not hold not listed", ODM, "                if colon:\n",
+     '                if colon and "@" not in owner:\n', RC_ALL),
+    # The review of slice 8l.
+    ("an ID form segment later in a subject read as its repository segment, in what a trust admits outside the model",
+     ODM, RC_MATCH, "                m = ID_SEGMENT.search(head[:5].lower() + head[5:])\n",
+     [OT(RC_LATER, c) for c in RC_CASES]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

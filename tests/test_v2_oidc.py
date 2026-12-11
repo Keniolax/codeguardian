@@ -1053,6 +1053,66 @@ def test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy
     assert store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"] == []
 
 
+# The review of slice 6e: the leading repo: of the ID form, as a trust may write it.
+REPO_SPELLINGS = {"capitals": "REPO:", "mixed-case": "Repo:"}
+
+
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside(tmp_path, case):
+    def read(value, op="StringEquals"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value, op))
+        found = [f["notes"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")
+                 if f["primary_entity"] == rid("web-deploy")]
+        return store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"], found
+
+    repo_ = REPO_SPELLINGS[case]
+    # web-frontend uses the name form: no token of it matches this subject, and the model holds it. It was listed as
+    # "example-org@9001/web-frontend@7002, a repository the GitHub model does not hold".
+    assert read(f"{repo_}{ORG}@9001/web-frontend@7002:ref:refs/heads/main") == ([], [])
+    # The same with a wildcard after the repository.
+    assert read(f"{repo_}{ORG}@9001/web-frontend@7002:*", "StringLike") == ([], [])
+    for spelling in (repo_, "repo:"):
+        # Other IDs under a name the model holds in the ID form are outside it, in the words the lower-case repo: gets.
+        value = f"{spelling}{ORG}@9001/payments-api@7999:ref:refs/heads/main"
+        words = (f"{ORG}/payments-api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model"
+                 f" does not hold: the IDs differ from those of {PAY}, so the name may have been used again"
+                 f" (StringEquals:{value})")
+        assert read(value) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # A wildcard inside the repository segment reads as it did: an owner the model holds, and one whose ID differs.
+        assert read(f"{spelling}{ORG}@9001/web-*:ref:refs/heads/main", "StringLike") == ([], []), spelling
+        value = f"{spelling}{ORG}@9999/*:ref:refs/heads/main"
+        words = (f"repositories of {ORG}@9999, an account the GitHub model does not hold: the owner ID differs from that of"
+                 f" {ORG} in the subject forms read, so the name may have been used again (StringLike:{value})")
+        assert read(value, "StringLike") == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # Control: the same subject for a repository the model does not hold is listed, and POST-DEPLOY-001 opens.
+        for tail, op in (("ref:refs/heads/main", "StringEquals"), ("*", "StringLike")):
+            value = f"{spelling}{ORG}@9001/agent-infra@7555:{tail}"
+            words = f"{ORG}@9001/agent-infra@7555, a repository the GitHub model does not hold ({op}:{value})"
+            assert read(value, op) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), (spelling, op)
+    # Control: the lower-case repo: for web-frontend reads as it did.
+    assert read(f"repo:{ORG}@9001/web-frontend@7002:ref:refs/heads/main") == ([], [])
+    assert read(f"repo:{ORG}@9001/web-frontend@7002:*", "StringLike") == ([], [])
+
+
+# The review of slice 8l: only the start of a subject is its repository segment.
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names(tmp_path, case):
+    def read(value):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value))
+        found = [f["notes"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")
+                 if f["primary_entity"] == rid("web-deploy")]
+        return store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"], found
+
+    for spelling in (REPO_SPELLINGS[case], "repo:"):
+        # agent-infra is not in the model. The environment's name holds web-frontend's segment in the ID form, which
+        # the model holds in the name form: read as the subject's repository segment, it would hide agent-infra.
+        value = f"{spelling}{ORG}/agent-infra:environment:repo:{ORG}@9001/web-frontend@7002:x"
+        words = f"{ORG}/agent-infra, a repository the GitHub model does not hold (StringEquals:{value})"
+        assert read(value) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # Control: the same segment at the start names web-frontend, and nothing is listed.
+        assert read(f"{spelling}{ORG}@9001/web-frontend@7002:environment:x") == ([], []), spelling
+
+
 def test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to(tmp_path, capsys):
     db = str(tmp_path / "aws-only.db")
     args = ["--aws-iam", str(OIDC), "--aws-buckets", str(FX / "aws/s3-buckets.json"),

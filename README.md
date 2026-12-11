@@ -2483,6 +2483,48 @@ It found no fault in the code and seven controls with no test.
 - At commit `85125d5`, 1404 tests pass (107 for v1, 1297 for v2; 2 are new). `tests/mutants.py`
   holds 1620 mutants in 2785 mutant-test pairs, all caught; 7 mutants are new. Every command in
   this README prints what it printed before the review, except the benchmark's timings.
+Slice 8l corrects a wrong reason that the review of slice 6e found in an older check. A trust
+subject can name a repository by name and ID (`repo:OWNER@ID/NAME@ID`). The check that lists
+what a trust admits outside the model read the leading `repo:` of that form in lower case
+only, while the rest of the tool reads it in any letter case.
+
+- A subject written `REPO:` or `Repo:` in that form, for a repository the model holds in the
+  name form or whose form it did not read, was listed as "a repository the GitHub model does
+  not hold". `POST-ENTRA-006` opened on the application, or `POST-DEPLOY-001` on the IAM role,
+  with that reason. No finding was hidden. A subject with the very IDs of a repository the
+  model holds in this form was not listed, before the slice or after it.
+- The leading `repo:` is now read in any letter case there too. Such a subject is no longer
+  listed. Slice 6e's `POST-ENTRA-007` reads it as before.
+- A subject for a repository the model does not hold is still listed, in either spelling. One
+  whose IDs differ from the held repository's now gets the same words as its lower-case
+  spelling: the name may have been used again.
+- No fixture holds such a subject, so every command in this README prints what it printed.
+
+Measured at commit `fe07d00` on the `v2/repo-case-outside` branch, on an Apple M-series
+laptop (macOS, Python 3.12.14). The "before" figures are from commit `9580e11` on `main`.
+
+- 1366 tests pass (107 for v1, 1259 for v2; 4 are new: two tests of two cases each).
+  `tests/mutants.py` holds 1550 mutants in 2705 mutant-test pairs; 4 mutants are new, in 14
+  pairs. Before: 1362 tests, 1546 mutants, 2691 pairs. One older mutant is caught on Linux
+  only; CI runs the whole mutation run on Linux.
+
+A review on 2026-12-11 found no fault in slice 8l's code, one control with no test, and one
+sentence above that said more than the code had done.
+
+- The review wrote ten mutations of its own, in the line the slice changed and in the code
+  that line leads to. Nine made a test fail. One left every test green: the ID form found
+  anywhere in the subject, not only at its start. A subject for a repository the model does
+  not hold, with an environment whose name held the ID form of `web-frontend`, was then not
+  listed. A test now covers it in both spellings. It fails under the mutant that names it in
+  `tests/mutants.py`.
+- The text above said that every such subject for a repository the model holds was listed.
+  A subject with the very IDs of a repository the model holds in the ID form was not: that
+  part of the check already read `repo:` in any letter case. The review corrected the
+  sentence.
+- After the review, at commit `db3750a`, on Linux with Python 3.13: 1368 tests pass (107
+  for v1, 1261 for v2). `tests/mutants.py` holds 1551 mutants in 2707 mutant-test pairs, all
+  caught. Every command in this README prints what it printed before the review, except the
+  benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
