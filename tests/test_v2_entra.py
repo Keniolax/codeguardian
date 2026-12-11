@@ -23,7 +23,7 @@ from codeguardian.v2 import render
 from codeguardian.v2.collectors import CollectorError
 from codeguardian.v2.collectors import entra as entra_collector
 from codeguardian.v2.pipeline import Pipeline
-from codeguardian.v2.rules import load_rules
+from codeguardian.v2.rules import load_rules, validate
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
 from codeguardian.v2.ask import sources as ask_sources
@@ -4318,6 +4318,89 @@ def test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_sl
     # PATH-ENTRA-001 to a service principal that holds a role.
     assert any(f[2] == "PATH-ENTRA-002" and json.loads(f[3]) == [GH_WEB, DEPLOY_APP] for f in after["unjoined"])
     assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, CI_SP] for f in after["full"])
+
+
+def _deploy_bot_in_all_staff(data):
+    """deploy-bot's service principal is a member of all-staff, which holds no role."""
+    group(data, "all-staff")["members"].append(ref("servicePrincipal", "f1"))
+
+
+def _deploy_bot_at_depth(depth):
+    """deploy-bot's service principal reaches tier0-admins through depth - 1 nested groups."""
+    def edit(data):
+        _chain(data, depth)
+        group(data, "nest-1")["members"] = [ref("servicePrincipal", "f1")]
+    return edit
+
+
+@pytest.mark.parametrize("case", ["kept-membership", "deeper-than-5-levels"])
+def test_path_entra_003_opens_on_each_other_mark_alone_and_names_it(tmp_path, case):
+    # The two marks the tests above do not hold, each alone on deploy-bot, whose own role is taken out.
+    if case == "kept-membership":
+        edit = _edits(_no_deploy_bot_role, _deploy_bot_in_all_staff)
+        store, pipe = federated(tmp_path, edit)
+        # Control: the membership read, deploy-bot holds [] and [], and neither rule opens.
+        assert app_roles(store, DEPLOY_APP) == ([], []) and unknown_paths(store) == []
+        # A later snapshot cannot read all-staff's members, so the membership is kept, and the empty list is
+        # not known.
+        data = fx()
+        edit(data)
+        group(data, "all-staff")["members"] = error()
+        snap(tmp_path, pipe, data, at=LATER, name="later.json")
+        mark = KEPT_MEMBERSHIP
+    else:
+        # Control: tier0-admins five levels up. deploy-bot holds its role, read whole: PATH-ENTRA-002 opens.
+        store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _deploy_bot_at_depth(5)))
+        assert app_roles(store, DEPLOY_APP) == ([PAA], []) and unknown_paths(store) == []
+        assert (GH_WEB, DEPLOY_APP) in deploy_paths(store)
+        # Six levels: the walk stops before tier0-admins, so the empty list is not known.
+        store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _deploy_bot_at_depth(6)))
+        mark = DEEPER
+    assert app_roles(store, DEPLOY_APP) == ([], [mark])
+    assert unknown_paths(store) == [(GH_WEB, DEPLOY_APP)] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([MARK_NOTE + mark, WEB_GATE])
+
+
+def test_path_entra_003_opens_from_a_repository_whose_settings_were_partly_not_read(tmp_path):
+    # docs-site's deploy keys could not be read (the GitHub fixture), and its credential on docs-sync admits
+    # pull request workflows. With docs-sync's own assignment taken out and ci-runner's appId null, docs-sync's
+    # roles are not known. A part not read is missing data, so it must not drop the repository from the rule.
+    def no_docs_role(data):
+        data["role_assignments"].remove(assignment(data, G("f3"), APP_ADMIN))
+
+    store, _ = federated(tmp_path, _edits(_unjoined("ci-runner"), no_docs_role))
+    assert store.entity(GH_DOCS)["attrs"]["unread_parts"] == ["deploy_keys"]
+    assert app_roles(store, DOCS_APP) == (None, [UNJOINED])
+    assert (GH_DOCS, DOCS_APP) in unknown_paths(store) and (GH_DOCS, DOCS_APP) not in deploy_paths(store)
+    assert MARK_NOTE + UNJOINED in notes(store, "PATH-ENTRA-003", DOCS_APP)
+    # Control: docs-sync's own assignment kept. It holds its role, so PATH-ENTRA-002 opens from the same
+    # repository and PATH-ENTRA-003 does not.
+    store, _ = federated(tmp_path, _unjoined("ci-runner"))
+    assert (GH_DOCS, DOCS_APP) in deploy_paths(store) and (GH_DOCS, DOCS_APP) not in unknown_paths(store)
+
+
+def test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_its_type(tmp_path):
+    # PATH_NOTE_ATTRS is read on every hop of a rule, not only the last, and by the type of the entity the
+    # hop enters. No shipped rule has a second hop or tests roles_unread on another type, so two rules of
+    # the test's own show it. deploy-bot's roles are not known, as in the review's case, and ci-runner,
+    # which bob owns, holds a role whose definition the snapshot does not list.
+    store, _ = federated(tmp_path, _edits(_unjoined("ci-runner"), _no_deploy_bot_role, _not_listed("f4")))
+    base = {"version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": []}
+    owner = validate({**base, "id": "T-6G-1", "start": "repository", "hops": [
+        {"edge": "deploys_to", "dir": "out", "to": "entra_application",
+         "edge_where": [{"attr": "gate", "op": "ne", "value": "closed"}],
+         "where": [{"attr": "roles_unread", "op": "nonempty"}]},
+        {"edge": "owns", "dir": "in", "to": "entra_user"}]})
+    (f,) = path_rules.evaluate(store, owner, NOW)
+    assert f["path"] == [GH_WEB, DEPLOY_APP, BOB] and MARK_NOTE + UNJOINED in f["notes"]
+    # Control: the same table read for a service principal. Its mark is not the application's, and the
+    # finding takes no line from it.
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == [NOT_LISTED]
+    owned = validate({**base, "id": "T-6G-2", "start": "entra_user", "hops": [
+        {"edge": "owns", "dir": "out", "to": "service_principal",
+         "where": [{"attr": "roles_unread", "op": "nonempty"}]}]})
+    (f,) = path_rules.evaluate(store, owned, NOW)
+    assert f["path"] == [BOB, CI_SP] and not [n for n in f["notes"] if n.startswith(MARK_NOTE)]
 
 
 # --- slice 6e: a federated credential that no token of its repository can match -----------------------

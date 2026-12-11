@@ -5008,6 +5008,31 @@ MUTANTS += [
      "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id\n", [ET(G_SAME)]),
 ]
 
+# Review of slice 6g: each other mark alone, a repository with a part not read, and the note table read on
+# every hop by the type the hop enters.
+G_EACH = "test_path_entra_003_opens_on_each_other_mark_alone_and_names_it"
+G_PARTLY = "test_path_entra_003_opens_from_a_repository_whose_settings_were_partly_not_read"
+G_ANY_HOP = "test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_its_type"
+G_START = 'start = "repository"\n\n[[rule.hops]]\nedge = "deploys_to"\ndir = "out"\n' + G_HOP
+MUTANTS += [
+    ("PATH-ENTRA-003 skips an application whose only mark is a kept membership", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["kept membership"] }]\n',
+     [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips an application whose only mark is a walk past five levels", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["deeper than 5 levels"] }]\n',
+     [ET(G_EACH, "deeper-than-5-levels")]),
+    ("the mark of a kept membership not named", PATHS, G_NOTE,
+     G_NOTE.replace('or [])', 'or [] if item != "kept membership")'), [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips a repository with a part the last snapshot could not read", V2 + "rules/paths.toml",
+     G_START, G_START.replace('start = "repository"\n', 'start = "repository"\nstart_where = [{ attr = "unread_parts",'
+                                                        ' op = "empty" }]\n'), [ET(G_PARTLY)]),
+    ("the note table read without the type of the entity the hop enters", PATHS,
+     'PATH_NOTE_ATTRS.get((ent["type"], c["attr"]))', 'PATH_NOTE_ATTRS.get(("entra_application", c["attr"]))',
+     [ET(G_ANY_HOP)]),
+    ("only the last hop of a rule read for notes", PATHS, "        for hop, n in zip(hops, nodes[1:]):\n",
+     "        for hop, n in zip(hops[-1:], nodes[-1:]):\n", [ET(G_ANY_HOP)]),
+]
+
 
 # --- slice 6e: a federated credential that no token of its repository can match --------------------
 
