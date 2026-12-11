@@ -5487,6 +5487,11 @@ MUTANTS += [
 TB_HISTORY = "test_history_of_a_model_dated_later_than_the_clock_replays_every_snapshot_it_holds"
 TB_LONG = "test_a_long_name_in_a_broken_export_cannot_push_the_reason_out_of_the_line"
 TB_END = "test_a_clock_near_the_end_of_the_time_range_is_no_error"
+TB_KEPT = "test_a_kept_fact_of_a_source_whose_last_snapshot_is_dated_later_than_now_is_stale"
+TB_HELP = "test_ingest_help_names_the_refusal_of_a_snapshot_dated_later_than_now"
+TB_FAILED = "test_a_failed_source_whose_last_snapshot_is_dated_later_than_now_reads_as_failed"
+TB_HELD = "test_a_held_change_record_dated_later_than_now_sent_again_is_skipped_as_such_not_as_a_duplicate"
+TB_COUNTED = "test_a_skipped_record_dated_later_than_now_stays_counted_when_it_ends_the_feed"
 TB_CUT_FUTURE = '{str(exc)[:ERROR_LIMIT]} ({self._future(name, at)}; nothing changed)'
 TB_CUT_OLDER = '{str(exc)[:ERROR_LIMIT]} (older than the last applied snapshot of {name};'
 MUTANTS += [
@@ -5507,6 +5512,22 @@ MUTANTS += [
      TB_CUT_OLDER.replace("{str(exc)[:ERROR_LIMIT]} ", ""), [BT(TB_LONG, "older")]),
     ("the margin is added to now, which overflows near the end of the time range", SCHEMA, TB_LATER,
      "    return value > shift(now, FUTURE_MARGIN_SECONDS)", [BT(TB_END)]),
+    ("a fact's own time is compared with the clock, not its source's last snapshot", STORE_PY,
+     '        if later_than_now(health["last_success"], now):\n            return True',
+     '        if later_than_now(fact["last_seen"], now):\n            return True', [BT(TB_KEPT)]),
+    ("ingest --help does not name the refusal of a snapshot dated later than now", CLI,
+     '" snapshot was refused; a snapshot dated later than now is refused with exit status 2 and"\n'
+     '                " changes nothing")', '" snapshot was refused")', [BT(TB_HELP)]),
+    ("a failed source whose last snapshot is dated later than now reads NOT CURRENT", REN,
+     '    elif s["status"] != "ok":\n        return (f"source {name}: FAILED',
+     '    elif s["status"] != "ok" and not later_than_now(s["last_success"] or "", now):\n'
+     '        return (f"source {name}: FAILED', [BT(TB_FAILED)]),
+    ("a held change record dated later than now sent again is a duplicate", PL, TB_SKIP,
+     '        if change is not None and later_than_now(ev["time"], self.clock.now())'
+     ' and not self.store.has_event(ev["event_id"]):\n', [BT(TB_HELD)]),
+    ("a skipped record dated later than now is not committed", PL,
+     '            self.store.bump("record_future")\n            self.store.commit()\n',
+     '            self.store.bump("record_future")\n', [BT(TB_COUNTED)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
