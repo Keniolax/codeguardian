@@ -2321,6 +2321,40 @@ from commit `3170fd5` on the `v2/role-not-listed-note` branch, with the same fix
   1557 mutants in 2709 mutant-test pairs. The command above still opens 15 findings, and no
   `POST-ENTRA-007` among them.
 
+A review on 2026-12-11 found no fault in slice 6g's code and six controls with no test.
+
+- The review wrote twelve mutations of its own in the code that the slice added or changed.
+  Five made a test fail, and the rule loader refused one. Six left every test green, and
+  each was a control with no test:
+  - The rule left out an application whose only mark is `kept membership`. The tests held
+    only `unjoined service principal` and `role definition not listed`.
+  - The rule left out an application whose only mark is `deeper than 5 levels`.
+  - The notes left out the mark `kept membership`.
+  - The rule left out a repository whose settings were partly not read, such as
+    `docs-site`, whose deploy keys the recorded GitHub export could not read.
+  - The notes took marks from the last hop of a rule only.
+  - The notes took marks without checking the type of the entity that the hop enters, so a
+    service principal's mark would read as the application's.
+
+  No shipped rule has a second hop or tests `roles_unread` on another type, so one test
+  runs two rules of its own. A test or a test case covers each control, and each fails
+  under the mutant that names it in `tests/mutants.py`.
+- The review also gave the slice inputs that its fixtures do not hold. An older Entra ID
+  snapshot after a newer one changed nothing, and so did the same snapshot twice. The
+  collector refused a truncated file, and the finding stayed open. A v2 file after the v3
+  one kept the finding open, with a note that the export did not read the credentials. An
+  owner list that the export could not read added its note to the finding. Hostile text in
+  the names of `deploy-bot`, its credentials and `ci-runner` forged no line in `findings`.
+- One case still reads as "holds no role", and it is older than this slice. When the export
+  cannot read the members of a group that holds a privileged role, and the model holds none
+  of them from an earlier read, the model does not know which principals are in the group.
+  An application whose own list is empty then opens neither rule. `POST-ENTRA-005` names
+  the group and says that who holds its role through it is not known. Whether the deploy
+  path should open too is a question for the user.
+- After the review, 1372 tests pass (107 for v1, 1265 for v2; 4 are new). `tests/mutants.py`
+  holds 1563 mutants in 2715 mutant-test pairs, all caught; 6 mutants are new. The command
+  block of this slice prints what it printed before the review.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
