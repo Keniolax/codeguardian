@@ -2399,6 +2399,7 @@ No finding ID, rule or schema table changes. Measured at commit `3a6b2d4` on the
 - 1348 tests pass (107 for v1, 1241 for v2; 15 are new, in `tests/test_v2_hardening.py`).
   `tests/mutants.py` holds 1532 mutants in 2627 mutant-test pairs; 25 mutants are new, in 34
   pairs. CI runs the whole mutation run on Linux.
+
 A review on 2026-12-10 found one fault that it did not fix, because the fix needs a choice that
 is the user's. It also found faults older than this slice, of the kind this slice closes, three
 controls with no test, and a figure above that no test checked.
@@ -2514,6 +2515,29 @@ No finding ID, rule or schema table changes. The branch is built on slice 8a's. 
   `tests/mutants.py` holds 1645 mutants in 2875 mutant-test pairs; 25 mutants are new, in 90
   pairs. CI runs the whole mutation run on Linux.
 - One existing test changed by one line: it applied a snapshot dated 30 minutes after its clock.
+
+A review on 2026-12-11 found three faults in this slice and one older fault of the same kind,
+and six controls with no test. It fixed all of them. It also found one case that the slice does
+not cover. How to cover it is the user's choice, so this review leaves it as it is.
+
+- `findings --history` rebuilds the history from the snapshots that the model holds. It ran each
+  of them through the new check again, so on a model whose snapshots are dated later than the
+  clock it showed no history beside the open findings. Each snapshot in the model was accepted
+  when it came, so the history now uses it whatever the clock reads.
+- When an export could not be read and was dated later than the clock, the error printed the
+  collector's own words first. Text from the file could fill the one line that `ingest` prints,
+  so the times and the reason did not show. The same fault, older than this slice, held for such
+  an export that is older than the last snapshot. The collector's words are now cut before the
+  reason.
+- The check added the margin to the clock's time. For a clock in the last ten minutes of the year
+  9999, that sum is out of range, and `ingest` and `findings` stopped with a traceback. The check
+  now subtracts the two times.
+- The review made eleven small changes to the slice's code, each of which a test should catch.
+  Four made a test fail. One changed a field that no command reads. Each of the other six now
+  makes a new test fail; one of them is the control of the second fix.
+- At commit `0e7826f`, 1427 tests pass (107 for v1, 1320 for v2; 9 are new). `tests/mutants.py`
+  holds 1658 mutants in 2889 mutant-test pairs, all caught; 13 mutants are new. Every command in
+  this README prints what it printed before the review, except the benchmark's timings.
 
 Slice 8c makes one database hold one estate. Nothing said whose data a model holds. A newer
 snapshot of another AWS account, cluster, GitHub owner or Entra ID tenant was applied: the sweep
