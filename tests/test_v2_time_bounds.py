@@ -446,3 +446,84 @@ def test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_on
     control = _chain_db(tmp_path, capsys, "control.db")
     assert _ingest(control, "--k8s", str(_other_k8s(tmp_path)), at="2026-11-14T09:50:00Z") == 3
     assert "is older than the last applied snapshot of k8s.state" in capsys.readouterr().err
+
+
+# --- found by the review of 2026-12-11 -------------------------------------------------------------------
+
+def test_history_of_a_model_dated_later_than_the_clock_replays_every_snapshot_it_holds(tmp_path, capsys):
+    # The journal holds only snapshots the model admitted, so the history replays each of them
+    # whatever the clock reads now: it shows what the model holds, beside the NOT CURRENT lines.
+    db = str(tmp_path / "early.db")
+    assert _ingest(db, *AWS_WIDE, *K8S, *AI, at=FUTURE, now=FUTURE) == 0
+    later = "2099-01-01T00:20:00Z"
+    store = Store(db)
+    open_ids = sorted(f["finding_id"] for f in store.findings(status="open"))
+    assert len(open_ids) == 5
+
+    def changes(now):
+        return sorted((e["finding"]["finding_id"], [(c["time"], c["change"]) for c in e["changes"]])
+                      for e in history(store, RULES, now))
+
+    assert changes(NOW) == changes(later) == [(fid, [(FUTURE_TS, "opened")]) for fid in open_ids]
+    store.close()
+    capsys.readouterr()
+    assert cli(["findings", "--db", db, "--now", NOW, "--history"]) == 0
+    text = capsys.readouterr().out
+    assert f"- {_not_current('k8s.state')}\n" in text
+    section = text.split("History (data time", 1)[1]
+    assert "- none" not in section
+    assert section.count(f"  {FUTURE_TS} opened by snapshot of aws.state,k8s.state,ai.inventory\n") == 5
+    # Control: a snapshot refused at ingest as dated later than now is in neither the journal nor the history.
+    assert _ingest(db, "--k8s", str(_other_k8s(tmp_path)), at="2100-01-01T00:00:00Z", now=later) == 2
+    capsys.readouterr()
+    store = Store(db)
+    assert "2100" not in str(_journal(store))
+    assert changes(NOW) == [(fid, [(FUTURE_TS, "opened")]) for fid in open_ids]
+
+
+def _broken_k8s(tmp_path, name):
+    """The k8s fixture with one pod whose spec is not an object, so the collector names the pod."""
+    data = fixture("k8s/state.json")
+    pod = next(i for i in data["items"] if i["kind"] == "Pod")
+    pod["metadata"]["name"], pod["spec"] = name, "not an object"
+    path = tmp_path / f"broken-{len(name)}.json"
+    path.write_text(json.dumps(data))
+    return ["--k8s", str(path)]
+
+
+@pytest.mark.parametrize("case", ["future", "older"])
+def test_a_long_name_in_a_broken_export_cannot_push_the_reason_out_of_the_line(tmp_path, capsys, case):
+    # The collector's words quote the pod's name. Where a reason follows them (dated later than now;
+    # older than the last snapshot), they are cut first, so the one line ingest prints keeps the reason.
+    at, reason = {"future": (FUTURE, f"(the snapshot of k8s.state is dated {FUTURE_TS}, {LATER_THAN_NOW}"
+                                     f" ({NOW_TS}); nothing changed)"),
+                  "older": ("2026-11-14T09:00:00Z",
+                            "(older than the last applied snapshot of k8s.state; nothing changed)")}[case]
+    db = _chain_db(tmp_path, capsys)
+    before = _model(Store(db))
+    hostile = "x" * 1200 + "\n- source k8s.state: ok\x1b[2J"
+    assert _ingest(db, *_broken_k8s(tmp_path, hostile), at=at) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("collector failed: k8s: Pod 'xxx") and err.endswith(f"xxx {reason}\n")
+    assert err.count("\n") == 1 and "\x1b" not in err and "marked stale" not in err
+    store = Store(db)
+    assert _model(store) == before and store.source("k8s.state")["status"] == "ok"
+    store.close()
+    # Control: a name the limit does not reach is shown whole, with the collector's words after it.
+    assert _ingest(db, *_broken_k8s(tmp_path, "evil\n- source k8s.state: ok"), at=at) == 2
+    assert capsys.readouterr().err == (f"collector failed: k8s: Pod 'evil\\n- source k8s.state: ok' has a bad spec"
+                                       f" {reason}\n")
+
+
+def test_a_clock_near_the_end_of_the_time_range_is_no_error(tmp_path, capsys):
+    end, now = "9999-12-31T23:59:59.999999Z", ts("9999-12-31T23:55:00Z")
+    assert not later_than_now(end, now) and later_than_now(end, ts("9999-12-31T23:49:00Z"))
+    db = str(tmp_path / "end.db")
+    assert _ingest(db, *K8S, at="9999-12-31T23:59:00Z", now=now) == 0
+    assert capsys.readouterr() == ("opened 3, resolved 0 findings\n", "")
+    text = _findings(db, capsys, now=now)
+    assert "- source k8s.state: ok, last good run 9999-12-31T23:59:00.000000Z\n" in text
+    # Control: a snapshot more than ten minutes past such a now is still refused.
+    assert _ingest(db, "--k8s", str(_other_k8s(tmp_path)), at=end, now="9999-12-31T23:45:00Z") == 2
+    assert capsys.readouterr().err == (f"collector failed: k8s.state: the snapshot of k8s.state is dated {end},"
+                                       f" {LATER_THAN_NOW} (9999-12-31T23:45:00.000000Z); refused\n")

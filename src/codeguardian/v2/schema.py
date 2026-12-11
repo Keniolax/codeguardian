@@ -573,8 +573,9 @@ FUTURE_MARGIN_TEXT = f"more than {FUTURE_MARGIN_SECONDS // 60} minutes later tha
 
 
 def later_than_now(value, now):
-    """Whether a normalised time (ts) is later than now by more than the margin."""
-    return value > shift(now, FUTURE_MARGIN_SECONDS)
+    """Whether a normalised time (ts) is later than now by more than the margin. The two are
+    subtracted, not now shifted, so that a now near the end of the time range is no error."""
+    return seconds_between(now, value) > FUTURE_MARGIN_SECONDS
 
 
 class FixedClock:
