@@ -2454,6 +2454,9 @@ The user answered that choice on 2026-12-10: mark both.
   `tests/mutants.py` holds 1557 mutants in 2656 mutant-test pairs; 9 mutants are new, in 12
   pairs. Every command in this README prints what it printed before, except the benchmark's
   timings.
+- Slices 6e and 6g, both reviewed, were merged into this branch on 2026-12-11 before its second
+  review, at commit `8fa3f20`. With them, 1402 tests pass (107 for v1, 1295 for v2), and
+  `tests/mutants.py` holds 1613 mutants in 2778 mutant-test pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
