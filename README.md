@@ -2537,7 +2537,8 @@ levels is not evaluated, so it may hold more roles` was about `ci-runner`, not `
 - Each such line now starts with the entity's name and ID, in the form that the tenant's lines
   use: `"ci-runner" (00000000-0000-0000-0000-0000000000f4): group membership deeper than 5
   levels is not evaluated, so it may hold more roles`. A line from the path's start names the
-  start too. Where the tenant names the same line under the entity, the two now read the same.
+  start too. An entity with no name is named `null`, as on the tenant. Where the tenant names
+  the same line under the entity, the two now read the same.
 - A path that takes one line from two entities shows it twice, once under each name. Before,
   it showed the line once.
 - The function that writes the name on the tenant writes it here too: in quotes, and cut to
@@ -2568,15 +2569,15 @@ three `findings` commands:
 - `findings --db roles-unknown.db`: the path from `bob` to `ci-runner`. The line `appId null is
   not a value the collector reads` now names `ci-runner`.
 
-Measured on 2026-12-11 at commit `756ab8f` on the `v2/path-line-names` branch, in a cloud
+Measured on 2026-12-11 at commit `4cf8851` on the `v2/path-line-names` branch, in a cloud
 container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
 from commit `f33c893` on `main`. Each command of this README's "Version 2" section was run in
 order on both commits, except `tests/mutants.py`, the exports, the two `ingest` commands that
 read an export directory, and `watch --follow`. The exit codes are the same on both.
 
-- 1421 tests pass (107 for v1, 1314 for v2). Six tests are new, with eleven cases, and nine
-  older tests now expect the new text. `tests/mutants.py` holds 1638 mutants in 2828
-  mutant-test pairs, all caught. Thirteen mutants are new, in 27 pairs. Before: 1410 tests,
+- 1422 tests pass (107 for v1, 1315 for v2). Six tests are new, with twelve cases, and nine
+  older tests now expect the new text. `tests/mutants.py` holds 1639 mutants in 2829
+  mutant-test pairs, all caught. Fourteen mutants are new, in 28 pairs. Before: 1410 tests,
   1625 mutants, 2801 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
