@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version or journal-size files, has no
-mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and journal-size
-files every parametrized case must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size or packaging files (but the
+packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and
+packaging files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -6270,6 +6270,94 @@ MUTANTS += [
      '    rng = random.Random(f"role:{i}:{version}")\n', [JT(J_SYNTH)]),
 ]
 
+# Slice 8i: the package installs and runs on its own. The test that builds and installs the wheel
+# needs the build backend, which the mutation run does not have, so it is skipped here and has no
+# mutant; the CI package job runs it, and its mutants were proved by hand (see the slice report).
+PK = "tests/test_v2_packaging.py"
+PK_BUILD = "test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_the_known_finding"
+PK_SOURCE = "test_the_package_version_is_read_from_tool_version_and_nowhere_else"
+PK_FLAG = "test_version_flag_prints_the_tool_version_and_a_verb_is_still_required"
+PK_DATA = "test_every_data_file_in_the_package_is_package_data_and_the_rules_are_read_from_the_package"
+PK_EXTRA = "test_anthropic_is_an_optional_extra_pinned_as_the_lock_pins_it"
+PK_IMPORTS = "test_every_module_imports_and_ingest_and_findings_run_without_anthropic"
+PK_HINT = "test_ask_and_explain_with_anthropic_missing_say_how_to_install_it"
+PK_BENCH = "test_bench_without_its_fixture_says_where_to_point_it_and_writes_nothing"
+PK_CI = "test_ci_package_job_is_pinned_least_privilege_hash_locked_and_runs_the_install_test"
+PYPROJECT = "pyproject.toml"
+CI_YML = ".github/workflows/ci.yml"
+PK_GLOB = '"codeguardian.v2" = ["rules/*.toml"]\n'
+PK_NAME_CHECK = '                if exc.name != "anthropic":\n                    raise\n'
+
+
+def PT(name):
+    return f"{PK}::{name}"
+
+
+MUTANTS += [
+    # One version.
+    ("the package version written in pyproject.toml", PYPROJECT, 'dynamic = ["version"]\n', 'version = "0.2.0"\n',
+     [PT(PK_SOURCE)]),
+    ("the package version read from another constant", PYPROJECT, 'version = {attr = "codeguardian.v2.schema.TOOL_VERSION"}',
+     'version = {attr = "codeguardian.v2.schema.TOOL_VERSION_NOT_KNOWN"}', [PT(PK_SOURCE)]),
+    ("codeguardian.__version__ a second literal that differs", "src/codeguardian/__init__.py",
+     "from .v2.schema import TOOL_VERSION as __version__  # noqa: F401\n", '__version__ = "0.2.0"\n',
+     [PT(PK_SOURCE), PT(PK_FLAG)]),
+    ("no --version flag", "src/codeguardian/cli.py",
+     '    ap.add_argument("--version", action="version", version=f"codeguardian {__version__}")\n', "",
+     [PT(PK_FLAG)]),
+    # The rule files are package data.
+    ("only one rule file declared as package data", PYPROJECT, PK_GLOB, '"codeguardian.v2" = ["rules/posture.toml"]\n',
+     [PT(PK_DATA)]),
+    ("no package data", PYPROJECT, "[tool.setuptools.package-data]\n" + PK_GLOB, "", [PT(PK_DATA)]),
+    ("the rules read from the source tree, not the package", RULES,
+     'RULES_DIR = Path(__file__).parent / "rules"\n', 'RULES_DIR = Path(__file__).parents[3] / "src/codeguardian/v2/rules"\n',
+     [PT(PK_DATA)]),
+    # anthropic is an extra.
+    ("anthropic a dependency of every install", PYPROJECT, "dependencies = []\n", 'dependencies = ["anthropic==2.3.0"]\n',
+     [PT(PK_EXTRA)]),
+    ("the extra pinned otherwise than the lock", PYPROJECT, 'anthropic = ["anthropic==2.3.0"]\n',
+     'anthropic = ["anthropic>=2"]\n', [PT(PK_EXTRA)]),
+    ("anthropic imported when the providers module is", "src/codeguardian/providers.py", "import urllib.request\n",
+     "import urllib.request\n\nimport anthropic  # noqa: F401\n", [PT(PK_IMPORTS)]),
+    ("anthropic imported when explain is", V2 + "explain.py", "from . import respond\n",
+     "import anthropic  # noqa: F401\n\nfrom . import respond\n", [PT(PK_IMPORTS)]),
+    ("a missing anthropic shown as the bare import error", CLI, "                raise NotInstalled(NO_ANTHROPIC) from None\n",
+     "                raise\n", [PT(PK_HINT)]),
+    ("any missing module called a missing anthropic", CLI, PK_NAME_CHECK, "", [PT(PK_HINT)]),
+    # bench and its fixture.
+    ("bench runs on without its fixture", CLI, "    if missing:\n        from .render import term\n",
+     "    if False:\n        from .render import term\n", [PT(PK_BENCH)]),
+    ("bench does not check the Kubernetes file", CLI, '"aws/s3-tags.json", "k8s/state.json",', '"aws/s3-tags.json",',
+     [PT(PK_BENCH)]),
+    ("bench's default fixture one directory too high", CLI,
+     'FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"\n',
+     'FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "chain"\n', [PT(PK_BENCH)]),
+    # The CI job.
+    ("the build backend downloaded without its hash", CI_YML,
+     "pip download --quiet --require-hashes --no-deps", "pip download --quiet --no-deps", [PT(PK_CI)]),
+    ("the package job may write to the repository", CI_YML,
+     "    timeout-minutes: 15\n    permissions:\n      contents: read\n",
+     "    timeout-minutes: 15\n    permissions:\n      contents: write\n", [PT(PK_CI)]),
+    ("the package job's checkout by tag", CI_YML,
+     "      contents: read\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+     "      contents: read\n    steps:\n      - uses: actions/checkout@v7 # v7.0.1\n", [PT(PK_CI)]),
+    ("the package job does not name the wheelhouse", CI_YML, "          CODEGUARDIAN_WHEELHOUSE: ${{ runner.temp }}",
+     "          WHEELHOUSE: ${{ runner.temp }}", [PT(PK_CI)]),
+    ("the build backend locked without a hash", "requirements-build.lock",
+     "setuptools==80.9.0 \\\n    --hash=sha256:", "setuptools==80.9.0 \\\n    --hash=md5:", [PT(PK_CI)]),
+    ("a setuptools floor that cannot read the licence field", PYPROJECT, 'requires = ["setuptools>=77"]',
+     'requires = ["setuptools>=75"]', [PT(PK_CI)]),
+    ("the package accepts a Python older than CI runs", PYPROJECT, 'requires-python = ">=3.12"\n',
+     'requires-python = ">=3.11"\n', [PT(PK_CI)]),
+    ("the package job builds on a newer Python than the floor", CI_YML,
+     '      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n        with:\n'
+     '          python-version: "3.12"\n      - run: pip install --quiet --require-hashes -r requirements-dev.lock\n'
+     '      - name: Download',
+     '      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n        with:\n'
+     '          python-version: "3.13"\n      - run: pip install --quiet --require-hashes -r requirements-dev.lock\n'
+     '      - name: Download', [PT(PK_CI)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -6286,7 +6374,8 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark and journal-size test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and packaging test
+    (but the one that builds the wheel),
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -6295,7 +6384,7 @@ def chain_tests():
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
-                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True)):
+                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -6321,9 +6410,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -6356,7 +6445,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark and journal-size tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and packaging tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

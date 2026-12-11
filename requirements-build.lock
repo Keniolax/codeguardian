@@ -1,0 +1,6 @@
+# The build backend for the package job in .github/workflows/ci.yml, which downloads it from this file
+# alone (checked against the hash) and builds the wheel with no index. pyproject.toml asks for
+# setuptools>=77, the first release that reads `license = "MIT"`. This is the source archive
+# (setuptools builds itself from it with nothing else), not the wheel.
+setuptools==80.9.0 \
+    --hash=sha256:f36b47402ecde768dbfafc46e8e4207b4360c654f1f3bb84475f0a28628fb19c

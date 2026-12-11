@@ -1,20 +1,32 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "codeguardian"
-version = "0.1.0"
-description = "Explains and ranks security-gate findings on a pull request"
+dynamic = ["version"]
+description = "Explains and ranks security-gate findings on a pull request, and models a cloud and Kubernetes estate to find its weak points and attack paths"
 requires-python = ">=3.12"
 license = "MIT"
-dependencies = ["anthropic==2.3.0"]
+dependencies = []
 
 [project.optional-dependencies]
+anthropic = ["anthropic==2.3.0"]
 test = ["pytest==9.2.0"]
 
 [project.scripts]
 codeguardian = "codeguardian.cli:main"
+codeguardian-export = "codeguardian.export.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "codeguardian.v2.schema.TOOL_VERSION"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"codeguardian.v2" = ["rules/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

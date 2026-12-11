@@ -11,6 +11,9 @@ from urllib.parse import urlsplit
 
 COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune")
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
+# The files bench reads from the chain fixture.
+BENCH_FILES = ("events/chain.ndjson", "aws/iam.json", "aws/s3-buckets.json", "aws/s3-tags.json", "k8s/state.json",
+               "ai/inventory.json")
 # reach's exit codes. Nothing that is not an answer exits 0, 1 or 2, so a script cannot
 # read a failure or "not evaluated" as an answer.
 REACH_EXIT = {"allowed": 0, "denied": 1, "not evaluated": 2}
@@ -116,11 +119,13 @@ def add_subcommands(sub):
     p = sub.add_parser("bench", help="replay the chain mixed with seeded noise and time each event")
     p.add_argument("--events", type=int, default=10_000, help="noise events to add to the chain")
     p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--fixtures", default=str(FIXTURES))
+    p.add_argument("--fixtures", help="the chain fixture directory; default: fixtures/chain of the source tree, which"
+                                      " an installed package does not hold")
     p.add_argument("--db", help="SQLite file; default: a new file in a temporary directory")
     p.add_argument("--write-events", help="also save the generated NDJSON here")
     p.epilog = ("exit status: 0 the replay ran and its timings were printed, 1 the --db path was refused and nothing"
-                " was written, 2 the command line was not understood")
+                " was written, 2 the command line was not understood or the chain fixture is not there (nothing was"
+                " written)")
 
     p = sub.add_parser("prune", help="remove from the journal the snapshot content that only the history before a"
                                      " time needs, and the values a collector drops; print what that costs")
@@ -241,7 +246,12 @@ def run(a):
                 return RecordedProvider(a.answer)
             from ..providers import get_provider
 
-            return get_provider(a.provider)
+            try:
+                return get_provider(a.provider)
+            except ModuleNotFoundError as exc:  # the anthropic package is an extra the install may not have
+                if exc.name != "anthropic":
+                    raise
+                raise NotInstalled(NO_ANTHROPIC) from None
 
         if a.provider == "recorded" and not a.answer:
             if a.cmd == "ask":
@@ -293,6 +303,12 @@ def run(a):
     return 1
 
 
+class NotInstalled(RuntimeError):
+    """A provider whose package this install does not have."""
+
+
+NO_ANTHROPIC = ("the anthropic provider needs the anthropic package, which is not installed: install"
+                " codeguardian[anthropic], or use --provider ollama or recorded")
 NO_PROVIDER = ("codeguardian explain: error: --provider is required, one of: recorded (replays a saved answer;"
                " nothing leaves this machine), ollama (the incident's data goes to OLLAMA_HOST, which is this"
                " machine unless it is set to another), anthropic (the incident's data goes to the Claude API)")
@@ -662,12 +678,21 @@ def _bench(a):
     from .schema import FixedClock
     from .store import StoreError
 
+    # The chain fixture lives in the source tree, not in the package, so an installed bench needs
+    # --fixtures. Checked before the --db file is made, so a missing fixture writes nothing.
+    fx = Path(a.fixtures) if a.fixtures else FIXTURES
+    missing = [name for name in BENCH_FILES if not (fx / name).is_file()]
+    if missing:
+        from .render import term
+
+        print(f"codeguardian bench: error: no chain fixture at {term(fx)} (missing {', '.join(missing)}); pass"
+              " --fixtures with the fixtures/chain directory of the source tree", file=sys.stderr)
+        return 2
     db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")
     try:
         store = _open("bench", db)
     except StoreError as exc:  # refused before anything is written, --write-events included
         raise SystemExit(str(exc)) from None
-    fx = Path(a.fixtures)
     lines = generate((fx / "events" / "chain.ndjson").read_text(encoding="utf-8").splitlines(), a.events, a.seed)
     if a.write_events:
         Path(a.write_events).write_text("".join(lines), encoding="utf-8")
