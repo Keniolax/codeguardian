@@ -5976,6 +5976,30 @@ MUTANTS += [
      '" was refused as a conflict), or the command line was"', [XT(X_HELP, "findings")]),
 ]
 
+# The review of slice 8d: watch refuses an input it cannot read in one line, and its help says so.
+X_WATCH_INPUT = "test_watch_refuses_an_input_it_cannot_read_in_one_line"
+X_WATCH_CASES = ("directory", "missing")
+X_WATCH_LINE = '        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)\n'
+MUTANTS += [
+    ("watch's input that cannot be read leaves as a traceback", CLI,
+     "    except OSError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     "    except ZeroDivisionError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read exits 0", CLI,
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 1\n',
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 0\n',
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read is named raw", CLI, X_WATCH_LINE, X_WATCH_LINE.replace("{term(a.input)}", "{a.input}"),
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read gives the system's whole message", CLI, X_WATCH_LINE,
+     X_WATCH_LINE.replace("{term(exc.strerror or exc)}", "{term(exc)}"), [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch --help names 1 for the --db path only", CLI,
+     '" that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"\n'
+     '                " be read, 2 the command line was not understood")',
+     '" that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"\n'
+     '                " understood")', [XT(X_WATCH_INPUT, "missing")]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

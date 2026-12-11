@@ -532,3 +532,28 @@ def test_ask_help_names_each_refusal_it_exits_2_with(tmp_path, capsys):
     capsys.readouterr()
     assert cli(["ask", "--db", str(db), "--question", "q", "--provider", "recorded"]) == 2
     assert capsys.readouterr().err == "codeguardian ask: error: --provider recorded needs --answer\n"
+
+
+@pytest.mark.parametrize("case", ["directory", "missing"])
+def test_watch_refuses_an_input_it_cannot_read_in_one_line(tmp_path, capsys, case):
+    # The help named 1 for a refused --db path only, and an input that could not be opened
+    # ended in a traceback. It is one line now, with the system's reason and the name escaped.
+    db = _chain_db(tmp_path, capsys)
+    model = _model(db)
+    source = tmp_path / f"{case}\x1b[2J.ndjson"
+    if case == "directory":
+        source.mkdir()
+    why = {"directory": "Is a directory", "missing": "No such file or directory"}[case]
+    assert cli(["watch", "--db", str(db), "--now", NOW, "--input", str(source)]) == 1
+    out = capsys.readouterr()
+    shown = str(source).replace("\x1b", "\\x1b")
+    assert out.out == "" and out.err == (f"--input cannot be read ({why}): {shown}\n"
+                                         "records read 0, duplicates 0, skipped 0\n")
+    assert _model(db) == model
+    with pytest.raises(SystemExit):
+        cli(["watch", "--help"])
+    assert "1 the --db path was refused or the --input file could not be read," in " ".join(
+        capsys.readouterr().out.split())
+    # Control: an input that can be read is read to its end, with status 0.
+    assert cli(["watch", "--db", str(db), "--now", NOW, "--input", EVENTS]) == 0
+    assert "cannot be read" not in capsys.readouterr().err

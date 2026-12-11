@@ -69,8 +69,8 @@ def add_subcommands(sub):
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
     p.add_argument("--follow", action="store_true", help="keep reading a file as it grows")
     p.epilog = ("exit status: 0 the input was read to its end or the command was interrupted (a line or record"
-                " that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"
-                " understood")
+                " that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"
+                " be read, 2 the command line was not understood")
 
     p = common(sub.add_parser("findings", help="list findings"))
     p.add_argument("--status", choices=["open", "resolved"])
@@ -528,6 +528,7 @@ def _lines(path, follow):
 
 def _watch(a, store, pipe):
     from ..render import safe
+    from .render import term
 
     seen = dup = bad = 0
     try:
@@ -561,6 +562,10 @@ def _watch(a, store, pipe):
             sys.stdout.flush()
     except KeyboardInterrupt:
         pass
+    except OSError as exc:  # the input could not be opened or read: one line, not a traceback
+        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)
+        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
+        return 1
     print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
     return 0
 
