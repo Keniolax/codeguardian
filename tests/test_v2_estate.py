@@ -151,12 +151,12 @@ def _first(tmp_path, kind, db=None, spelled=None):
 
 
 @pytest.mark.parametrize("kind", list(KINDS), ids=list(KINDS))
-def test_newer_snapshot_of_another_estate_is_refused_with_exit_3_and_changes_nothing(tmp_path, capsys, kind):
+def test_newer_snapshot_of_another_estate_is_refused_with_exit_4_and_changes_nothing(tmp_path, capsys, kind):
     k = KINDS[kind]
     db = _first(tmp_path, kind)
     before = _tables(db)
     capsys.readouterr()
-    assert _ingest(db, *_export(tmp_path / "other", kind, k["second"](), OTHER_AT, k["other"])) == 3
+    assert _ingest(db, *_export(tmp_path / "other", kind, k["second"](), OTHER_AT, k["other"])) == 4
     out = capsys.readouterr()
     assert out.err == REFUSED.format(**k) and out.out.splitlines()[-1] == "opened 0, resolved 0 findings"
     # Nothing swept, nothing resolved, the source not failed and its last good run not moved,
@@ -164,7 +164,7 @@ def test_newer_snapshot_of_another_estate_is_refused_with_exit_3_and_changes_not
     assert _tables(db) == before and _status(db, kind) == ["open"] and _estate(db, kind) == k["held"]
     # An older one of another estate is refused for its estate too, not as older: journalled as
     # older, the history would replay it into the first estate's.
-    assert _ingest(db, *_export(tmp_path / "other-older", kind, k["second"](), OLDER_AT, k["other"])) == 3
+    assert _ingest(db, *_export(tmp_path / "other-older", kind, k["second"](), OLDER_AT, k["other"])) == 4
     assert capsys.readouterr().err == REFUSED.format(**k) and _tables(db) == before
     # Control: the same export applies to a database that holds no estate, so it is whole.
     assert _ingest(str(tmp_path / "empty.db"), *_export(tmp_path / "other-2", kind, k["second"](), OTHER_AT,
@@ -184,7 +184,7 @@ def test_snapshot_of_another_estate_is_refused_before_its_files_are_read(tmp_pat
     db = _first(tmp_path, "github")
     before = _tables(db)
     capsys.readouterr()
-    assert _ingest(db, *_export(tmp_path / "other", "github", broken, OTHER_AT, k["other"])) == 3
+    assert _ingest(db, *_export(tmp_path / "other", "github", broken, OTHER_AT, k["other"])) == 4
     assert capsys.readouterr().err == REFUSED.format(**k)
     assert _tables(db) == before and Store(db).source("github.state")["status"] == "ok"
     # Control: the same file as an export of the estate the model holds fails the collector.
@@ -218,7 +218,7 @@ def test_owner_or_tenant_in_another_letter_case_is_the_same_estate(tmp_path, cap
         # The estate keeps the spelling of the first snapshot that named it.
         assert code == 0 and _status(db, kind) == ["resolved"] and _estate(db, kind) == held
     else:
-        assert code == 3 and _status(db, kind) == ["open"] and _estate(db, kind) == held
+        assert code == 4 and _status(db, kind) == ["open"] and _estate(db, kind) == held
         assert capsys.readouterr().err == REFUSED.format(**{**k, "other": named})
 
 
@@ -273,7 +273,7 @@ def test_model_that_holds_no_estate_takes_it_from_the_next_applied_snapshot_only
     named = before[3].replace(f"{FIRST_TS};", "2026-11-14T10:15:00.000000Z; holds GitHub owner other\\-org;")
     assert _source_lines(db, capsys) == before[:3] + [named.replace("of example\\-org", "of other\\-org")] + before[4:]
     # From then on it is held: the first owner's newer export is refused.
-    assert _ingest(db, *_export(tmp_path / "back", "github", _github(), "2026-11-14T10:20:00Z", "example-org")) == 3
+    assert _ingest(db, *_export(tmp_path / "back", "github", _github(), "2026-11-14T10:20:00Z", "example-org")) == 4
     assert capsys.readouterr().err == REFUSED.format(**{**k, "held": "other-org", "other": "example-org"})
     assert _estate(db, "github") == "other-org"
 
@@ -285,14 +285,14 @@ def test_hostile_estate_name_in_a_refused_manifest_forges_no_line_and_is_cut(tmp
     db = _first(tmp_path, kind)
     before = _tables(db)
     capsys.readouterr()
-    assert _ingest(db, *_export(tmp_path / "hostile", kind, k["second"](), OTHER_AT, HOSTILE)) == 3
+    assert _ingest(db, *_export(tmp_path / "hostile", kind, k["second"](), OTHER_AT, HOSTILE)) == 4
     out = capsys.readouterr()
     # One line, which starts as a refusal of this source and still ends in its own words.
     assert out.err == REFUSED.format(**{**k, "other": SHOWN}) and out.err.count("\n") == 1
     assert not [x for x in out.out.splitlines() if x.startswith(("- [resolved]", "snapshot refused"))]
     assert "\x1b" not in out.out + out.err and _tables(db) == before
     # Control: a plain name of another estate reads as it is.
-    assert _ingest(db, *_export(tmp_path / "plain", kind, k["second"](), OTHER_AT, k["other"])) == 3
+    assert _ingest(db, *_export(tmp_path / "plain", kind, k["second"](), OTHER_AT, k["other"])) == 4
     assert capsys.readouterr().err == REFUSED.format(**k)
 
 
@@ -316,7 +316,7 @@ def test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_s
     assert UNCHECKED.format(**{**k, "held": SHOWN}) in out and not [x for x in out if x.startswith("snapshot refused")]
     # ingest of another estate's snapshot: the refusal.
     assert _ingest(db, *_export(tmp_path / "other", "github", _github("other-org"), "2026-11-14T10:10:00Z",
-                                "other-org")) == 3
+                                "other-org")) == 4
     assert capsys.readouterr().err == REFUSED.format(**{**k, "held": SHOWN})
     # Control: a plain name is shown as it is in each of the three (the tests above).
 
@@ -330,7 +330,7 @@ def test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_
     # The AWS export comes first in ingest's order and is of another account; the GitHub one
     # after it is of the owner held. As with a snapshot refused as older, the other still applies.
     assert _ingest(db, *_export(tmp_path / "aws-other", "aws", aws["second"](), OTHER_AT, aws["other"]),
-                   *_export(tmp_path / "gh-fixed", "github", gh["fixed"](), OTHER_AT, gh["held"])) == 3
+                   *_export(tmp_path / "gh-fixed", "github", gh["fixed"](), OTHER_AT, gh["held"])) == 4
     out = capsys.readouterr()
     assert out.err == REFUSED.format(**aws)
     assert _status(db, "aws") == ["open"] and _status(db, "github") == ["resolved"]
@@ -356,3 +356,102 @@ def test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_
     assert changes["applied"] == ["aws.state"] and [r[:2] for r in changes["refused"]] == [("github.state", "estate")]
     assert store.entity(gh["primary"]) is not None and store.source("github.state")["last_success"] == FIRST_TS
     assert [f["status"] for f in store.findings(rule_id="POST-IAM-007")] == ["resolved"]
+
+
+# The review of slice 8c. Exit status 3 means a snapshot was refused as older or as a conflict,
+# which a script may pass over. A snapshot of another estate is a job sent to the wrong database.
+@pytest.mark.parametrize("why", ["file-missing", "file-changed", "time-not-valid"])
+def test_export_of_another_estate_whose_files_do_not_match_its_manifest_is_refused_for_its_estate(tmp_path, capsys,
+                                                                                                  why):
+    k = KINDS["github"]
+    db = _first(tmp_path, "github")
+    before = _tables(db)
+    capsys.readouterr()
+
+    def broken(name, estate):
+        args = _export(tmp_path / name, "github", _github(estate), OTHER_AT, estate)
+        d = tmp_path / name
+        if why == "file-missing":
+            (d / "github.json").unlink()
+        elif why == "file-changed":
+            (d / "github.json").write_bytes(b"{}")
+        else:
+            m = json.loads((d / manifest.MANIFEST["github"]).read_text())
+            (d / manifest.MANIFEST["github"]).write_text(json.dumps({**m, "exported_at": "not a time"}))
+        return args
+
+    # Its manifest names the other owner, so it is refused as of another estate: the source
+    # the model holds is not marked failed, and nothing else changes.
+    assert _ingest(db, *broken("other", k["other"])) == 4
+    assert capsys.readouterr().err == REFUSED.format(**k)
+    assert _tables(db) == before and Store(db).source("github.state")["status"] == "ok"
+    # Control: a manifest that is not a manifest of this kind names no estate it can be held to,
+    # so its export is a failed read, as before.
+    d = tmp_path / "not-github"
+    _export(d, "github", _github(k["other"]), OTHER_AT, k["other"])
+    (d / manifest.MANIFEST["github"]).write_text(json.dumps({"kind": "github", "owner": k["other"]}))
+    assert _ingest(db, "--github-export", str(d)) == 2
+    assert Store(db).source("github.state")["status"] == "failed" and "collector failed" in capsys.readouterr().err
+    # Control: the same broken export of the owner the model holds fails its collector, exit 2.
+    db = _first(tmp_path / "same", "github") if (tmp_path / "same").mkdir() is None else None
+    capsys.readouterr()
+    assert _ingest(db, *broken("same-owner", k["held"])) == 2
+    assert Store(db).source("github.state")["status"] == "failed" and "collector failed" in capsys.readouterr().err
+
+
+def test_refusal_for_the_estate_exits_4_before_an_older_snapshot_and_2_before_it(tmp_path, capsys):
+    aws, gh = KINDS["aws"], KINDS["github"]
+    db = _first(tmp_path, "github", _first(tmp_path, "aws", str(tmp_path / "m.db")))
+    capsys.readouterr()
+    other_account = _export(tmp_path / "aws-other", "aws", aws["second"](), OTHER_AT, aws["other"])
+    older = _export(tmp_path / "gh-older", "github", _github(), OLDER_AT, gh["held"])
+    # A snapshot of another account and an older one of the owner held, in one run: 4, not 3.
+    assert _ingest(db, *other_account, *older) == 4
+    err = capsys.readouterr().err.splitlines()
+    assert err[0] == REFUSED.format(**aws).rstrip("\n") and err[1].startswith("snapshot refused: github.state: is older")
+    # Control: the older one alone exits 3.
+    assert _ingest(db, *older) == 3
+    # A source that is not current comes first: the GitHub export the model holds, sent again
+    # after a failed one, is noted, and the run exits 2 with the refusal still on its line.
+    broken = _export(tmp_path / "gh-broken", "github", {"github.json": b"{}"}, OTHER_AT, gh["held"])
+    assert _ingest(db, *broken) == 2
+    capsys.readouterr()
+    assert _ingest(db, *other_account, "--github-export", str(tmp_path / "first-github")) == 2
+    out = capsys.readouterr()
+    assert out.err == REFUSED.format(**aws) and "note: github.state was applied" not in out.out
+    assert "sending this snapshot again does not show" in out.out
+    # Control: the other account's export alone exits 4.
+    assert _ingest(db, *other_account) == 4
+
+
+def test_refusal_names_both_estates_and_its_advice_when_no_character_of_either_name_is_printable(tmp_path, capsys):
+    # term() shows such a character in up to 8 characters, so two names cut to 100 characters
+    # make a reason of some 1,800: cut at 500, the line lost the estate held and the advice.
+    k = KINDS["github"]
+    held, other = "\U0010fffd" * 100, "\U000e0001" * 5000
+    db = _first(tmp_path, "github", spelled=held)
+    before = _tables(db)
+    capsys.readouterr()
+    assert _ingest(db, *_export(tmp_path / "other", "github", _github("other-org"), OTHER_AT, other)) == 4
+    err = capsys.readouterr().err
+    assert err == REFUSED.format(**{**k, "held": "\\u10fffd" * 100, "other": "\\ue0001" * 100})
+    assert err.count("\n") == 1 and _tables(db) == before
+    # Control: the line is bounded, here by the cut of each name; plain names read as they are.
+    assert len(err) < 2000
+    assert _ingest(db, *_export(tmp_path / "plain", "github", _github("other-org"), OTHER_AT, "other-org")) == 4
+    assert capsys.readouterr().err == REFUSED.format(**{**k, "held": "\\u10fffd" * 100})
+
+
+def test_held_estate_whose_name_ends_in_full_stops_keeps_them_on_its_source_line(tmp_path, capsys):
+    db = _first(tmp_path, "github", spelled="example-org...")
+    line = _source_lines(db, capsys)[3]
+    # The source line goes on after the name, with what is not evaluated: the name keeps its
+    # three full stops, and no escape is left hanging before the semicolon.
+    assert line.startswith(f"- source github.state: ok, last good run {FIRST_TS}; holds GitHub owner"
+                           " example\\-org\\.\\.\\.; not evaluated: private")
+    # Control: a source that failed ends in a full stop of its own, which still goes before the parts.
+    assert _ingest(db, *_export(tmp_path / "failed", "github", {"github.json": b"{}"}, OTHER_AT,
+                                "example-org...")) == 2
+    line = _source_lines(db, capsys)[3]
+    assert " incomplete; holds GitHub owner example\\-org\\.\\.\\.; not evaluated: private" in line
+    assert line.endswith(".") and not line.endswith("..")
