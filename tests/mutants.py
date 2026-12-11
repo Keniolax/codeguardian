@@ -1912,9 +1912,10 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     # Slice 3c moved this line of the help: the anchor moved with it.
-     ' for an attr"\n                                     " the query filters on)"))',
-     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help, and the review of slice 8d added words after it: the anchor
+     # moved with them.
+     ' for an attr"\n                                     " the query filters on), or the options were refused',
+     '"\n                                     "), or the options were refused', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
      # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
      # only the case whose parts were all read shows the value "not evaluated" on its own.
@@ -5931,6 +5932,31 @@ MUTANTS += [
      "2 a source is not", [XT(X_HELP, "findings")]),
     ("explain --help does not name the status of a failed model call", CLI, '2 no explanation (the model"',
      '2 nothing (the model"', [XT(X_HELP, "explain")]),
+]
+
+# The review of slice 8d: a --db path that the store cannot open as a model is refused in one line, and
+# ask's help names the refusals it exits 2 with.
+X_NOT_OPENED = "test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line"
+X_NOT_OPENED_CASES = ("directory", "no-such-directory", "not-a-database")
+X_ASK_HELP = "test_ask_help_names_each_refusal_it_exits_2_with"
+X_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as exc:\n"
+X_NOT_OPENED_LINE = '        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None\n'
+MUTANTS += [
+    ("a --db path the store cannot open leaves as a traceback", CLI, X_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as exc:\n", [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("a file at --db that is not SQLite leaves as SQLite's error", CLI, X_NOT_OPENED_EXCEPT,
+     "    except OSError as exc:\n", [XT(X_NOT_OPENED, "not-a-database")]),
+    ("a directory at --db, or a directory that is not there, leaves as the system's error", CLI,
+     X_NOT_OPENED_EXCEPT, "    except sqlite3.DatabaseError as exc:\n",
+     [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("a --db path the store cannot open is printed raw", CLI, X_NOT_OPENED_LINE,
+     X_NOT_OPENED_LINE.replace("{term(path)}", "{path}"), [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("the reason a --db path cannot be opened is the system's whole message, the path in it unescaped", CLI,
+     "        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)\n",
+     "        why = str(exc)\n", [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("ask's help does not name the refusals it exits 2 with", CLI,
+     '" the query filters on), or the options were refused (the --db path, or"', '" the query filters on)"',
+     [XT(X_ASK_HELP)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

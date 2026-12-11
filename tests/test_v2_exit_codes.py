@@ -434,3 +434,73 @@ def test_every_v2_verb_help_states_its_exit_status(capsys, verb):
         assert "2 with --strict a source is not current" in epilog and "--strict " in text[:text.index("exit status")]
     if verb == "explain":
         assert "2 no explanation (the model call failed" in epilog
+
+
+# --- 7. the review of 2026-12-11: a --db path the store cannot open as a model -----------------
+
+NOT_A_MODEL = "--db cannot be opened as a model ({}): "
+NOT_OPENED = {
+    # case -> the reason the line gives, for a verb that writes and for one that only reads
+    "directory": ("Is a directory", "Is a directory"),
+    "not-a-database": ("file is not a database", "file is not a database"),
+    "no-such-directory": ("No such file or directory", None),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_OPENED))
+def test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line(tmp_path, capsys, case):
+    # A traceback exits 1, which ask's help does not name and its refusals do not use. Each
+    # verb refuses such a path as it refuses a link: one line, its status for a refused --db
+    # path, and nothing written. A name in the path is escaped.
+    for verb in VERBS:
+        where = tmp_path / verb
+        where.mkdir()
+        if case == "directory":
+            db = where / "model\x1b[2J.db"
+            db.mkdir()
+        elif case == "not-a-database":
+            db = where / "model\x1b[2J.db"
+            db.write_text("not a database\n")
+        else:
+            db = where / "gone" / "model\x1b[2J.db"
+        before = _files(where)
+        written = tmp_path / f"{verb}.ndjson"
+        more = ["--write-events", str(written)] if verb == "bench" else []
+        code = _run(verb, db, *more)
+        writer, reader = NOT_OPENED[case]
+        why = writer if verb not in READERS else reader
+        words = MISSING if why is None else NOT_A_MODEL.format(why)
+        shown = str(db).replace("\x1b", "\\x1b")
+        expected, said = _refusal(verb, words, shown, capsys)
+        assert code == expected and said, (verb, code)
+        assert _files(where) == before and not written.exists(), verb
+        if case == "not-a-database":
+            assert db.read_text() == "not a database\n"
+    # Control: a model that the store can open is read as before, and is not refused.
+    db = tmp_path / "model.db"
+    assert _run("ingest", db) == 0
+    capsys.readouterr()
+    for verb in ("findings", "incidents", "ask"):
+        assert _run(verb, db) in (0, 2)
+        assert "cannot be opened" not in capsys.readouterr().err
+
+
+def test_ask_help_names_each_refusal_it_exits_2_with(tmp_path, capsys):
+    # ask has no status 1: a refused --db path, --provider recorded with no --answer and a
+    # command line not understood each exit 2, and its help says so, as the other verbs' do.
+    with pytest.raises(SystemExit):
+        cli(["ask", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    epilog = text[text.index("exit status: 0 "):]
+    assert ("or the options were refused (the --db path, or --provider recorded with no --answer) or not"
+            " understood") in epilog
+    # Control: the status of the refusals is the one the help names, and ask never exits 1.
+    assert ", 1 " not in epilog
+    db = tmp_path / "empty.db"
+    db.write_bytes(b"")
+    with pytest.raises(SystemExit) as stop:
+        cli(["ask", "--db", str(db), "--question", "q", "--no-such-option"])
+    assert stop.value.code == 2
+    capsys.readouterr()
+    assert cli(["ask", "--db", str(db), "--question", "q", "--provider", "recorded"]) == 2
+    assert capsys.readouterr().err == "codeguardian ask: error: --provider recorded needs --answer\n"

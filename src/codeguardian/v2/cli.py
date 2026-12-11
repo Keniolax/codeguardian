@@ -103,7 +103,8 @@ def add_subcommands(sub):
                                      " note names a source the answer rests on that is not current or a GitHub list"
                                      " the last snapshot could not read, a note names an Entra ID group whose members"
                                      " the last snapshot could not read, or a row could not be evaluated for an attr"
-                                     " the query filters on)"))
+                                     " the query filters on), or the options were refused (the --db path, or"
+                                     " --provider recorded with no --answer) or not understood"))
     p.add_argument("--question", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -147,7 +148,12 @@ def refuse_extra(a, extra):
 
 def _open(cmd, path):
     """The store at the path --db gives. A verb that only reads does not create it, and no
-    verb follows a link. StoreError says why a path was refused, and names it, escaped."""
+    verb follows a link. StoreError says why a path was refused, and names it, escaped. A
+    path the store cannot open as a model (a directory, a file that is not SQLite, a
+    directory that is not there) is refused the same way: a traceback would exit 1, which
+    for ask is no status at all."""
+    import sqlite3
+
     from .render import term
     from .store import Store, StoreError
 
@@ -157,6 +163,9 @@ def _open(cmd, path):
         return Store(path, create=cmd not in READ_ONLY)
     except StoreError as exc:
         raise StoreError(f"--db {exc}: {term(path)}") from None
+    except (OSError, sqlite3.DatabaseError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None
 
 
 def _setup(a):
