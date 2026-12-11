@@ -5394,6 +5394,93 @@ MUTANTS += [
 ]
 
 
+# --- slice 8l: what a trust admits outside the model reads the leading repo: of the ID form in any letter case ---
+
+RC_AWS = "test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_ENTRA = "test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_LATER = "test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names"
+RC_CASES = ("capitals", "mixed-case")
+RC_ALL = [*(OT(RC_AWS, c) for c in RC_CASES), *(ET(RC_ENTRA, c) for c in RC_CASES)]
+RC_MATCH = "                m = ID_SEGMENT.match(head[:5].lower() + head[5:])\n"
+
+MUTANTS += [
+    ("the leading repo: of the ID form compared in its own letter case, in what a trust admits outside the model", ODM,
+     RC_MATCH, "                m = ID_SEGMENT.match(head)\n", RC_ALL),
+    ("only REPO: in capitals read as repo:, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match(head[:5].replace("REPO:", "repo:") + head[5:])\n',
+     [OT(RC_AWS, "mixed-case"), ET(RC_ENTRA, "mixed-case")]),
+    # The controls of the two tests.
+    ("the lower-case repo: of the ID form not read, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match("repo:" + head[5:]) if head[:5] != "repo:" else None\n', RC_ALL),
+    ("a subject in the ID form for a repository the model does not hold not listed", ODM, "                if colon:\n",
+     '                if colon and "@" not in owner:\n', RC_ALL),
+    # The review of slice 8l.
+    ("an ID form segment later in a subject read as its repository segment, in what a trust admits outside the model",
+     ODM, RC_MATCH, "                m = ID_SEGMENT.search(head[:5].lower() + head[5:])\n",
+     [OT(RC_LATER, c) for c in RC_CASES]),
+]
+
+# Slice 6h: a path finding names the entity before each line it takes from one (named() in paths.py).
+H_EACH = "test_a_line_a_path_finding_takes_from_an_entity_names_that_entity"
+H_TWO = "test_a_path_that_takes_lines_from_two_entities_names_each"
+H_SAME = "test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice"
+H_OPEN = "test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot"
+H_HOSTILE = "test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut"
+H_IAM = "test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn"
+H_LINE = '                notes.update(named(ent) + line for line in ent["attrs"].get("not_evaluated", []))\n'
+H_NAMED = "    return f\"{_shown(ent['attrs'].get('name'))} ({_shown(native, ID_LIMIT)[1:-1]}): \"\n"
+H_NATIVE = '    native = ent["id"].split(":", 2)[2]\n'
+H_ENDS = [ET(H_EACH, "end-deeper"), ET(H_EACH, "end-not-listed")]
+MUTANTS += [
+    ("a path finding's line from an entity does not name the entity", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", "line"),
+     [*H_ENDS, ET(H_EACH, "start-not-listed"), ET(H_TWO), ET(H_OPEN), OT(H_IAM, "plain")]),
+    ("only lines from an entity other than the path's start named (option b)", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n != nodes[0] else "") + line'),
+     [ET(H_EACH, "start-not-listed"), ET(H_TWO)]),
+    ("every line of a path named after the path's start", PATHS, H_LINE,
+     H_LINE.replace("named(ent)", "named(store.entity(nodes[0]))"), [*H_ENDS, ET(H_TWO)]),
+    ("the lines of an entity a hop requires not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n in nodes else "") + line'), [ET(H_TWO)]),
+    ("the whole entity ID before a line, not the native ID the tenant names", PATHS, H_NATIVE,
+     '    native = ent["id"]\n', [ET(H_EACH, "end-deeper"), OT(H_IAM, "plain")]),
+    ("the ID before a line neither escaped nor cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{native}"), [OT(H_IAM, "hostile-arn")]),
+    ("the ID before a line cut shorter than a role's ARN can be", PATHS, "ID_LIMIT = 700\n", "ID_LIMIT = 300\n",
+     [OT(H_IAM, "longest-arn"), OT(H_IAM, "hostile-arn")]),
+    ("the name before a line neither quoted nor escaped", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{str(ent['attrs'].get('name'))[:100]}"),
+     [ET(H_HOSTILE, "hostile"), ET(H_EACH, "end-deeper")]),
+    ("a name that is not text written as empty text, not null as on the tenant", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name') or '')}"),
+     [ET(H_EACH, "end-no-name")]),
+    ("the name before a line not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name'), 10 ** 6)}"),
+     [ET(H_HOSTILE, "long")]),
+    ("the lines slice 6g takes from a hop's list attr named too", PATHS, G_NOTE,
+     G_NOTE.replace("notes.update(prefix + str(item)", "notes.update(named(ent) + prefix + str(item)"), [ET(H_SAME)]),
+    ("an edge's lines named after its source", PATHS, '            notes.update(e["attrs"].get("not_evaluated", []))\n',
+     '            notes.update(named(store.entity(e["src"])) + n for n in e["attrs"].get("not_evaluated", []))\n',
+     [OT(H_IAM, c) for c in ("plain", "longest-arn", "hostile-arn")]),
+    ("a posture finding names its entity before each line", V2 + "posture.py",
+     '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []\n',
+     '    notes += [__import__("codeguardian.v2.paths", fromlist=["named"]).named(ent) + n'
+     ' for n in ent["attrs"].get("not_evaluated", [])] if ent["type"] in NOTED else []\n',
+     [ET(H_SAME), OT(H_IAM, "plain")]),
+    ("a path finding's ID takes its notes, so a new text is a new finding", PATHS,
+     '"finding_id": finding_id(rule["id"], primary, nodes),',
+     '"finding_id": finding_id(rule["id"], primary, nodes + sorted(notes)),', [ET(H_OPEN)]),
+    # The review of slice 6h: IAM accepts " and \ in a role's path, and JSON writes each as two characters.
+    ("the ID before a line cut by its characters only, so an ARN that JSON writes longer is not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{__import__('json').dumps(native[:ID_LIMIT])[1:-1]}"),
+     [OT(H_IAM, "escaped-path"), OT(H_IAM, "hostile-arn")]),
+    ("the lines of an entity whose facts are stale not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '("" if store.is_stale(ent, now) else named(ent)) + line'),
+     [ET("test_a_stale_entity_on_a_path_still_names_itself_before_its_lines", c)
+      for c in ("a-day-later", "a-failed-snapshot")]),
+]
+
+
 # Slice 8b: no time in the data may be later than the clock by more than a margin.
 TB = "tests/test_v2_time_bounds.py"
 STORE_PY = V2 + "store.py"
