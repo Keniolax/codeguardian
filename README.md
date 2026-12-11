@@ -2724,6 +2724,69 @@ branch, which this branch is built on.
   pairs. Before: 1549 tests, 1808 mutants, 3327 pairs. CI runs the whole mutation run on
   Linux. A test holds the rule against a wider reading of 1,500 random Resources.
 
+Slice 8g keeps the journal from slowing the tool and from holding what the model drops. The
+journal is the table that keeps every snapshot whole, so that `findings --history` can replay
+them in the order of the data. A review of readiness found two faults in it, and the build of
+slice 8e found a third.
+
+- **`findings` no longer reads the journal's content.** It read every row whole on each run, so
+  its work grew with each snapshot kept. It now reads the columns it uses. The history replay
+  reads one snapshot at a time, so a year of them need not fit in memory.
+- **`prune --db FILE --before TIME` removes old content.** It removes the content of every
+  snapshot dated before the time, but for the last one of each source: the history then starts
+  from those. Each row keeps its source, time, digest and status, and the IAM change records
+  are kept whole. So `ingest` orders a snapshot, knows a repeat and refuses an older one
+  exactly as before. `prune` prints what it removes and what that costs: `findings --history`
+  starts at the time given, and a finding open then is shown as open at the start, without the
+  changes before it. `--dry-run` prints the same lines and changes nothing. The verb writes
+  under the rules of `ingest` (slice 8f) and exits 0 when done, 1 when refused, 2 for a bad
+  command line.
+- **The journal keeps no value that the collector drops.** A raw `kubectl` file can hold a
+  secret in the `kubectl.kubernetes.io/last-applied-configuration` annotation or in a
+  container's env value. The collector writes neither to the model, but the journal kept the
+  file whole. A Kubernetes input is now scrubbed of both before it is journaled and before its
+  digest is taken. A file journaled before this slice is still known by its old digest when it
+  is sent again. `prune` scrubs the rows written before, with or without `--before`.
+- **What is removed is overwritten.** SQLite writes zeros over the removed content, and `prune`
+  then rebuilds the file (`VACUUM`), since an old copy of a row can lie in a page's free space.
+  It says so when it could not rebuild.
+
+```
+.venv/bin/python -m codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
+```
+
+A generator of a synthetic estate, with a fixed seed and example IDs only, measures the cost:
+`python -m codeguardian.v2.synth`. The full size is 2,000 roles, 500 repositories, 5,000 pods and
+10,000 principals, with four sources a day. Measured on an Apple M-series laptop (macOS, Python
+3.12.14), one run each, on generated data:
+
+| Run | `ingest` of one day | `findings` | File size | After `prune` |
+|---|---|---|---|---|
+| Full size, day 1 | 58 s | 0.29 s | 100 MB | |
+| Full size, day 30 | 60 s | 0.29 s | 397 MB | 118 MB, `findings` 0.28 s |
+| One tenth of the size, day 365 | 0.68 s | 0.18 s | 370 MB | 11 MB, `findings` 0.01 s |
+
+- A year at the full size was not run: at a minute a day it takes six hours. The file grows by
+  about 10 MB a day at the full size, so a year unpruned would be near 3.7 GB. That figure is
+  worked out, not measured.
+- The budget: `findings` in under 1 second at the full size, whatever the journal holds, and a
+  file that `prune` brings back to the size of the model and one snapshot of each source. A
+  fast test holds the first on a small estate: the statements `findings` runs do not read the
+  content, however many snapshots the journal has.
+- `ingest` at the full size takes about a minute, and 40 seconds of it is the wildcard matcher
+  of slice 8a, called 2.9 million times. It is pure Python. This is the next thing to make
+  faster, and it is not done here.
+- `findings --history` replays the journal, so its time grows with it: 217 seconds for the year
+  at one tenth of the size, and 1.3 seconds after `prune`.
+
+Measured at commit `18fc232` on the `v2/journal-size` branch. The "before" figures are from
+the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
+
+- 1587 tests pass (107 for v1, 1480 for v2; 17 tests in 25 cases are new, in
+  `tests/test_v2_journal_size.py`, and 4 cases of older tests are new, for `prune`).
+  `tests/mutants.py` holds 1885 mutants in 3466 mutant-test pairs; 42 mutants are new, in 73
+  pairs. Before: 1558 tests, 1843 mutants, 3393 pairs. CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
