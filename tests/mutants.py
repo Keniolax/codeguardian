@@ -5417,6 +5417,55 @@ MUTANTS += [
      [OT(RC_LATER, c) for c in RC_CASES]),
 ]
 
+# Slice 6h: a path finding names the entity before each line it takes from one (named() in paths.py).
+H_EACH = "test_a_line_a_path_finding_takes_from_an_entity_names_that_entity"
+H_TWO = "test_a_path_that_takes_lines_from_two_entities_names_each"
+H_SAME = "test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice"
+H_OPEN = "test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot"
+H_HOSTILE = "test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut"
+H_IAM = "test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn"
+H_LINE = '                notes.update(named(ent) + line for line in ent["attrs"].get("not_evaluated", []))\n'
+H_NAMED = "    return f\"{_shown(ent['attrs'].get('name'))} ({_shown(native, ID_LIMIT)[1:-1]}): \"\n"
+H_NATIVE = '    native = ent["id"].split(":", 2)[2]\n'
+H_ENDS = [ET(H_EACH, "end-deeper"), ET(H_EACH, "end-not-listed")]
+MUTANTS += [
+    ("a path finding's line from an entity does not name the entity", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", "line"),
+     [*H_ENDS, ET(H_EACH, "start-not-listed"), ET(H_TWO), ET(H_OPEN), OT(H_IAM, "plain")]),
+    ("only lines from an entity other than the path's start named (option b)", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n != nodes[0] else "") + line'),
+     [ET(H_EACH, "start-not-listed"), ET(H_TWO)]),
+    ("every line of a path named after the path's start", PATHS, H_LINE,
+     H_LINE.replace("named(ent)", "named(store.entity(nodes[0]))"), [*H_ENDS, ET(H_TWO)]),
+    ("the lines of an entity a hop requires not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n in nodes else "") + line'), [ET(H_TWO)]),
+    ("the whole entity ID before a line, not the native ID the tenant names", PATHS, H_NATIVE,
+     '    native = ent["id"]\n', [ET(H_EACH, "end-deeper"), OT(H_IAM, "plain")]),
+    ("the ID before a line neither escaped nor cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{native}"), [OT(H_IAM, "hostile-arn")]),
+    ("the ID before a line cut shorter than a role's ARN can be", PATHS, "ID_LIMIT = 700\n", "ID_LIMIT = 300\n",
+     [OT(H_IAM, "longest-arn"), OT(H_IAM, "hostile-arn")]),
+    ("the name before a line neither quoted nor escaped", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{str(ent['attrs'].get('name'))[:100]}"),
+     [ET(H_HOSTILE, "hostile"), ET(H_EACH, "end-deeper")]),
+    ("the name before a line not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name'), 10 ** 6)}"),
+     [ET(H_HOSTILE, "long")]),
+    ("the lines slice 6g takes from a hop's list attr named too", PATHS, G_NOTE,
+     G_NOTE.replace("notes.update(prefix + str(item)", "notes.update(named(ent) + prefix + str(item)"), [ET(H_SAME)]),
+    ("an edge's lines named after its source", PATHS, '            notes.update(e["attrs"].get("not_evaluated", []))\n',
+     '            notes.update(named(store.entity(e["src"])) + n for n in e["attrs"].get("not_evaluated", []))\n',
+     [OT(H_IAM, c) for c in ("plain", "longest-arn", "hostile-arn")]),
+    ("a posture finding names its entity before each line", V2 + "posture.py",
+     '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []\n',
+     '    notes += [__import__("codeguardian.v2.paths", fromlist=["named"]).named(ent) + n'
+     ' for n in ent["attrs"].get("not_evaluated", [])] if ent["type"] in NOTED else []\n',
+     [ET(H_SAME), OT(H_IAM, "plain")]),
+    ("a path finding's ID takes its notes, so a new text is a new finding", PATHS,
+     '"finding_id": finding_id(rule["id"], primary, nodes),',
+     '"finding_id": finding_id(rule["id"], primary, nodes + sorted(notes)),', [ET(H_OPEN)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

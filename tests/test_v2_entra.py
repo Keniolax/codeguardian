@@ -679,8 +679,8 @@ def test_owner_list_that_could_not_be_read_keeps_the_last_owners_and_shows(tmp_p
     assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [note]
     assert f"\"deploy-bot\" ({G('d1')}): {note}" in notes(store, "POST-ENTRA-005", TENANT)
     assert (BOB, DEPLOY_APP) in paths(store)
-    assert note in [n for f in store.findings(status="open", rule_id="PATH-ENTRA-001") if f["path"][-1] == DEPLOY_APP
-                    for n in f["notes"]]
+    assert named_line("deploy-bot", "d1", note) in [n for f in store.findings(status="open", rule_id="PATH-ENTRA-001")
+                                                    if f["path"][-1] == DEPLOY_APP for n in f["notes"]]
 
 
 @pytest.mark.parametrize("member,note", [
@@ -3076,13 +3076,13 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     assert roles_unread(store, BOB) == roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
     # The same assignments at another scope give no mark and no line, and the same findings. Since slice
     # 6f their notes differ by the lines that say why bob and deploy-bot's service principal may hold a
-    # role, and by nothing else.
+    # role, and by nothing else. Since slice 6h bob's paths name him before his line.
     other, _ = built(tmp_path, edit(f"/{G('d3')}"))
     assert not any(e["attrs"].get("roles_unread") for e in other.entities())
     bob_line, sp_line = f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}", f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}"
     added = {(f[2], f[3]): sorted(set(json.loads(f[5])) - set(json.loads(g[5]))) for f, g in zip(with_mark, found(other))}
     assert {k: v for k, v in added.items() if v} == {
-        ("PATH-ENTRA-001", DEPLOY_APP): [NL_OWN_LINE], ("PATH-ENTRA-001", CI_SP): [NL_OWN_LINE],
+        ("PATH-ENTRA-001", DEPLOY_APP): [bob_line], ("PATH-ENTRA-001", CI_SP): [bob_line],
         ("POST-ENTRA-001", DEPLOY_SP): [NL_OWN_LINE], ("POST-ENTRA-003", TENANT): [bob_line, sp_line],
         ("POST-ENTRA-005", TENANT): [bob_line, sp_line]}
     lines = {NL_OWN_LINE, bob_line, sp_line}
@@ -3517,7 +3517,7 @@ def test_credentials_that_could_not_be_read_keep_the_edges_they_last_gave_not_ev
     assert kept["subjects"] == before["subjects"]
     # The path stays open, and says what was not read of the application and why its gate is not known.
     (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
-    assert f["notes"] == [*attrs["not_evaluated"], note]
+    assert f["notes"] == [*(named_line("deploy-bot", "d1", n) for n in attrs["not_evaluated"]), note]
     # The other applications are read as before.
     assert deploys(store)[(GH_PAY, REPORTS_APP)]["gate"] == "closed" and (GH_DOCS, DOCS_APP) in deploy_paths(store)
     # Control: a later list that was read and holds no credential removes the edge and the path.
@@ -3957,8 +3957,8 @@ def test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_ma
     pipe.snapshot(entra=NOT_LISTED_EXPORT, at=SNAPSHOT_AT)
     assert roles_unread(store, BOB) == [NOT_LISTED] and store.entity(BOB)["attrs"]["not_evaluated"] == [NL_OWN_LINE]
     assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
-    assert NL_OWN_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
-    assert NL_OWN_LINE in notes(store, "PATH-ENTRA-001", CI_SP)
+    assert named_line("Bob", "b2", NL_OWN_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert named_line("Bob", "b2", NL_OWN_LINE) in notes(store, "PATH-ENTRA-001", CI_SP)
     # The tenant names the assignment, as before, and bob's line under his name.
     t = notes(store, "POST-ENTRA-005", TENANT)
     assert unlisted_note(G("b2")) in t and f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}" in t
@@ -3969,8 +3969,8 @@ def test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_ma
     _not_listed("b2", listed=True)(data)
     snap(tmp_path, pipe, data, at=LATER)
     assert roles_unread(store, BOB) == [] and nl_lines(store) == []
-    assert NL_OWN_LINE not in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
-    assert NL_OWN_LINE not in notes(store, "PATH-ENTRA-001", CI_SP)
+    assert not any(NL_OWN_LINE in n for n in notes(store, "PATH-ENTRA-001", DEPLOY_APP))
+    assert not any(NL_OWN_LINE in n for n in notes(store, "PATH-ENTRA-001", CI_SP))
     # Control: the same assignment at the scope of one application adds no line, and the path opens.
     other, _ = built(tmp_path, _not_listed("b2", scope=f"/{G('d3')}"))
     assert (BOB, DEPLOY_APP) in paths(other) and nl_lines(other) == []
@@ -4047,11 +4047,11 @@ def test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group(t
     # case holds no role.
     if case == "a-member":
         assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
-        assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
-        assert STAFF_LINE in notes(store, "PATH-ENTRA-001", CI_SP)
+        assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+        assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", CI_SP)
     if case == "its-own-and-a-group":
         assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
-        for line in (NL_OWN_LINE, STAFF_LINE):
+        for line in (named_line("Bob", "b2", NL_OWN_LINE), named_line("Bob", "b2", STAFF_LINE)):
             assert line in notes(store, "PATH-ENTRA-001", DEPLOY_APP) and line in notes(store, "PATH-ENTRA-001", CI_SP)
     # The walk does not pass a group past five levels, so the mark there is the deeper one, as before.
     if case == "a-group-past-five-levels":
@@ -4098,19 +4098,21 @@ def test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the
     store, _ = built(tmp_path, edit)
     shown = entra_collector._shown(name)
     line = f"its membership of the group {shown} ({G('c2')}), which holds such a role"
-    assert shown.startswith("\"") and len(shown) <= 120 and line in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert shown.startswith("\"") and len(shown) <= 120
+    assert named_line("Bob", "b2", line) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
     out = render.findings(store, NOW)
     out = out if isinstance(out, str) else "\n".join(out)
     lines = out.splitlines()
     assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
     assert not any(n.startswith("- [resolved]") for n in lines)
     assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
-    # The line on each of bob's two paths ends in the collector's own words, whatever the name.
-    assert len([n for n in lines if n.startswith("  note: its membership of the group \"")
-                and n.endswith("c2\\), which holds such a role")]) == 2
+    # The line on each of bob's two paths ends in the collector's own words, whatever the name. Since slice
+    # 6h it names bob before it, in the words the tenant's two findings show it in: four lines.
+    assert len([n for n in lines if n.startswith("  note: \"Bob\" \\(") and "b2\\): its membership of the group \"" in n
+                and n.endswith("c2\\), which holds such a role")]) == 4
     # Control: a plain name gives the plain line.
     store, _ = built(tmp_path, _not_listed("c2"))
-    assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
 
 
 def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment(tmp_path):
@@ -4133,7 +4135,7 @@ def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for
         assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"] if "all-staff" in n) == sorted(
             [staff_kept, STAFF_LINE]), eid
     assert NL_OWN_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
-    assert STAFF_LINE in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
     # Control: the same two snapshots without the assignment. The kept line stays; neither line of
     # slice 6f is anywhere.
     store, pipe = model()
@@ -4837,3 +4839,217 @@ def test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_l
     store, _ = linked(tmp_path, {**credential, "name": "plain"})
     (plain,) = [n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] if n.startswith("federated credential ")]
     assert plain.split(":", 1)[1] == note.split(":", 1)[1] and plain.startswith("federated credential 'plain':")
+
+
+# --- slice 6h: a path finding names the entity before each line it takes from one -------------------
+
+DEEPER_LINE = "group membership deeper than 5 levels is not evaluated, so it may hold more roles"
+
+
+def named_line(name, tail, line):
+    """A line that a path finding takes from the Entra ID entity with this name and tail: the
+    entity first, as the tenant names a principal before its line."""
+    return f"{json.dumps(name)} ({G(tail)}): {line}"
+
+
+def _ci_runner_global_admin(data):
+    """ci-runner holds Global Administrator by an assignment of its own, so bob, who owns it and
+    holds no role, has a path to it whatever its groups give."""
+    data["role_assignments"].append({"principalId": G("f4"), "roleDefinitionId": GA, "directoryScopeId": "/"})
+
+
+def _deeper_case(data):
+    """The review of slice 6f's case: ci-runner six levels below tier0-admins, with a role of its own."""
+    _chain(data, 6)
+    _ci_runner_global_admin(data)
+
+
+# case -> (edit, the notes of the path from bob to ci-runner). bob holds no role and owns ci-runner.
+H_CASES = {
+    # The line is about ci-runner, the path's end. Before this slice it read as one about bob.
+    "end-deeper": (_deeper_case, [named_line("ci-runner", "f4", DEEPER_LINE)]),
+    # Slice 6f's line on ci-runner, from an assignment not listed of its own.
+    "end-not-listed": (_not_listed("f4"), [named_line("ci-runner", "f4", NL_OWN_LINE)]),
+    # A line about bob, the path's start, names him too: option (a), not (b).
+    "start-not-listed": (_not_listed("b2"), [named_line("Bob", "b2", NL_OWN_LINE)]),
+}
+
+
+@pytest.mark.parametrize("case", list(H_CASES))
+def test_a_line_a_path_finding_takes_from_an_entity_names_that_entity(tmp_path, case):
+    edit, want = H_CASES[case]
+    store, _ = built(tmp_path, edit)
+    assert (BOB, CI_SP) in paths(store)
+    got = notes(store, "PATH-ENTRA-001", CI_SP)
+    assert got == want
+    # The line reads as the tenant writes it under the same entity.
+    assert set(got) <= set(tenant(store)["not_evaluated"])
+    # The entity keeps its own line as it was: no line on an entity or on the tenant changes.
+    eid = BOB if case.startswith("start") else CI_SP
+    assert [want[0].split("): ", 1)[1]] == store.entity(eid)["attrs"]["not_evaluated"]
+    # Control: the fixture alone. The same path holds no line from either entity.
+    plain, _ = built(tmp_path)
+    assert (BOB, CI_SP) in paths(plain) and notes(plain, "PATH-ENTRA-001", CI_SP) == []
+
+
+def test_a_path_that_takes_lines_from_two_entities_names_each(tmp_path):
+    # bob and ci-runner each hold an assignment not listed. Before this slice the path held the one
+    # line once, as if about one of them; now it holds it under each name.
+    store, _ = built(tmp_path, _edits(_not_listed("b2"), _not_listed("f4")))
+    want = sorted([named_line("Bob", "b2", NL_OWN_LINE), named_line("ci-runner", "f4", NL_OWN_LINE)])
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == want
+    assert set(want) <= set(tenant(store)["not_evaluated"])
+    # bob's other path, to deploy-bot, holds his line only: deploy-bot has no line.
+    assert notes(store, "PATH-ENTRA-001", DEPLOY_APP) == [named_line("Bob", "b2", NL_OWN_LINE)]
+    # An entity a hop requires gives its lines under its own name too. No shipped rule requires an
+    # entity of these types, so a rule of the test's own: from bob to the service principals he owns
+    # that are members of a group. tier0-admins holds an assignment not listed; ci-runner is in it.
+    store, _ = built(tmp_path, _not_listed("c1"))
+    base = {"version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": []}
+    rule = validate({**base, "id": "T-6H-1", "start": "entra_user", "hops": [
+        {"edge": "owns", "dir": "out", "to": "service_principal",
+         "require": [{"edge": "member_of", "dir": "out", "to": "entra_group"}]}]})
+    (f,) = [f for f in path_rules.evaluate(store, rule, NOW) if f["path"] == [BOB, CI_SP]]
+    assert f["entities"] == sorted([BOB, CI_SP, TIER0])
+    assert f["notes"] == sorted([named_line("tier0-admins", "c1", NL_OWN_LINE),
+                                 named_line("ci-runner", "f4", TIER0_LINE)])
+
+
+def _text_before_the_slice(monkeypatch):
+    """Path findings as written before slice 6h: no entity named before a line."""
+    monkeypatch.setattr(path_rules, "named", lambda ent: "")
+
+
+def _compare_with_the_text_before(store, old):
+    """Every path finding of store against the one of old: the same ID, status and path, and notes
+    that differ only by the lines its entities give, each now after the entity's name. Returns how
+    many findings took a named line and how many did not."""
+    def by_id(s):
+        return {f["finding_id"]: f for f in s.findings()}
+
+    new, before = by_id(store), by_id(old)
+    assert sorted(new) == sorted(before)
+    counts = [0, 0]
+    for fid, f in new.items():
+        g = before[fid]
+        assert (f["status"], f["path"], f["entities"], f["rule_id"]) == (g["status"], g["path"], g["entities"],
+                                                                         g["rule_id"])
+        if f["kind"] != "path":
+            assert f["notes"] == g["notes"], fid
+            continue
+        named = set()
+        raw = set()
+        for eid in f["entities"]:
+            ent = store.entity(eid)
+            if ent and ent["type"] in path_rules.NODE_NOTES:
+                lines = ent["attrs"].get("not_evaluated", [])
+                raw |= set(lines)
+                named |= {path_rules.named(ent) + line for line in lines}
+        rest = set(f["notes"]) - named
+        assert named <= set(f["notes"]) and rest <= set(g["notes"]) and set(g["notes"]) - rest <= raw, fid
+        counts[bool(named)] += 1
+        if not named:
+            assert f["notes"] == g["notes"], fid
+    return counts
+
+
+def test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    from v2_helpers import oidc_model, role_entry
+
+    def boundary(data):
+        role_entry(data, "web-deploy")["PermissionsBoundary"] = {
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": "arn:aws:iam::111122223333:policy/boundary"}
+
+    def creds_unread(data):
+        app(data, "deploy-bot")["federated_credentials"] = error()
+
+    builds = {
+        "not-listed-both": lambda p: built(p, _edits(_not_listed("b2"), _not_listed("f4"), _not_listed("c1"))),
+        "deeper": lambda p: built(p, _deeper_case),
+        "roles-unknown": lambda p: federated(p, _edits(_unjoined("ci-runner"), _no_deploy_bot_role)),
+        "credentials-unread": lambda p: federated(p, creds_unread),
+        "iam-boundary": lambda p: oidc_model(p, edit_iam=boundary),
+        "fixture": lambda p: federated(p),
+    }
+    totals = [0, 0]
+    for name, build in builds.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / f"{name}-old").mkdir()
+        store, _ = build(tmp_path / name)
+        _text_before_the_slice(monkeypatch)
+        old, _ = build(tmp_path / f"{name}-old")
+        monkeypatch.undo()
+        # No line on an entity or on the tenant changes, and every posture finding is the same.
+        assert [(e["id"], e["attrs"]) for e in store.entities()] == [(e["id"], e["attrs"]) for e in old.entities()]
+        assert decisions(store) == decisions(old)
+        counts = _compare_with_the_text_before(store, old)
+        totals = [totals[0] + counts[0], totals[1] + counts[1]]
+    # Both kinds were seen: path findings with no line from an entity, and path findings with one.
+    assert totals[0] > 0 and totals[1] > 0
+
+
+def test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot(tmp_path,
+                                                                                                monkeypatch):
+    from codeguardian.v2.schema import finding_id
+
+    data = fx()
+    _deeper_case(data)
+    store, pipe = model()
+    _text_before_the_slice(monkeypatch)
+    snap(tmp_path, pipe, data)
+    monkeypatch.undo()
+    (old,) = [f for f in store.findings(rule_id="PATH-ENTRA-001") if f["path"] == [BOB, CI_SP]]
+    assert old["status"] == "open" and old["notes"] == [DEEPER_LINE]
+    assert old["finding_id"] == finding_id("PATH-ENTRA-001", CI_SP, [BOB, CI_SP])
+    count = len(store.findings())
+    # The same snapshot sent again changes nothing, so the finding keeps its text until a new one.
+    snap(tmp_path, pipe, data)
+    assert store.finding(old["finding_id"])["notes"] == [DEEPER_LINE]
+    changes = snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    new = store.finding(old["finding_id"])
+    assert new["notes"] == [named_line("ci-runner", "f4", DEEPER_LINE)]
+    assert (new["status"], new["first_seen"]) == ("open", old["first_seen"]) and new["last_seen"] > old["last_seen"]
+    # No second finding opens for the same path, and the finding does not read as opened again.
+    assert len(store.findings()) == count and old["finding_id"] not in changes["opened"]
+    assert [f["finding_id"] for f in store.findings(rule_id="PATH-ENTRA-001") if f["path"] == [BOB, CI_SP]] == [
+        old["finding_id"]]
+    # Control: a model written with the slice holds the named line from the first snapshot.
+    store, _ = built(tmp_path, _deeper_case)
+    assert store.finding(old["finding_id"])["notes"] == [named_line("ci-runner", "f4", DEEPER_LINE)]
+
+
+H_NAMES = {
+    "hostile": HOSTILE,
+    # 5,000 characters, each of which JSON writes as six.
+    "long": "\x1b" + "é" * 4999,
+}
+
+
+@pytest.mark.parametrize("case", list(H_NAMES))
+def test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut(tmp_path, case):
+    name = H_NAMES[case]
+
+    def edit(data):
+        _deeper_case(data)
+        sp(data, "ci-runner")["service_principal"]["displayName"] = name
+
+    store, _ = built(tmp_path, edit)
+    shown = entra_collector._shown(name)
+    assert shown.startswith("\"") and len(shown) <= 120
+    line = f"{shown} ({G('f4')}): {DEEPER_LINE}"
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == [line] and line in tenant(store)["not_evaluated"]
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # Each line that shows it, on the path and on the tenant's findings, ends in the collector's own words,
+    # whatever the name.
+    shown_lines = [n for n in lines if "deeper than 5 levels" in n and "0000000000f4" in n]
+    assert len(shown_lines) >= 2 and all(n.startswith("  note: \"") and n.endswith("so it may hold more roles")
+                                         for n in shown_lines)
+    # The name decides nothing.
+    plain, _ = built(tmp_path, _deeper_case)
+    assert decisions(store) == decisions(plain)
+    assert notes(plain, "PATH-ENTRA-001", CI_SP) == [named_line("ci-runner", "f4", DEEPER_LINE)]

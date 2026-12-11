@@ -1497,3 +1497,58 @@ def test_repository_the_listing_left_out_keeps_no_gate_closed(tmp_path):
     edges = deploys(store)
     assert [edges[("payments-api", r)]["gate"] for r in ("payments-deploy", "payments-release")] == ["closed"] * 2
     assert [p for p in paths(store) if p[0] == "payments-api"] == [] and ("payments-api", "org-assets") not in edges
+
+
+# --- slice 6h: a line a path finding takes from an IAM role names the role -------------------------
+
+BOUNDARY_LINE = "permissions boundary not evaluated"
+H_ARNS = {
+    "plain": ("web-deploy", f"arn:aws:iam::{ACCT}:role/web-deploy"),
+    # As long as IAM's quotas let a role's ARN be: a path of 512 characters and a name of 64. Read on
+    # 2026-12-11 in the IAM User Guide, "IAM and AWS STS quotas".
+    "longest-arn": ("r" * 64, f"arn:aws:iam::{ACCT}:role/" + "p" * 510 + "/" + "r" * 64),
+    # Text no export of IAM holds: the export's text is the environment's all the same.
+    "hostile-arn": (HOSTILE, f"arn:aws:iam::{ACCT}:role/{HOSTILE}" + "é" * 5000),
+}
+
+
+def _boundary_role(name, arn):
+    """web-deploy, under this name and ARN, with a permissions boundary, which the resolver does not
+    evaluate: the role's not_evaluated holds one line."""
+    def edit(data):
+        role_entry(data, "web-deploy").update(RoleName=name, Arn=arn, PermissionsBoundary={
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": f"arn:aws:iam::{ACCT}:policy/boundary"})
+    return edit
+
+
+@pytest.mark.parametrize("case", list(H_ARNS))
+def test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn(tmp_path, case):
+    name, arn = H_ARNS[case]
+    store, _ = oidc_model(tmp_path, edit_iam=_boundary_role(name, arn))
+    role = f"aws:iam_role:{arn}"
+    assert store.entity(role)["attrs"]["not_evaluated"] == [BOUNDARY_LINE]
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-DEPLOY-001") if f["path"][1] == role]
+    (line,) = [n for n in f["notes"] if n.endswith("): " + BOUNDARY_LINE)]
+    shown_name, rest = line.split(" (", 1)
+    shown_arn = rest[:-len("): " + BOUNDARY_LINE)]
+    if case == "hostile-arn":
+        # The name and the ARN are each one escaped value, cut, so the role's line keeps its words.
+        assert shown_name == json.dumps(HOSTILE)
+        assert arn.startswith(json.loads(f'"{shown_arn}"')) and 700 <= len(shown_arn) <= 718
+        assert all(c.isprintable() for c in line)
+    else:
+        assert line == f"{json.dumps(name)} ({arn}): {BOUNDARY_LINE}"
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # The has_permission edge carries the resolver's line as its own, and an edge's lines take no name.
+    # Every other note is the path's notes without the boundary.
+    plain, _ = oidc_model(tmp_path, edit_iam=lambda data: role_entry(data, "web-deploy").update(RoleName=name, Arn=arn))
+    (g,) = [g for g in plain.findings(status="open", rule_id="PATH-DEPLOY-001") if g["path"][1] == role]
+    assert f["notes"] == sorted({*g["notes"], line, BOUNDARY_LINE})
+    # Control: no posture finding names the role before its line.
+    (p,) = [p for p in store.findings(status="open", rule_id="POST-IAM-003") if p["primary_entity"] == role]
+    assert BOUNDARY_LINE in p["notes"] and not any(n.endswith("): " + BOUNDARY_LINE) for n in p["notes"])

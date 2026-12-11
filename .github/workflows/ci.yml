@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy, v2/entra, v2/falco-feed, v2/left-out-unread, v2/ask-short-lists, v2/unjoined-roles, v2/entra-real-tenant, v2/ask-missing-marks, v2/role-not-listed, v2/entra-federation, v2/unjoined-mark, v2/dead-credential, v2/role-not-listed-note, v2/deploy-roles-unknown, v2/hardening-inputs, v2/repo-case-outside]
+    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy, v2/entra, v2/falco-feed, v2/left-out-unread, v2/ask-short-lists, v2/unjoined-roles, v2/entra-real-tenant, v2/ask-missing-marks, v2/role-not-listed, v2/entra-federation, v2/unjoined-mark, v2/dead-credential, v2/role-not-listed-note, v2/deploy-roles-unknown, v2/hardening-inputs, v2/repo-case-outside, v2/path-line-names]
 
 permissions:
   contents: read
