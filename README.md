@@ -2535,7 +2535,7 @@ not cover. How to cover it is the user's choice, so this review leaves it as it 
 - The review made eleven small changes to the slice's code, each of which a test should catch.
   Four made a test fail. One changed a field that no command reads. Each of the other six now
   makes a new test fail; one of them is the control of the second fix.
-- At commit `7d5ef33`, 1427 tests pass (107 for v1, 1320 for v2; 9 are new). `tests/mutants.py`
+- At commit `0e7826f`, 1427 tests pass (107 for v1, 1320 for v2; 9 are new). `tests/mutants.py`
   holds 1658 mutants in 2889 mutant-test pairs, all caught; 13 mutants are new. Every command in
   this README prints what it printed before the review, except the benchmark's timings.
 
