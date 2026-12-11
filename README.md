@@ -2544,8 +2544,12 @@ levels is not evaluated, so it may hold more roles` was about `ci-runner`, not `
 - The function that writes the name on the tenant writes it here too: in quotes, and cut to
   at most 120 characters. The ID of an Entra ID entity is its object ID. The ID of an IAM role
   is its ARN, escaped as in JSON and cut to at most 718 characters. IAM's quotas page (read on
-  2026-12-11) allows a path of 512 characters and a role name of 64, so no ARN that IAM accepts
-  is cut. A name or an ARN cannot make a new line, and the code's own words end each line.
+  2026-12-11) allows a path of 512 characters and a role name of 64. IAM's CreateRole reference
+  (read the same day) lets a path hold `"` and `\`, and JSON writes each of these as two
+  characters. So an ARN that IAM accepts is cut when it is longer than 718 characters with each
+  `"` and `\` counted twice. Its end, with the role's name, is then missing, and the name shows
+  only in quotes before it. A name or an ARN cannot make a new line, and the code's own words
+  end each line.
 - Finding IDs do not change. A model written before this slice keeps the old text until it
   applies a new snapshot. The same snapshot sent again changes nothing. No second finding opens
   for the same path.
@@ -2579,6 +2583,34 @@ read an export directory, and `watch --follow`. The exit codes are the same on b
   older tests, with nine cases, now expect the new text. `tests/mutants.py` holds 1639
   mutants in 2829 mutant-test pairs, all caught. Fourteen mutants are new, in 28 pairs.
   Before: 1410 tests, 1625 mutants, 2801 pairs.
+
+A review on 2026-12-11 found no fault in slice 6h's code, one control with no test, and one
+sentence above that said more than the code does.
+
+- The review wrote fifteen mutations of its own, in `named()` and the line that calls it.
+  Thirteen made a test fail. Two left every test green. One dropped the name before the lines
+  of an entity whose facts are stale. Such an entity is still on the path: a day with no Entra ID
+  snapshot, or a next snapshot that cannot be read, leaves the path from `bob` to `ci-runner`
+  open with its stale lines. A test now covers both cases. It fails under the mutant that names
+  it in `tests/mutants.py`. The other cut the ID at 699 characters, not 700. Nothing above
+  depends on the exact figure, so it needs no test.
+- The text above said that no ARN that IAM accepts is cut. IAM lets a role's path hold `"` and
+  `\`, and JSON writes each as two characters. An ARN that IAM accepts, of 552 characters, is
+  1062 characters as JSON, and it is cut. The review corrected the sentence and the comment in
+  the code. A test case now holds such an ARN, with a mutant of its own.
+- The review also sent inputs that the fixtures do not hold, through `ingest` and `findings`. It
+  gave `ci-runner` and then `bob` a hostile display name: a line break, ESC, CSI, HTML,
+  markdown, a forged `- [resolved]` line and text that reads as an instruction. It also sent a
+  display name that is an object, an older snapshot after a newer one, the same snapshot twice,
+  a truncated file, and an IAM role with a hostile name and ARN. No input forged a line or put a
+  control character on the terminal, and the code's own words ended each note. The ARN is not in
+  quotes, so an ARN that IAM would refuse, with a space in it, can put words such as `): ...`
+  inside the prefix. It makes no new line, and the finding's `path:` line already shows the
+  same ARN as it is.
+- After the review, at commit `136ea02`, on Linux with Python 3.13: 1425 tests pass (107
+  for v1, 1318 for v2). `tests/mutants.py` holds 1641 mutants in 2833 mutant-test pairs, all
+  caught. Every command in this README prints what it printed before the review, except the
+  benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
