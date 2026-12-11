@@ -2736,8 +2736,9 @@ Slice 8d makes the exit status of every verb an answer a scheduler can trust.
 - **No verb follows a symbolic link at `--db`.** The store opens the path without following a
   link and sets the mode on the file it opened, as the export does. A link is refused.
 - **`findings --strict` exits 2 when a source is not current**: it never ran, its last run
-  failed, it is past its refresh period, or a snapshot of it was refused as a conflict. That is
-  the test `ask` and `reach` use. The output is the same with and without the flag, and without
+  failed, it is past its refresh period, a snapshot of it was refused as a conflict, or its last
+  snapshot is dated more than ten minutes later than the clock. That is the test `ask` and
+  `reach` use. The output is the same with and without the flag, and without
   it the status is 0 as before, so a scheduled job should pass it. With the flag, `--s` and
   `--st` no longer stand for `--status`.
 - **`explain` handles a failed model call as `ask` does**: one line and exit status 2. It left a
@@ -2761,6 +2762,35 @@ No finding ID, rule or schema table changes. The branch is built on slice 8c's. 
   With them, 1534 tests pass (107 for v1, 1427 for v2), and `tests/mutants.py` holds 1777
   mutants in 3203 mutant-test pairs. One test of slice 8b's review now reads exit 3 in the help
   of `ingest` in the words that slice 8c's review gave it.
+
+A review on 2026-12-11 found three faults, one sentence that said less than the code, and four
+controls with no test. It fixed all of them. Two of the faults are older than this slice, but each
+gave an exit status that the help of its verb did not name.
+
+- A `--db` path that is a directory, a file that is not SQLite, or a path in a directory that
+  is not there ended every verb but `reach` in a traceback. That exits 1, and `ask` has no
+  status 1. Each verb now refuses such a path in one line, as it refuses a link, and creates
+  no file. The line gives the system's reason. The status is 1, but 2 for `ask` and 3 for
+  `reach`. This fault is older than the slice.
+- The help of `ask` did not name the refusals that exit 2: a refused `--db` path, `--provider
+  recorded` with no `--answer`, and a command line it does not understand. It now names them.
+- An `--input` that `watch` cannot open, such as a directory or a file that is not there, ended
+  in a traceback with status 1. The help of `watch` gave 1 to a refused `--db` path only. It is
+  now one line with the system's reason, then the count of records read, and status 1, and the
+  help names it. This fault is older than the slice.
+- This part and the help of `findings` gave four reasons for `--strict` to exit 2. The code
+  has a fifth, from slice 8b: a last snapshot dated later than the clock. Both now name it.
+- The review made eleven small changes to the slice's code, each of which a test should catch.
+  Six made a test fail. One opened the file read-only for a verb that only reads; no test can
+  see that, and the slice claims nothing about it. Four left every test green: `--strict` that
+  leaves out the Entra ID, the AI or the GitHub source, and `ingest` that counts a source option
+  with an empty value as a source. The one test case of a source that never ran had two such
+  sources. New tests now catch each of the four: each of the five sources, alone not current,
+  gives status 2, and `ingest` whose only source options are empty is refused.
+- At commit `737eaa6` (x86_64, Linux, Python 3.13), 1547 tests pass (107 for v1, 1440 for v2;
+  13 are new). `tests/mutants.py` holds 1796 mutants in 3235 mutant-test pairs, all caught; 19
+  mutants are new. Every command in this README prints what it printed before the review, except
+  the benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
