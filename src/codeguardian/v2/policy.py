@@ -17,6 +17,10 @@ What it does not handle, and how each shows up instead of a silent allow or deny
   such shape, so the statement (or the whole policy) is skipped and the role carries a
   marker that names the policy and the statement's position.
 - Permissions boundaries: the role carries a marker, and so does every edge.
+- A "*" at the end of one of the five fields before an S3 name, which AWS says can expand past
+  the colon: the fields are read one by one, and the role carries a marker naming the policy and
+  the Resource (_past_colon). Deny and NotResource statements are not read for it: a Deny is not
+  subtracted at all, and a NotResource statement already carries its own marker.
 - A policy whose document the model does not hold: the role lists it as unknown.
 - Never visible in this data at all: SCPs and RCPs, session policies, bucket policies and
   ACLs, and access points. Output that lists permissions says so.
@@ -100,6 +104,8 @@ def _bucket_scope(resource, bucket):
         # The five fields before the name are matched one by one, so a wildcard in the partition,
         # region or account field ("arn:*:s3:::name/*") reaches the bucket as the written-out
         # form does and cannot take in a key, and a Resource of another service reaches nothing.
+        # AWS says a "*" that ends such a field may reach past the colon: resolve marks the
+        # Resource (_past_colon) and reads it here as the written-out form all the same.
         # A Resource of fewer fields has none to hold it to: it is matched whole.
         if not all(_glob(field, part, False) for field, part in zip(fields, S3_PREFIX.split(":")[:5])):
             return ()
@@ -121,6 +127,64 @@ def _bucket_scope(resource, bucket):
     return (("bucket",) if whole else ()) + (("objects",) if every else ("objects-prefix",) if some else ())
 
 
+# A policy may hold thousands of Resources of the form _past_colon marks: past this many it gives
+# one line that counts the rest, so the lines stay few whatever the policy holds.
+PAST_COLON_LINES = 10
+# Values from a policy file are cut to this many characters and quoted, so the words after them
+# stay inside the note that findings shows (render.NOTE_LIMIT).
+VALUE_LIMIT = 200
+PAST_COLON = ("S3 Resource {} in policy {}: a '*' at the end of an ARN field may reach past the colon, so the objects"
+              " it may reach in any bucket by a ':' in their key were not read")
+PAST_COLON_MORE = ("{} more S3 Resources in policy {} have a '*' at the end of an ARN field; the objects they may"
+                   " reach in any bucket by a ':' in their key were not read")
+
+
+def _quoted(value):
+    """The value cut, in quotes as repr writes it, and cut again: repr writes a character that is not
+    printable (a line break, an escape) as an escape of up to ten characters."""
+    return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]
+
+
+def _past_colon(resource):
+    """Whether a Resource may reach S3 objects that _bucket_scope, which matches the five fields
+    before the name one by one, does not read in it.
+
+    AWS says a "*" that is the last character of a field of a Resource ARN can expand past the
+    colon. Read so, the "*" takes in the rest of an object's ARN up to a ":" in its key, and the
+    fields after it are matched from there: arn:*:s3:::other/* reaches, in any bucket, the objects
+    whose key holds ":s3:::other/". A bucket's ARN holds no ":" past its five, so only objects with
+    a ":" in their key are reached so. A Resource is marked when all of these hold:
+    - it has five ":" or more (one of fewer is matched whole, a "*" across a ":" included);
+    - one of its first five fields ends in a run of "*" and "?" that holds a "*" ("*", "aw*", and
+      "aw*?", which is "aw?*"). A "*" with a character other than these after it in its field
+      ("a*s") and a "?" are read as not expanding: AWS's words name only a "*" that ends the field;
+    - the part of that field before the run's first "*" matches the start of the field of
+      arn:aws:s3::: it stands for, and each field before it matches its field whole; otherwise no
+      S3 ARN gets that far (arn:aws:iam::*:role/x, arn:aws:logs:*:*:*, arn:x*:s3:::b);
+    - it is not the case that all five fields match and the name part starts with a run of "*" and
+      "?" that holds a "*" (arn:*:s3:::*, arn:aws:s3:*:*:*/*, arn:*:s3:::*.csv). Such a name part
+      matches any text that ends in what it matches, so it already takes in the whole bucket and
+      key before what it reaches past the colon: the fields read one by one reach the same.
+    In every other case some object is reached only past the colon. The one exception: a line break
+    written in a field after the "*" needs a key that holds one, which the resolver takes no key to
+    hold; such a Resource is marked though it need not be, the safe side."""
+    parts = resource.split(":", 5)
+    if len(parts) < 6:
+        return False
+    head = S3_PREFIX.split(":")[:5]
+    for part, want in zip(parts, head):
+        star = part.find("*", len(part.rstrip("*?")))
+        if star >= 0 and _glob(part[:star + 1], want, False):
+            break
+        if not _glob(part, want, False):
+            return False
+    else:
+        return False
+    name = parts[5]
+    lead = name[:len(name) - len(name.lstrip("*?"))]
+    return not ("*" in lead and all(_glob(part, want, False) for part, want in zip(parts, head)))
+
+
 def _could_be_s3(action):
     return action == "*" or action.lower().startswith("s3:") or action_matches(action, "s3:GetObject")
 
@@ -132,7 +196,7 @@ def resolve(policies, buckets, has_boundary=False):
     {"actions", "resources", "policies", "scopes", "not_evaluated"} (sorted lists).
     """
     grants, markers, unknown, admin = {}, set(), [], False
-    deny_refs = []
+    deny_refs, past = [], {}
     if has_boundary:
         markers.add("permissions boundary not evaluated")
     for ref, doc in policies:
@@ -174,6 +238,9 @@ def resolve(policies, buckets, has_boundary=False):
             s3_actions = [a for a in actions if _could_be_s3(a)]
             if not s3_actions:
                 continue
+            # Marked whether or not the fields read one by one reach a bucket: past the colon the
+            # Resource may reach objects of any bucket.
+            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))
             for bucket in buckets:
                 for res in resources:
                     scope = _bucket_scope(res, bucket)
@@ -189,6 +256,11 @@ def resolve(policies, buckets, has_boundary=False):
                         g["not_evaluated"].add(f"Condition in {where} not evaluated")
     if deny_refs:
         markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))
+    for ref, found in past.items():
+        found = sorted(found)
+        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])
+        if len(found) > PAST_COLON_LINES:
+            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))
     for g in grants.values():
         if deny_refs:
             g["not_evaluated"].add("a Deny statement on the role was not evaluated")

@@ -6015,6 +6015,121 @@ MUTANTS += [
      '    places.update(i for i in range(n + 1) if _scan(resource[:i], name + "/", False)[0])\n', [HT(H_BOUND)]),
 ]
 
+# Slice 8m: a "*" that ends a field before an S3 name may reach past the colon; the role or user
+# that holds such a Resource is marked, naming the policy and the Resource.
+AM = "tests/test_v2_arn_field_mark.py"
+M_TABLE = "test_resource_is_marked_exactly_when_a_star_ending_a_field_reaches_objects_the_fields_do_not"
+M_ORACLE = "test_marking_agrees_with_a_wide_and_a_field_reading_of_random_resources"
+M_ALLOW = "test_allow_statement_on_s3_with_a_marked_resource_gives_one_line_and_reads_the_grant_as_before"
+M_ORDER = "test_one_line_for_each_marked_resource_of_each_policy_in_a_fixed_order"
+M_HOSTILE = "test_hostile_resource_and_policy_name_are_quoted_and_cut_so_the_words_after_them_are_shown"
+M_BOUND = "test_many_marked_resources_give_a_bounded_number_of_lines_in_bounded_steps"
+M_ESTATE = "test_marked_resource_marks_each_role_and_user_that_holds_it_and_opens_the_finding_on_it"
+M_KEPT = "test_kept_policy_keeps_its_line_and_a_policy_changed_to_another_form_drops_it"
+M_FIX = "test_no_resource_written_in_the_fixtures_is_marked_so_no_output_of_them_changes"
+M_FEW = "    if len(parts) < 6:\n        return False\n"
+M_STAR = '        star = part.find("*", len(part.rstrip("*?")))\n'
+M_HEAD = "        if star >= 0 and _glob(part[:star + 1], want, False):\n"
+M_BEFORE = "        if not _glob(part, want, False):\n            return False\n"
+M_NONE = "    else:\n        return False\n    name = parts[5]\n"
+M_LEAD = '    lead = name[:len(name) - len(name.lstrip("*?"))]\n'
+M_EVERY = '    return not ("*" in lead and all(_glob(part, want, False) for part, want in zip(parts, head)))\n'
+M_PAST = "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))\n"
+M_LINES = "        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])\n"
+M_MORE = "            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))\n"
+M_QUOTE = "    return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]\n"
+
+
+def MT(name, case=None):
+    return f"{AM}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # Which Resources are marked.
+    ("no Resource is marked", POL, M_FEW, "    if True:\n        return False\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_ORDER), MT(M_HOSTILE), MT(M_BOUND), MT(M_ESTATE), MT(M_KEPT),
+      MT(M_FIX)]),
+    ('a Resource of fewer than five ":" with a "*" is marked, though it is read whole', POL, M_FEW,
+     '    if len(parts) < 6:\n        return "*" in resource\n', [MT(M_TABLE), MT(M_FIX)]),
+    ("a Resource with no wildcard ending a field before the name is marked", POL, M_NONE, "    name = parts[5]\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_FIX)]),
+    ('a "*" anywhere in a field read as expanding past the colon', POL, M_STAR, '        star = part.find("*")\n',
+     [MT(M_TABLE), MT(M_ORACLE)]),
+    ('a "?" that ends a field read as expanding past the colon', POL, M_STAR,
+     '        star = max(part.find("*", len(part.rstrip("*?"))), part.rfind("?"))\n', [MT(M_TABLE)]),
+    ('a field that ends in "*?" read as not ending in a "*"', POL, M_STAR,
+     '        star = part.find("*", len(part.rstrip("*")))\n', [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the part of the field before the "*" not held to the start of the ARN', POL, M_HEAD,
+     "        if star >= 0:\n", [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the field that ends in "*" held to its field whole', POL, M_HEAD,
+     "        if star >= 0 and _glob(part, want, False):\n", [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the fields before the "*" not held to the ARN', POL, M_BEFORE, "", [MT(M_TABLE), MT(M_ORACLE)]),
+    ("a name part that reaches every object it could reach past the colon marked all the same", POL, M_EVERY,
+     "    return True\n", [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW)]),
+    ('a name part that starts with "*" left unmarked when a field fails one by one', POL, M_EVERY,
+     '    return not "*" in lead\n', [MT(M_TABLE), MT(M_ORACLE)]),
+    ('a name part with a "*" anywhere left unmarked', POL, M_LEAD, "    lead = name\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_ESTATE), MT(M_KEPT)]),
+    ('a name part that starts with "?" left unmarked', POL, M_EVERY, M_EVERY.replace('"*" in lead', "lead"),
+     [MT(M_TABLE), MT(M_ORACLE)]),
+    # Which statements give a line.
+    ("a Resource marked only when it reaches a bucket field by field", POL, M_PAST,
+     M_PAST.replace("_past_colon(r))", "_past_colon(r) and any(_bucket_scope(r, b) for b in buckets))"),
+     [MT(M_ALLOW), MT(M_BOUND)]),
+    ("a Deny statement's Resource marked", POL, "                deny_refs.append(where)\n",
+     "                deny_refs.append(where)\n"
+     '                past.setdefault(ref, set()).update(r for r in _list(st.get("Resource")) if _past_colon(r))\n',
+     [MT(M_ALLOW)]),
+    ("a NotResource statement's Resources marked", POL,
+     '                markers.add(f"{where}: NotAction/NotResource not evaluated")\n',
+     '                markers.add(f"{where}: NotAction/NotResource not evaluated")\n'
+     '                past.setdefault(ref, set()).update(r for r in _list(st.get("NotResource")) if _past_colon(r))\n',
+     [MT(M_ALLOW)]),
+    ("a statement of no S3 action marked", POL, "            s3_actions = [a for a in actions if _could_be_s3(a)]\n",
+     M_PAST + "            s3_actions = [a for a in actions if _could_be_s3(a)]\n", [MT(M_ALLOW)]),
+    ("every line names the first policy", POL, M_PAST, M_PAST.replace("past.setdefault(ref,", "past.setdefault(\"inline:p\","),
+     [MT(M_ORDER), MT(M_ESTATE)]),
+    # The line.
+    ("the Resource written as it is", POL, M_LINES, M_LINES.replace("_quoted(r)", "r"), [MT(M_ALLOW), MT(M_HOSTILE)]),
+    ("the policy written as it is", POL, M_LINES, M_LINES.replace("_quoted(ref)", "ref"),
+     [MT(M_ALLOW), MT(M_HOSTILE), MT(M_ESTATE)]),
+    ("a value not cut", POL, M_QUOTE, "    return repr(value)\n", [MT(M_HOSTILE)]),
+    ("a value cut only before its escapes are written", POL, M_QUOTE, "    return repr(value[:VALUE_LIMIT])\n",
+     [MT(M_HOSTILE)]),
+    ("the line says other buckets, not any bucket", POL, ' it may reach in any bucket by a', ' it may reach in other buckets by a',
+     [MT(M_ALLOW)]),
+    # The bound.
+    ("no limit to the lines of a policy", POL, M_LINES, M_LINES.replace("found[:PAST_COLON_LINES]", "found"), [MT(M_BOUND)]),
+    ("the Resources past the limit not counted", POL, "        if len(found) > PAST_COLON_LINES:\n",
+     "        if False:\n", [MT(M_BOUND)]),
+    ("a count line at the limit itself", POL, "        if len(found) > PAST_COLON_LINES:\n",
+     "        if len(found) >= PAST_COLON_LINES:\n", [MT(M_BOUND)]),
+    ("the count of every Resource, not of the rest", POL, M_MORE, M_MORE.replace("len(found) - PAST_COLON_LINES", "len(found)"),
+     [MT(M_BOUND)]),
+    ("the last Resources given lines, not the first", POL, "        found = sorted(found)\n",
+     "        found = sorted(found, reverse=True)\n", [MT(M_BOUND)]),
+    ("each Resource scanned whole, against itself", POL, M_HEAD,
+     M_HEAD.replace("_glob(part[:star + 1], want, False)", "_glob(part[:star + 1], want, False) and _glob(resource, resource, False)"),
+     [MT(M_BOUND)]),
+    # Through the collector.
+    ("a group's attached policies not read for its members", AWS,
+     '        for arn in g["attrs"].get("attached_policies") or []:\n', "        for arn in []:\n", [MT(M_ESTATE)]),
+    ("a role's or user's marks kept from its last read", AWS,
+     '    markers = sorted(set(markers) | set(kept) | {m["text"] for m in a.get("change_markers") or []})\n',
+     '    markers = sorted(set(markers) | set(kept) | set(a.get("not_evaluated") or [])'
+     ' | {m["text"] for m in a.get("change_markers") or []})\n', [MT(M_KEPT), MT(M_ESTATE)]),
+    ("a role's attached policies not read", AWS, '    for arn in a.get("attached_policies", []):\n',
+     "    for arn in []:\n", [MT(M_ESTATE)]),
+    ("a group's inline policies not read for its members", AWS,
+     '        pols += [(f"group:{name}:inline:{n}", d) for n, d in sorted((g["attrs"].get("inline_policies") or {}).items())]\n',
+     "        pass\n", [MT(M_ESTATE)]),
+    ("a marked principal's admin_wildcard read as known", SCHEMA,
+     'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")\n', 'UNREAD_POLICIES = ("unknown_policy_documents",)\n',
+     [MT(M_ESTATE)]),
+    ("a kept user not read again", AWS, '        users = [u["id"] for u in store.entities("iam_user", SOURCE)]\n',
+     "        users = []\n", [MT(M_KEPT)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -6031,7 +6146,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and ARN-field-mark test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -6040,7 +6155,7 @@ def chain_tests():
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
-                       (SV, lambda n: True)):
+                       (SV, lambda n: True), (AM, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -6066,9 +6181,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -6101,7 +6216,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and ARN-field-mark tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
