@@ -2575,10 +2575,10 @@ from commit `f33c893` on `main`. Each command of this README's "Version 2" secti
 order on both commits, except `tests/mutants.py`, the exports, the two `ingest` commands that
 read an export directory, and `watch --follow`. The exit codes are the same on both.
 
-- 1422 tests pass (107 for v1, 1315 for v2). Six tests are new, with twelve cases, and nine
-  older tests now expect the new text. `tests/mutants.py` holds 1639 mutants in 2829
-  mutant-test pairs, all caught. Fourteen mutants are new, in 28 pairs. Before: 1410 tests,
-  1625 mutants, 2801 pairs.
+- 1422 tests pass (107 for v1, 1315 for v2). Six tests are new, with twelve cases. Seven
+  older tests, with nine cases, now expect the new text. `tests/mutants.py` holds 1639
+  mutants in 2829 mutant-test pairs, all caught. Fourteen mutants are new, in 28 pairs.
+  Before: 1410 tests, 1625 mutants, 2801 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
