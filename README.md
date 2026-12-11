@@ -2782,10 +2782,16 @@ A generator of a synthetic estate, with a fixed seed and example IDs only, measu
 Measured at commit `18fc232` on the `v2/journal-size` branch. The "before" figures are from
 the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
 
-- 1587 tests pass (107 for v1, 1480 for v2; 17 tests in 25 cases are new, in
+- 1588 tests pass (107 for v1, 1481 for v2; 18 tests in 26 cases are new, in
   `tests/test_v2_journal_size.py`, and 4 cases of older tests are new, for `prune`).
-  `tests/mutants.py` holds 1885 mutants in 3466 mutant-test pairs; 42 mutants are new, in 73
+  `tests/mutants.py` holds 1885 mutants in 3463 mutant-test pairs; 42 mutants are new, in 73
   pairs. Before: 1558 tests, 1843 mutants, 3393 pairs. CI runs the whole mutation run on Linux.
+- The scrub made one older control blind. Slice 8e's mutant that keeps the last-applied
+  annotation in the collector was caught by four tests that ingest a file; the journal now
+  takes the annotation out before the collector reads the file, so those tests passed with
+  the mutant in place, and CI's mutation run on the first push of this branch said so. The
+  collector's own drop still matters for a row journaled before this slice. One new test
+  writes such a row and reads the model, and the mutant is now set against that test alone.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`

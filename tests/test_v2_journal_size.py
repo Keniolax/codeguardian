@@ -611,6 +611,20 @@ def test_a_file_journaled_before_the_scrub_is_known_when_sent_again(tmp_path, ca
     assert "differs from the snapshot of k8s.state already taken" in capsys.readouterr().err
 
 
+def test_a_file_journaled_before_the_scrub_puts_no_dropped_value_in_the_model(tmp_path, monkeypatch):
+    """The collector drops the last-applied annotation itself: a row journaled before slice 8g
+    holds the file unscrubbed, and the model written from it holds no value of it."""
+    db = tmp_path / "old.db"
+    assert _old_ingest(monkeypatch, db, "2026-11-14T10:00:00Z", _write(tmp_path, "raw.json", _raw_everywhere())) == 0
+    # Control: the journal row does hold the value, so the collector was given it.
+    assert SECRET in _sql(db, "SELECT content FROM snapshots WHERE source = 'k8s.state'")[0][0]
+    entities = json.dumps(dump(Store(str(db), create=False))["entities"])
+    assert SECRET not in entities and LAST_APPLIED not in entities
+    plain = tmp_path / "plain.db"
+    assert _ingest(plain, "2026-11-14T10:00:00Z", "--k8s", str(FX / "k8s/state.json")) == 0
+    assert dump(Store(str(db), create=False))["entities"] == dump(Store(str(plain), create=False))["entities"]
+
+
 DIGEST_KEPT = ("each keeps its digest, which was taken of the file as sent, values and all, so that the same file sent"
                " again is still known: a value short enough to guess, in a file whose other content is known, could be"
                " tested against it\n")

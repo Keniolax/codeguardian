@@ -5845,7 +5845,9 @@ MUTANTS += [
     # The copy of the whole object is not stored.
     ("the last-applied annotation is kept", K8S, EG_KEEP,
      '            "annotations": dict(md.get("annotations") or {})}\n',
-     [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file, so
+     # the collector's own drop is seen only where it is given a file unscrubbed.
+     ["tests/test_v2_journal_size.py::test_a_file_journaled_before_the_scrub_puts_no_dropped_value_in_the_model"]),
     ("every annotation is dropped", K8S, EG_KEEP, '            "annotations": {}}\n',
      [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
     ("every annotation of kubectl is dropped", K8S, EG_KEEP,
