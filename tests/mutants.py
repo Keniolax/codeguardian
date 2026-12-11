@@ -5806,7 +5806,7 @@ X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask",
 X_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
 X_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
              "k8s", "ai", "github", "entra")
-X_STRICT = ("never-run", "failed", "stale", "conflict")
+X_STRICT = ("never-run", "failed", "stale", "conflict", "later-than-now")
 X_SIX = "test_the_verbs_that_only_read_are_the_six_that_write_nothing"
 X_MISSING = "test_a_read_verb_refuses_a_db_that_does_not_exist_and_creates_none"
 X_EMPTY = "test_a_read_verb_reads_an_empty_file_as_a_model_with_nothing_in_it"
@@ -5957,6 +5957,23 @@ MUTANTS += [
     ("ask's help does not name the refusals it exits 2 with", CLI,
      '" the query filters on), or the options were refused (the --db path, or"', '" the query filters on)"',
      [XT(X_ASK_HELP)]),
+]
+
+# The review of slice 8d: --strict reads each collector, and the reason of slice 8b that its help did not name.
+X_EACH = "test_findings_strict_reads_every_collector"
+X_COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
+X_LATER = '" rebuilt by ingesting into a new database file."), False'
+MUTANTS += [
+    (f"--strict leaves {name} out", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("for name in render.COLLECTORS)", f"for name in render.COLLECTORS if name != {name!r})"),
+     [XT(X_EACH, name)])
+    for name in X_COLLECTORS
+] + [
+    ("--strict reads a source whose last snapshot is dated later than now as current", REN, X_LATER,
+     X_LATER.replace("), False", "), True"), [XT(X_STRICT_2, "later-than-now")]),
+    ("findings --help does not name a source dated later than now", CLI,
+     '" was refused as a conflict, or its last snapshot is dated later than now), or the command line was"',
+     '" was refused as a conflict), or the command line was"', [XT(X_HELP, "findings")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

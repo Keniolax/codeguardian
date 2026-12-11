@@ -269,7 +269,11 @@ STRICT = {
     "failed": (NOW, "source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z: "),
     "stale": ("2026-11-14T11:00:00Z", "source k8s.state: STALE, last good run 2026-11-14T09:55:00.000000Z,"),
     "conflict": (NOW, "k8s.state taken at 2026-11-14T09:55:00.000000Z: refused, another snapshot of k8s.state"),
+    # The review of 2026-12-11: the reason slice 8b gives, which the help did not name.
+    "later-than-now": (NOW, "source ai.inventory: NOT CURRENT, its last applied snapshot is dated"
+                            " 2026-11-14T10:45:00.000000Z, more than 10 minutes later than now"),
 }
+LATER = "2026-11-14T10:45:00Z"
 
 
 def _findings(db, now, *more):
@@ -288,6 +292,9 @@ def test_findings_strict_exits_2_when_a_source_is_not_current(tmp_path, capsys, 
         data["items"].pop()
         (tmp_path / "other.json").write_text(json.dumps(data))
         assert _ingest(db, "--k8s", str(tmp_path / "other.json")) == 3
+    elif case == "later-than-now":
+        # Taken under a clock that read a quarter of an hour later than the one findings reads.
+        assert _ingest(db, *AI, at=LATER, now=LATER) == 0
     capsys.readouterr()
     # Without the flag the status is 0, as it always was.
     assert _findings(db, now) == 0
@@ -316,6 +323,26 @@ def test_findings_strict_exits_0_when_every_source_is_current(tmp_path, capsys):
     assert "- [open] " in plain.out
     # Control: the same model an hour later, when the Kubernetes snapshot is past its period.
     assert _findings(db, "2026-11-14T11:00:00Z", "--strict") == 2
+
+
+# The review of 2026-12-11: each collector, alone not current, makes --strict exit 2.
+EACH = {"aws.state": AWS, "k8s.state": K8S, "ai.inventory": AI, "github.state": ["--github", str(GITHUB)],
+        "entra.state": ["--entra", str(ENTRA)]}
+
+
+@pytest.mark.parametrize("name", sorted(EACH))
+def test_findings_strict_reads_every_collector(tmp_path, capsys, name):
+    db = tmp_path / "m.db"
+    assert _ingest(db, *[arg for other, args in EACH.items() if other != name for arg in args]) == 0
+    capsys.readouterr()
+    assert _findings(db, NOW, "--strict") == 2
+    out = capsys.readouterr().out
+    assert f"source {name}: NEVER RUN." in out and out.count(": ok, last good run ") == 4
+    # Control: once that one has run too, every source is current, and the status is 0.
+    assert _ingest(db, *EACH[name]) == 0
+    capsys.readouterr()
+    assert _findings(db, NOW, "--strict") == 0
+    assert capsys.readouterr().out.count(": ok, last good run ") == 5
 
 
 # --- 4. explain: a failed model call ---------------------------------------------------------
@@ -432,6 +459,7 @@ def test_every_v2_verb_help_states_its_exit_status(capsys, verb):
         assert ", 1 the " in epilog and "refused" in epilog
     if verb == "findings":
         assert "2 with --strict a source is not current" in epilog and "--strict " in text[:text.index("exit status")]
+        assert "or its last snapshot is dated later than now)" in epilog
     if verb == "explain":
         assert "2 no explanation (the model call failed" in epilog
 

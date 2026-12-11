@@ -80,8 +80,9 @@ def add_subcommands(sub):
                    help="exit 2 when a source is not current; the output is the same")
     p.epilog = ("exit status: 0 the findings were printed (without --strict that says nothing of the sources: read"
                 " their lines), 1 the --db path was refused and nothing was read, 2 with --strict a source is not"
-                " current (it never ran, its last run failed, it is past its refresh period, or a snapshot of it"
-                " was refused as a conflict), or the command line was not understood")
+                " current (it never ran, its last run failed, it is past its refresh period, a snapshot of it"
+                " was refused as a conflict, or its last snapshot is dated later than now), or the command line was"
+                " not understood")
     p = common(sub.add_parser("incidents", help="list incidents with their timelines"))
     p.epilog = ("exit status: 0 the incidents were printed, 1 the --db path was refused and nothing was read, 2 the"
                 " command line was not understood")
