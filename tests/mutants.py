@@ -5645,6 +5645,22 @@ MUTANTS += [
      ES_HELP_ORDER.replace(" 2 comes before 4,", ""), [T(ES_INGEST_HELP, SOURCES)]),
 ]
 
+MUTANTS += [
+    ("a cluster or an account compared with the spaces at its ends taken off", PL,
+     "else identity == held", "else identity.strip() == held.strip()",
+     ES(ES_CASE, "k8s-cluster-with-a-space-is-not")),
+    ("an owner or a tenant compared with the spaces at its ends taken off", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().strip() == held.lower().strip() if",
+     ES(ES_CASE, "github-owner-with-a-space-is-not")),
+    ("an owner or a tenant that begins with the one held is the same", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().startswith(held.lower()) if",
+     ES(ES_CASE, "github-owner-that-begins-with-the-one-held-is-not")),
+    ("no estate is held, and no snapshot noted as not checked, when another collector of the call fails", PL,
+     'changes["unchecked"] = self._hold_estates(changes["applied"], identities)',
+     'changes["unchecked"] = [] if errors else self._hold_estates(changes["applied"], identities)',
+     ES("test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fails")),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

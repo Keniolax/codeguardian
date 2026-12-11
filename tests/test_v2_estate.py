@@ -204,6 +204,10 @@ SPELLINGS = {
     "entra-tenant-held-in-capitals": ("entra", TENANT.upper(), TENANT, True),
     "k8s-cluster-is-not": ("k8s", "prod-east", "Prod-East", False),
     "aws-account-is-compared-whole": ("aws", "111122223333", "1111222233334", False),
+    # The review of slice 8c: a space is part of the name. A cluster's pods are named after it.
+    "k8s-cluster-with-a-space-is-not": ("k8s", "prod-east", "prod-east ", False),
+    "github-owner-with-a-space-is-not": ("github", "example-org", "example-org ", False),
+    "github-owner-that-begins-with-the-one-held-is-not": ("github", "example-org", "example-org2", False),
 }
 
 
@@ -455,3 +459,24 @@ def test_held_estate_whose_name_ends_in_full_stops_keeps_them_on_its_source_line
     line = _source_lines(db, capsys)[3]
     assert " incomplete; holds GitHub owner example\\-org\\.\\.\\.; not evaluated: private" in line
     assert line.endswith(".") and not line.endswith("..")
+
+
+def test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fails(tmp_path, capsys):
+    k = KINDS["aws"]
+    db = _first(tmp_path, "aws")
+    broken = tmp_path / "github.json"
+    broken.write_bytes(b"{}")
+    args = _raw(tmp_path / "raw", "aws", k["fixed"](), OTHER_AT) + ["--github", str(broken)]
+    capsys.readouterr()
+    # The AWS files are applied and the GitHub file fails, in one run: the note that the AWS
+    # snapshot could not be checked against the account held is still printed.
+    assert _ingest(db, *args) == 2
+    out = capsys.readouterr()
+    assert UNCHECKED.format(**k) in out.out.splitlines() and out.err.startswith("collector failed: ")
+    assert _status(db, "aws") == ["resolved"] and _estate(db, "aws") == k["held"]
+    # Control: on a model that holds no estate, the same run has no such note.
+    db = str(tmp_path / "none.db")
+    assert _ingest(db, *_raw(tmp_path / "raw-first", "aws", k["first"](), FIRST_AT)) == 0
+    capsys.readouterr()
+    assert _ingest(db, *args) == 2
+    assert "could not be checked" not in capsys.readouterr().out
