@@ -2793,6 +2793,41 @@ the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
   collector's own drop still matters for a row journaled before this slice. One new test
   writes such a row and reads the model, and the mutant is now set against that test alone.
 
+Slice 8i makes the project a package that installs. A review of readiness found that a built
+package did not hold the rule files, so an installed copy found nothing, and that every install
+pulled in the `anthropic` package, which only two verbs use.
+
+- **One version.** `pyproject.toml` reads its version from `schema.TOOL_VERSION`, the constant
+  that slice 8f writes in each journal row. `codeguardian --version` prints it. A test fails
+  if the package, the constant and the flag ever differ.
+- **The rule files are package data**, and a test holds that every data file the package reads
+  is one.
+- **`anthropic` is an optional extra.** `ingest`, `findings`, `prune` and the exports run
+  without it. `ask` and `explain` with the Anthropic provider then say that the package is
+  not installed and name the extra to install, `codeguardian[anthropic]`, and write no
+  traceback. The pin is the one in the lock file.
+- **`bench` checks its fixture files first.** An installed copy has none, so `bench` names the
+  files it lacks, exits 2, and creates no database. `--fixtures DIR` points it at a copy.
+- **A CI job builds and installs the package.** It downloads the build backend named in the
+  new `requirements-build.lock`, checked against its hash, and builds the wheel with no index.
+  It installs the wheel in a new venv outside the repository, without `anthropic`, and runs
+  `--version`, `ingest` and `findings` there on a fixture until a known finding ID appears. The
+  test that does this is skipped where no build backend has been downloaded, as on the laptop
+  this was written on: the job in CI is its first run.
+- The freeze on the reviewer's files was lifted by the user for two of them only. In
+  `pyproject.toml` the version, the description, the dependencies and the package data
+  changed. The top-level `cli.py` gained two lines, for `--version`. `codeguardian-export` is
+  a new command name for `python -m codeguardian.export`.
+
+Measured at commit `b5814c7` on the `v2/packaging` branch, on an Apple M-series laptop (macOS,
+Python 3.12.14). The "before" figures are from the `v2/journal-size` branch, which this branch
+is built on.
+
+- 1596 tests pass and 1 is skipped, the one that builds the wheel (107 for v1, 1489 for v2; 9
+  are new, in `tests/test_v2_packaging.py`). `tests/mutants.py` holds 1909 mutants in 3488
+  mutant-test pairs; 24 mutants are new, in 25 pairs. Before: 1588 tests, 1885 mutants, 3463
+  pairs. CI runs the whole mutation run on Linux.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
