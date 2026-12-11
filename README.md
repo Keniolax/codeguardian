@@ -2828,6 +2828,54 @@ is built on.
   mutant-test pairs; 24 mutants are new, in 25 pairs. Before: 1588 tests, 1885 mutants, 3463
   pairs. CI runs the whole mutation run on Linux.
 
+Slice 8h gives programs an output of their own. A review of readiness found that a scheduler
+or a SIEM agent had only text to read, that `ingest` did not say which findings a run opened or
+closed, and that an export which could not read a part ended as one that read everything.
+
+- **Findings as JSON.** `findings --format json` prints one document, `codeguardian.findings/1`.
+  The default stays `text` and is unchanged. The rule for the document is the rule for the
+  text: nothing the text says may be missing. A source that never ran, failed, is stale or
+  holds a conflict is a field. So is a list a collector could not read, and each note on a
+  finding, placed under one of four marks: `stale`, `kept`, `not_evaluated` or `other`. A
+  program that reads the document cannot take "not known" for "clean".
+- **What a run changed.** `ingest` now lists the finding IDs the run opened, resolved and
+  reopened, after the lines it printed before. `ingest --format json` gives the same as one
+  document, `codeguardian.ingest/1`, with what became of each input. A second ingest of the
+  same snapshot lists none, and an input that failed lists none and says that it failed.
+- **A refresh period for each source.** `ingest --stale-after SOURCE=DURATION` sets the time
+  after which a source is stale, and the model keeps it. A duration is a number and one of
+  `s`, `m`, `h`, `d`; it must lie between one hour and 30 days. A source the tool does not
+  know, or a duration outside those bounds, exits 2 and changes nothing.
+- **An export that read less than all exits 4.** `python -m codeguardian.export` for `aws`,
+  `github` and `entra` exits 4 when the export was written but some part could not be read;
+  stderr names each part, and the manifest is as before. It exits 0 only when every part was
+  read. The exports for `k8s` and `falco` have no such parts, and their help does not name
+  the code.
+- **Hostile text.** The JSON holds the model's values whole, not cut as the text's are. Each
+  `<`, `>` and `&`, and each character outside ASCII, is written as an escape, so a name
+  from the environment cannot break the document, a web page that shows it, or a terminal.
+
+Run it on the recorded fixtures (the chain's files, with `F=fixtures/chain`):
+
+    python -m codeguardian ingest --db model.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+      --aws-iam $F/aws/iam.json --aws-buckets $F/aws/s3-buckets.json --aws-tags $F/aws/s3-tags.json \
+      --k8s $F/k8s/state.json --ai $F/ai/inventory.json --stale-after aws.state=12h --format json
+    python -m codeguardian findings --db model.db --now 2026-11-14T10:30:00Z --format json
+
+On those files the first command's document lists 4 findings opened, none resolved, three
+sources applied and `aws.state` set to 43200 seconds. The same command run again lists none
+opened. The second prints the 4 findings, and each source with its state and its period.
+
+- 1682 tests pass and 1 is skipped, the one that builds the wheel (107 for v1, 1575 for v2; 27
+  tests in 86 cases are new, in `tests/test_v2_machine_output.py`, and one in
+  `tests/test_v2_github.py`). `tests/mutants.py` holds 2003 mutants in 3720 mutant-test pairs;
+  94 mutants are new, in 232 pairs. Before: 1596 tests, 1909 mutants, 3488 pairs. CI runs the
+  whole mutation run on Linux.
+- One test failed only in the whole suite. An `ingest` refused after it had written a refresh
+  period left that write open until the process ended; in one process the next command found
+  the database locked. A refused `ingest` now takes the write back at once, and the test holds
+  the refused command's store open to prove it.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
