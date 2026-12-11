@@ -2525,6 +2525,9 @@ sentence above that said more than the code had done.
   for v1, 1261 for v2). `tests/mutants.py` holds 1551 mutants in 2707 mutant-test pairs, all
   caught. Every command in this README prints what it printed before the review, except the
   benchmark's timings.
+- Slice 8l was merged into `main` on 2026-12-11 at commit `0cec12a`, after slices 6g and 8a. With
+  them, 1410 tests pass (107 for v1, 1303 for v2), and `tests/mutants.py` holds 1625 mutants in
+  2801 mutant-test pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
