@@ -2091,10 +2091,9 @@ mark, and only the tenant's `POST-ENTRA-005` named the assignment.
   a kept membership.
 - A path finding that passes the principal carries the line in its notes: a path that starts
   at it, and a path that ends at it, such as a path to a service principal with such an
-  assignment. The line does not name the principal. No line that a path finding takes from
-  one of its entities names that entity, so a line of the end can read as one about the
-  start. A posture finding on the principal, such as `POST-ENTRA-001` on a service
-  principal, carries the line too. The tenant names the line under the principal's name, so
+  assignment. Since slice 6h the path finding names the principal before the line. A posture
+  finding on the principal, such as `POST-ENTRA-001` on a service principal, carries the line
+  too. The tenant names the line under the principal's name, so
   `POST-ENTRA-005` and the other findings on the tenant carry it too. The tenant's own line
   on the assignment stays.
 - A group whose members could not be read can have such an assignment too. Each member that
@@ -2145,9 +2144,9 @@ test, and one sentence above that said less than the code does.
   a group's line can name the group itself, as the line for a kept membership can.
 - The text above said that a path finding that starts at the principal carries the line. A
   path finding that ends at the principal carries it too. On a path from `bob`, who holds no
-  role, to a service principal with such an assignment, the line reads as if it were about
-  `bob`. The line for a membership deeper than five levels did the same before this slice.
-  The review corrected the sentence.
+  role, to a service principal with such an assignment, the line read as if it were about
+  `bob`, until slice 6h. The line for a membership deeper than five levels did the same before
+  this slice. The review corrected the sentence.
 - After the review, at commit `52713d6`, 1333 tests pass (107 for v1, 1226 for v2).
   `tests/mutants.py` holds 1507 mutants in 2593 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
@@ -2528,6 +2527,57 @@ sentence above that said more than the code had done.
 - Slice 8l was merged into `main` on 2026-12-11 at commit `0cec12a`, after slices 6g and 8a. With
   them, 1410 tests pass (107 for v1, 1303 for v2), and `tests/mutants.py` holds 1625 mutants in
   2801 mutant-test pairs.
+
+Slice 6h closes a gap that the review of slice 6f found. A path finding copies the
+`not_evaluated` lines of each IAM role and Entra ID entity that it passes, and no line said
+which entity it was about. So a line about the path's end read as one about its start. On the
+path from `bob`, who holds no role, to `ci-runner`, the line `group membership deeper than 5
+levels is not evaluated, so it may hold more roles` was about `ci-runner`, not `bob`.
+
+- Each such line now starts with the entity's name and ID, in the form that the tenant's lines
+  use: `"ci-runner" (00000000-0000-0000-0000-0000000000f4): group membership deeper than 5
+  levels is not evaluated, so it may hold more roles`. A line from the path's start names the
+  start too. Where the tenant names the same line under the entity, the two now read the same.
+- A path that takes one line from two entities shows it twice, once under each name. Before,
+  it showed the line once.
+- The function that writes the name on the tenant writes it here too: in quotes, and cut to
+  at most 120 characters. The ID of an Entra ID entity is its object ID. The ID of an IAM role
+  is its ARN, escaped as in JSON and cut to at most 718 characters. IAM's quotas page (read on
+  2026-12-11) allows a path of 512 characters and a role name of 64, so no ARN that IAM accepts
+  is cut. A name or an ARN cannot make a new line, and the code's own words end each line.
+- Finding IDs do not change. A model written before this slice keeps the old text until it
+  applies a new snapshot. The same snapshot sent again changes nothing. No second finding opens
+  for the same path.
+- No posture finding changes, and no line on an entity or on the tenant changes.
+- A line that a path finding takes from an edge gets no name. The `has_permission` edge from an
+  IAM role carries the resolver's lines as its own. So a path through a role with, for example,
+  a permissions boundary shows `permissions boundary not evaluated` twice: once after the
+  role's name, and once with no name, from the edge.
+- The lines that slice 6g takes from an application's `roles_unread` get no name either. They
+  already say "the application's", and in every rule that reads them the application is the
+  end of the path, which the finding names.
+
+Every command in this README prints what it printed before this slice, except four notes in
+three `findings` commands:
+
+- `findings --db entra.db`, after the snapshot whose member list could not be read: the path
+  from `bob` to `ci-runner`. The line on the kept membership of `tier0-admins` now names
+  `ci-runner`.
+- `findings --db entra-not-listed.db`: the two paths from `bob`. The line `it holds a role
+  whose definition the snapshot does not list` now names `bob`.
+- `findings --db roles-unknown.db`: the path from `bob` to `ci-runner`. The line `appId null is
+  not a value the collector reads` now names `ci-runner`.
+
+Measured on 2026-12-11 at commit `756ab8f` on the `v2/path-line-names` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `f33c893` on `main`. Each command of this README's "Version 2" section was run in
+order on both commits, except `tests/mutants.py`, the exports, the two `ingest` commands that
+read an export directory, and `watch --follow`. The exit codes are the same on both.
+
+- 1421 tests pass (107 for v1, 1314 for v2). Six tests are new, with eleven cases, and nine
+  older tests now expect the new text. `tests/mutants.py` holds 1638 mutants in 2828
+  mutant-test pairs, all caught. Thirteen mutants are new, in 27 pairs. Before: 1410 tests,
+  1625 mutants, 2801 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
