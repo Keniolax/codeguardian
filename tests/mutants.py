@@ -868,7 +868,7 @@ MUTANTS = [
      '    if s is None:\n        return f"source {name}: ok", True\n        return f"source {name}: NEVER RUN.',
      [T("test_first_run_failure_reports_failed_not_empty", CORE), T(ASK_NEVER_RAN, SOURCES)]),
     ("source past its refresh period shown as ok", V2 + "render.py",
-     '    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:',
+     '    elif seconds_between(s["last_success"], now) > period:',
      '    elif False:',
      [T("test_source_past_its_refresh_period_is_shown_stale", CORE), T(f"{NOT_CURRENT}[stale]", SHADOW),
       T(f"{ASK_NOT_CURRENT}[stale]", SOURCES),
@@ -1324,8 +1324,8 @@ MUTANTS = [
     ("reach prints pod names unescaped (O9)", CLI, 'print(f"{answer}: {term(a.src)} -> {term(a.dst)}',
      'print(f"{answer}: {a.src} -> {a.dst}', [T("test_reach_escapes_the_pod_names_it_prints", SHADOW)]),
     ("a snapshot exactly one refresh period old read as stale (O12)", V2 + "render.py",
-     '    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:',
-     '    elif seconds_between(s["last_success"], now) >= REFRESH_SECONDS[name]:',
+     '    elif seconds_between(s["last_success"], now) > period:',
+     '    elif seconds_between(s["last_success"], now) >= period:',
      [T("test_reach_counts_a_snapshot_exactly_one_refresh_period_old_as_current", SHADOW)]),
     ("a networkpolicy test checked only on a hop into a pod (O13)", RULES,
      '                if c["attr"] == GATE["attr"]:', '                if c["attr"] == GATE["attr"] and h["to"] == "pod":',
@@ -6358,6 +6358,277 @@ MUTANTS += [
      '      - name: Download', [PT(PK_CI)]),
 ]
 
+# Slice 8h: findings and ingest print JSON for programs, ingest --stale-after sets a source's
+# refresh period, and an export that could not read some parts exits 4.
+MO = "tests/test_v2_machine_output.py"
+MACH = V2 + "machine.py"
+RENDER = V2 + "render.py"
+EXPORT_MAIN = "src/codeguardian/export/__main__.py"
+MO_PARITY = "test_the_text_of_findings_can_be_rebuilt_from_the_json_alone"
+MO_SHOWS = "test_each_fixture_model_shows_the_marks_it_is_built_for"
+MO_EVERY = "test_every_note_of_a_gap_in_the_fixtures_is_under_a_mark_of_a_gap"
+MO_MARK = "test_a_note_goes_under_the_mark_its_words_give"
+MO_HOSTILE = "test_hostile_text_stays_inside_one_ascii_document_and_whole"
+MO_STATES = "test_a_source_that_is_not_current_is_never_current_in_the_json"
+MO_CURRENT = "test_the_json_of_a_model_with_every_source_current_says_so_and_exits_0_strict"
+MO_VERSION = "test_the_document_is_versioned_sorted_and_the_same_each_time"
+MO_TEXT = "test_default_format_is_the_text_as_before"
+MO_OPENED = "test_ingest_lists_the_findings_it_opened_and_a_second_ingest_lists_none"
+MO_RESOLVED = "test_ingest_lists_the_findings_it_resolved_and_marks_one_reopened"
+MO_FAILED = "test_a_failed_source_lists_no_finding_and_its_json_says_failed"
+MO_SOURCES = "test_ingest_json_names_each_source_applied_unchanged_refused_or_failed"
+MO_REFUSED = "test_ingest_json_refused_options_print_no_document"
+MO_PERIOD = "test_stale_after_sets_the_period_findings_reads_on_both_sides_of_it"
+MO_MINUTES = "test_a_period_that_is_not_whole_hours_is_shown_in_minutes"
+MO_MARKS_PERIOD = "test_stale_marks_on_findings_use_the_period_the_model_keeps"
+MO_CLOUDTRAIL = "test_cloudtrail_facts_follow_the_aws_period_and_a_bad_kept_value_reads_as_stale"
+MO_BAD = "test_stale_after_refuses_a_source_or_duration_it_does_not_know_with_exit_2"
+MO_TWICE = "test_stale_after_naming_one_source_twice_is_refused_with_exit_2"
+MO_KEEPS_NONE = "test_a_refused_command_keeps_no_period_and_no_option_sets_none"
+MO_EXPORT = "test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it"
+MO_EXPORT_HELP = "test_export_help_names_the_status_of_parts_not_read_for_the_kinds_that_have_them"
+MO_GH_EXPORT = "test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_4"
+MO_HELP = "test_findings_and_ingest_help_name_the_json_format"
+MO_ASK_PERIOD = "test_ask_reach_and_strict_read_the_period_the_model_keeps"
+MO_DUMPS = "test_dumps_escapes_markup_and_every_character_outside_ascii_and_reads_back_the_same"
+MO_MODELS = ("full", "degraded", "stale", "kept", "hostile")
+MO_FLAGS = ("plain", "open", "resolved", "history")
+MO_WORDS = ('    NOT_EVALUATED_WORDS = ("not evaluated", "not known", "not read", "could not be read", "not in the data",\n'
+            '                       "not in the model", "does not hold", "not listed", "deeper than")\n')[4:]
+MO_RANGE = "    if not STALE_AFTER_MIN_SECONDS <= seconds <= STALE_AFTER_MAX_SECONDS:\n"
+MO_DURATION = 'DURATION = re.compile(r"([0-9]{1,7})([smhd])")\n'
+MO_UNITS = 'UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}\n'
+MO_KEPT_FIRST = ('    if any(w in words for w in KEPT_WORDS):\n        return "kept"\n'
+                 '    if any(w in words for w in NOT_EVALUATED_WORDS):\n        return "not_evaluated"\n')
+MO_SET = '        store.set_setting(f"refresh:{name}", str(seconds))\n'
+MO_EPILOG = '        p.epilog = EXIT_STATUS + (NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")\n'
+
+
+def MT(name, case=None):
+    return f"{MO}::{name}" + (f"[{case}]" if case else "")
+
+
+def MO_P(models=MO_MODELS, flags=MO_FLAGS):
+    return [MT(MO_PARITY, f"{m}-{f}") for m in models for f in flags]
+
+
+def _without(word):
+    return MO_WORDS.replace(f'"{word}", ', "").replace(f', "{word}"', "")
+
+
+MUTANTS += [
+    # findings --format json: each value the text is made from is in the document.
+    ("a source's last good run left out of the JSON", MACH, '"last_success": s and s["last_success"]',
+     '"last_success": None', MO_P()),
+    ("a failed source's error left out of the JSON", MACH, '"error": s and s["error"]', '"error": None',
+     MO_P(("degraded", "hostile")) + [MT(MO_HOSTILE)]),
+    ("the lists a source could not read left out of the JSON", MACH,
+     '"not_evaluated": json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else [],',
+     '"not_evaluated": [],', MO_P(("full", "kept", "hostile"))),
+    ("the estate a source holds left out of the JSON", MACH, '"estate": store.setting(f"identity:{name}")',
+     '"estate": None', MO_P(("full", "hostile")) + [MT(MO_SHOWS, "full"), MT(MO_SHOWS, "hostile"), MT(MO_HOSTILE)]),
+    ("a finding's notes left out of the JSON", MACH, '{**{k: f[k] for k in FINDING_FIELDS}, "marks"',
+     '{**{k: f[k] for k in FINDING_FIELDS}, "notes": [], "marks"',
+     # The stale model has no resolved finding, so its --status resolved case has no note to lose.
+     MO_P(("full", "kept")) + MO_P(("stale",), ("plain", "open", "history"))
+     + [MT(MO_SHOWS, m) for m in ("full", "stale", "kept", "hostile")]),
+    ("the status filter ignored in the JSON", MACH, "                     for f in store.findings(status=status)],\n",
+     # Only full and kept hold a resolved finding, so only they tell open from all.
+     "                     for f in store.findings()],\n",
+     MO_P(("full", "kept"), ("open", "resolved")) + MO_P(("stale",), ("resolved",))),
+    ("records held undecided left out of the JSON", MACH,
+     '"held": [{"rule_id": r, "records": n} for r, n in sorted(held.items())],', '"held": [],',
+     MO_P(("degraded",)) + [MT(MO_SHOWS, "degraded")]),
+    ("IAM change records that wait for their role left out of the JSON", MACH,
+     '    changes["model_change_role_not_in_model"] = len(store.model_changes(status="pending"))\n',
+     '    changes["model_change_role_not_in_model"] = 0\n', MO_P(("degraded",)) + [MT(MO_SHOWS, "degraded")]),
+    ("events with no actor left out of the JSON", MACH, '"events_actor_null": int(counts.get("events_actor_null", 0)),',
+     '"events_actor_null": 0,', MO_P(("full", "kept"))),
+    ("refused snapshots left out of the JSON", MACH, 'for s in store.snapshots(statuses=("older", "conflict"))]',
+     'for s in store.snapshots(statuses=())]', MO_P(("stale",)) + [MT(MO_SHOWS, "stale")]),
+    ("a snapshot refused as older left out of the JSON", MACH, 'for s in store.snapshots(statuses=("older", "conflict"))]',
+     'for s in store.snapshots(statuses=("conflict",))]', MO_P(("stale",))),
+    ("the history left out of the JSON", MACH, "    if history is not None:\n        doc[\"history\"]",
+     "    if False:\n        doc[\"history\"]", MO_P(flags=("history",))),
+    ("the action of a record in the history left out of the JSON", MACH,
+     '"action": ev["action"] if ev else None}', '"action": None}', MO_P(("full", "kept"), ("history",))),
+    ("the generation time is not the time findings read the model at", MACH,
+     '"schema": FINDINGS_SCHEMA, "tool_version": TOOL_VERSION, "generated_at": now,',
+     '"schema": FINDINGS_SCHEMA, "tool_version": TOOL_VERSION, "generated_at": None,', [MT(MO_VERSION)]),
+    ("a field of the Finding contract left out of the JSON", MACH, '"path", "events", "first_seen"',
+     '"path", "first_seen"', [MT(MO_VERSION), MT(MO_PARITY, "full-plain")]),
+    ("the document's keys not sorted", MACH, "    text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=2)\n",
+     "    text = json.dumps(doc, ensure_ascii=True, indent=2)\n", [MT(MO_VERSION)]),
+    ("characters outside ASCII written as they are", MACH,
+     "    text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=2)\n",
+     "    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, indent=2)\n",
+     [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a < written as it is", MACH, r'text.replace("<", "\\u003c")', "text", [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a > written as it is", MACH, r'.replace(">", "\\u003e")', "", [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a & written as it is", MACH, r'.replace("&", "\\u0026")', "", [MT(MO_DUMPS)]),
+    ("the schema's name is another version", SCHEMA, 'FINDINGS_SCHEMA = "codeguardian.findings/1"\n',
+     'FINDINGS_SCHEMA = "codeguardian.findings/2"\n', [MT(MO_VERSION)]),
+    ("findings prints JSON without --format json", CLI, '        if a.format == "json":\n            from .machine import dumps',
+     '        if a.format != "xml":\n            from .machine import dumps', [MT(MO_TEXT)]),
+    ("findings --help does not name the schema", CLI, 'help="json: one codeguardian.findings/1 document on stdout,',
+     'help="json: one document on stdout,', [MT(MO_HELP)]),
+    # The state of each source, and whether all are current.
+    ("a source that never ran called current", RENDER, '    if s is None:\n        return "never_run"\n',
+     '    if s is None:\n        return "current"\n', [MT(MO_STATES, "never-run")]),
+    ("a failed source called current", RENDER, '    if s["status"] != "ok":\n        return "failed"\n',
+     '    if False:\n        return "failed"\n', [MT(MO_STATES, "failed")]),
+    ("a source dated later than now called current", RENDER,
+     '    if later_than_now(s["last_success"], now):\n        return "later_than_now"\n',
+     '    if False:\n        return "later_than_now"\n', [MT(MO_STATES, "later-than-now")]),
+    ("a source past its period called current", RENDER,
+     '    return "stale" if seconds_between(s["last_success"], now) > period else "current"\n',
+     '    return "current"\n', [MT(MO_STATES, "stale"), MT(MO_SHOWS, "stale"), MT(MO_PERIOD)]),
+    ("a source with a conflict called current", MACH, '    if state == "current" and held:\n',
+     "    if False:\n", [MT(MO_STATES, "conflict")]),
+    ("every source called current", MACH, '"sources_current": all(s["current"] for s in sources),',
+     '"sources_current": True,', [MT(MO_STATES, c) for c in ("never-run", "failed", "stale", "conflict",
+                                                              "later-than-now")] + [MT(MO_CURRENT)]),
+    # The marks of a finding's notes.
+    ("every mark of every finding empty", MACH, '"marks": marks(f["notes"])', '"marks": marks([])',
+     [MT(MO_SHOWS, m) for m in ("full", "stale", "kept", "hostile")] + [MT(MO_EVERY), MT(MO_HOSTILE)]),
+    ("a stale note not marked stale", MACH, '    if note.startswith(STALE_PREFIX):\n',
+     "    if False:\n", [MT(MO_MARK, "stale"), MT(MO_SHOWS, "stale"), MT(MO_EVERY)]),
+    ("a note that names stale anywhere marked stale", MACH, '    if note.startswith(STALE_PREFIX):\n',
+     "    if STALE_PREFIX in note:\n", [MT(MO_MARK, "stale-later")]),
+    ("a value kept from an earlier read not marked kept", MACH,
+     'KEPT_WORDS = ("kept from an earlier read", "the model keeps")\n', 'KEPT_WORDS = ("the model keeps",)\n',
+     [MT(MO_MARK, "kept-upper"), MT(MO_EVERY)]),
+    ("a list the model keeps not marked kept", MACH,
+     'KEPT_WORDS = ("kept from an earlier read", "the model keeps")\n', 'KEPT_WORDS = ("kept from an earlier read",)\n',
+     [MT(MO_MARK, "keeps"), MT(MO_SHOWS, "hostile"), MT(MO_EVERY)]),
+    ("the words of a note read in their letter case", MACH, "    words = note.lower()\n", "    words = note\n",
+     [MT(MO_MARK, "kept-upper")]),
+    ("not evaluated read before kept", MACH, MO_KEPT_FIRST,
+     MO_KEPT_FIRST.split('"kept"\n')[1] + MO_KEPT_FIRST.split('"kept"\n')[0] + '"kept"\n',
+     [MT(MO_MARK, "keeps"), MT(MO_SHOWS, "hostile"), MT(MO_EVERY)]),
+] + [
+    (f'a note that says "{word}" not marked not evaluated', MACH, MO_WORDS, _without(word), [MT(MO_MARK, case)])
+    for word, case in (("not evaluated", "not-evaluated"), ("not known", "not-known"), ("not read", "not-read"),
+                       ("could not be read", "could-not-be-read"), ("not in the data", "not-in-the-data"),
+                       ("not in the model", "not-in-the-model"), ("does not hold", "does-not-hold"),
+                       ("not listed", "not-listed"), ("deeper than", "deeper"))
+] + [
+    ("a note no word places marked not evaluated", MACH, '    return "other"\n', '    return "not_evaluated"\n',
+     [MT(MO_MARK, "fact"), MT(MO_MARK, "stale-later"), MT(MO_EVERY)]),
+    # ingest lists the findings it opened and resolved.
+    ("ingest lists no finding in text", MACH, "        for line in recorder.lines() + _period_lines(set_periods):\n",
+     "        for line in _period_lines(set_periods):\n", [MT(MO_OPENED), MT(MO_RESOLVED)]),
+    ("ingest lists no finding it resolved", MACH, '                + [f"resolved: {fid}" for fid in resolved])\n',
+     "                )\n", [MT(MO_RESOLVED)]),
+    ("a reopened finding not named so", MACH, '            reopened += [fid for fid in c.get("opened", []) if fid in j["known"]]\n',
+     "            reopened += []\n", [MT(MO_RESOLVED)]),
+    ("the findings the model held before a job not read", MACH,
+     '            known = {f["finding_id"] for f in store.findings()}\n', "            known = set()\n", [MT(MO_RESOLVED)]),
+    ("a failed source called applied in ingest's JSON", MACH,
+     '                    out[name] = {"result": "failed", "reason": j["error"]}\n',
+     '                    out[name] = {"result": "applied", "reason": None}\n', [MT(MO_FAILED)]),
+    ("a snapshot already in the model called applied in ingest's JSON", MACH,
+     '                    out[name] = {"result": "unchanged", "reason": None}\n',
+     '                    out[name] = {"result": "applied", "reason": None}\n', [MT(MO_SOURCES)]),
+    ("why a snapshot was refused left out of ingest's JSON", MACH, '"verdict": refused[name][0]}', '"verdict": None}',
+     [MT(MO_SOURCES)]),
+    ("an export whose manifest could not be read left out of ingest's JSON", MACH,
+     "            if getattr(a, option) and not any(", "            if False and not any(", [MT(MO_SOURCES)]),
+    ("ingest's text lines left out of its JSON", MACH, '"lines": out.getvalue().splitlines()', '"lines": []',
+     [MT(MO_SOURCES)]),
+    ("ingest's JSON says every source is current", MACH, '"current": not held, "not_current": held,',
+     '"current": True, "not_current": [],', [MT(MO_FAILED)]),
+    ("ingest's JSON gives exit status 0", MACH, '"generated_at": now, "exit_status": code,',
+     '"generated_at": now, "exit_status": 0,', [MT(MO_FAILED)]),
+    ("ingest --format json keeps stderr to itself", MACH,
+     "    sys.stderr.write(err.getvalue())\n    opened, resolved, reopened = recorder.ids()\n",
+     "    opened, resolved, reopened = recorder.ids()\n", [MT(MO_FAILED), MT(MO_SOURCES)]),
+    ("refused options print a document", MACH,
+     "        sys.stderr.write(out.getvalue() + err.getvalue())\n        raise\n", "        code = 1\n", [MT(MO_REFUSED)]),
+    # --stale-after: the period the model keeps, on both sides of it.
+    ("--stale-after not kept in the model", MACH, MO_SET, "        pass\n",
+     [MT(MO_PERIOD), MT(MO_TWICE), MT(MO_KEEPS_NONE), MT(MO_MARKS_PERIOD), MT(MO_BAD, "60m"), MT(MO_BAD, "30d")]),
+    ("--stale-after kept even when the command is refused", MACH, MO_SET, MO_SET + "        store.commit()\n",
+     [MT(MO_KEEPS_NONE)]),
+    ("the period the model keeps not read", STORE, '        kept = self.setting(f"refresh:{collector}")\n',
+     "        kept = None\n",
+     [MT(MO_PERIOD), MT(MO_MINUTES), MT(MO_MARKS_PERIOD), MT(MO_CLOUDTRAIL), MT(MO_ASK_PERIOD)]),
+    ("a fact's staleness read with the default period", STORE, "        period = self.refresh_period(collector)\n",
+     "        period = REFRESH_SECONDS.get(collector)\n", [MT(MO_MARKS_PERIOD), MT(MO_CLOUDTRAIL)]),
+    ("a CloudTrail fact read with a period of its own", STORE, "        period = self.refresh_period(collector)\n",
+     "        period = self.refresh_period(source)\n", [MT(MO_CLOUDTRAIL)]),
+    ("a kept period that is no number read as the default", STORE,
+     "        return int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        return int(kept) if kept.isascii() and kept.isdigit() else REFRESH_SECONDS.get(collector)\n",
+     [MT(MO_CLOUDTRAIL)]),
+    ("a kept period in other digits read as a number", STORE,
+     "        return int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        return int(kept) if kept.isdigit() else 0\n", [MT(MO_CLOUDTRAIL)]),
+    ("not_current reads the default period", RENDER,
+     "    line, current = source_status(source, s, now, store.refresh_period(source))\n",
+     "    line, current = source_status(source, s, now)\n", [MT(MO_PERIOD), MT(MO_ASK_PERIOD)]),
+    ("the sources' lines read the default period", RENDER,
+     '        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])\n',
+     '        lines.append("- " + source_status(name, s, now)[0])\n', [MT(MO_PERIOD), MT(MO_MINUTES)]),
+    ("source_status ignores the period it is given", RENDER,
+     "    period = REFRESH_SECONDS[name] if period is None else period\n", "    period = REFRESH_SECONDS[name]\n",
+     [MT(MO_PERIOD), MT(MO_MINUTES)]),
+    ("a period that is not whole hours shown in seconds", RENDER, '    for unit, size in (("h", 3600), ("min", 60)):\n',
+     '    for unit, size in (("h", 3600),):\n', [MT(MO_MINUTES)]),
+    ("ingest's JSON does not name the periods it set", MACH, '"refresh_set": set_periods,', '"refresh_set": {},',
+     [MT(MO_MINUTES)]),
+    ("ingest does not say it set a period", MACH, "        for line in recorder.lines() + _period_lines(set_periods):\n",
+     "        for line in recorder.lines():\n", [MT(MO_PERIOD)]),
+    # --stale-after: what it refuses, with exit 2.
+    ("a period shorter than an hour taken", MACH, MO_RANGE,
+     MO_RANGE.replace("STALE_AFTER_MIN_SECONDS <=", "0 <="), [MT(MO_BAD, "59m")]),
+    ("a period of one hour refused", MACH, MO_RANGE, MO_RANGE.replace("MIN_SECONDS <=", "MIN_SECONDS <"),
+     [MT(MO_BAD, "60m")]),
+    ("a period longer than 30 days taken", MACH, MO_RANGE, MO_RANGE.replace(" <= STALE_AFTER_MAX_SECONDS", ""),
+     [MT(MO_BAD, "31d"), MT(MO_BAD, "721h")]),
+    ("a period of 30 days refused", MACH, MO_RANGE, MO_RANGE.replace("<= STALE_AFTER_MAX", "< STALE_AFTER_MAX"),
+     [MT(MO_BAD, "30d")]),
+    ("aws.cloudtrail taken as a source", MACH, "    if name not in render.COLLECTORS:\n",
+     '    if name not in render.COLLECTORS + ("aws.cloudtrail",):\n', [MT(MO_BAD, "cloudtrail")]),
+    ("the start of a source's name taken for it", MACH, "    if name not in render.COLLECTORS:\n",
+     "    if not any(c.startswith(name) for c in render.COLLECTORS):\n", [MT(MO_BAD, "prefix")]),
+    ("a refused source name printed unescaped", MACH, 'f"{render.term(name, 100)} is not a source;',
+     'f"{name} is not a source;', [MT(MO_BAD, "hostile-name")]),
+    ("an empty duration read", MACH, "    if m is None:\n", "    if m is None and value:\n",
+     [MT(MO_BAD, "no-equals"), MT(MO_BAD, "empty")]),
+    ("a duration with a point read", MACH, MO_DURATION, MO_DURATION.replace("[0-9]", "[0-9.]"), [MT(MO_BAD, "fraction")]),
+    # With the unit's length too, so 2w is read as 14 days, not a crash on a unit with no length.
+    ("weeks taken as a unit", MACH, MO_DURATION + MO_UNITS,
+     MO_DURATION.replace("[smhd]", "[smhdw]") + MO_UNITS.replace("}", ', "w": 604800}'), [MT(MO_BAD, "weeks")]),
+    ("a unit in capitals taken", MACH, "    m = DURATION.fullmatch(value)\n", "    m = DURATION.fullmatch(value.lower())\n",
+     [MT(MO_BAD, "upper")]),
+    ("digits of other scripts taken", MACH, MO_DURATION, MO_DURATION.replace("[0-9]", "\\d"), [MT(MO_BAD, "arabic-digit")]),
+    ("a negative duration read", MACH, MO_DURATION, MO_DURATION.replace("([0-9]", "(-?[0-9]"), [MT(MO_BAD, "negative")]),
+    ("a duration of eight digits read", MACH, MO_DURATION, MO_DURATION.replace("{1,7}", "{1,8}"),
+     [MT(MO_BAD, "eight-digits")]),
+    ("a source named twice takes the last period", MACH, "        if name in out:\n            return None",
+     "        if False:\n            return None", [MT(MO_TWICE)]),
+    ("ingest goes on when a source is named twice", CLI, "        if wrong:  # before the model is opened",
+     "        if False:  # before the model is opened", [MT(MO_TWICE)]),
+    # The export: a part not read exits 4.
+    ("an export with a part not read exits 0", EXPORT_MAIN, '    return NOT_ALL_READ if m.get("not_evaluated") else 0\n',
+     "    return 0\n", [MT(MO_EXPORT)]),
+    ("an export with a part not read exits 3, which ingest gives a refusal", EXPORT_MAIN, "NOT_ALL_READ = 4\n",
+     "NOT_ALL_READ = 3\n", [MT(MO_EXPORT)]),
+    ("a GitHub repository read whole listed as not read, so its export exits 4", EXPORT,
+     '        if bad:\n            not_evaluated[e["repository"]["full_name"]] = bad\n',
+     '        not_evaluated[e["repository"]["full_name"]] = bad\n', [MT(MO_GH_EXPORT)]),
+    ("the help of k8s and falco names a status they never give", EXPORT_MAIN, MO_EPILOG,
+     MO_EPILOG.replace('if kind in ("aws", "github", "entra")', "if True"),
+     [MT(MO_EXPORT_HELP, "k8s"), MT(MO_EXPORT_HELP, "falco")]),
+    ("a refused ingest leaves its uncommitted period, and a lock, behind", CLI,
+     "            store.db.rollback()\n            raise\n", "            raise\n",
+     [MT("test_a_refused_command_keeps_no_period_and_no_option_sets_none")]),
+    ("the help of aws, github and entra does not name exit 4", EXPORT_MAIN, MO_EPILOG,
+     MO_EPILOG.replace('if kind in ("aws", "github", "entra")', "if False"),
+     [MT(MO_EXPORT_HELP, k) for k in ("aws", "github", "entra")]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -6374,8 +6645,8 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and packaging test
-    (but the one that builds the wheel),
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
+    (but the test that builds the wheel) and machine-output test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -6384,7 +6655,7 @@ def chain_tests():
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
-                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD)):
+                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -6410,9 +6681,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -6445,7 +6716,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and packaging tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging and machine-output tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

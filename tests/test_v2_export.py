@@ -14,7 +14,7 @@ import pytest
 
 from codeguardian import export
 from codeguardian.cli import main as cli
-from codeguardian.export.__main__ import main as export_main
+from codeguardian.export.__main__ import NOT_ALL_READ, main as export_main
 from codeguardian.v2.store import Store
 from v2_helpers import FINANCE, FX, ROLE, build, chain, decisions, fixture, iam_event
 
@@ -179,7 +179,7 @@ def test_access_denied_on_one_bucket_is_not_evaluated_not_untagged(tmp_path, fak
     plan = recorded_plan(iam="aws/iam-wide.json")
     plan[tagging("example-finance-records")] = aws_error("AccessDenied", message="Access Denied")
     fake_cli(plan)
-    assert run_export("aws", tmp_path / "a") == 0
+    assert run_export("aws", tmp_path / "a") == NOT_ALL_READ
     m = json.loads((tmp_path / "a" / "aws-manifest.json").read_text())
     assert m["not_evaluated"] == {"example-finance-records": "AccessDenied"}
     db = tmp_path / "m.db"
@@ -206,7 +206,7 @@ def test_other_failures_on_a_bucket_are_not_evaluated(tmp_path, fake_cli, monkey
     plan = recorded_plan()
     plan[tagging("example-finance-records")] = answer
     fake_cli(plan)
-    assert run_export("aws", tmp_path / "a") == 0
+    assert run_export("aws", tmp_path / "a") == NOT_ALL_READ
     tags = json.loads((tmp_path / "a" / "s3-tags.json").read_text())
     assert tags["example-finance-records"]["Error"]["Code"] == code
     assert tags["example-web-assets"] == {"TagSet": []}  # the NoSuchTagSet bucket is a known "no tags"
@@ -376,7 +376,7 @@ def _with_hostile_buckets():
 
 def test_bucket_names_that_are_not_valid_never_reach_the_cli(tmp_path, fake_cli):
     fake_cli(_with_hostile_buckets())
-    assert run_export("aws", tmp_path / "a") == 0
+    assert run_export("aws", tmp_path / "a") == NOT_ALL_READ
     ran = [arg for argv in fake_cli.log() for arg in argv]
     for name in HOSTILE:
         assert name not in ran
@@ -395,7 +395,7 @@ def _lines_are_clean(text):
 
 def test_names_and_cli_errors_cannot_break_or_forge_a_terminal_line(tmp_path, fake_cli, capsys):
     fake_cli(_with_hostile_buckets())
-    assert run_export("aws", tmp_path / "a") == 0
+    assert run_export("aws", tmp_path / "a") == NOT_ALL_READ
     out = capsys.readouterr()
     text = out.out + out.err
     _lines_are_clean(text)

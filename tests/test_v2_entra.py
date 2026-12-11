@@ -17,7 +17,7 @@ import pytest
 
 from codeguardian import export
 from codeguardian.cli import main as cli
-from codeguardian.export.__main__ import main as export_main
+from codeguardian.export.__main__ import NOT_ALL_READ, main as export_main
 from codeguardian.v2 import paths as path_rules
 from codeguardian.v2 import render
 from codeguardian.v2.collectors import CollectorError
@@ -1057,7 +1057,7 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value(tmp_
     fake_az(az_plan(data))
     out = tmp_path / "out"
     capsys.readouterr()
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     assert capsys.readouterr().err == (f"members of group {G('c2')} not read: Authorization_RequestDenied; it will show"
                                        " as not evaluated\n")
     _only_listed_gets(fake_az.log())
@@ -1135,7 +1135,7 @@ def test_next_link_to_another_host_or_path_is_not_followed(tmp_path, fake_az, ca
     link = NEXT_LINKS[name]
     plan[az(members)] = page([ref("user", "b1")], link.format(path=members) if isinstance(link, str) else link)
     fake_az(plan)
-    assert run_export(tmp_path / "out") == 0
+    assert run_export(tmp_path / "out") == NOT_ALL_READ
     ran = fake_az.log()
     _only_listed_gets(ran)
     assert sum(members in argv[5] for argv in ran) == 1
@@ -1187,7 +1187,7 @@ def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_
                       "wrong-shape": {"stdout": "[]"}}[answer]
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     written = json.loads((out / "entra.json").read_text())
     value = {"members": lambda: group(written, "tier0-admins")["members"],
              "service-principal-members": lambda: group(written, "tier0-admins")["members"],
@@ -1218,7 +1218,7 @@ def test_an_error_answer_keeps_only_a_code_of_the_listed_form_and_a_short_messag
                              f'"message":"{"x" * 4000}"}}}})\n'}
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     error = group(json.loads((out / "entra.json").read_text()), "tier0-admins")["members"]["Error"]
     assert error["Code"] == "Failed" and len(error["Message"]) == 300
 
@@ -1346,7 +1346,7 @@ def test_export_keeps_no_credential_of_another_form_and_no_member_without_a_guid
     plan[az(CAST.format(G("c1")))] = page([{"id": "../groups"}])
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     text = (out / "entra.json").read_text()
     assert "plain-secret-text" not in text and KEY_TEXT not in text and "../users" not in text and "../groups" not in text
     written = json.loads(text)
@@ -1363,7 +1363,9 @@ def exported(tmp_path, fake_az, plan, name="out", now=SNAPSHOT_AT):
     """The file an export writes against a fake az that replays plan."""
     fake_az(plan)
     out = tmp_path / name
-    assert export_main(["entra", "--out", str(out), "--now", now]) == 0
+    code = export_main(["entra", "--out", str(out), "--now", now])
+    # Slice 8h: an export with a part not read exits NOT_ALL_READ, one read whole 0.
+    assert code == (NOT_ALL_READ if json.loads((out / "entra-manifest.json").read_text())["not_evaluated"] else 0)
     _only_listed_gets(fake_az.log())
     return out / "entra.json"
 

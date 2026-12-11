@@ -8,6 +8,16 @@ from ..v2.schema import FixedClock, SystemClock
 from . import (FALCO_NAMESPACE, FALCO_SELECTOR, ExportError, export_aws, export_entra, export_falco, export_github,
                export_k8s)
 
+# The status of an export that was written but holds parts it could not read (slice 8h). The
+# statuses 0 to 3 already mean something for some verb of version 2 (ingest: 1 options refused,
+# 2 failed or not current, 3 refused; reach: 3 no answer), so a scheduler that runs the export
+# and then ingest reads none of theirs here.
+NOT_ALL_READ = 4
+EXIT_STATUS = ("exit status: 0 every part was read, 2 the export failed and wrote nothing new, or the command line"
+               " was not understood")
+NOT_ALL_READ_TEXT = (f", {NOT_ALL_READ} the export was written but some parts could not be read: stderr names each,"
+                     " the manifest's not_evaluated lists them, and ingest shows them as not evaluated")
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m codeguardian.export",
@@ -17,6 +27,8 @@ def main(argv=None):
         p = sub.add_parser(kind)
         p.add_argument("--out", default=f"exports/{kind}", help=f"output directory (default: exports/{kind})")
         p.add_argument("--now", help="RFC 3339 time to record as the export time; default: the system clock")
+        # Only these three record parts they could not read; k8s and falco read all or fail.
+        p.epilog = EXIT_STATUS + (NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")
         if kind == "k8s":
             p.add_argument("--cluster-name", help="name for the cluster in entity IDs; default: the context name")
         if kind == "github":
@@ -27,7 +39,7 @@ def main(argv=None):
             p.add_argument("--namespace", default=FALCO_NAMESPACE, help=f"Falco's namespace (default: {FALCO_NAMESPACE})")
             p.add_argument("--selector", default=FALCO_SELECTOR,
                            help=f"label selector of the Falco pods, key=value[,key=value] (default: {FALCO_SELECTOR})")
-            p.epilog = ("the alerts not yet in OUT/falco.ndjson are added at its end, so `watch --input"
+            p.epilog += ("; the alerts not yet in OUT/falco.ndjson are added at its end, so `watch --input"
                         " OUT/falco.ndjson --follow` reads them as they come")
     a = ap.parse_args(argv)
     clock = FixedClock(a.now) if a.now else SystemClock()
@@ -68,7 +80,7 @@ def main(argv=None):
         print(f"export failed: {term(exc, 1000)}", file=sys.stderr)
         print("no new file was written; an earlier export in that directory, if any, is unchanged", file=sys.stderr)
         return 2
-    return 0
+    return NOT_ALL_READ if m.get("not_evaluated") else 0
 
 
 if __name__ == "__main__":

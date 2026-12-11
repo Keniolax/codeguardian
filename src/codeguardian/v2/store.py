@@ -298,7 +298,6 @@ class Store:
         within the refresh period. Stale facts still count as present: not having looked
         must never read as safe."""
         source = fact["source"]
-        period = REFRESH_SECONDS.get(source)
         if source in ("builtin", "link"):
             return False
         collector = "aws.state" if source == "aws.cloudtrail" else source
@@ -307,7 +306,18 @@ class Store:
             return True
         if later_than_now(health["last_success"], now):
             return True  # its last snapshot is dated later than now: when its facts held is not known
+        # A fact written by an event is confirmed by the next AWS snapshot, so it takes that period.
+        period = self.refresh_period(collector)
         return period is not None and seconds_between(fact["last_seen"], now) > period
+
+    def refresh_period(self, collector):
+        """Seconds after which a collector's facts are stale: the period `ingest --stale-after`
+        kept in the model, else the default. A kept value that is not a whole number of seconds
+        (the file was edited by hand) gives 0, so the facts read as stale, never as current."""
+        kept = self.setting(f"refresh:{collector}")
+        if kept is None:
+            return REFRESH_SECONDS.get(collector)
+        return int(kept) if kept.isascii() and kept.isdigit() else 0
 
     # --- events --------------------------------------------------------------------------
 

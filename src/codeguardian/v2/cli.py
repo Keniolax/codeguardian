@@ -55,6 +55,12 @@ def add_subcommands(sub):
                                    " the time")
     p.add_argument("--entra-export", help="directory written by `python -m codeguardian.export entra`;"
                                           " its manifest gives the time")
+    p.add_argument("--stale-after", action="append", metavar="SOURCE=DURATION", type=_stale_after,
+                   help="the refresh period of a source, after which its facts are stale, such as k8s.state=2h;"
+                        " a whole number of s, m, h or d, from 1 h to 30 d; the model keeps it for every later"
+                        " command; repeat for more sources")
+    p.add_argument("--format", choices=["text", "json"], default="text",
+                   help="json: one codeguardian.ingest/1 document on stdout in place of the text")
     p.epilog = ("exit status: 0 every snapshot applied or already in the model, 1 the options were refused"
                 " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
@@ -74,6 +80,8 @@ def add_subcommands(sub):
                    help="also show each finding's status changes in data time, rebuilt from the journal")
     p.add_argument("--strict", action="store_true",
                    help="exit 2 when a source is not current; the output is the same")
+    p.add_argument("--format", choices=["text", "json"], default="text",
+                   help="json: one codeguardian.findings/1 document on stdout, with every mark the text shows")
     p.epilog = ("exit status: 0 the findings were printed (without --strict that says nothing of the sources: read"
                 " their lines), 1 the --db path was refused and nothing was read, 2 with --strict a source is not"
                 " current (it never ran, its last run failed, it is past its refresh period, or a snapshot of it"
@@ -208,6 +216,13 @@ def run(a):
     if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):
         raise SystemExit("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export,"
                          " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github or --entra")
+    if a.cmd == "ingest":
+        from .machine import periods
+
+        stale, wrong = periods(a.stale_after)
+        if wrong:  # before the model is opened, as for any command line not understood
+            print(f"codeguardian ingest: error: {wrong}", file=sys.stderr)
+            return 2
     try:
         store, pipe, clock = _setup(a)
     except StoreError as exc:  # the path names no model to read, or is a link: refused, nothing changed
@@ -216,7 +231,15 @@ def run(a):
             return 2
         raise SystemExit(str(exc)) from None
     if a.cmd == "ingest":
-        return _ingest(a, store, pipe, clock)
+        from .machine import ingest
+
+        try:
+            return ingest(a, store, pipe, clock, _ingest, stale)
+        except SystemExit:
+            # A refused command line: what it wrote and did not commit (a refresh period) is taken
+            # back now, not when the process ends, so a caller in the same process finds no lock.
+            store.db.rollback()
+            raise
     if a.cmd == "watch":
         return _watch(a, store, pipe)
     if a.cmd == "findings":
@@ -226,7 +249,12 @@ def run(a):
 
             hist = history(store, pipe.rules, clock.now())
         now = clock.now()
-        sys.stdout.write(render.findings(store, now, a.status, hist))
+        if a.format == "json":
+            from .machine import dumps, findings_document
+
+            sys.stdout.write(dumps(findings_document(store, now, a.status, hist)))
+        else:
+            sys.stdout.write(render.findings(store, now, a.status, hist))
         # The default status is 0 whatever the sources say. --strict is for a scheduler: the
         # same notion of "not current" that ask and reach exit 2 on.
         return 2 if a.strict and any(render.not_current(store, name, now) for name in render.COLLECTORS) else 0
@@ -477,6 +505,12 @@ def _ingest(a, store, pipe, clock):
         return 2
     print(f"opened {opened}, resolved {resolved} findings")
     return 2 if noted else 3 if refused else 0
+
+
+def _stale_after(text):
+    from .machine import stale_after
+
+    return stale_after(text)
 
 
 def _port_number(text):

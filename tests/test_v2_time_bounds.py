@@ -183,15 +183,17 @@ def test_snapshot_dated_later_than_now_is_refused_with_both_times_and_the_next_h
     store.close()
     # The next honest snapshot applies as if the refused one had never come.
     assert _ingest(db, *AWS_WIDE, at=HONEST_AT) == 0
-    assert capsys.readouterr() == ("opened 1, resolved 0 findings\n", "")
     store = Store(db)
+    (opened,) = [f["finding_id"] for f in store.findings(status="open") if f["rule_id"] == "PATH-AI-001"]
+    assert capsys.readouterr() == (f"opened 1, resolved 0 findings\nopened: {opened}\n", "")
     assert store.source("aws.state")["last_success"] == ts(HONEST_AT)
     assert "reports-read" in _inline(store)
     # Control: the same snapshot dated one second inside the margin, on a model like the first.
     control = _chain_db(tmp_path, capsys, "control.db")
     assert _ingest(control, *AWS_WIDE, at=INSIDE) == 0
-    assert capsys.readouterr() == ("opened 1, resolved 0 findings\n", "")
     cstore = Store(control)
+    (opened,) = [f["finding_id"] for f in cstore.findings(status="open") if f["rule_id"] == "PATH-AI-001"]
+    assert capsys.readouterr() == (f"opened 1, resolved 0 findings\nopened: {opened}\n", "")
     assert cstore.source("aws.state")["last_success"] == INSIDE and "reports-read" in _inline(cstore)
     assert "snapshot_future" not in cstore.counters()
 

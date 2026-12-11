@@ -16,7 +16,7 @@ import pytest
 
 from codeguardian import export
 from codeguardian.cli import main as cli
-from codeguardian.export.__main__ import main as export_main
+from codeguardian.export.__main__ import NOT_ALL_READ, main as export_main
 from codeguardian.v2 import render
 from codeguardian.v2.ask import sources
 from codeguardian.v2.collectors import CollectorError
@@ -697,7 +697,7 @@ def _only_gets(ran):
 def test_export_then_ingest_gives_the_fixture_and_keeps_no_key_text(tmp_path, fake_gh, capsys):
     fake_gh(gh_plan(fx()))
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     _only_gets(fake_gh.log())
     assert len(fake_gh.log()) == 2 + 3 * 9  # account, repository list, nine calls per repository
     written = json.loads((out / "github.json").read_text())
@@ -726,7 +726,7 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_key_text(tmp_path, fa
 def test_github_manifest_without_an_owner_or_a_readable_not_evaluated_map_is_refused(tmp_path, fake_gh, capsys):
     fake_gh(gh_plan(fx()))
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     manifest = out / "github-manifest.json"
     good = json.loads(manifest.read_text())
     db = str(tmp_path / "m.db")
@@ -743,7 +743,8 @@ def test_github_manifest_without_an_owner_or_a_readable_not_evaluated_map_is_ref
     manifest.write_text(json.dumps(good))
     capsys.readouterr()
     assert cli(["ingest", "--db", db, "--now", NOW, "--github-export", str(out)]) == 2
-    lines = capsys.readouterr().out.splitlines()
+    # Without the lines slice 8h added, one for each finding opened.
+    lines = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("opened: ")]
     assert lines[-3].startswith("note: source github.state: FAILED at 2026-11-14T10:30:00.000000Z: github export in ")
     assert lines[-2:] == ["note: github.state was applied, but its facts may not hold now", "opened 5, resolved 0 findings"]
     assert cli(["ingest", "--db", str(tmp_path / "new.db"), "--now", NOW, "--github-export", str(out)]) == 0
@@ -752,7 +753,7 @@ def test_github_manifest_without_an_owner_or_a_readable_not_evaluated_map_is_ref
 def test_not_evaluated_lines_of_a_github_manifest_cannot_forge_a_line(tmp_path, fake_gh, capsys):
     fake_gh(gh_plan(fx()))
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     manifest = out / "github-manifest.json"
     m = json.loads(manifest.read_text())
     # The manifest is outside the hash it holds, so its text is input like any other.
@@ -777,13 +778,13 @@ def test_user_account_lists_private_repositories_only_with_its_own_token(tmp_pat
     data = fx()
     _as_user(data, "owner")
     fake_gh(gh_plan(data))
-    assert run_export(tmp_path / "own") == 0
+    assert run_export(tmp_path / "own") == NOT_ALL_READ
     assert json.loads((tmp_path / "own" / "github.json").read_text())["listing"] == "owner"
     assert ["gh", "api", f"user/repos?affiliation=owner&{PAGE}"] in fake_gh.log()
     # Control: another user's token sees only public repositories, and the export says so.
     data["listing"] = "public"
     fake_gh(gh_plan(data, me="someone-else"))
-    assert run_export(tmp_path / "other") == 0
+    assert run_export(tmp_path / "other") == NOT_ALL_READ
     assert json.loads((tmp_path / "other" / "github.json").read_text())["listing"] == "public"
     assert ["gh", "api", f"users/{ORG}/repos?type=owner&{PAGE}"] in fake_gh.log()
     _only_gets(fake_gh.log())
@@ -813,7 +814,7 @@ def test_failed_account_or_repository_list_stops_the_export_and_writes_nothing(t
     assert "export failed" in capsys.readouterr().err
     # Control: the same plan without the failure exports.
     fake_gh(gh_plan(fx()))
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
 
 
 def test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on(tmp_path, fake_gh, monkeypatch,
@@ -832,7 +833,7 @@ def test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on(t
     plan[f"gh api repos/{ORG}/web-frontend/" + PATHS["secrets"]] = {"stdout": json.dumps({**one_page, "total_count": 2})}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     m = json.loads((out / "github-manifest.json").read_text())
     assert m["not_evaluated"][f"{ORG}/payments-api"] == {"deploy_keys": "HTTP 404", "secrets": "Timeout",
                                                         "workflows": "BadOutput", "rulesets": "HTTP 502",
@@ -871,7 +872,7 @@ def test_export_reads_every_page_of_a_list(tmp_path, fake_gh):
                                                                                      "secrets": secrets[100:]})}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     _only_gets(fake_gh.log())
     written = json.loads((out / "github.json").read_text())
     assert len(written["repositories"]) == 101 and written["repositories"][-1]["repository"]["name"] == "r97"
@@ -889,7 +890,7 @@ def test_list_longer_than_its_total_count_is_that_part_not_evaluated(tmp_path, f
     plan[key] = {"stdout": json.dumps({**json.loads(plan[key]["stdout"]), "total_count": 1})}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     assert json.loads((out / "github-manifest.json").read_text())["not_evaluated"][f"{ORG}/payments-api"] == {
         "secrets": "BadOutput"}
     # The rest of the export is read: one part is not evaluated, the snapshot is not refused.
@@ -913,7 +914,7 @@ def test_export_runs_no_write_call_under_any_input(tmp_path, fake_gh, capsys):
     plan[f"gh api orgs/{ORG}/repos?type=all&{PAGE}"] = {"stdout": json.dumps(repos)}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     ran = fake_gh.log()
     _only_gets(ran)
     paths = [argv[2] for argv in ran]
@@ -1320,7 +1321,7 @@ def test_export_keeps_a_field_an_environment_answer_leaves_out_out(tmp_path, fak
     plan[key] = {"stdout": json.dumps(answer)}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     envs = entry(json.loads((out / "github.json").read_text()), "payments-api")["environments"]["environments"]
     assert envs == [{"name": "production", "protection_rules": [{"type": "required_reviewers"}, {"type": "wait_timer"}]},
                     {"name": "staging", "deployment_branch_policy": None}]
@@ -1341,7 +1342,7 @@ def test_environment_with_an_empty_name_is_that_part_not_evaluated(tmp_path, fak
     plan[key] = {"stdout": json.dumps(answer)}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     assert json.loads((out / "github-manifest.json").read_text())["not_evaluated"][f"{ORG}/payments-api"] == {
         "environments": "BadOutput"}
     # The rest of the export is read; only payments-api's environments are not.
@@ -1358,7 +1359,7 @@ def test_environment_answer_one_page_short_is_that_part_not_evaluated(tmp_path, 
     plan[key] = {"stdout": json.dumps({**json.loads(plan[key]["stdout"]), "total_count": 3})}
     fake_gh(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     assert json.loads((out / "github-manifest.json").read_text())["not_evaluated"][f"{ORG}/payments-api"] == {
         "environments": "BadOutput"}
     store, pipe = model()

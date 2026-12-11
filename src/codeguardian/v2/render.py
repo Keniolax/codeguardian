@@ -56,12 +56,21 @@ def _list(values, limit=400):
     return ", ".join(safe(v, limit) for v in values) or "none"
 
 
-def source_status(name, s, now):
+def period_text(seconds):
+    """A refresh period in words: whole hours as before slice 8h, else minutes, else seconds."""
+    for unit, size in (("h", 3600), ("min", 60)):
+        if seconds % size == 0:
+            return f"{seconds // size} {unit}"
+    return f"{seconds} s"
+
+
+def source_status(name, s, now, period=None):
     """The words `sources` prints for one collector (s is its row, or None), and whether
     results that depend on it hold now. They do not when it never ran, its last run
     failed, its last good run is dated later than now (the clock reads early, or the model
     was written before such a snapshot was refused), or its last good run is older than its
-    refresh period."""
+    refresh period: the one given (the model's, Store.refresh_period), else the default."""
+    period = REFRESH_SECONDS[name] if period is None else period
     if s is None:
         return f"source {name}: NEVER RUN. Nothing from it is in the model; findings do not cover it.", False
     elif s["status"] != "ok":
@@ -72,10 +81,22 @@ def source_status(name, s, now):
                 f" {FUTURE_MARGIN_TEXT} ({now}). When its facts held is not known: either the clock of"
                 " this machine reads early, or the snapshot was dated wrongly, in which case the model is"
                 " rebuilt by ingesting into a new database file."), False
-    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:
+    elif seconds_between(s["last_success"], now) > period:
         return (f"source {name}: STALE, last good run {s['last_success']}, older than its refresh"
-                f" period of {REFRESH_SECONDS[name] // 3600} h."), False
+                f" period of {period_text(period)}."), False
     return f"source {name}: ok, last good run {s['last_success']}", True
+
+
+def source_state(s, now, period):
+    """source_status's verdict as one word, for a machine reader: never_run, failed,
+    later_than_now, stale or current. Read in the same order, so the two always agree."""
+    if s is None:
+        return "never_run"
+    if s["status"] != "ok":
+        return "failed"
+    if later_than_now(s["last_success"], now):
+        return "later_than_now"
+    return "stale" if seconds_between(s["last_success"], now) > period else "current"
 
 
 def not_current(store, source, now):
@@ -85,7 +106,7 @@ def not_current(store, source, now):
     a conflict. An empty list means they hold. A conflict older than the snapshot the model
     holds is history."""
     s = store.source(source)
-    line, current = source_status(source, s, now)
+    line, current = source_status(source, s, now, store.refresh_period(source))
     held = [] if current else [line]
     last = (s or {}).get("last_success") or ""
     for r in store.snapshots(statuses=("conflict",)):
@@ -100,7 +121,7 @@ def sources(store, now):
     lines = []
     for name in COLLECTORS:
         s = store.source(name)
-        lines.append("- " + source_status(name, s, now)[0])
+        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])
         estate = store.setting(f"identity:{name}")
         if estate is not None:
             lines[-1] = lines[-1].rstrip(".") + f"; holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}."

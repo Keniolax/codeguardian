@@ -597,6 +597,18 @@ TOOL_VERSION = "0.1.0"
 # wrote it is not known, and none is made up for it.
 TOOL_VERSION_NOT_KNOWN = "not known"
 
+# The documents `findings --format json` and `ingest --format json` print (slice 8h). The number
+# after the "/" changes when a field is removed or changes its meaning; a field added keeps it.
+FINDINGS_SCHEMA = "codeguardian.findings/1"
+INGEST_SCHEMA = "codeguardian.ingest/1"
+
+# The refresh period `ingest --stale-after` may set for a collector. The shortest is the shortest
+# default (k8s.state's hour): FUTURE_MARGIN_SECONDS must stay well under every period, or a
+# snapshot dated a little later than now could hide a stale source. The longest keeps a typo
+# such as 3650d from turning staleness off without anyone seeing it.
+STALE_AFTER_MIN_SECONDS = 3600
+STALE_AFTER_MAX_SECONDS = 30 * 24 * 3600
+
 
 class FixedClock:
     """The only clock the logic sees. Tests and replays set it; the CLI may pass --now."""
