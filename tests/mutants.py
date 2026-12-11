@@ -5414,7 +5414,7 @@ def BT(name, case=None):
 
 TB_EVERY_KIND = [BT(TB_KINDS, c) for c in TB_KIND_CASES]
 TB_LATER = "    return seconds_between(now, value) > FUTURE_MARGIN_SECONDS"
-TB_ADMIT = '        if later_than_now(at, now):\n            self.store.bump("snapshot_future")'
+TB_ADMIT = '        if not journaled and later_than_now(at, now):\n            self.store.bump("snapshot_future")'
 TB_COUNT = '            self.store.bump("snapshot_future")\n'
 TB_ERRORS = ('        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"]'
              ' if verdict == "future"]\n')
@@ -5428,7 +5428,7 @@ MUTANTS += [
     ("no time is later than now", SCHEMA, TB_LATER, "    return False",
      [BT(TB_MARGIN), BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_BROKEN), BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT),
       BT(TB_SAYS), BT(TB_EARLY)] + TB_EVERY_KIND),
-    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if later_than_now(at, now):", "if False:"),
+    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if not journaled and later_than_now(at, now):", "if False:"),
      [BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_TEXT)] + TB_EVERY_KIND),
     ("a refused snapshot dated later than now is written to the journal", PL, TB_COUNT,
      '            self.store.add_snapshot(source, at, d, "future", now, json.dumps(content, sort_keys=True))\n' + TB_COUNT,
