@@ -1094,6 +1094,25 @@ def test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_re
     assert read(f"repo:{ORG}@9001/web-frontend@7002:*", "StringLike") == ([], [])
 
 
+# The review of slice 8l: only the start of a subject is its repository segment.
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names(tmp_path, case):
+    def read(value):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value))
+        found = [f["notes"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")
+                 if f["primary_entity"] == rid("web-deploy")]
+        return store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"], found
+
+    for spelling in (REPO_SPELLINGS[case], "repo:"):
+        # agent-infra is not in the model. The environment's name holds web-frontend's segment in the ID form, which
+        # the model holds in the name form: read as the subject's repository segment, it would hide agent-infra.
+        value = f"{spelling}{ORG}/agent-infra:environment:repo:{ORG}@9001/web-frontend@7002:x"
+        words = f"{ORG}/agent-infra, a repository the GitHub model does not hold (StringEquals:{value})"
+        assert read(value) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # Control: the same segment at the start names web-frontend, and nothing is listed.
+        assert read(f"{spelling}{ORG}@9001/web-frontend@7002:environment:x") == ([], []), spelling
+
+
 def test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to(tmp_path, capsys):
     db = str(tmp_path / "aws-only.db")
     args = ["--aws-iam", str(OIDC), "--aws-buckets", str(FX / "aws/s3-buckets.json"),
