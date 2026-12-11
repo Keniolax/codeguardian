@@ -656,5 +656,6 @@ def test_f_logic_reads_time_only_from_the_data_or_the_injected_clock():
             assert text.count("datetime.now(") == 1  # SystemClock, used only by the CLI
             continue
         assert "datetime.now(" not in text and "time.time(" not in text, path
-        if path.name != "gen.py" and path.name != "cli.py":
+        # The two benchmarks (gen.py, synth.py) time what they run; the CLI times bench.
+        if path.name not in ("gen.py", "synth.py", "cli.py"):
             assert "perf_counter" not in text and "import time" not in text, path

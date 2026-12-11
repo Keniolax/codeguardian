@@ -44,6 +44,7 @@ VERBS = {
     "reach": ["--now", NOW, "--from", "agents/sentinel-agent-7d9f", "--to", "agents/report-builder-5c2b",
               "--port", "8080"],
     "bench": ["--events", "5"],
+    "prune": ["--now", NOW],
 }
 
 
@@ -119,7 +120,7 @@ READERS = ("findings", "incidents", "plan", "explain", "ask", "reach")
 
 def test_the_verbs_that_only_read_are_the_six_that_write_nothing():
     assert set(READ_ONLY) == set(READERS)
-    assert set(COMMANDS) - set(READ_ONLY) == {"ingest", "watch", "bench"}
+    assert set(COMMANDS) - set(READ_ONLY) == {"ingest", "watch", "bench", "prune"}
     assert set(COMMANDS) == set(VERBS)
 
 
@@ -428,7 +429,7 @@ def test_every_v2_verb_help_states_its_exit_status(capsys, verb):
     epilog = text[text.index("exit status: 0 "):]
     # The statuses a refused --db path and a failed call leave with are named.
     assert ", 2 " in epilog
-    if verb in ("ingest", "watch", "findings", "incidents", "plan", "explain", "bench"):
+    if verb in ("ingest", "watch", "findings", "incidents", "plan", "explain", "bench", "prune"):
         assert ", 1 the " in epilog and "refused" in epilog
     if verb == "findings":
         assert "2 with --strict a source is not current" in epilog and "--strict " in text[:text.index("exit status")]

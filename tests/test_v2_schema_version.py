@@ -52,10 +52,11 @@ VERBS = {
     "reach": ["--now", NOW, "--from", "agents/sentinel-agent-7d9f", "--to", "agents/report-builder-5c2b",
               "--port", "8080"],
     "bench": ["--events", "5"],
+    "prune": ["--now", NOW],
 }
 # Named here, not taken from cli.py: a verb dropped there must fail its case, not remove it.
 READERS = ("findings", "incidents", "plan", "explain", "ask", "reach")
-WRITERS = ("ingest", "watch", "bench")
+WRITERS = ("ingest", "watch", "bench", "prune")
 ANSWERED = {"reach": (0, 1, 2)}  # the statuses of a verb that was not refused; 0 for the others
 
 
@@ -192,7 +193,7 @@ def test_a_new_journal_row_names_the_tool_version_and_a_migrated_one_says_not_kn
     assert len(rows) == 4 and rows[3][:2] == ("ai.inventory", "2026-11-14T10:00:00.000000Z")
     assert rows[3][6] == TOOL_VERSION and TOOL_VERSION not in ("", "not known")
     store = Store(str(db))
-    assert [s["tool_version"] for s in store.snapshots()] == ["not known"] * 3 + [TOOL_VERSION]
+    assert [s["tool_version"] for s in store.snapshots(written_by=True)] == ["not known"] * 3 + [TOOL_VERSION]
     store.close()
     # Control: on a new database every row names the tool's version, refused ones too.
     new = _new(tmp_path, capsys)
@@ -354,7 +355,7 @@ def test_a_new_database_is_at_this_version_and_its_journal_has_the_column(tmp_pa
     assert store.db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert [r[1] for r in store.db.execute("PRAGMA table_info(snapshots)")] == JOURNAL + ["tool_version"]
     store.add_snapshot("ai.inventory", "t", "d", "applied", "r", "{}")
-    assert store.snapshots()[0]["tool_version"] == TOOL_VERSION
+    assert store.snapshots(written_by=True)[0]["tool_version"] == TOOL_VERSION
     store.commit()
     store.close()
     if case != "in-memory":

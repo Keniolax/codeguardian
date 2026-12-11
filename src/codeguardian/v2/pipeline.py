@@ -27,7 +27,9 @@ is dated later than the clock is reported as not current and is not changed.
 
 Every snapshot and change record is kept in a journal, refused ones included (but for a
 snapshot dated later than the clock, which is only counted), so the history of each finding
-can be rebuilt in data time (history.py).
+can be rebuilt in data time (history.py). A snapshot is journaled, and its digest taken, after
+a Kubernetes input is scrubbed of values the collector never reads (snapshot_content). `prune`
+removes the content that only the history before a time needs (prune.py).
 """
 
 import hashlib
@@ -54,12 +56,25 @@ SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURC
 DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
 
 
-def snapshot_content(source, data, cluster, outside):
+def snapshot_content(source, data, cluster, outside, scrub=True):
     """What a snapshot is, for comparing two of them and replaying one: the collector's
-    input, plus the settings that change what the k8s collector writes."""
+    input, plus the settings that change what the k8s collector writes. A Kubernetes input is
+    scrubbed first (k8s.scrub): the journal keeps this content, and its digest is taken of it,
+    so neither holds a value the collector drops (a digest of a document whose other parts the
+    journal holds would let a short secret be guessed). scrub=False gives the content as the
+    journal kept it before slice 8g."""
     if source == k8s_collector.SOURCE:
-        return {"data": data, "cluster": cluster, "outside": list(outside)}
+        return {"data": k8s_collector.scrub(data)[0] if scrub else data, "cluster": cluster, "outside": list(outside)}
     return {"data": data}
+
+
+def earlier_digests(source, data, cluster, outside):
+    """The digest the same input had before slice 8g scrubbed it, when the scrub changed it. A
+    journal row written then holds that digest, so a file sent again must still be known by it:
+    as the same snapshot, not as another one at that time."""
+    if source != k8s_collector.SOURCE or not k8s_collector.scrub(data)[1]:
+        return ()
+    return (digest(snapshot_content(source, data, cluster, outside, scrub=False)),)
 
 
 def digest(content):
@@ -167,8 +182,9 @@ class Pipeline:
                     errors.append(str(exc))
                     marked = True
         contents = {name: snapshot_content(name, data, self.cluster, self.outside) for name, data in loaded.items()}
+        earlier = {name: earlier_digests(name, data, self.cluster, self.outside) for name, data in loaded.items()}
         # A failed collector makes its facts stale, which the rules' notes must show.
-        changes = self.apply_snapshot(contents, at, reevaluate=marked)
+        changes = self.apply_snapshot(contents, at, reevaluate=marked, earlier=earlier)
         changes["refused"] = estate + changes["refused"]
         changes["unchecked"] = self._hold_estates(changes["applied"], identities)
         self.store.commit()
@@ -186,7 +202,7 @@ class Pipeline:
         """The words for a snapshot dated later than now. Both times are normalised ones."""
         return f"the snapshot of {source} is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"
 
-    def _admit(self, source, at, content):
+    def _admit(self, source, at, content, earlier=()):
         """Whether a snapshot may change the model: apply, unchanged, older, conflict or future.
 
         A repeat is the last snapshot applied, sent again. A snapshot applied before a newer
@@ -201,6 +217,8 @@ class Pipeline:
         another snapshot at that time, and the same snapshot sent again once the clock has
         reached it is a new snapshot.
 
+        earlier: other digests the same input is known by in the journal (earlier_digests).
+
         A last applied snapshot that is itself dated later than now (the clock reads early, or
         the model was written before this check) still orders the others: an honest snapshot
         older than it is refused as older, and nothing is rewritten."""
@@ -209,16 +227,20 @@ class Pipeline:
         if later_than_now(at, now):
             self.store.bump("snapshot_future")
             return "future", self._future(source, at) + "; refused"
+        same = {d, *earlier}
         same_time = self.store.snapshot_entries(source, at)
+        # A row written before slice 8g knows this input by its earlier digest: the journal keeps
+        # that row's key, so a refusal adds no second row for the same snapshot.
+        d = next((e["digest"] for e in same_time if e["digest"] in same), d)
         health = self.store.source(source)
         last = health["last_success"] if health else None
-        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):
+        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):
             self.store.bump("snapshot_unchanged")
             return "unchanged", None
         # A snapshot refused before is refused again for the same reason: it is not in the
         # model, so it must not read as a repeat of one that is.
-        others = [e for e in same_time if e["digest"] != d]
-        if any(e["digest"] == d and e["status"] == "applied" for e in same_time):
+        others = [e for e in same_time if e["digest"] not in same]
+        if any(e["digest"] in same and e["status"] == "applied" for e in same_time):
             # Applied before a newer one came, so older now, even when another snapshot
             # was refused at its time: the journal already holds it, and the model a newer one.
             others = []
@@ -235,14 +257,15 @@ class Pipeline:
             self.store.bump(f"snapshot_{verdict}")
         return verdict, reason
 
-    def apply_snapshot(self, contents, at, reevaluate=False):
-        """Apply snapshot contents (source -> snapshot_content) taken at one time."""
+    def apply_snapshot(self, contents, at, reevaluate=False, earlier=None):
+        """Apply snapshot contents (source -> snapshot_content) taken at one time. earlier:
+        source -> the other digests its input is known by (earlier_digests)."""
         changes = {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": []}
         admitted = changes["applied"]
         for name in SNAPSHOT_ORDER:
             if name not in contents:
                 continue
-            verdict, reason = self._admit(name, at, contents[name])
+            verdict, reason = self._admit(name, at, contents[name], (earlier or {}).get(name, ()))
             if verdict == "applied":
                 admitted.append(name)
             elif verdict == "unchanged":

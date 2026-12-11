@@ -15,6 +15,7 @@ from ..render import safe as markdown_safe
 from . import respond
 from .schema import ESTATE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, REFRESH_SECONDS, later_than_now, seconds_between
 from .correlate import all_entities, members, timeline
+from .store import JOURNAL_START
 
 COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
 # How much of one finding note is shown. The longest note, a deploy gate's text (oidc.py),
@@ -125,10 +126,15 @@ def finding_lines(f):
 def refused_snapshots(store):
     """Snapshots the model did not apply. An older one is kept for the history only; two
     different ones at one time mean the model may not match what held then."""
-    return ["- " + refused_line(s) for s in store.snapshots(statuses=("older", "conflict"))]
+    start = store.setting(JOURNAL_START)
+    return ["- " + refused_line(s, start) for s in store.snapshots(statuses=("older", "conflict"))]
 
 
-def refused_line(s):
+def refused_line(s, start=None):
+    if s["status"] == "older" and start is not None and s["at"] < start:
+        return (f"{s['source']} taken at {s['at']}: refused, older than the last applied snapshot; dated before"
+                f" {start}, where the history starts since the journal was pruned, so the history uses it at most for"
+                " what held at that start")
     if s["status"] == "older":
         return f"{s['source']} taken at {s['at']}: refused, older than the last applied snapshot; used for the history only"
     return (f"{s['source']} taken at {s['at']}: refused, another snapshot of {s['source']} with that"
@@ -163,6 +169,11 @@ def findings(store, now, status=None, history=None):
         out += ["", "Snapshots refused:"] + refused
     if history is not None:
         out += ["", "History (data time, rebuilt from every snapshot and IAM change record in the model):"]
+        start = store.setting(JOURNAL_START)
+        if start is not None:
+            out.append(f"- the journal before {start} was pruned, so the history starts there: a finding open then"
+                       " is shown as open from it, and a change before it is not shown, but a detection is shown from"
+                       " its first record, which prune keeps")
         out += history_lines(store, history) or ["- none"]
     return "\n".join(out) + "\n"
 
@@ -183,6 +194,9 @@ def history_lines(store, entries):
         if f["path"]:
             out.append(f"  path: {' -> '.join(safe(p, 300) for p in f['path'])}")
         for c in e["changes"]:
+            if c["cause"][0] == "start":  # history.py: open when a pruned history starts
+                out.append(f"  {c['time']} open at the start of the history, as the journal before it was pruned")
+                continue
             out.append(f"  {c['time']} {c['change']} by {cause_text(store, c['cause'])}")
     return out
 

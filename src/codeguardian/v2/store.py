@@ -70,6 +70,11 @@ CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)
 """
 
 _J = json.dumps
+# What a journal row's content holds once prune has removed it. A snapshot's own content is
+# never empty: it is a JSON object. The time before which prune removed content is the
+# setting JOURNAL_START.
+PRUNED = ""
+JOURNAL_START = "journal_pruned_before"
 
 
 def _row(row, json_fields):
@@ -88,12 +93,17 @@ FINDING_JSON = ("entities", "path", "events", "frameworks", "notes")
 INCIDENT_JSON = ("finding_ids", "entities")
 
 
+READER_MISSING = "does not exist, and reading a model creates none"
+
+
 class StoreError(Exception):
     """The path is not one the store opens. The message goes after the name of the path."""
 
 
 class Store:
-    def __init__(self, path=":memory:", create=True):
+    def __init__(self, path=":memory:", create=True, write=None, missing=READER_MISSING):
+        """write: whether an older model may be brought up to date; by default, as create.
+        missing: the words for a path with no file, when create is False."""
         if str(path) != ":memory:":
             # The model holds the same real data as the export files, so it gets their mode.
             # Like the export, the store does not follow a link: the mode is set on the file
@@ -103,7 +113,7 @@ class Store:
             except FileNotFoundError:
                 if create:
                     raise
-                raise StoreError("does not exist, and reading a model creates none") from None
+                raise StoreError(missing) from None
             except OSError as exc:
                 if exc.errno != errno.ELOOP:
                     raise
@@ -115,7 +125,7 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         try:
-            self._layout(create)
+            self._layout(create if write is None else write)
         except StoreError:
             self.db.close()
             raise
@@ -379,9 +389,46 @@ class Store:
         self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",
                         (source, at, digest, status, received_at, content, TOOL_VERSION))
 
-    def snapshots(self, statuses=None):
-        rows = [dict(r) for r in self.db.execute("SELECT * FROM snapshots ORDER BY at, source, digest")]
-        return [r for r in rows if statuses is None or r["status"] in statuses]
+    def snapshots(self, statuses=None, written_by=False):
+        """The journal's rows, without their content, which only a replay reads (snapshots_to_replay).
+        The content is a whole snapshot, so a read of every row's would grow with the journal.
+        tool_version comes after the content in each row, and SQLite reaches it by walking the
+        content's pages, so it is read only when asked for. The status is chosen in SQL."""
+        cols = "source, at, digest, status, received_at" + (", tool_version" if written_by else "")
+        q, args = f"SELECT {cols} FROM snapshots", []
+        if statuses is not None:
+            q, args = q + f" WHERE status IN ({','.join('?' * len(statuses))})", list(statuses)
+        return [dict(r) for r in self.db.execute(q + " ORDER BY at, source, digest", args)]
+
+    def snapshots_to_replay(self, statuses):
+        """The journal's rows of these statuses that still hold their content, without it: a replay
+        reads each row's content when it applies it (snapshot_content), so that a year of snapshots
+        need not fit in memory. A row whose content prune removed holds PRUNED."""
+        q = (f"SELECT source, at, digest FROM snapshots WHERE status IN ({','.join('?' * len(statuses))})"
+             " AND content != ? ORDER BY at, source, digest")
+        return [dict(r) for r in self.db.execute(q, [*statuses, PRUNED])]
+
+    def snapshot_sizes(self):
+        """Every journal row with the bytes of its content. octet_length gives them from the row's
+        header, without reading the content; length counts characters, so it reads all of it, and
+        is used only where SQLite is older than 3.43, which has no octet_length."""
+        q = "SELECT source, at, digest, status, {}(content) AS size FROM snapshots ORDER BY at, source, digest"
+        try:
+            rows = self.db.execute(q.format("octet_length")).fetchall()
+        except sqlite3.OperationalError:
+            rows = self.db.execute(q.format("length")).fetchall()
+        return [dict(r) for r in rows]
+
+    def snapshot_content(self, source, at, digest):
+        r = self.db.execute("SELECT content FROM snapshots WHERE source=? AND at=? AND digest=?",
+                            (source, at, digest)).fetchone()
+        return r["content"] if r else None
+
+    def set_snapshot_content(self, source, at, digest, content):
+        """Change only a row's content: its digest stays the one the snapshot was taken in with,
+        so the same input sent again is still known by it."""
+        self.db.execute("UPDATE snapshots SET content=? WHERE source=? AND at=? AND digest=?",
+                        (content, source, at, digest))
 
     def add_model_change(self, event_id, time, change, status):
         self.db.execute("INSERT OR IGNORE INTO model_changes VALUES (?,?,?,?)",

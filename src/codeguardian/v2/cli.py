@@ -1,4 +1,4 @@
-"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench."""
+"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench, prune."""
 
 import ipaddress
 import json
@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench")
+COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune")
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
 # reach's exit codes. Nothing that is not an answer exits 0, 1 or 2, so a script cannot
 # read a failure or "not evaluated" as an answer.
@@ -122,6 +122,18 @@ def add_subcommands(sub):
     p.epilog = ("exit status: 0 the replay ran and its timings were printed, 1 the --db path was refused and nothing"
                 " was written, 2 the command line was not understood")
 
+    p = sub.add_parser("prune", help="remove from the journal the snapshot content that only the history before a"
+                                     " time needs, and the values a collector drops; print what that costs")
+    p.add_argument("--db", required=True, help="SQLite file holding the model; prune creates none")
+    p.add_argument("--now", help="RFC 3339 time to treat as now; default: the system clock")
+    p.add_argument("--before", help="RFC 3339 time: remove the content of the snapshots dated before it but the"
+                                    " last of each source, so that findings --history starts at it; default:"
+                                    " remove nothing of the history")
+    p.add_argument("--dry-run", action="store_true", help="print the same lines and change nothing")
+    p.epilog = ("exit status: 0 the journal was pruned, or with --dry-run what a prune would do was printed, 1 the"
+                " options were refused (the --db path, or a --before that is not a time or is later than now) or"
+                " another command holds the model, and nothing was changed, 2 the command line was not understood")
+
 
 def _no_answer(parser):
     """reach's usage errors exit NO_ANSWER, not argparse's 2, which means "not evaluated"."""
@@ -176,6 +188,8 @@ def _incident(store, ref):
 def run(a):
     if a.cmd == "bench":
         return _bench(a)
+    if a.cmd == "prune":
+        return _prune(a)
     if a.cmd == "reach":
         return _reach(a)
     if a.cmd == "explain" and a.provider is None:
@@ -579,6 +593,65 @@ def _watch(a, store, pipe):
         pass
     print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
     return 0
+
+
+PRUNE_MISSING = "does not exist, and prune creates none"
+
+
+def _prune(a):
+    """prune: a verb that writes, under the rules of ingest (slice 8f): an older model is brought
+    up to date, a newer one refused, and the change is one transaction. A dry run only reads."""
+    import sqlite3
+
+    from . import prune
+    from .render import term
+    from .schema import FixedClock, SystemClock, later_than_now, ts
+    from .store import Store, StoreError
+
+    now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    before = None
+    if a.before is not None:
+        try:
+            before = ts(a.before)
+        except (TypeError, ValueError):
+            raise SystemExit(f"--before {term(a.before)} is not an RFC 3339 time; nothing was changed") from None
+        if later_than_now(before, now):
+            # Every snapshot is dated before it, so the history would start where nothing is known yet.
+            raise SystemExit(f"--before {before} is later than now ({now}); nothing was changed")
+    try:
+        if a.db == ":memory:":
+            raise StoreError(PRUNE_MISSING)
+        store = Store(a.db, create=False, write=not a.dry_run, missing=PRUNE_MISSING)
+    except StoreError as exc:
+        raise SystemExit(f"--db {exc}: {term(a.db)}") from None
+    try:
+        if a.dry_run:
+            for line in prune.lines(prune.plan(store, before)):
+                print(line)
+            print(f"dry run: nothing was changed; the file is {prune.size(a.db)} bytes")
+            return 0
+        first = prune.size(a.db)
+        try:
+            p, vacuum, held = prune.prune(store, before)
+        except sqlite3.OperationalError as exc:  # another command holds the write lock
+            raise SystemExit(f"--db could not be pruned ({term(exc)}); nothing was changed: {term(a.db)}") from None
+        for line in prune.lines(p):
+            print(line)
+        last = prune.size(a.db)
+        if vacuum == "ran":
+            print(f"done: the file was {first} bytes and is {last} bytes (VACUUM ran)")
+        elif vacuum is None:
+            print(f"done: the file was {first} bytes and is {last} bytes (it held no free space to give back)")
+        else:
+            print(f"done: the file was {first} bytes and is {last} bytes; it was not made smaller, as VACUUM could"
+                  f" not run ({term(vacuum)}); what was removed is overwritten with zeros where it lay, but the file's"
+                  " free space may still hold copies of it until VACUUM runs: run prune again")
+        if held:
+            print("note: another command has the file open, so its write-ahead log could not be folded in: the file"
+                  " on disk may hold what was removed, and keeps its size, until that command lets go of it")
+        return 0
+    finally:
+        store.close()
 
 
 def _bench(a):

@@ -91,6 +91,50 @@ def _labels(md):
             "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}
 
 
+# What the export writes in place of a container's env value, which this collector never reads.
+REMOVED = "<removed by export>"
+CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")
+
+
+def scrub(data):
+    """The input as the journal keeps it: what the export keeps of it, so raw kubectl output does
+    not put in the database file a value the collector never writes to the model (the last-applied
+    annotation, and each container's env value, either of which can hold a secret). Returns a copy
+    and the number of values taken out; an export's own file comes back equal, with 0. The model
+    written from either is the same: the collector reads neither value."""
+    items, removed = [], 0
+    for item in data.get("items") or []:
+        md = item.get("metadata") if isinstance(item, dict) else None
+        if not isinstance(md, dict):
+            items.append(item)
+            continue
+        item = dict(item)
+        ann = md.get("annotations")
+        if isinstance(ann, dict) and LAST_APPLIED in ann:
+            item["metadata"] = {**md, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}
+            removed += 1
+        spec = item.get("spec")
+        if isinstance(spec, dict):
+            spec = dict(spec)
+            for group in CONTAINER_GROUPS:
+                if not isinstance(spec.get(group), list):
+                    continue
+                containers = []
+                for c in spec[group]:
+                    if isinstance(c, dict) and isinstance(c.get("env"), list):
+                        env = []
+                        for e in c["env"]:
+                            if isinstance(e, dict) and "value" in e and e["value"] != REMOVED:
+                                e, removed = {**e, "value": REMOVED}, removed + 1
+                            env.append(e)
+                        c = {**c, "env": env}
+                    containers.append(c)
+                spec[group] = containers
+            item["spec"] = spec
+        items.append(item)
+    return {**data, "items": items}, removed
+
+
 def _selects(selector, labels):
     return bool(selector) and all(labels.get(k) == v for k, v in selector.items())
 

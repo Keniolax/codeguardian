@@ -8,9 +8,9 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress or schema-version files, has no
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version or journal-size files, has no
 mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress and schema-version
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and journal-size
 files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
@@ -1342,7 +1342,7 @@ MUTANTS = [
     ("snapshot older than the last applied one accepted", PL, "        elif last is not None and at < last:",
      "        elif False:", [T(OLDER, ORDER), T(PER_SOURCE, ORDER), T(EVERY_ORDER, ORDER), T(REPEAT, ORDER)]),
     ("repeated snapshot not recognised", PL,
-     '        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):\n'
+     '        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):\n'
      '            self.store.bump("snapshot_unchanged")\n',
      "        if False:\n", [T(REPLAY, ORDER), T(SAME_TIME, ORDER), T(INGEST, ORDER), T(REPEAT, ORDER)]),
     ("other content at the same time applied", PL, "        if others or (last is not None and at == last):",
@@ -1351,10 +1351,10 @@ MUTANTS = [
     ("other content at the last applied time applied when the journal lacks it", PL,
      "        if others or (last is not None and at == last):", "        if others:", [T(SAME_TIME, ORDER)]),
     ("a refused snapshot sent again reads as already in the model", PL,
-     '        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):',
-     '        if at == last and any(e["digest"] == d for e in same_time):', [T(REFUSED_AGAIN, ORDER)]),
+     '        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):',
+     '        if at == last and any(e["digest"] in same for e in same_time):', [T(REFUSED_AGAIN, ORDER)]),
     ("a refused snapshot sent again conflicts with itself", PL,
-     '        others = [e for e in same_time if e["digest"] != d]', "        others = same_time",
+     '        others = [e for e in same_time if e["digest"] not in same]', "        others = same_time",
      [T(REFUSED_AGAIN, ORDER)]),
     ("a record at a snapshot's time dropped when the snapshot arrives after it", V2 + "collectors/aws.py",
      '                   if e["time"] >= at} if old else {}', '                   if e["time"] > at} if old else {}',
@@ -1424,8 +1424,8 @@ MUTANTS = [
     ("findings dated by the input, not by the model", PL, "        return max(times)", "        return at",
      [T(NOT_BEFORE, ORDER)]),
     ("failed collector no longer re-evaluates", PL,
-     "        changes = self.apply_snapshot(contents, at, reevaluate=marked)",
-     "        changes = self.apply_snapshot(contents, at)", [T("test_bad_k8s_input_fails_loudly_and_marks_facts_stale[{}]", CORE)]),
+     "        changes = self.apply_snapshot(contents, at, reevaluate=marked, earlier=earlier)",
+     "        changes = self.apply_snapshot(contents, at, earlier=earlier)", [T("test_bad_k8s_input_fails_loudly_and_marks_facts_stale[{}]", CORE)]),
     ("broken snapshot older than the last good one marks the collector failed", PL,
      "                if last is not None and at < last:", "                if False:", [T(BROKEN_OLDER, ORDER)]),
     ("ingest says facts went stale when none did", V2 + "cli.py",
@@ -1440,10 +1440,11 @@ MUTANTS = [
      [T(REBUILDS, ORDER)]),
     ("reopened recorded as opened", PL, '"reopened" if old else "opened"', '"opened"', [T(REOPENED, ORDER)]),
     ("history leaves out snapshots refused as older", HIST,
-     '    for s in store.snapshots(statuses=("applied", "older")):', '    for s in store.snapshots(statuses=("applied",)):',
-     [T(FEW_ORDERS, ORDER)]),
+     '    for s in store.snapshots_to_replay(("applied", "older")):', '    for s in store.snapshots_to_replay(("applied",)):',
+     [T(FEW_ORDERS, ORDER), "tests/test_v2_journal_size.py::test_a_snapshot_sent_after_prune_is_ordered_as_before"]),
     ("history replays a snapshot that conflicts", HIST,
-     '    for s in store.snapshots(statuses=("applied", "older")):', "    for s in store.snapshots():", [T(SAME_TIME, ORDER)]),
+     '    for s in store.snapshots_to_replay(("applied", "older")):',
+     '    for s in store.snapshots_to_replay(("applied", "older", "conflict")):', [T(SAME_TIME, ORDER)]),
     ("history replays a record before a snapshot of the same time", HIST, "    out = [(at, 0, ", "    out = [(at, 2, ",
      [T(AT_SNAPSHOT, ORDER)]),
     ("history leaves out change records", HIST,
@@ -1777,8 +1778,8 @@ MUTANTS = [
     ("contains from an account written by the AI inventory", V2 + "schema.py",
      '    ("contains", "github_account", "repository"): ("github.state",),',
      '    ("contains", "github_account", "repository"): ("ai.inventory",),', [T(GH_PAIRS, GH), T(GH_NEVER_RAN, GH)]),
-    ("the history leaves out older snapshots", HIST, '    for s in store.snapshots(statuses=("applied", "older")):',
-     '    for s in store.snapshots(statuses=("applied",)):', [T("test_history_replays_github_snapshots_in_data_time", GH)]),
+    ("the history leaves out older snapshots", HIST, '    for s in store.snapshots_to_replay(("applied", "older")):',
+     '    for s in store.snapshots_to_replay(("applied",)):', [T("test_history_replays_github_snapshots_in_data_time", GH)]),
     ("the export keeps the deploy key text", EXPORT,
      '    return {k: v for k, v in key.items() if k != "key"} if isinstance(key, dict) else key', "    return key",
      [T(GH_ROUNDTRIP, GH)]),
@@ -5595,7 +5596,7 @@ MUTANTS += [
 # Slice 8d: what a scheduler reads from the exit status and the files of each verb.
 XC = "tests/test_v2_exit_codes.py"
 STORE = V2 + "store.py"
-X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench")
+X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune")
 X_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
 X_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
              "k8s", "ai", "github", "entra")
@@ -5626,7 +5627,7 @@ X_EPILOGS = {
     "findings": '"exit status: 0 the findings were printed', "incidents": '"exit status: 0 the incidents were printed',
     "plan": '"exit status: 0 the plan was printed', "explain": '"exit status: 0 an explanation was printed',
     "ask": 'epilog="exit status: 0 an answer from', "reach": 'epilog="exit status: 0 allowed',
-    "bench": '"exit status: 0 the replay ran',
+    "bench": '"exit status: 0 the replay ran', "prune": '("exit status: 0 the journal was pruned',
 }
 
 
@@ -5863,7 +5864,7 @@ SV_FAILS = "test_a_migration_that_fails_midway_leaves_the_file_as_it_was"
 SV_TWICE = "test_bringing_a_model_up_to_date_twice_changes_nothing_the_second_time"
 SV_NEW = "test_a_new_database_is_at_this_version_and_its_journal_has_the_column"
 SV_OTHER = "test_a_file_that_is_no_model_is_treated_as_before_and_never_as_an_older_one"
-SV_WRITE = ("ingest", "watch", "bench")
+SV_WRITE = ("ingest", "watch", "bench", "prune")
 SV_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
 SV_CASES = ("new-file", "empty-file", "empty-file-read", "in-memory")
 SV_SCRIPT = '            self.db.executescript(f"BEGIN IMMEDIATE;\\n{steps}PRAGMA user_version={SCHEMA_VERSION};\\nCOMMIT;\\n")\n'
@@ -6130,6 +6131,143 @@ MUTANTS += [
      "        users = []\n", [MT(M_KEPT)]),
 ]
 
+# Slice 8g: what the journal keeps, what reads it, and how prune bounds it.
+JS = "tests/test_v2_journal_size.py"
+PRUNE = V2 + "prune.py"
+SYNTH = V2 + "synth.py"
+HIST_PY = V2 + "history.py"
+RENDER_PY = V2 + "render.py"
+J_READ = "test_a_read_verb_reads_no_journal_content_nor_the_column_after_it"
+J_STMT = "test_findings_runs_the_same_statements_however_long_the_journal"
+J_PRUNE = "test_prune_removes_the_content_before_a_time_but_the_last_of_each_source"
+J_HIST = "test_history_after_prune_is_the_whole_history_from_the_start_on"
+J_LATE = "test_a_snapshot_sent_after_prune_is_ordered_as_before"
+J_START = "test_a_pruned_history_shows_the_status_at_its_start_not_the_changes_before"
+J_REFUSE = "test_prune_refuses_what_ingest_refuses_and_changes_nothing"
+J_RAW = "test_a_raw_kubectl_file_leaves_no_value_the_collector_drops_in_the_database_file"
+J_EXPORT = "test_the_journal_keeps_what_the_export_keeps_and_the_model_is_the_same"
+J_EARLIER = "test_a_file_journaled_before_the_scrub_is_known_when_sent_again"
+J_EARLIER_OLDER = "test_a_file_journaled_before_the_scrub_and_sent_after_a_newer_one_adds_no_row"
+J_RECORDS = "test_history_after_prune_replays_the_change_records_kept_whole"
+J_STREAM = "test_the_history_reads_each_snapshot_when_it_applies_it"
+J_SCRUB = "test_prune_scrubs_the_rows_written_before_and_the_file_no_longer_holds_the_value"
+J_ZERO = "test_a_value_pruned_is_overwritten_where_it_lay_and_gone_once_vacuum_runs"
+J_SYNTH = "test_the_synthetic_estate_is_the_same_for_a_seed_and_changes_a_little_each_day"
+J_BOUND = "test_prune_bounds_the_file_and_findings_reads_the_same"
+J_READERS = ("ask", "findings", "reach")
+J_COLS = '        cols = "source, at, digest, status, received_at" + (", tool_version" if written_by else "")\n'
+J_REMOVE = ('    remove = [r for r in rows if before is not None and r["at"] < before and r["size"] and id(r) not in kept]\n')
+J_OPEN = "        store = Store(a.db, create=False, write=not a.dry_run, missing=PRUNE_MISSING)\n"
+J_SCRUB_ENV = '                            if isinstance(e, dict) and "value" in e and e["value"] != REMOVED:\n'
+
+
+def JT(name, case=None):
+    return f"{JS}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The read verbs read neither the content nor the column after it.
+    ("the journal is read whole on every read", STORE, J_COLS, '        cols = "*"\n', [JT(J_READ, v) for v in J_READERS]),
+    ("the journal's tool_version is read on every read", STORE,
+     "    def snapshots(self, statuses=None, written_by=False):\n",
+     "    def snapshots(self, statuses=None, written_by=True):\n", [JT(J_READ, v) for v in J_READERS]),
+    ("findings rebuilds the history every time", CLI, "        if a.history:\n", "        if True:\n",
+     [JT(J_READ, "findings"), JT(J_STMT)]),
+    # prune: what it removes and keeps.
+    ("prune removes nothing", PRUNE, J_REMOVE, "    remove = []\n", [JT(J_PRUNE), JT(J_BOUND)]),
+    ("prune keeps no snapshot to start the history from", PRUNE, "    kept = {id(r) for r in base.values()}\n",
+     "    kept = set()\n", [JT(J_PRUNE), JT(J_HIST), JT(J_RECORDS)]),
+    ("prune starts the history from the first snapshot before the time", PRUNE,
+     '                base[r["source"]] = r\n', '                base.setdefault(r["source"], r)\n', [JT(J_PRUNE)]),
+    ("a snapshot refused as older is not one the history starts from", PRUNE,
+     'REPLAYED = ("applied", "older")', 'REPLAYED = ("applied",)', [JT(J_PRUNE)]),
+    ("prune does not record where the history starts", PRUNE,
+     '        if p["new_start"] is not None and p["new_start"] != p["start"]:\n', "        if False:\n",
+     [JT(J_PRUNE), JT(J_HIST)]),
+    ("an earlier prune's start moved back by a prune at an earlier time", PRUNE,
+     '"new_start": max(s for s in (start, before) if s is not None) if (start or before) else None}',
+     '"new_start": before}', [JT(J_PRUNE)]),
+    ("the file is not made smaller", PRUNE, '    if db.execute("PRAGMA freelist_count").fetchone()[0]:\n',
+     "    if False:\n", [JT(J_PRUNE), JT(J_BOUND), JT(J_ZERO)]),
+    ("what prune removes is left in the file's free pages", PRUNE, '    db.execute("PRAGMA secure_delete=ON")\n',
+     '    db.execute("PRAGMA secure_delete=OFF")\n', [JT(J_ZERO)]),
+    # The history after prune.
+    ("a pruned row is replayed", STORE, "    return [dict(r) for r in self.db.execute(q, [*statuses, PRUNED])]",
+     '    return [dict(r) for r in self.db.execute(q, [*statuses, "none"])]', [JT(J_HIST), JT(J_LATE), JT(J_STREAM)]),
+    ("the history reads every snapshot before it replays any", HIST_PY,
+     '        groups.setdefault(s["at"], {})[s["source"]] = s["digest"]\n',
+     '        groups.setdefault(s["at"], {})[s["source"]] = s["digest"]\n'
+     '        store.snapshot_content(s["source"], s["at"], s["digest"])\n', [JT(J_STREAM)]),
+    ("the history shows the changes before its start", HIST_PY, "        if start is not None and at < start:\n",
+     "        if False:\n", [JT(J_HIST), JT(J_START), JT(J_RECORDS)]),
+    ("a finding resolved before the start shows as open at it", HIST_PY, '        if change != "resolved":\n',
+     "        if True:\n", [JT(J_START)]),
+    ("findings --history does not say the journal was pruned", RENDER_PY,
+     "        start = store.setting(JOURNAL_START)\n        if start is not None:\n",
+     "        start = None\n        if start is not None:\n", [JT(J_HIST)]),
+    ("an older snapshot before the start reads as used for the history", RENDER_PY,
+     '    if s["status"] == "older" and start is not None and s["at"] < start:\n', "    if False:\n", [JT(J_LATE)]),
+    # prune is a verb that writes, under the rules of ingest.
+    ("a dry run prunes", CLI, "        if a.dry_run:\n            for line", "        if False:\n            for line",
+     [JT(J_PRUNE), JT(J_SCRUB)]),
+    ("a dry run brings an older model up to date", CLI, J_OPEN, J_OPEN.replace("write=not a.dry_run", "write=True"),
+     [JT(J_REFUSE, "dry-run-older")]),
+    ("prune creates the database", CLI, J_OPEN, J_OPEN.replace("create=False", "create=True"),
+     [JT(J_REFUSE, "missing")]),
+    ("prune takes a model in memory", CLI, '        if a.db == ":memory:":\n            raise StoreError(PRUNE_MISSING)\n',
+     "        if False:\n            raise StoreError(PRUNE_MISSING)\n", [JT(J_REFUSE, "in-memory")]),
+    ("prune takes a time later than now", CLI, "        if later_than_now(before, now):\n", "        if False:\n",
+     [JT(J_REFUSE, "later-than-now")]),
+    ("a --before that is not a time escapes as an error", CLI,
+     "        except (TypeError, ValueError):\n            raise SystemExit(f\"--before",
+     "        except TypeError:\n            raise SystemExit(f\"--before", [JT(J_REFUSE, "not-a-time")]),
+    ("a model another command holds escapes as an error", CLI,
+     "        except sqlite3.OperationalError as exc:  # another command holds the write lock\n",
+     "        except KeyError as exc:  # another command holds the write lock\n", [JT(J_REFUSE, "locked")]),
+    # The journal keeps no value the collector drops.
+    ("the last-applied annotation is journaled", K8S, "        if isinstance(ann, dict) and LAST_APPLIED in ann:\n",
+     "        if False:\n", [JT(J_RAW, "annotation"), JT(J_EXPORT)]),
+    ("a container's env value is journaled", K8S, J_SCRUB_ENV, "                            if False:\n",
+     [JT(J_RAW, "env"), JT(J_EXPORT)]),
+    ("the export's own mark counted as a value taken out", K8S, J_SCRUB_ENV,
+     J_SCRUB_ENV.replace(' and e["value"] != REMOVED', ""), [JT(J_EXPORT)]),
+    ("the scrub drops every annotation", K8S,
+     '            item["metadata"] = {**md, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '            item["metadata"] = {**md, "annotations": {}}\n', [JT(J_EXPORT)]),
+    ("an init container's env value is journaled", K8S,
+     'CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")',
+     'CONTAINER_GROUPS = ("containers",)', [JT(J_EXPORT)]),
+    ("the journal holds the input unscrubbed", PL,
+     '        return {"data": k8s_collector.scrub(data)[0] if scrub else data, "cluster": cluster',
+     '        return {"data": data, "cluster": cluster', [JT(J_RAW, "annotation"), JT(J_RAW, "env"), JT(J_EXPORT)]),
+    # A file journaled before the scrub is still known by its digest.
+    ("the digest a file had before the scrub is not looked for", PL,
+     "        earlier = {name: earlier_digests(name, data, self.cluster, self.outside) for name, data in loaded.items()}\n",
+     "        earlier = {}\n", [JT(J_EARLIER), JT(J_SCRUB), JT(J_EARLIER_OLDER)]),
+    ("a row is matched by the scrubbed digest only", PL, "        same = {d, *earlier}\n", "        same = {d}\n",
+     [JT(J_EARLIER)]),
+    ("a file known by its earlier digest is journaled again under the scrubbed one", PL,
+     '        d = next((e["digest"] for e in same_time if e["digest"] in same), d)\n', "", [JT(J_EARLIER_OLDER)]),
+    ("no earlier digest is given for a file the scrub changed", PL,
+     "    if source != k8s_collector.SOURCE or not k8s_collector.scrub(data)[1]:\n", "    if True:\n", [JT(J_EARLIER)]),
+    # prune scrubs the rows written before.
+    ("prune scrubs no row", PRUNE, "            if removed:\n                scrub.append((r, removed))\n",
+     "            if False:\n                scrub.append((r, removed))\n", [JT(J_SCRUB)]),
+    ("prune does not say a scrubbed row keeps the digest of the file as sent", PRUNE,
+     '        out.append("each keeps its digest,', '        out.count("each keeps its digest,', [JT(J_SCRUB)]),
+    ("prune counts a row to scrub and leaves it", PRUNE,
+     '            store.set_snapshot_content(r["source"], r["at"], r["digest"], _scrubbed(store, r)[0])\n',
+     "            pass\n", [JT(J_SCRUB)]),
+    # The synthetic estate.
+    ("the estate is of another size", SYNTH, 'SIZES = {"roles": 2000, "repositories": 500, "pods": 5000,',
+     'SIZES = {"roles": 2000, "repositories": 500, "pods": 500,', [JT(J_SYNTH)]),
+    ("every pod is replaced every day", SYNTH, "        generation = _epoch(i, day, 50)\n", "        generation = day\n",
+     [JT(J_SYNTH)]),
+    ("no user changes", SYNTH, '"accountEnabled": _epoch(u, day, 200) % 2 == 0', '"accountEnabled": True', [JT(J_SYNTH)]),
+    ("the seed is not used", SYNTH, '    rng = random.Random(f"{rng_seed}:role:{i}:{version}")\n',
+     '    rng = random.Random(f"role:{i}:{version}")\n', [JT(J_SYNTH)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -6146,7 +6284,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and ARN-field-mark test,
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark and journal-size test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -6155,7 +6293,7 @@ def chain_tests():
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
-                       (SV, lambda n: True), (AM, lambda n: True)):
+                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -6181,9 +6319,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -6216,7 +6354,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version and ARN-field-mark tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark and journal-size tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
