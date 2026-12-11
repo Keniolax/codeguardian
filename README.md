@@ -2458,6 +2458,32 @@ The user answered that choice on 2026-12-10: mark both.
   review, at commit `8fa3f20`. With them, 1402 tests pass (107 for v1, 1295 for v2), and
   `tests/mutants.py` holds 1613 mutants in 2778 mutant-test pairs.
 
+A second review on 2026-12-11 checked the answer on this branch, with slices 6e and 6g merged in.
+It found no fault in the code and seven controls with no test.
+
+- The review wrote twelve mutations of the answer's code. Two made a test fail. Three swap two
+  values that are always equal, so they cannot change what the tool shows: the earliest and the
+  latest time among a user's kept groups (an export that holds the group list confirms every group
+  at one time), a user's `observed_at` and `last_seen`, and the users of the export and of the
+  model once the user list is read. The other seven left every test green. They dropped the group
+  line when an export leaves out both lists, kept only the first of the two lines, gave the time
+  of the first read in place of the last in either line, counted a group the model never read as
+  kept, gave the group line only when every group of the user is kept, and looked only at the
+  user's first group.
+- No test left out both lists. In every test the users and groups were read once before a list
+  was left out, so the first and the last read were at one time. A new test reads the export
+  twice, leaves out both lists, then reads them back one at a time. A second new test puts a user
+  in a kept group and in a group the model never read. Each has a control, and each of the seven
+  mutations now fails one of them.
+- The review also sent inputs that the fixtures do not hold: the same snapshot twice, an older
+  snapshot after a newer one, a role change record while users are kept, a first snapshot with no
+  group list, and a user name that holds a line break, an escape code, HTML, markdown and an
+  instruction. Each gave the lines and findings described above. `findings` printed the name
+  escaped on one line, with both lines as notes of the user's findings.
+- At commit `85125d5`, 1404 tests pass (107 for v1, 1297 for v2; 2 are new). `tests/mutants.py`
+  holds 1620 mutants in 2785 mutant-test pairs, all caught; 7 mutants are new. Every command in
+  this README prints what it printed before the review, except the benchmark's timings.
+
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
 reads that file as it reads any file of records. With `--follow` it reads the new lines as each
