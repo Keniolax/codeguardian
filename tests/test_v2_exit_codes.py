@@ -413,6 +413,19 @@ def test_ingest_with_no_source_is_refused_and_creates_no_db(tmp_path, capsys):
     assert _files(empty)[0] == "new.db"
 
 
+def test_ingest_with_only_empty_source_options_is_refused_as_having_none(tmp_path, capsys):
+    # The review of 2026-12-11: an option given an empty value names no file, so it is no source.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for option in ("--k8s", "--ai", "--aws-export", "--github"):
+        with pytest.raises(SystemExit) as stop:
+            cli(["ingest", "--db", str(empty / "new.db"), "--now", NOW, "--at", SNAPSHOT_AT, option, ""])
+        assert stop.value.code == NO_SOURCE and _files(empty) == [], option
+    # Control: the same option with a file is a source, and ingest applies it.
+    assert _ingest(empty / "new.db", *AI) == 0
+    assert capsys.readouterr().out == "opened 0, resolved 0 findings\n"
+
+
 # option -> its value, and how ingest ends when it is the only source given
 ONE_SOURCE = {
     "aws_export": (str(FX), 2), "k8s_export": (str(FX), 2), "github_export": (str(FX), 2),

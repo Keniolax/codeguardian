@@ -5993,6 +5993,9 @@ MUTANTS += [
      [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
     ("watch's input that cannot be read gives the system's whole message", CLI, X_WATCH_LINE,
      X_WATCH_LINE.replace("{term(exc.strerror or exc)}", "{term(exc)}"), [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("an empty source option counts as a source", CLI, "not any(getattr(a, option) for option in SOURCE_OPTIONS)",
+     "not any(getattr(a, option) is not None for option in SOURCE_OPTIONS)",
+     [XT("test_ingest_with_only_empty_source_options_is_refused_as_having_none")]),
     ("watch --help names 1 for the --db path only", CLI,
      '" that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"\n'
      '                " be read, 2 the command line was not understood")',
