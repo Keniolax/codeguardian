@@ -198,3 +198,26 @@ dir = "out"
 to = "entra_application"
 edge_where = [{ attr = "gate", op = "ne", value = "closed" }]
 where = [{ attr = "privileged_roles", op = "nonempty" }]
+
+# Slice 6g. The same hop to an application whose privileged roles are not known: none is
+# read, and its roles_unread names why (a service principal the collector could not join to
+# it, a role definition the snapshot does not list, a membership kept from an earlier read,
+# or groups past five levels). Not known must not read as "holds none", so this rule reports
+# what PATH-ENTRA-002 cannot decide, as PATH-DEPLOY-002 does beside PATH-DEPLOY-001. It does
+# not say the application holds a role. Each mark goes in the finding's notes
+# (PATH_NOTE_ATTRS in schema.py). The gate reads as in PATH-ENTRA-002.
+[[rule]]
+id = "PATH-ENTRA-003"
+version = 1
+kind = "path"
+severity = "high"
+title = "GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application whose privileged roles are not known"
+frameworks = []
+start = "repository"
+
+[[rule.hops]]
+edge = "deploys_to"
+dir = "out"
+to = "entra_application"
+edge_where = [{ attr = "gate", op = "ne", value = "closed" }]
+where = [{ attr = "privileged_roles", op = "empty" }, { attr = "roles_unread", op = "nonempty" }]

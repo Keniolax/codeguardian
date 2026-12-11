@@ -2152,6 +2152,209 @@ test, and one sentence above that said less than the code does.
   `tests/mutants.py` holds 1507 mutants in 2593 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
 
+Slice 6e names a federated credential that no workflow can use. GitHub writes the `sub` claim
+of a repository's tokens in one of two forms: by name (`repo:OWNER/NAME`), or by name and ID
+(`repo:OWNER@ID/NAME@ID`). A repository's tokens carry one form at a time. A credential
+written in the other form, or with IDs that are not the repository's, matches no token. Until
+this slice the model gave such a credential no edge and said nothing more. Its owner had no
+sign that it did not work. And if the repository's subject form changes in GitHub, the
+credential starts to work with no change in Entra ID.
+
+- The link step lists each such credential in `github_trust_dead` on the application.
+  `POST-ENTRA-007` (low) opens for an application that lists one. Its note names the
+  credential, the repository, the form the subject is in, and the form the repository's
+  tokens carry.
+- A dead credential admits nothing today. The finding adds no edge and changes none.
+  `PATH-ENTRA-002` and `POST-ENTRA-006` read as before. A credential in the ID form with IDs
+  that are not the repository's opens both `POST-ENTRA-006` and `POST-ENTRA-007`: the IDs may
+  be those of a repository the model does not hold, and they are not those of the one it does.
+- The check reads a credential only if its issuer is
+  `https://token.actions.githubusercontent.com`, with or without a slash at its end, its
+  subject is text in GitHub's default form, and the subject names a repository the model
+  holds, in any letter case. It lists the
+  credential only when the subject cannot read that repository's `sub` claim in either letter
+  case. So a listed credential is one that makes no edge to the repository it names.
+- What the finding does not cover. A subject in the repository's own form but in another
+  letter case keeps its edge, not evaluated, as slice 6 gave it. A subject in the right form
+  that names a branch, tag or environment which cannot exist is not listed. A credential of
+  an enterprise's issuer, of another issuer, or with no subject is noted as slice 6 notes it.
+  A credential for a repository the model does not hold stays with `POST-ENTRA-006`.
+- The list is not known (`null`) in three cases: the credentials could not be read; a
+  credential could be dead and the model holds no GitHub account; a credential names a
+  repository whose subject form the last snapshot did not read. One such repository makes
+  the whole list not known, even beside a credential that is dead, because the list may be
+  short. A filter on the attr then marks the row, and `ask` exits 2. An application with no
+  credential that the check reads lists none, whatever the model holds.
+- An open finding leaves the open list when the list becomes not known, and `findings` shows
+  it as resolved. Every posture finding does the same when its answer is not read, so
+  "resolved" here does not mean that the credential was fixed. Another finding names the
+  cause: `POST-GH-005` on the repository whose subject form was not read, or `POST-ENTRA-005`
+  for credentials that were not read. The finding opens again when the answer is read and
+  the credential is still dead.
+- A model written before this slice has no such list. It reads as not known until the next
+  snapshot writes it.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db dead.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-dead.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db dead.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db dead.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold a credential that no token can match?" --provider recorded \
+  --answer $E/ask-answer-dead.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db dead-alone.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-dead.json
+.venv/bin/python -m codeguardian ask --db dead-alone.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold a credential that no token can match?" --provider recorded \
+  --answer $E/ask-answer-dead.json; echo "exit $?"
+```
+
+`fixtures/entra/export-dead.json` is `export.json` with one more credential on `deploy-bot`.
+Its subject names `payments-api` in the name form. The tokens of `payments-api` carry the ID
+form. The saved answer is written by hand.
+
+Measured on 2026-12-09 at commit `7421754` on the `v2/dead-credential` branch, on a Mac
+(arm64, Python 3.12.14), on these recorded fixtures. The "before" figures are from commit
+`5cb8d42` on the `v2/unjoined-mark` branch, with `export.json`.
+
+- The first `ingest` opens 17 findings. `export.json` with the same GitHub export opens 16,
+  before and after the slice. The one more is `POST-ENTRA-007` on `deploy-bot`. The other 16
+  are the same, with the same notes.
+- `deploy-bot` keeps the one edge its other credential makes, from `web-frontend`. The dead
+  credential adds none.
+- The first `ask` lists `deploy-bot` and exits 0. The second, on the Entra ID export alone,
+  says that `github.state` never ran, lists the three applications that hold a credential,
+  each ending in `(not evaluated: github_trust_dead)`, and exits 2.
+- Every command block of the slices above prints what it printed before this slice, except
+  the benchmark's timings.
+- 1336 tests pass (107 for v1, 1229 for v2; 21 are new). `tests/mutants.py` holds 1513
+  mutants in 2630 mutant-test pairs; 26 mutants are new. Each of the 26 ran against the
+  tests it names, and each was caught. CI runs the whole mutation run on Linux.
+- The branch then took the reviewed slices 6d and 6f by a merge. At commit `7331b79`, 1354
+  tests pass (107 for v1, 1247 for v2). `tests/mutants.py` holds 1533 mutants in 2664
+  mutant-test pairs. Every command block of slices 6d and 6f prints what it prints on their
+  reviewed branch, and the block above prints what it printed before the merge, except the
+  benchmark's timings.
+
+A review on 2026-12-10 found two faults in slice 6e, one of them older, five controls with
+no test, and one sentence above that said less than the code does.
+
+- A subject in the ID form that began `REPO:` in capitals was not listed, but the name form
+  in capitals was. Neither can match a token: GitHub writes `repo:` in lower case, and Entra
+  ID compares the subject in its own letter case. The check now reads the `repo:` of both
+  forms in any letter case, as the edge does. `POST-ENTRA-006` still opens for such a
+  subject in the ID form, as before this slice.
+- `repr` writes a character that is not printable as an escape of up to ten characters. Each
+  value in the note was cut before `repr` only. A credential name of 120 such characters,
+  beside a repository name of 100, pushed the end of the note past the 1500 characters that
+  `findings` shows. The note lost the form the repository's tokens carry, and the reason.
+  Two notes of slice 6, for another issuer and for other audiences, lost their reason in the
+  same way. Each quoted value is now cut after `repr` too.
+- The review wrote twelve mutations of its own in the code that the slice added or changed.
+  Six made a test fail. Six left every test green. Five of the six were controls with no
+  test: the owner and the name of the ID form read in their own letter case only; the ID
+  form read by the repository's name without its owner; GitHub's issuer with a slash at its
+  end not read by the check; only the first dead credential of an application listed; a
+  credential's name cut at 200 characters, not Entra ID's 120. A test or a test case covers
+  each, and each fails under the mutant that names it in `tests/mutants.py`. The sixth
+  mutation kept the list from before when the credentials could not be read. It changes
+  nothing: a snapshot writes the application's attrs anew, so there is no list to keep.
+- The text above said that the check reads the issuer without a slash at its end. It reads
+  both forms, as slice 6 does. The review corrected the sentence.
+- After the review, at commit `fba4431`, 1362 tests pass (107 for v1, 1255 for v2).
+  `tests/mutants.py` holds 1546 mutants in 2691 mutant-test pairs, all caught. Every
+  command in this README prints what it printed before the review, except the benchmark's
+  timings.
+
+Slice 6g closes a gap that the review of slice 6 found. `PATH-ENTRA-002` opens only on an
+application whose `privileged_roles` names a role. An application whose roles are not known
+opened no path, even when a repository could sign in as it, and no finding named the
+repository and the application together.
+
+- A new rule, `PATH-ENTRA-003` (high), opens when a repository has a `deploys_to` edge to an
+  Entra ID application, the edge's gate is not closed, the application's `privileged_roles`
+  is empty or `null`, and its `roles_unread` names at least one mark, such as `unjoined
+  service principal` (slices 5c and 6d) or `role definition not listed` (slice 6c).
+- The rule does not say that the application holds a privileged role. It says that a
+  workflow can sign in as the application, and that the model cannot tell which roles the
+  application holds.
+- The finding's path is the repository and the application. Its notes give the gate's
+  reason and one line for each mark, for example `the application's privileged roles are not
+  known; roles_unread names unjoined service principal`.
+- The gate reads as in `PATH-ENTRA-002`. A closed gate closes the path. A gate that is not
+  evaluated keeps it open, and the edge's note says why.
+- An application whose list names a role opens `PATH-ENTRA-002` and never `PATH-ENTRA-003`,
+  even when its list may be short. An application with an empty list and no mark opens
+  neither.
+- A path finding takes these lines only from a hop that tests `roles_unread` on the
+  application that the hop enters. No older rule tests it, so every other finding and its
+  notes stay as they were.
+- `PATH-ENTRA-001`, from an owner, reads an application whose roles are not known as before.
+  Whether it gets a second rule of the same kind is a question for the user.
+- A model written before slice 6d can hold an application with `null` and an empty
+  `roles_unread`. It opens no `PATH-ENTRA-003` until a newer Entra ID snapshot writes the
+  mark.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db roles-unknown.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --entra $E/export-roles-unknown.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db roles-unknown.db --now 2026-11-14T10:30:00Z
+```
+
+`fixtures/entra/export-roles-unknown.json` is `export-unjoined.json`, in which the `appId` of
+`ci-runner` is null, without the role assignment of `deploy-bot`'s own service principal.
+`ci-runner` holds Privileged Authentication Administrator, so `deploy-bot` may hold it too.
+
+Measured on 2026-12-10 at commit `fdbe004` on the `v2/deploy-roles-unknown` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `3170fd5` on the `v2/role-not-listed-note` branch, with the same fixtures.
+
+- `ingest` opens 15 findings. Before, it opened 14. The new one is `PATH-ENTRA-003` from
+  `web-frontend` to `deploy-bot`. Its notes are the gate's reason (the default branch, on
+  which no status check is required) and the mark `unjoined service principal`. Every other
+  line that `findings` prints is the same as before.
+- 1339 tests pass (107 for v1, 1232 for v2; 6 are new). `tests/mutants.py` holds 1518 mutants
+  in 2611 mutant-test pairs, all caught. Eleven mutants are new.
+- Slice 6e, reviewed, was merged into this branch on 2026-12-10 before its review, at commit
+  `ca7ca73`. With both, 1368 tests pass (107 for v1, 1261 for v2), and `tests/mutants.py` holds
+  1557 mutants in 2709 mutant-test pairs. The command above still opens 15 findings, and no
+  `POST-ENTRA-007` among them.
+
+A review on 2026-12-11 found no fault in slice 6g's code and six controls with no test.
+
+- The review wrote twelve mutations of its own in the code that the slice added or changed.
+  Five made a test fail, and the rule loader refused one. Six left every test green, and
+  each was a control with no test:
+  - The rule left out an application whose only mark is `kept membership`. The tests held
+    only `unjoined service principal` and `role definition not listed`.
+  - The rule left out an application whose only mark is `deeper than 5 levels`.
+  - The notes left out the mark `kept membership`.
+  - The rule left out a repository whose settings were partly not read, such as
+    `docs-site`, whose deploy keys the recorded GitHub export could not read.
+  - The notes took marks from the last hop of a rule only.
+  - The notes took marks without checking the type of the entity that the hop enters, so a
+    service principal's mark would read as the application's.
+
+  No shipped rule has a second hop or tests `roles_unread` on another type, so one test
+  runs two rules of its own. A test or a test case covers each control, and each fails
+  under the mutant that names it in `tests/mutants.py`.
+- The review also gave the slice inputs that its fixtures do not hold. An older Entra ID
+  snapshot after a newer one changed nothing, and so did the same snapshot twice. The
+  collector refused a truncated file, and the finding stayed open. A v2 file after the v3
+  one kept the finding open, with a note that the export did not read the credentials. An
+  owner list that the export could not read added its note to the finding. Hostile text in
+  the names of `deploy-bot`, its credentials and `ci-runner` forged no line in `findings`.
+- One case still reads as "holds no role", and it is older than this slice. When the export
+  cannot read the members of a group that holds a privileged role, and the model holds none
+  of them from an earlier read, the model does not know which principals are in the group.
+  An application whose own list is empty then opens neither rule. `POST-ENTRA-005` names
+  the group and says that who holds its role through it is not known. Whether the deploy
+  path should open too is a question for the user.
+- After the review, 1372 tests pass (107 for v1, 1265 for v2; 4 are new). `tests/mutants.py`
+  holds 1563 mutants in 2715 mutant-test pairs, all caught; 6 mutants are new. The command
+  block of this slice prints what it printed before the review.
+
 Slice 8a is the first of the slices that make the tool fit to run unattended on someone else's
 estate. It closes five faults that a review of the tool's own security found on 2026-12-10. Each
 one let a file or a feed record that the tool reads stop it, or make it read less than was there.

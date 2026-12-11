@@ -298,6 +298,8 @@ UNK_ENTRIES = (
     ('("entra_application", "federated_credentials"): None,', "entra_application.federated_credentials"),
     ('("entra_application", "github_trust"): None,', "entra_application.github_trust"),
     ('("entra_application", "github_trust_outside"): None,', "entra_application.github_trust_outside"),
+    # Slice 6e.
+    ('("entra_application", "github_trust_dead"): None,', "entra_application.github_trust_dead"),
 )
 
 
@@ -4618,7 +4620,7 @@ MUTANTS += [
     ("the issuer with a slash at its end not read as GitHub's", FED, 'ISSUERS = (ISSUER, ISSUER + "/")',
      "ISSUERS = (ISSUER,)", [ET(F_SLASH)]),
     ("a credential of another issuer not noted", FED,
-     '            notes.append(f"{label}: its issuer {_text(c[\'issuer\'])!r} is not the issuer of GitHub.com, so who it"\n'
+     '            notes.append(f"{label}: its issuer {_quoted(c[\'issuer\'])} is not the issuer of GitHub.com, so who it"\n'
      '                         " admits was not evaluated")\n', "", [ET(F_ISSUER, c) for c in F_ISSUERS]),
     ("another audience read as the audience", FED, F_AUDIENCE_TEST, "        if False:\n",
      [*(ET(F_AUD, c) for c in F_AUDS), ET(F_AUD_CLOSED)]),
@@ -4960,6 +4962,219 @@ MUTANTS += [
                                                                               "sorted(notes[eid] + scoped[eid])"),
      [ET(N_GROUP, "a-member-twice")]),
 ]
+
+# Slice 6g: a deploy path to an application whose privileged roles are not known opens PATH-ENTRA-003,
+# whose notes give the marks in its roles_unread (PATH_NOTE_ATTRS).
+PATHS = V2 + "paths.py"
+G_CASE = "test_a_deploy_path_to_an_application_whose_roles_are_not_known_opens_path_entra_003"
+G_ROLE_HELD = "test_an_application_that_holds_a_role_opens_path_entra_002_and_never_path_entra_003"
+G_NOT_LISTED = "test_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_003"
+G_MARKS = "test_path_entra_003_names_every_mark_of_the_application"
+G_GATE = "test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does"
+G_SAME = "test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice"
+G_GATE_LINE = 'edge_where = [{ attr = "gate", op = "ne", value = "closed" }]\n'
+G_WHERE = 'where = [{ attr = "privileged_roles", op = "empty" }, { attr = "roles_unread", op = "nonempty" }]\n'
+G_HOP = 'to = "entra_application"\n' + G_GATE_LINE + G_WHERE
+G_NOTE = '                    notes.update(prefix + str(item) for item in ent["attrs"].get(c["attr"]) or [])\n'
+MUTANTS += [
+    ("PATH-ENTRA-003 opens on a closed gate", V2 + "rules/paths.toml", G_HOP, 'to = "entra_application"\n' + G_WHERE,
+     [ET(G_GATE)]),
+    ("PATH-ENTRA-003 reads a gate that is not evaluated as closed (the loader refuses the rule)", V2 + "rules/paths.toml",
+     G_HOP, 'to = "entra_application"\nedge_where = [{ attr = "gate", op = "ne", value = "closed" },'
+     ' { attr = "gate", op = "ne", value = "not evaluated" }]\n' + G_WHERE, [ET(G_GATE)]),
+    ("PATH-ENTRA-003 opens on an application that holds a privileged role", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "roles_unread", op = "nonempty" }]\n',
+     [ET(G_CASE), ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("PATH-ENTRA-003 opens on an application whose list was read whole", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "privileged_roles", op = "empty" }]\n',
+     [ET(G_CASE), ET(G_NOT_LISTED)]),
+    ("PATH-ENTRA-003 as critical as PATH-ENTRA-002", V2 + "rules/paths.toml",
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "high"',
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "critical"', [ET(G_CASE)]),
+    ("op empty reads only null, not an empty list", RULES, '    if op == "empty":\n        return not value\n',
+     '    if op == "empty":\n        return value is None\n', [ET(G_NOT_LISTED)]),
+    ("a path finding does not name the marks in an application's roles_unread", SCHEMA,
+     '    ("entra_application", "roles_unread"): "the application\'s privileged roles are not known; roles_unread names ",\n',
+     "", [ET(G_CASE), ET(G_NOT_LISTED), ET(G_MARKS), ET(G_GATE)]),
+    ("the marks read from the entity a hop leaves, not the one it enters", PATHS,
+     "        for hop, n in zip(hops, nodes[1:]):\n", "        for hop, n in zip(hops, nodes):\n", [ET(G_CASE)]),
+    ("only the first mark named", PATHS, G_NOTE,
+     G_NOTE.replace('in ent["attrs"].get(c["attr"]) or [])', 'in (ent["attrs"].get(c["attr"]) or [])[:1])'),
+     [ET(G_MARKS)]),
+    ("the marks named on every path finding that enters an application", PATHS,
+     '            for c in hop.get("where", []):\n', '            for c in [*hop.get("where", []), {"attr": "roles_unread"}]:\n',
+     [ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("a hop's list attrs named as a posture finding names them", PATHS, "from .schema import PATH_NOTE_ATTRS, finding_id\n",
+     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id\n", [ET(G_SAME)]),
+]
+
+# Review of slice 6g: each other mark alone, a repository with a part not read, and the note table read on
+# every hop by the type the hop enters.
+G_EACH = "test_path_entra_003_opens_on_each_other_mark_alone_and_names_it"
+G_PARTLY = "test_path_entra_003_opens_from_a_repository_whose_settings_were_partly_not_read"
+G_ANY_HOP = "test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_its_type"
+G_START = 'start = "repository"\n\n[[rule.hops]]\nedge = "deploys_to"\ndir = "out"\n' + G_HOP
+MUTANTS += [
+    ("PATH-ENTRA-003 skips an application whose only mark is a kept membership", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["kept membership"] }]\n',
+     [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips an application whose only mark is a walk past five levels", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["deeper than 5 levels"] }]\n',
+     [ET(G_EACH, "deeper-than-5-levels")]),
+    ("the mark of a kept membership not named", PATHS, G_NOTE,
+     G_NOTE.replace('or [])', 'or [] if item != "kept membership")'), [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips a repository with a part the last snapshot could not read", V2 + "rules/paths.toml",
+     G_START, G_START.replace('start = "repository"\n', 'start = "repository"\nstart_where = [{ attr = "unread_parts",'
+                                                        ' op = "empty" }]\n'), [ET(G_PARTLY)]),
+    ("the note table read without the type of the entity the hop enters", PATHS,
+     'PATH_NOTE_ATTRS.get((ent["type"], c["attr"]))', 'PATH_NOTE_ATTRS.get(("entra_application", c["attr"]))',
+     [ET(G_ANY_HOP)]),
+    ("only the last hop of a rule read for notes", PATHS, "        for hop, n in zip(hops, nodes[1:]):\n",
+     "        for hop, n in zip(hops[-1:], nodes[-1:]):\n", [ET(G_ANY_HOP)]),
+]
+
+
+# --- slice 6e: a federated credential that no token of its repository can match --------------------
+
+DC_DEAD = "test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge"
+DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE = (
+    "the-name-form-for-a-repository-that-uses-the-id-form", "the-id-form-for-a-repository-that-uses-the-name-form",
+    "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-in-another-letter-case-for-the-id-form")
+DC_ID_CASE = "the-id-form-in-another-letter-case-for-the-name-form"
+DC_DEADS = (DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE, DC_ID_CASE)
+DC_FIXTURE = "test_the_fixtures_hold_no_dead_credential"
+DC_NOT = "test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing"
+DC_NOTS = ("a-branch-name-that-git-refuses", "a-name-that-only-starts-with-the-repositorys",
+          "a-repository-the-model-does-not-hold", "a-subject-that-is-not-in-the-default-form", "an-enterprises-issuer",
+          "another-issuer", "no-subject", "the-repositorys-own-form-in-another-letter-case",
+          "the-id-form-of-another-owner-with-the-same-name")
+DC_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row"
+DC_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
+DC_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
+DC_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot"
+DC_GOES = "test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
+DC_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
+DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
+DC_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
+DC_READS = "            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):\n"
+DC_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DC_ID_MATCH = '    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None\n'
+# The review of slice 6e.
+DC_CAPS = "test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does"
+DC_ESCAPE = "test_a_dead_credential_keeps_the_words_after_names_that_escape_long"
+DC_NOTE_ESCAPE = "test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_long"
+DC_NOTE_CASES = ("another-issuer", "other-audiences")
+DC_SLASH = "test_a_dead_credential_of_githubs_issuer_with_a_slash_at_its_end_is_listed"
+DC_TWO = "test_an_application_with_two_dead_credentials_lists_both_and_its_finding_names_both"
+
+MUTANTS += [
+    # federation.py: which credentials are listed.
+    ("no dead credential is listed", FED, "    return sorted(out)\n\n\ndef outside(", "    return []\n\n\ndef outside(",
+     [*(ET(DC_DEAD, c) for c in DC_DEADS), *(ET(DC_NOT, c) for c in DC_NOTS), ET(DC_UNREAD), ET(DC_NEVER), ET(DC_RESOLVE),
+      ET(DC_OLD), ET(DC_HOSTILE), ET(DC_README), ET(DC_GOES)]),
+    ("a credential is listed for a repository it does not name", FED,
+     "            if segment is None:\n                continue\n",
+     '            if segment is None:\n                segment = (value, "name")\n',
+     [ET(DC_NOT, "a-repository-the-model-does-not-hold"), ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys"),
+      ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name"), ET(DC_FIXTURE)]),
+    ("a name that only starts with a repository's is read as its name", FED,
+     'subject.lower().startswith(head.lower() + ":")', "subject.lower().startswith(head.lower())",
+     [ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys")]),
+    ("a credential with no subject is checked", FED, DC_ISSUER_TEST, '        if c["issuer"] not in ISSUERS:\n',
+     [ET(DC_NOT, "no-subject")]),
+    ("a credential of another issuer is checked", FED, DC_ISSUER_TEST, "        if not isinstance(value, str):\n",
+     [ET(DC_NOT, "another-issuer"), ET(DC_NOT, "an-enterprises-issuer")]),
+    ("a credential of an enterprise's issuer is checked", FED, DC_ISSUER_TEST,
+     '        if (c["issuer"] not in ISSUERS and not ENTERPRISE.fullmatch(c["issuer"])) or not isinstance(value, str):\n',
+     [ET(DC_NOT, "an-enterprises-issuer")]),
+    ("a subject that is not in the default form is checked", FED,
+     "        subject = oidc.Subject(\"StringEquals\", value)\n        if oidc.custom_form(subject):\n            continue\n",
+     "        subject = oidc.Subject(\"StringEquals\", value)\n",
+     [ET(DC_NOT, "a-subject-that-is-not-in-the-default-form")]),
+    ("a subject in the repository's form in another letter case is listed", FED, DC_READS,
+     "            if oidc.after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
+    ("a subject that admits nothing for another reason is listed", FED, DC_READS,
+     '            if oidc.admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
+    ("a subject in the ID form names no repository", FED, DC_ID_MATCH + "    if m:\n", DC_ID_MATCH + "    if m and False:\n",
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
+    ("a subject in the ID form is said to be in the name form", FED, 'return (subject[:m.end() - 1], "ID") if',
+     'return (subject[:m.end() - 1], "name") if',
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
+    ("a repository's name is matched in its own letter case only", FED,
+     'return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None',
+     'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(DC_DEAD, DC_CASE)]),
+    ("the form a repository uses is named as the other one", FED,
+     'uses = "ID" if a["oidc_immutable_subject"] is True else "name"',
+     'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(DC_DEAD, c) for c in DC_DEADS]),
+    ("the name of a dead credential is not cut", FED,
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
+     "out.add(f\"federated credential {c['name']!r} names", [ET(DC_HOSTILE)]),
+    # federation.py: when the list is not known.
+    ("credentials that were not read list no dead one", FED,
+     "    if credentials is None:\n        return None\n    out = set()", "    if credentials is None:\n        return []\n    out = set()",
+     [ET(DC_NEVER), ET(DC_GOES)]),
+    ("dead credentials read with no GitHub state", FED, "        if not accounts:\n            return None\n", "",
+     [ET(DC_NEVER), ET(DC_README), T(f"{UNK_CASE}[entra_application.github_trust_dead]", UNK)]),
+    ("an application with no credential that could be dead reads as not known with no GitHub state", FED,
+     "    out = set()\n    for c in credentials:\n        value = c.get(\"subject\")",
+     "    out = set()\n    if not accounts:\n        return None\n    for c in credentials:\n        value = c.get(\"subject\")",
+     [ET(DC_NEVER)]),
+    ("a repository whose subject form was not read reads as one that admits the credential", FED,
+     "            if not oidc.form_known(a):\n                return None\n", "", [ET(DC_UNREAD), ET(DC_GOES)]),
+    ("a dead credential beside one whose repository's form was not read is listed", FED,
+     "            if not oidc.form_known(a):\n                return None\n",
+     "            if not oidc.form_known(a):\n                continue\n", [ET(DC_UNREAD)]),
+    # The pipeline, the schema and the rule.
+    ("which credentials are dead is not written", PL, '            linked["github_trust_dead"] = dead\n', "",
+     [ET(DC_OLD), ET(DC_FIXTURE)]),
+    ("which credentials are dead is written as none", PL, '            linked["github_trust_dead"] = dead\n',
+     '            linked["github_trust_dead"] = []\n', [ET(DC_RESOLVE), ET(DC_NEVER), ET(DC_UNREAD)]),
+    ("a filter on dead credentials does not rest on GitHub", SCHEMA,
+     '    ("entra_application", "github_trust_dead"): ("github.state",),\n', "", [ET(DC_NEVER)]),
+    ("a finding does not say which credential is dead", SCHEMA, '    ("entra_application", "github_trust_dead"): "its ",\n',
+     "", [ET(DC_DEAD, c) for c in DC_DEADS]),
+    ("POST-ENTRA-007 fires on an application with no dead credential", V2 + "rules/posture.toml",
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "nonempty" }]',
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "empty" }]',
+     [ET(DC_FIXTURE), ET(DC_RESOLVE), ET(DC_README), *(ET(DC_DEAD, c) for c in DC_DEADS)]),
+    ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", DC_RULE,
+     'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(DC_DEAD, c) for c in DC_DEADS]),
+    # The review of slice 6e.
+    ("the leading repo: of the ID form read in lower case only", FED, DC_ID_MATCH,
+     "    m = oidc.ID_SEGMENT.match(subject)\n", [ET(DC_CAPS)]),
+    ("the owner and the name of the ID form read in their own letter case only", FED,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'f"{m.group(1)}/{m.group(3)}" == name',
+     [ET(DC_DEAD, DC_ID_CASE)]),
+    ("the ID form read by the repository's name alone, not its owner", FED,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'm.group(3).lower() == name.lower().partition("/")[2]',
+     [ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name")]),
+    ("the issuer with a slash at its end not read by the check", FED, DC_ISSUER_TEST,
+     '        if c["issuer"] != ISSUER or not isinstance(value, str):\n', [ET(DC_SLASH)]),
+    ("only the first dead credential of an application listed", FED, '            out.add(f"federated credential',
+     '            if out:\n                continue\n            out.add(f"federated credential', [ET(DC_TWO)]),
+    ("a quoted value cut before repr only", FED, "    return repr(_text(value, limit))[:limit + 2]\n",
+     "    return repr(_text(value, limit))\n", [ET(DC_ESCAPE), *(ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES)]),
+    ("a dead credential's name cut before repr only", FED,
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
+     "out.add(f\"federated credential {_text(c['name'], NAME_LIMIT)!r} names", [ET(DC_ESCAPE)]),
+    ("a dead credential's name cut at 200 characters, not Entra ID's 120", FED,
+     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
+     "out.add(f\"federated credential {_quoted(c['name'])} names", [ET(DC_ESCAPE)]),
+    ("a dead credential's subject cut before repr only", FED, 'f" {_quoted(segment[0])}, in the',
+     'f" {_text(segment[0])!r}, in the', [ET(DC_ESCAPE)]),
+    ("the subject form a dead credential's repository uses cut before repr only", FED,
+     "f\" {_quoted(a['oidc_subject_prefix'])}, in the", "f\" {_text(a['oidc_subject_prefix'])!r}, in the", [ET(DC_ESCAPE)]),
+    ("a federated credential's name cut before repr only, in a note", FED,
+     "        label = f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"\n",
+     "        label = f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"\n",
+     [ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES]),
+    ("a federated credential's issuer cut before repr only, in a note", FED, "its issuer {_quoted(c['issuer'])} is not",
+     "its issuer {_text(c['issuer'])!r} is not", [ET(DC_NOTE_ESCAPE, "another-issuer")]),
+    ("a federated credential's audiences cut before repr only, in a note", FED,
+     "its audiences {_quoted(', '.join(c['audiences']))} are not", "its audiences {_text(', '.join(c['audiences']))!r} are not",
+     [ET(DC_NOTE_ESCAPE, "other-audiences")]),
+]
+
 
 # --- slice 8a: hostile and broken input ----------------------------------------------------------
 # A wildcard pattern matched in bounded steps, a Resource with a wildcard before the bucket name,
