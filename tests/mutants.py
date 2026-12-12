@@ -665,10 +665,10 @@ MUTANTS = [
     ("access keys not named as unread", AWS,
      "    if users:\n        out.append(", "    if False:\n        out.append(", [T("test_source_line_names_what_the_model_does_not_read[access-keys]", USERS)]),
     ("source line drops the unread list", V2 + "render.py",
-     "        if unread:\n            lines[-1] =", "        if False:\n            lines[-1] =",
+     "        if unread:\n            parts.append(", "        if False:\n            parts.append(",
      [T("test_source_line_names_what_the_model_does_not_read[access-keys]", USERS), T("test_source_line_names_what_the_model_does_not_read[no-user-list]", USERS), T("test_source_line_names_what_the_model_does_not_read[other-list]", USERS)]),
     ("source line names unread parts when there are none", V2 + "render.py",
-     "        if unread:\n            lines[-1] =", "        if True:\n            lines[-1] =",
+     "        if unread:\n            parts.append(", "        if True:\n            parts.append(",
      [T("test_source_line_names_what_the_model_does_not_read[nothing-unread]", USERS)]),
     ("user written under another source, so a later snapshot never sweeps it", AWS,
      '        if store.upsert_entity(uid, "iam_user", attrs, {"tags": _tags(u.get("Tags"))}, SOURCE, at):',
@@ -5520,8 +5520,8 @@ MUTANTS += [
      '        if later_than_now(health["last_success"], now):\n            return True',
      '        if later_than_now(fact["last_seen"], now):\n            return True', [BT(TB_KEPT)]),
     ("ingest --help does not name the refusal of a snapshot dated later than now", CLI,
-     '" snapshot was refused; a snapshot dated later than now is refused with exit status 2 and"\n'
-     '                " changes nothing")', '" snapshot was refused")', [BT(TB_HELP)]),
+     '" and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"\n'
+     '                " nothing")', '" and 4 before 3")', [BT(TB_HELP)]),
     ("a failed source whose last snapshot is dated later than now reads NOT CURRENT", REN,
      '    elif s["status"] != "ok":\n        return (f"source {name}: FAILED',
      '    elif s["status"] != "ok" and not later_than_now(s["last_success"] or "", now):\n'
@@ -5543,7 +5543,7 @@ def ES(name, *cases):
     return [f"{EST}::{name}[{c}]" for c in cases] or [f"{EST}::{name}"]
 
 
-ES_REFUSED = "test_newer_snapshot_of_another_estate_is_refused_with_exit_3_and_changes_nothing"
+ES_REFUSED = "test_newer_snapshot_of_another_estate_is_refused_with_exit_4_and_changes_nothing"
 ES_UNREAD = "test_snapshot_of_another_estate_is_refused_before_its_files_are_read"
 ES_CASE = "test_owner_or_tenant_in_another_letter_case_is_the_same_estate"
 ES_UNNAMED = "test_snapshot_that_names_no_estate_is_applied_with_a_line_that_it_was_not_checked"
@@ -5589,7 +5589,8 @@ MUTANTS += [
      "same = identity.lower() == held.lower() if", "same = identity == held.lower() if",
      ES(ES_CASE, "github-owner", "entra-tenant")),
     ("the estate is added after the full stop of a source line that ends in one", V2 + "render.py",
-     'lines[-1] = lines[-1].rstrip(".") + f"; holds', 'lines[-1] = lines[-1] + f"; holds', ES(ES_UNREAD)),
+     'lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts)', 'lines[-1] = lines[-1] + "; " + "; ".join(parts)',
+     ES(ES_UNREAD)),
     ("an older snapshot of another estate is read and journalled as older", PL, ES_SKIP,
      ES_SKIP.replace("for e in estate}]", "for e in estate}\n                   or at < ((self.store.source(name)"
                                           " or {}).get(\"last_success\") or \"\")]"),
@@ -5608,7 +5609,8 @@ MUTANTS += [
     ("ingest does not print the line of a snapshot that was not checked", CLI,
      '            print(f"note: {name}: {line}")\n', "            pass\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
     ("an account_id that is not text is taken as the estate", CLI,
-     "{source: named if isinstance(named, str) else None}", "{source: named}", ES(ES_UNNAMED, "aws-account-id-not-text")),
+     "    return named if isinstance(named, str) else None\n", "    return named\n",
+     ES(ES_UNNAMED, "aws-account-id-not-text")),
     ("the model never takes an estate", PL, ES_SET, "            if False:\n",
      ES(ES_REFUSED, *ES_KINDS) + ES(ES_NEXT)),
     ("a later snapshot replaces the estate the model holds with its own spelling", PL, ES_SET,
@@ -5625,7 +5627,7 @@ MUTANTS += [
     ("the estate the model holds is not escaped or cut in the line of a snapshot not checked", PL,
      'this database holds, {term(held, ESTATE_LIMIT)}"', 'this database holds, {held}"', ES(ES_HELD)),
     ("the estate the model holds is not escaped or cut in its source line", V2 + "render.py",
-     "{safe(estate, ESTATE_LIMIT)}.", "{estate}.", ES(ES_HELD)),
+     '{safe(estate, ESTATE_LIMIT)}")', '{estate}")', ES(ES_HELD)),
     ("an estate's name is shown up to 5000 characters", SCHEMA, "ESTATE_LIMIT = 100\n", "ESTATE_LIMIT = 5000\n",
      ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD)),
     ("the source line never names the estate the model holds", V2 + "render.py", ES_SHOWN, "        if False:\n",
@@ -5638,6 +5640,77 @@ MUTANTS += [
      ES_MORE + '        if changes["refused"]:\n            break\n', ES(ES_TWO)),
 ]
 
+# The review of slice 8c: an export of another estate whose files do not match its manifest, the
+# exit status of a refusal for the estate, a refusal line with names that are not printable, and
+# a held name that ends in full stops.
+ES_BROKEN = "test_export_of_another_estate_whose_files_do_not_match_its_manifest_is_refused_for_its_estate"
+ES_BROKEN_CASES = ("file-missing", "file-changed", "time-not-valid")
+ES_EXIT = "test_refusal_for_the_estate_exits_4_before_an_older_snapshot_and_2_before_it"
+ES_PRINTABLE = "test_refusal_names_both_estates_and_its_advice_when_no_character_of_either_name_is_printable"
+ES_DOTS = "test_held_estate_whose_name_ends_in_full_stops_keeps_them_on_its_source_line"
+ES_INGEST_HELP = "test_ingest_help_names_every_code_ingest_exits_with"
+ES_BROKEN_REFUSED = '            if reason is not None:\n                refused.append((source, "estate", reason))\n'
+ES_HEADER = '        raise CollectorError(f"{what}: {MANIFEST[kind]} is not a {FORMAT} {kind} manifest")\n'
+ES_PARTS = ('        parts = []\n        estate = store.setting(f"identity:{name}")\n        if estate is not None:\n'
+            '            parts.append(f"holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}")\n'
+            '        unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []\n'
+            '        if unread:\n            parts.append(f"not evaluated: {_list(unread)}")\n        if parts:\n'
+            '            lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts) + "."\n')
+ES_PARTS_BEFORE = ('        estate = store.setting(f"identity:{name}")\n        if estate is not None:\n'
+                   '            lines[-1] = lines[-1].rstrip(".") + f"; holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}."\n'
+                   '        unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []\n'
+                   '        if unread:\n'
+                   '            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."\n')
+ES_HELP_4 = '" snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"'
+ES_HELP_ORDER = '" cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"'
+MUTANTS += [
+    ("an export whose manifest names another estate, and whose files do not match it, fails the source held",
+     MANIFESTS, "        exc.manifest = m\n", "        pass\n", ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("ingest marks a source failed though the manifest of its broken export names another estate", CLI,
+     ES_BROKEN_REFUSED, ES_BROKEN_REFUSED.replace("if reason is not None:", "if False:"),
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a broken export is refused for its estate whatever estate it names", CLI, ES_BROKEN_REFUSED,
+     ES_BROKEN_REFUSED.replace("if reason is not None:",
+                               'if reason is not None or getattr(exc, "manifest", None) is not None:'),
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a manifest that is not one of its kind names the estate its export is held to", MANIFESTS, ES_HEADER,
+     ES_HEADER.replace("        raise CollectorError(", "        exc = CollectorError(")
+     + "        exc.manifest = m if isinstance(m, dict) else {}\n        raise exc\n",
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a refusal for the estate exits 3", CLI, "        return ESTATE_EXIT\n", "        return 3\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_EXIT)),
+    ("a refusal of an older snapshot in the same run comes before one for the estate", CLI,
+     '    if not noted and any(verdict == "estate" for _, verdict, _ in refused):',
+     '    if not noted and refused and all(verdict == "estate" for _, verdict, _ in refused):', ES(ES_EXIT)),
+    ("a refusal for the estate comes before a source that is not current", CLI,
+     '    if not noted and any(verdict == "estate"', '    if any(verdict == "estate"', ES(ES_EXIT)),
+    ("ingest cuts a refusal's reason at 500 characters", CLI, "{term(reason, REFUSAL_LIMIT)}", "{term(reason)}",
+     ES(ES_PRINTABLE)),
+    ("ingest prints a refusal's reason up to 500 characters", CLI, "REFUSAL_LIMIT = 2000\n", "REFUSAL_LIMIT = 500\n",
+     ES(ES_PRINTABLE)),
+    ("the estate and the unread list each go on the line after its last full stop is taken off", V2 + "render.py",
+     ES_PARTS, ES_PARTS_BEFORE, ES(ES_DOTS)),
+    ("ingest's help gives no exit status 4", CLI, ES_HELP_4, ES_HELP_4.replace(", 4 a snapshot", ", a snapshot"),
+     [T(ES_INGEST_HELP, SOURCES)]),
+    ("ingest's help does not say which of 2, 4 and 3 comes first", CLI, ES_HELP_ORDER,
+     ES_HELP_ORDER.replace(" 2 comes before 4,", ""), [T(ES_INGEST_HELP, SOURCES)]),
+]
+
+MUTANTS += [
+    ("a cluster or an account compared with the spaces at its ends taken off", PL,
+     "else identity == held", "else identity.strip() == held.strip()",
+     ES(ES_CASE, "k8s-cluster-with-a-space-is-not")),
+    ("an owner or a tenant compared with the spaces at its ends taken off", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().strip() == held.lower().strip() if",
+     ES(ES_CASE, "github-owner-with-a-space-is-not")),
+    ("an owner or a tenant that begins with the one held is the same", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().startswith(held.lower()) if",
+     ES(ES_CASE, "github-owner-that-begins-with-the-one-held-is-not")),
+    ("no estate is held, and no snapshot noted as not checked, when another collector of the call fails", PL,
+     'changes["unchecked"] = self._hold_estates(changes["applied"], identities)',
+     'changes["unchecked"] = [] if errors else self._hold_estates(changes["applied"], identities)',
+     ES("test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fails")),
+]
 
 # Slice 8d: what a scheduler reads from the exit status and the files of each verb.
 XC = "tests/test_v2_exit_codes.py"
