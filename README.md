@@ -3183,7 +3183,8 @@ that said more than the code, and five controls with no test. It fixed all of th
 
 Slice 8i makes the project a package that installs. A review of readiness found that a built
 package did not hold the rule files, so an installed copy found nothing, and that every install
-pulled in the `anthropic` package, which only two verbs use.
+pulled in the `anthropic` package, which only three verbs use: `review` of version 1, and `ask`
+and `explain`.
 
 - **One version.** `pyproject.toml` reads its version from `schema.TOOL_VERSION`, the constant
   that slice 8f writes in each journal row. `codeguardian --version` prints it. A test fails
@@ -3193,13 +3194,17 @@ pulled in the `anthropic` package, which only two verbs use.
 - **`anthropic` is an optional extra.** `ingest`, `findings`, `prune` and the exports run
   without it. `ask` and `explain` with the Anthropic provider then say that the package is
   not installed and name the extra to install, `codeguardian[anthropic]`, and write no
-  traceback. The pin is the one in the lock file.
+  traceback. The pin is the one in the lock file. `review`, whose default provider is the
+  Anthropic one, stops with Python's error for the missing module and exit status 1: its
+  files are frozen, so it cannot give the same hint. Install the extra for it, or pass it
+  `--provider ollama`.
 - **`bench` checks its fixture files first.** An installed copy has none, so `bench` names the
   files it lacks, exits 2, and creates no database. `--fixtures DIR` points it at a copy.
 - **A CI job builds and installs the package.** It downloads the build backend named in the
   new `requirements-build.lock`, checked against its hash, and builds the wheel with no index.
-  It installs the wheel in a new venv outside the repository, without `anthropic`, and runs
-  `--version`, `ingest` and `findings` there on a fixture until a known finding ID appears. The
+  It installs the wheel in a new venv outside the repository, without `anthropic`, runs
+  `--version`, `ingest` and `findings` there on a fixture, and checks that the output holds a
+  known finding's ID. The
   test that does this is skipped where no build backend has been downloaded, as on the laptop
   this was written on: the job in CI is its first run.
 - The freeze on the reviewer's files was lifted by the user for two of them only. In
@@ -3207,7 +3212,27 @@ pulled in the `anthropic` package, which only two verbs use.
   changed. The top-level `cli.py` gained two lines, for `--version`. `codeguardian-export` is
   a new command name for `python -m codeguardian.export`.
 
-Measured at commit `b5814c7` on the `v2/packaging` branch, on an Apple M-series laptop (macOS,
+To build the wheel and install it as the CI job does, with the build backend checked against
+its hash and no package index:
+
+```sh
+D=$(mktemp -d)
+.venv/bin/pip download --quiet --require-hashes --no-deps --no-binary :all: \
+  -r requirements-build.lock -d $D/wheelhouse
+.venv/bin/pip wheel --quiet --no-deps --no-index --find-links $D/wheelhouse -w $D/dist .
+python3.12 -m venv $D/venv
+env -u PYTHONPATH $D/venv/bin/pip install --quiet --no-deps --no-index \
+  $D/dist/codeguardian-0.1.0-py3-none-any.whl
+cd $D && env -u PYTHONPATH venv/bin/codeguardian --version; cd - > /dev/null
+```
+
+The last line prints `codeguardian 0.1.0`, from the installed copy. `env -u PYTHONPATH` keeps
+the source tree out of the new venv's sight: with `PYTHONPATH=src`, as the first block of this
+section sets it, pip takes the package as installed already and installs nothing. To install
+the extra as well, add `[anthropic]` after the wheel's file name and leave out `--no-deps
+--no-index`, so that pip can fetch `anthropic`.
+
+Measured at commit `574e86a` on the `v2/packaging` branch, on an Apple M-series laptop (macOS,
 Python 3.12.14). The "before" figures are from the `v2/journal-size` branch, which this branch
 is built on.
 
@@ -3226,6 +3251,36 @@ is built on.
   into `pyproject.toml` instead. With the merges, 1675 tests pass and 1 is skipped (107 for
   v1, 1568 for v2), and `tests/mutants.py` holds 2026 mutants in 3681 mutant-test pairs.
   Before, on the reviewed head of slice 8g: 1667 tests, 2002 mutants, 3656 pairs.
+
+A review on 2026-12-12 found no fault in the slice's code. It found three faults in this part
+and four controls with no test, and it fixed all of them.
+
+- This part said that only two verbs use `anthropic`. The `review` verb of version 1 uses it
+  too, by default. Without the extra, `review` stops with Python's error for the missing
+  module and exit status 1. The bullet on the extra now says so. The files of `review` are
+  frozen, so the review did not change it.
+- This part named commit `b5814c7` for its figures. The repository holds no such commit. The
+  review counted the figures again at `574e86a`, the build's last commit, and they hold.
+- This part gave no command to build or install the package. It now gives one, and the
+  review ran it.
+- The review made eleven small changes to the slice's code, each of which a test should
+  catch. Four made a test fail. Three need no test. Two widen what reads as a missing
+  `anthropic` to an import error that names the package, or a module missing inside it: only
+  a broken install of `anthropic` gives either, and the hint's fix, to install the extra, also
+  mends that. One rewords the hint for a provider that never needs it. Four left every test
+  green: `bench` printed the `--fixtures` path without escaping it, took a directory in the
+  place of a fixture file for the file, and made its temporary directory before it checked
+  the fixture; and `--version` printed a fixed string. The tests now catch each of the four.
+- The test that builds the wheel also ran in the review's sandbox, with the build backend
+  from `requirements-build.lock`. Six changes to what it checks each made it fail: no
+  package data, `anthropic` as a dependency of every install, the bare import error in place
+  of the hint, no `codeguardian-export` command, a version written in `pyproject.toml`, and
+  `bench` with no check of its fixture.
+- At commit `9800223` (x86_64, Linux, Python 3.13), 1675 tests pass and 1 is skipped (107
+  for v1, 1568 for v2). Two tests check more than before. `tests/mutants.py` holds 2030
+  mutants in 3685 mutant-test pairs; 4 mutants are new. The build block above is new. Every
+  other command in this README prints what it printed before this slice, except the
+  benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
