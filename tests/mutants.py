@@ -7234,6 +7234,49 @@ MUTANTS += [
      [DT(DOC_PACKAGE)]),
 ]
 
+# The review of slice 8j: the guide's backup command, the verbs a --now that is not a time stops
+# with a traceback, the meaning of each status, the time bounds, three cases of the schedule
+# script, and the README's count and status.
+DOC_MEANINGS = "test_the_guide_gives_each_status_the_meaning_its_help_gives"
+DOC_BOUNDS = "test_the_guides_time_bounds_are_the_codes"
+DOC_BACKUP = "test_the_guides_backup_command_copies_the_model_and_creates_none"
+DOC_NOW = "test_the_guide_names_each_verb_that_a_now_not_a_time_stops_with_a_traceback"
+DOC_BACKUP_NEW = ("python3 -c \"import pathlib, sqlite3, sys; src = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute()"
+                  ".as_uri() + '?mode=rw', uri=True); src.backup(sqlite3.connect(sys.argv[2]))\" model.db backup.db")
+DOC_BACKUP_OLD = ("python3 -c \"import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))\""
+                  " model.db backup.db")
+DOC_REACH = "| `codeguardian reach` | 1 | denied |\n| `codeguardian reach` | 2 | not evaluated |\n"
+DOC_INGEST_3 = "| `codeguardian ingest` | 3 | a snapshot was refused, such as one older than the last one applied |\n"
+DOC_INGEST_4 = ("| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this"
+                " database holds |\n")
+
+MUTANTS += [
+    ("the guide's backup command creates the model it is to copy", GUIDE, DOC_BACKUP_NEW, DOC_BACKUP_OLD,
+     [DT(DOC_BACKUP)]),
+    ("the known limits leave plan and explain out of the verbs a bad --now stops", GUIDE,
+     "`incidents`,\n  `plan`, `explain` and `ask` with a Python traceback", "`incidents` and\n  `ask` with a Python traceback",
+     [DT(DOC_NOW)]),
+    ("the guide swaps the meanings of reach's 1 and 2", GUIDE, DOC_REACH,
+     "| `codeguardian reach` | 1 | not evaluated |\n| `codeguardian reach` | 2 | denied |\n", [DT(DOC_MEANINGS)]),
+    ("the guide gives ingest's 4 the meaning of its 3", GUIDE, DOC_INGEST_4,
+     DOC_INGEST_3.replace("| 3 |", "| 4 |"), [DT(DOC_MEANINGS)]),
+    ("reach's help gives 1 and 2 the other meaning", CLI, '"exit status: 0 allowed, 1 denied, 2 not evaluated, 3 no',
+     '"exit status: 0 allowed, 1 not evaluated, 2 denied, 3 no', [DT(DOC_MEANINGS)]),
+    ("the guide gives the margin for a later time as 60 minutes", GUIDE, "  10 minutes later than the clock is refused",
+     "  60 minutes later than the clock is refused", [DT(DOC_BOUNDS)]),
+    ("the margin for a later time changes and the guide does not", SCHEMA, "FUTURE_MARGIN_SECONDS = 600\n",
+     "FUTURE_MARGIN_SECONDS = 1200\n", [DT(DOC_BOUNDS)]),
+    ("the schedule script without its umask", GUIDE, "umask 077\nfail=0\n", "fail=0\n",
+     [DT(DOC_SCHEDULE, "all-read")]),
+    ("the schedule's check never finds a source that is not current", GUIDE, DOC_CHECK, "late = []",
+     [DT(DOC_SCHEDULE, "a-source-goes-stale")]),
+    ("an ingest that the schedule ran and that failed does not fail the run", GUIDE,
+     '    *) fail=1; echo "ingest: see $OUT/ingest.json" >&2 ;;', '    *) echo "ingest: see $OUT/ingest.json" >&2 ;;',
+     [DT(DOC_SCHEDULE, "ingest-refuses-an-older-export")]),
+    ("the README gives the first command another count", "README.md", "The first command opens 4 findings",
+     "The first command opens 3 findings", [DT(DOC_README)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

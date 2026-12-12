@@ -256,9 +256,9 @@ Measured on the recorded fixtures, on the first real snapshots, and in the revie
 - Hand-written fixtures miss what real data holds. On the first real Entra ID tenant, the Graph
   v1.0 member list of a group left out every service principal. The export now reads them with a
   second call.
-- A builder's tests hold only the controls the builder thought of. Each of the twelve slices of
-  stage 8 was reviewed by a session with no memory of its build. Every review found at least one
-  control that no test held, by changing the code and running the tests, and eight of the twelve
-  also found a fault in the code.
+- A builder's tests hold only the controls the builder thought of. A second reader who had not
+  built the slice reviewed each of the thirteen slices of stage 8. Every review found at least
+  one control that no test held, by changing the code or a document and running the tests, and
+  eight of the thirteen also found a fault in the code.
 
 The [build diary](docs/build-diary.md) ends with the full list.

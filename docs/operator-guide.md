@@ -39,8 +39,8 @@ the estate: `plan` prints commands for a person to review, and nothing runs them
   [Least privilege](#least-privilege): `aws` for AWS, `kubectl` for Kubernetes and Falco, `gh`
   for GitHub, `az` for Entra ID.
 - A directory that only the account which runs the tool can read. Exports and the model hold
-  real account IDs, names, pod specs and, from Falco, command lines. The tool creates each file
-  with mode 0600 and each export directory with mode 0700.
+  real account IDs, names, pod specs and, from Falco, command lines. The tool creates the
+  model and each file of an export with mode 0600, and each export directory with mode 0700.
 - `git`, if the export directory is inside a git work tree: the export then refuses the
   directory unless `git check-ignore` says that git ignores it.
 
@@ -360,8 +360,8 @@ This script runs the AWS and Kubernetes exports, ingests what they wrote, and ch
 sources it exports. It exits 0 when both exports were ingested and both sources are current, 4
 when an export is of another estate than the database holds, and 1 for anything else that a
 person must look at. It writes the two JSON documents beside the exports for that person. Put it on the
-`PATH` of the account that runs the tool, as `codeguardian-hourly`, and change the names at its
-top.
+`PATH` of the account that runs the tool, as `codeguardian-hourly`, make it executable, and change
+the names at its top.
 
 ```sh
 #!/bin/sh
@@ -427,9 +427,11 @@ even while another command reads the file:
 
 ```
 umask 077
-python3 -c "import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))" model.db backup.db
+python3 -c "import pathlib, sqlite3, sys; src = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute().as_uri() + '?mode=rw', uri=True); src.backup(sqlite3.connect(sys.argv[2]))" model.db backup.db
 ```
 
+- The command opens the model as it is and never creates one. If no file is at the path it is
+  given, it stops with an error and exit status 1, and it writes no file.
 - The copy holds the same data as the exports. Keep it with mode 0600, as the tool keeps the
   model.
 - To restore, put the copy in place of the model while no command runs. The file records the
@@ -451,9 +453,10 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - The AWS export has run on one throwaway account, the GitHub export on one account and the
   Entra ID export on one test tenant. The Kubernetes and Falco exports have not run on a real
   cluster.
-- The IAM resolver reads Allow statements and wildcards only. Anything else (conditions, Deny,
-  `NotAction`, permissions boundaries, SCPs, bucket policies) is listed as not evaluated. The
-  export does not hold access keys, and the source line says so.
+- The IAM resolver reads Allow statements and wildcards. It lists conditions, Deny, `NotAction`,
+  `NotResource` and permissions boundaries as not evaluated, and says that SCPs and bucket
+  policies are not in the data. The export does not hold access keys, and the source line says
+  so.
 - GitHub: the export does not read the bypass lists of rulesets and branch protection, the
   secrets of an organisation or an environment, the organisation's OIDC subject template, the
   branch patterns and reviewers of environments, or the protection of branches other than the
@@ -467,8 +470,9 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.
-- A `--now` that is not an RFC 3339 time ends `findings`, `ingest`, `watch`, `incidents` and
-  `ask` with a Python traceback and exit status 1. `prune` refuses it in one line.
+- A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
+  `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
+  answer), and `prune` refuses it in one line.
 - `ask` sends the question and the model's schema, but no data of the estate, to its provider.
   Its default provider is the Claude API. `explain` has no default: name its provider with
   `--provider`, and it says on stderr what it sends and to which host before it sends it.
