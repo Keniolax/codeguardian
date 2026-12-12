@@ -3021,6 +3021,12 @@ branch, which this branch is built on.
   `tests/mutants.py` holds 1843 mutants in 3393 mutant-test pairs; 35 mutants are new, in 66
   pairs. Before: 1549 tests, 1808 mutants, 3327 pairs. CI runs the whole mutation run on
   Linux. A test holds the rule against a wider reading of 1,500 random Resources.
+- The reviewed heads of slices 8b, 8c, 8d, 8e, 8f and 8k were merged into this branch on
+  2026-12-12 before its review, at commits `41b850e`, `917e030`, `b1a510e`, `7864e9e`,
+  `667cc63` and `612c811`. The third of them brought `main` with slices 8l and 6h. Since slice
+  6h, a path finding names the role before each line it takes from it, so one test of this
+  slice now expects the role's name before its line. With the merges, 1631 tests pass (107
+  for v1, 1524 for v2), and `tests/mutants.py` holds 1941 mutants in 3567 mutant-test pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`

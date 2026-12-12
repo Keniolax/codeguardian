@@ -287,9 +287,11 @@ def test_marked_resource_marks_each_role_and_user_that_holds_it_and_opens_the_fi
     assert line(resource, "inline:web-read") in found[ROLE]["notes"]
     # The edges are those of the written-out form: the grant to the bucket named is still read.
     assert all(scopes(store, u) == {WEB: ["objects"]} for u in USERS + ("plain",))
-    # A role's marks go on each path finding that passes it, as every other mark of a role does.
+    # A role's marks go on each path finding that passes it, as every other mark of a role does,
+    # each named by the role first (slice 6h, merged before this slice's review).
     path, = store.findings(status="open", rule_id="PATH-AI-001")
-    assert ROLE in path["path"] and line(resource, "inline:web-read") in path["notes"]
+    named = '"sentinel-agent" (arn:aws:iam::111122223333:role/sentinel-agent): '
+    assert ROLE in path["path"] and named + line(resource, "inline:web-read") in path["notes"]
     # ask holds admin_wildcard not known for a principal with any mark (UNREAD_POLICIES in
     # schema.py), so a filter on it lists the marked users as not evaluated.
     admins = {"find": "iam_user", "where": [{"attr": "admin_wildcard", "op": "eq", "value": True}], "related": [], "limit": 100}
