@@ -625,6 +625,37 @@ def test_a_file_journaled_before_the_scrub_puts_no_dropped_value_in_the_model(tm
     assert dump(Store(str(db), create=False))["entities"] == dump(Store(str(plain), create=False))["entities"]
 
 
+# A NetworkPolicy that selects no pod, so no answer changes (as in the tests of slice 8e).
+NETPOL = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+          "metadata": {"name": "agents-none-8g", "namespace": "agents"},
+          "spec": {"podSelector": {"matchLabels": {"app": "no-such-pod-8g"}}, "policyTypes": ["Ingress"]}}
+ROW_KINDS = {"service": ("Service", "k8s:service:lab/agents/sentinel-agent"),
+             "network-policy": ("NetworkPolicy", "k8s:network_policy:lab/agents/agents-none-8g")}
+
+
+@pytest.mark.parametrize("case", sorted(ROW_KINDS))
+def test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a_service_or_policy_in_the_model(
+        tmp_path, monkeypatch, case):
+    """The review of slice 8e made the collector drop the annotation from a Service and from a
+    NetworkPolicy too. Since the scrub, ingest gives the collector no file that holds it, so only
+    a row journaled before slice 8g shows that the collector drops it itself."""
+    kind, eid = ROW_KINDS[case]
+    data = fixture("k8s/state.json")
+    if kind == "NetworkPolicy":
+        data["items"].append(copy.deepcopy(NETPOL))
+    item = next(i for i in data["items"] if i["kind"] == kind)
+    item["metadata"].setdefault("annotations", {})[LAST_APPLIED] = json.dumps({"data": {"password": SECRET}})
+    db = tmp_path / "old.db"
+    assert _old_ingest(monkeypatch, db, "2026-11-14T10:00:00Z", _write(tmp_path, "raw.json", data)) == 0
+    # Control: the journal row holds the annotation, so the collector was given it.
+    assert SECRET in _sql(db, "SELECT content FROM snapshots WHERE source = 'k8s.state'")[0][0]
+    store = Store(str(db), create=False)
+    entity = store.entity(eid)
+    store.close()
+    assert entity is not None and LAST_APPLIED not in entity["labels"]["annotations"]
+    assert SECRET not in json.dumps(entity)
+
+
 DIGEST_KEPT = ("each keeps its digest, which was taken of the file as sent, values and all, so that the same file sent"
                " again is still known: a value short enough to guess, in a file whose other content is known, could be"
                " tested against it\n")

@@ -6188,9 +6188,13 @@ MUTANTS += [
      '    return {"annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n', [XT(EG_HELD)]),
     # The two other kinds whose labels the collector keeps.
     ("a Service keeps the last-applied annotation", K8S, EG_SVC, EG_SVC.replace("_labels(md))", EG_FULL),
-     [XT(EG_ANNOTATION, "service")]),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[service]"]),
     ("a NetworkPolicy keeps the last-applied annotation", K8S, EG_NP, EG_NP.replace("_labels(md))", EG_FULL),
-     [XT(EG_ANNOTATION, "network-policy")]),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[network-policy]"]),
 ]
 
 # Slice 8f: the store records the version of its layout, and each journal row the tool's version.

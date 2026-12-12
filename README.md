@@ -3133,10 +3133,15 @@ the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
   The review of slice 8d made every verb refuse a `--db` path that is a directory or a file
   that is not SQLite in one line, and its test names every verb. `prune` ended in a traceback
   on both. It now refuses them in one line with exit status 1, as the other verbs do; a path in
-  a directory that is not there gets its own line, since `prune` creates no file. With the
-  merges, 1661 tests pass (107 for v1, 1554 for v2), and `tests/mutants.py` holds 1992 mutants
-  in 3646 mutant-test pairs; 3 of the mutants are for this change. Before, on the reviewed head
-  of slice 8m: 1631 tests, 1947 mutants, 3573 pairs.
+  a directory that is not there gets its own line, since `prune` creates no file. The review
+  of slice 8e made the collector drop the last-applied annotation from a Service and from a
+  NetworkPolicy, and its two mutants were caught by tests that ingest a file. The scrub now
+  takes the annotation out first, so those tests passed with either mutant in place. One new
+  test writes such a row as before this slice, and the two mutants are now set against it, as
+  this slice did for a pod. With the merges, 1663 tests pass (107 for v1, 1556 for v2), and
+  `tests/mutants.py` holds 1992 mutants in 3646 mutant-test pairs; 3 of the mutants are for
+  the change to `prune`. Before, on the reviewed head of slice 8m: 1631 tests, 1947 mutants,
+  3573 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
