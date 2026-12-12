@@ -3076,18 +3076,24 @@ slice 8e found a third.
   changes before it. `--dry-run` prints the same lines and changes nothing. The verb writes
   under the rules of `ingest` (slice 8f) and exits 0 when done, 1 when refused, 2 for a bad
   command line.
-- **The journal keeps no value that the collector drops.** A raw `kubectl` file can hold a
-  secret in the `kubectl.kubernetes.io/last-applied-configuration` annotation or in a
-  container's env value. The collector writes neither to the model, but the journal kept the
-  file whole. A Kubernetes input is now scrubbed of both before it is journaled and before its
-  digest is taken. A file journaled before this slice is still known by its old digest when it
-  is sent again. `prune` scrubs the rows written before, with or without `--before`.
+- **The journal keeps what the export keeps of a Kubernetes file.** A raw `kubectl` file can
+  hold a secret in the `kubectl.kubernetes.io/last-applied-configuration` annotation, in a
+  container's env value, or in an object of a kind the collector does not read, such as a
+  Secret, a ConfigMap, or a Deployment whose pod template has env values. The collector writes
+  none of these to the model, but the journal kept the file whole. A Kubernetes input is now
+  scrubbed of all three before it is journaled and before its digest is taken. The export asks
+  `kubectl` for the five kinds the collector reads and drops the same two values, so its file
+  is journaled as it is. Other parts that the collector does not read, such as a container's
+  arguments, are kept, as the export keeps them. A file journaled before this slice is still
+  known by its old digest when it is sent again. `prune` scrubs the rows written before, with
+  or without `--before`.
 - **What is removed is overwritten.** SQLite writes zeros over the removed content, and `prune`
   then rebuilds the file (`VACUUM`), since an old copy of a row can lie in a page's free space.
   It says so when it could not rebuild.
 
 ```
-.venv/bin/python -m codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
+.venv/bin/python -m codeguardian prune --db demo.db --now 2026-11-14T10:30:00Z \
+  --before 2026-11-14T10:00:00Z --dry-run
 ```
 
 A generator of a synthetic estate, with a fixed seed and example IDs only, measures the cost:
@@ -3142,6 +3148,38 @@ the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
   `tests/mutants.py` holds 1992 mutants in 3646 mutant-test pairs; 3 of the mutants are for
   the change to `prune`. Before, on the reviewed head of slice 8m: 1631 tests, 1947 mutants,
   3573 pairs.
+
+A review on 2026-12-12 found two faults, one example that did not run as written, one sentence
+that said more than the code, and five controls with no test. It fixed all of them.
+
+- A raw `kubectl` file can hold objects of kinds the collector does not read. The journal kept
+  each one whole. So a Secret's data, a ConfigMap's data, and the env values of a Deployment's
+  or a CronJob's pod template lay in the database file, and `prune` left them there, though
+  the model was the same without them. The journal now leaves out every object of a kind the
+  collector does not read, and `prune` takes such objects out of the rows written before this
+  slice.
+- `prune` with a `--now` that is not a time stopped with a traceback. It is now refused in one
+  line with exit status 1 and changes nothing, as a `--before` that is not a time is. The
+  other verbs still stop with a traceback on such a `--now`. That fault is older than this
+  slice, and this review leaves it as it is.
+- The example of `prune` named a database that no command in this README makes, so it exited
+  1. It now runs on the demo database, at the time of its data, and its plan removes one
+  snapshot.
+- This part said that the journal keeps no value that the collector drops. The journal keeps
+  the parts of an object that the collector does not read, such as a container's arguments,
+  as the export keeps them. The bullet now says what the journal keeps.
+- The review made fourteen small changes to the slice's code, each of which a test should
+  catch. Seven made a test fail. Two cannot change what a command does: they change only the
+  words chosen when two times are equal, and the order of keys that are already in order.
+  Five left every test green: a change at the start of a pruned history shown as open at it,
+  without its cause; a snapshot refused as a conflict kept as the one the history starts
+  from; an ephemeral container's env value journaled; and a scrub that stops on a namespace's
+  spec that is not an object, or makes a list of a container's env that is a string. A new
+  test or case now catches each of the five.
+- At commit `de78a2a` (x86_64, Linux, Python 3.13), 1667 tests pass (107 for v1, 1560 for
+  v2; 3 tests and 1 case are new). `tests/mutants.py` holds 2002 mutants in 3656 mutant-test
+  pairs, all caught; 10 mutants are new. Every command in this README prints what it printed
+  before the review, except the benchmark's timings and the example of `prune`.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
