@@ -9,10 +9,10 @@ from . import (FALCO_NAMESPACE, FALCO_SELECTOR, ExportError, export_aws, export_
                export_k8s)
 
 # The status of an export that was written but holds parts it could not read (slice 8h). The
-# statuses 0 to 3 already mean something for some verb of version 2 (ingest: 1 options refused,
-# 2 failed or not current, 3 refused; reach: 3 no answer), so a scheduler that runs the export
-# and then ingest reads none of theirs here.
-NOT_ALL_READ = 4
+# statuses 0 to 4 already mean something for some verb of version 2 (ingest: 1 options refused,
+# 2 failed or not current, 3 refused, 4 refused for its estate; reach: 3 no answer), so a
+# scheduler that runs the export and then ingest reads none of theirs here.
+NOT_ALL_READ = 5
 EXIT_STATUS = ("exit status: 0 every part was read, 2 the export failed and wrote nothing new, or the command line"
                " was not understood")
 NOT_ALL_READ_TEXT = (f", {NOT_ALL_READ} the export was written but some parts could not be read: stderr names each,"

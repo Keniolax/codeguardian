@@ -19,8 +19,8 @@ import os
 import re
 import sqlite3
 
-from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id,
-                     later_than_now, seconds_between)
+from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, STALE_AFTER_MAX_SECONDS, STALE_AFTER_MIN_SECONDS,
+                     TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id, later_than_now, seconds_between)
 
 # The version of the layout below. A file written before the store recorded one holds 0.
 #   1: each journal row (snapshots) names the version of the tool that wrote it.
@@ -345,12 +345,14 @@ class Store:
 
     def refresh_period(self, collector):
         """Seconds after which a collector's facts are stale: the period `ingest --stale-after`
-        kept in the model, else the default. A kept value that is not a whole number of seconds
-        (the file was edited by hand) gives 0, so the facts read as stale, never as current."""
+        kept in the model, else the default. A kept value that the option could not have set
+        (the file was edited by hand) gives 0, so the facts read as stale, never as current: one
+        that is not a whole number of seconds, or one outside the periods the option allows."""
         kept = self.setting(f"refresh:{collector}")
         if kept is None:
             return REFRESH_SECONDS.get(collector)
-        return int(kept) if kept.isascii() and kept.isdigit() else 0
+        period = int(kept) if kept.isascii() and kept.isdigit() else 0
+        return period if STALE_AFTER_MIN_SECONDS <= period <= STALE_AFTER_MAX_SECONDS else 0
 
     # --- events --------------------------------------------------------------------------
 

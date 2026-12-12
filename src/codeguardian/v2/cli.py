@@ -467,7 +467,9 @@ def _estate_named(m, kind):
     return named if isinstance(named, str) else None
 
 
-def _ingest(a, store, pipe, clock):
+def _ingest(a, store, pipe, clock, outcomes=None):
+    """outcomes, when given, takes what became of each export whose manifest could not be read:
+    no job runs for it, so `ingest --format json` learns it here (slice 8h's review)."""
     import ipaddress
 
     from .collectors import CollectorError, manifest
@@ -507,9 +509,13 @@ def _ingest(a, store, pipe, clock):
             reason = pipe._other_estate(source, _estate_named(getattr(exc, "manifest", None) or {}, kind))
             if reason is not None:
                 refused.append((source, "estate", reason))
+                if outcomes is not None:
+                    outcomes[source] = ("refused", "estate", reason)
                 continue
             store.record_source(source, False, clock.now(), str(exc))
             errors.append(str(exc))
+            if outcomes is not None:
+                outcomes[source] = ("failed", None, str(exc))
             continue
         if kind == "k8s":
             if a.cluster and a.cluster != m["cluster"]:

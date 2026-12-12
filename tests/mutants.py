@@ -6836,7 +6836,7 @@ MUTANTS += [
 ]
 
 # Slice 8h: findings and ingest print JSON for programs, ingest --stale-after sets a source's
-# refresh period, and an export that could not read some parts exits 4.
+# refresh period, and an export that could not read some parts exits 5.
 MO = "tests/test_v2_machine_output.py"
 MACH = V2 + "machine.py"
 RENDER = V2 + "render.py"
@@ -6862,9 +6862,9 @@ MO_CLOUDTRAIL = "test_cloudtrail_facts_follow_the_aws_period_and_a_bad_kept_valu
 MO_BAD = "test_stale_after_refuses_a_source_or_duration_it_does_not_know_with_exit_2"
 MO_TWICE = "test_stale_after_naming_one_source_twice_is_refused_with_exit_2"
 MO_KEEPS_NONE = "test_a_refused_command_keeps_no_period_and_no_option_sets_none"
-MO_EXPORT = "test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it"
+MO_EXPORT = "test_export_with_a_part_not_read_exits_5_and_its_manifest_names_it"
 MO_EXPORT_HELP = "test_export_help_names_the_status_of_parts_not_read_for_the_kinds_that_have_them"
-MO_GH_EXPORT = "test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_4"
+MO_GH_EXPORT = "test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_5"
 MO_HELP = "test_findings_and_ingest_help_name_the_json_format"
 MO_ASK_PERIOD = "test_ask_reach_and_strict_read_the_period_the_model_keeps"
 MO_DUMPS = "test_dumps_escapes_markup_and_every_character_outside_ascii_and_reads_back_the_same"
@@ -7035,12 +7035,12 @@ MUTANTS += [
     ("a CloudTrail fact read with a period of its own", STORE, "        period = self.refresh_period(collector)\n",
      "        period = self.refresh_period(source)\n", [MT(MO_CLOUDTRAIL)]),
     ("a kept period that is no number read as the default", STORE,
-     "        return int(kept) if kept.isascii() and kept.isdigit() else 0\n",
-     "        return int(kept) if kept.isascii() and kept.isdigit() else REFRESH_SECONDS.get(collector)\n",
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else REFRESH_SECONDS.get(collector)\n",
      [MT(MO_CLOUDTRAIL)]),
     ("a kept period in other digits read as a number", STORE,
-     "        return int(kept) if kept.isascii() and kept.isdigit() else 0\n",
-     "        return int(kept) if kept.isdigit() else 0\n", [MT(MO_CLOUDTRAIL)]),
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        period = int(kept) if kept.isdigit() else 0\n", [MT(MO_CLOUDTRAIL)]),
     ("not_current reads the default period", RENDER,
      "    line, current = source_status(source, s, now, store.refresh_period(source))\n",
      "    line, current = source_status(source, s, now)\n", [MT(MO_PERIOD), MT(MO_ASK_PERIOD)]),
@@ -7087,12 +7087,12 @@ MUTANTS += [
      "        if False:\n            return None", [MT(MO_TWICE)]),
     ("ingest goes on when a source is named twice", CLI, "        if wrong:  # before the model is opened",
      "        if False:  # before the model is opened", [MT(MO_TWICE)]),
-    # The export: a part not read exits 4.
+    # The export: a part not read exits 5.
     ("an export with a part not read exits 0", EXPORT_MAIN, '    return NOT_ALL_READ if m.get("not_evaluated") else 0\n',
      "    return 0\n", [MT(MO_EXPORT)]),
-    ("an export with a part not read exits 3, which ingest gives a refusal", EXPORT_MAIN, "NOT_ALL_READ = 4\n",
+    ("an export with a part not read exits 3, which ingest gives a refusal", EXPORT_MAIN, "NOT_ALL_READ = 5\n",
      "NOT_ALL_READ = 3\n", [MT(MO_EXPORT)]),
-    ("a GitHub repository read whole listed as not read, so its export exits 4", EXPORT,
+    ("a GitHub repository read whole listed as not read, so its export exits 5", EXPORT,
      '        if bad:\n            not_evaluated[e["repository"]["full_name"]] = bad\n',
      '        not_evaluated[e["repository"]["full_name"]] = bad\n', [MT(MO_GH_EXPORT)]),
     ("the help of k8s and falco names a status they never give", EXPORT_MAIN, MO_EPILOG,
@@ -7101,9 +7101,46 @@ MUTANTS += [
     ("a refused ingest leaves its uncommitted period, and a lock, behind", CLI,
      "            store.db.rollback()\n            raise\n", "            raise\n",
      [MT("test_a_refused_command_keeps_no_period_and_no_option_sets_none")]),
-    ("the help of aws, github and entra does not name exit 4", EXPORT_MAIN, MO_EPILOG,
+    ("the help of aws, github and entra does not name exit 5", EXPORT_MAIN, MO_EPILOG,
      MO_EPILOG.replace('if kind in ("aws", "github", "entra")', "if False"),
      [MT(MO_EXPORT_HELP, k) for k in ("aws", "github", "entra")]),
+]
+
+# The review of slice 8h: what the merges of the earlier reviews changed under the slice, and a
+# kept period outside the bounds of --stale-after.
+MO_NO_VERB = "test_the_status_of_an_export_with_parts_not_read_is_one_no_verb_of_version_2_gives"
+MO_ESTATE = "test_ingest_json_names_a_broken_export_of_another_estate_refused_not_failed"
+MO_BOUNDS = "test_a_kept_period_outside_the_bounds_of_the_option_reads_as_stale_never_as_current"
+MO_FULL_STOP = "test_the_text_of_a_source_whose_estate_ends_in_a_full_stop_can_be_rebuilt_from_the_json"
+MO_INTERRUPT = "test_an_interrupted_ingest_in_json_writes_what_it_printed_to_stderr_and_no_document"
+MO_BOUND = "        return period if STALE_AFTER_MIN_SECONDS <= period <= STALE_AFTER_MAX_SECONDS else 0\n"
+MUTANTS += [
+    ("an export with a part not read exits 4, which ingest gives a snapshot of another estate", EXPORT_MAIN,
+     "NOT_ALL_READ = 5\n", "NOT_ALL_READ = 4\n", [MT(MO_NO_VERB)]),
+    ("ingest's JSON calls a broken export of another estate failed", MACH,
+     "                result, verdict, reason = self.manifests.get(name) or (\n",
+     "                result, verdict, reason = None or (\n", [MT(MO_ESTATE)]),
+    ("ingest does not pass on a refusal for the estate made before any job", CLI,
+     '                    outcomes[source] = ("refused", "estate", reason)\n', "                    pass\n",
+     [MT(MO_ESTATE)]),
+    ("ingest does not pass on why an export whose manifest could not be read failed", CLI,
+     '                outcomes[source] = ("failed", None, str(exc))\n', '                outcomes[source] = ("failed", None, None)\n',
+     [MT(MO_ESTATE)]),
+    ("a kept period longer than 30 days read as given", STORE, MO_BOUND,
+     MO_BOUND.replace(" <= STALE_AFTER_MAX_SECONDS", ""), [MT(MO_BOUNDS)]),
+    ("a kept period shorter than an hour read as given", STORE, MO_BOUND,
+     MO_BOUND.replace("STALE_AFTER_MIN_SECONDS <= ", ""), [MT(MO_BOUNDS)]),
+    ("a kept period of 30 days read as 0", STORE, MO_BOUND, MO_BOUND.replace("<= STALE_AFTER_MAX", "< STALE_AFTER_MAX"),
+     [MT(MO_BOUNDS)]),
+    ("a kept period of one hour read as 0", STORE, MO_BOUND, MO_BOUND.replace("MIN_SECONDS <=", "MIN_SECONDS <"),
+     [MT(MO_BOUNDS)]),
+    ("the full stop that ends an estate's name left out of the JSON", MACH,
+     '"estate": store.setting(f"identity:{name}")', '"estate": (store.setting(f"identity:{name}") or "").rstrip(".") or None',
+     [MT(MO_FULL_STOP)]),
+    ("an interrupted ingest in JSON drops what it printed", MACH, "    except BaseException:\n", "    except Exception:\n",
+     [MT(MO_INTERRUPT)]),
+    ("a refused duration printed unescaped", MACH, 'f"{render.term(value, 100)} is not a duration;',
+     'f"{value} is not a duration;', [MT(MO_BAD, "hostile-duration")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

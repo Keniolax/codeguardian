@@ -4,16 +4,19 @@
 rebuilds the whole text from the document alone, for every fixture model and filter, and
 compares it with the text byte for byte. `ingest` lists the finding IDs it opened and resolved,
 in text and in its own JSON document. `ingest --stale-after SOURCE=DURATION` sets a source's
-refresh period, which the model keeps. An export that could not read some parts exits 4.
+refresh period, which the model keeps. An export that could not read some parts exits 5.
 """
 
+import argparse
 import json
+import re
 
 import pytest
 
 from codeguardian.cli import main as cli
 from codeguardian.export.__main__ import NOT_ALL_READ
 from codeguardian.v2 import machine, render
+from codeguardian.v2.cli import add_subcommands
 from codeguardian.v2.collectors import manifest
 from codeguardian.v2.schema import (ESTATE_LIMIT, FINDINGS_SCHEMA, INGEST_SCHEMA, REFRESH_SECONDS, TOOL_VERSION, ts)
 from codeguardian.v2.store import SCHEMA_VERSION, Store
@@ -163,10 +166,15 @@ def rebuild(doc):
     for s in doc["sources"]:
         row = None if s["status"] is None else {k: s[k] for k in ("status", "last_success", "last_attempt", "error")}
         line = "- " + render.source_status(s["name"], row, now, s["refresh_seconds"])[0]
+        # Each part follows the status, as the review of slice 8c joins them: an estate's name
+        # may end in a full stop, which is kept.
+        parts = []
         if s["estate"] is not None:
-            line = line.rstrip(".") + f"; holds {s['estate_kind']} {render.safe(s['estate'], ESTATE_LIMIT)}."
+            parts.append(f"holds {s['estate_kind']} {render.safe(s['estate'], ESTATE_LIMIT)}")
         if s["not_evaluated"]:
-            line = line.rstrip(".") + f"; not evaluated: {render._list(s['not_evaluated'])}."
+            parts.append(f"not evaluated: {render._list(s['not_evaluated'])}")
+        if parts:
+            line = line.rstrip(".") + "; " + "; ".join(parts) + "."
         out.append(line)
     out += ["", "Findings:"]
     for f in doc["findings"]:
@@ -194,6 +202,25 @@ def rebuild(doc):
             lines += [f"  {c['time']} {c['change']} by {_cause(c['cause'])}" for c in e["changes"]]
         out += lines or ["- none"]
     return "\n".join(out) + "\n"
+
+
+def test_the_text_of_a_source_whose_estate_ends_in_a_full_stop_can_be_rebuilt_from_the_json(tmp_path, capsys):
+    # The review of slice 8h: the review of slice 8c keeps the full stop that ends an estate's
+    # name on the source's line. rebuild() joined the parts as before that review, and no model
+    # held such a name, so it was not seen.
+    db = tmp_path / "m.db"
+    data = json.loads(GITHUB.read_text())
+    docs = next(e for e in data["repositories"] if e["repository"]["name"] == "docs-site")
+    docs["deploy_keys"] = {"Error": {"Code": "403", "Message": "Forbidden"}}
+    gh = _export(tmp_path / "gh", "github", {"github.json": json.dumps(data).encode()}, SNAPSHOT_AT, "example-org.")
+    assert _ingest(db, NOW, SNAPSHOT_AT, *gh) == 0
+    capsys.readouterr()
+    assert _findings(db, NOW) == 0
+    text = capsys.readouterr().out
+    _, doc, _ = _document(db, NOW, capsys)
+    assert rebuild(doc) == text
+    assert "; holds GitHub owner example\\-org\\.; not evaluated: " in text  # the text escapes markdown
+    assert next(s for s in doc["sources"] if s["name"] == "github.state")["estate"] == "example-org."
 
 
 @pytest.mark.parametrize("case", PARITY)
@@ -517,6 +544,63 @@ def test_ingest_json_names_each_source_applied_unchanged_refused_or_failed(tmp_p
     assert [(s["result"], s["current"]) for s in doc["sources"]] == [("applied", True), ("applied", True)]
 
 
+def test_ingest_json_names_a_broken_export_of_another_estate_refused_not_failed(tmp_path, capsys):
+    # The review of slice 8h: since slice 8c's review, an export whose files do not match its
+    # manifest is refused for its estate when the manifest names another one. No job runs for
+    # it, and the document called it failed, with no reason, while ingest exits 4 and the
+    # source stays ok.
+    db = tmp_path / "m.db"
+    data = GITHUB.read_bytes()
+    assert _ingest(db, NOW, SNAPSHOT_AT, *_export(tmp_path / "held", "github", {"github.json": data}, SNAPSHOT_AT,
+                                                  "example-org")) == 0
+    capsys.readouterr()
+
+    def broken(name, owner):
+        args = _export(tmp_path / name, "github", {"github.json": data}, FAILED_AT, owner)
+        (tmp_path / name / "github.json").write_bytes(b"{}")
+        code = _ingest(db, NOW, FAILED_AT, *args, "--format", "json")
+        out = capsys.readouterr()
+        doc = json.loads(out.out)
+        assert doc["exit_status"] == code
+        (github,) = doc["sources"]
+        return code, github, out.err
+
+    code, github, err = broken("other", "other-org")
+    assert code == 4 and err.startswith("snapshot refused: github.state: is of GitHub owner other-org, ")
+    assert (github["name"], github["result"], github["verdict"], github["current"]) == ("github.state", "refused",
+                                                                                       "estate", True)
+    assert github["reason"].startswith("is of GitHub owner other-org, but this database holds GitHub owner example-org")
+    assert Store(str(db)).source("github.state")["status"] == "ok"
+    # Control: the same broken export of the owner the model holds failed, with the collector's words.
+    code, github, err = broken("same", "example-org")
+    assert code == 2 and err.startswith("collector failed: ")
+    assert (github["result"], github["verdict"], github["current"]) == ("failed", None, False)
+    assert github["reason"] == Store(str(db)).source("github.state")["error"] and github["reason"] in err
+
+
+def test_an_interrupted_ingest_in_json_writes_what_it_printed_to_stderr_and_no_document(tmp_path, capsys,
+                                                                                         monkeypatch):
+    # The review of slice 8h: ingest refuses its options before it prints, so only an end that
+    # is not an Exception, such as an interrupt, can come after a line was printed. In JSON the
+    # line goes to stderr, not into the void.
+    from codeguardian.v2.pipeline import Pipeline
+
+    def interrupted(self, **job):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Pipeline, "snapshot", interrupted)
+    gh = _export(tmp_path / "gh", "github", {"github.json": GITHUB.read_bytes()}, SNAPSHOT_AT, "example-org")
+    with pytest.raises(KeyboardInterrupt):
+        _ingest(tmp_path / "json.db", NOW, SNAPSHOT_AT, *gh, "--format", "json")
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.startswith(f"GitHub export of example-org taken at {ts(SNAPSHOT_AT)}\n")
+    # Control: the text prints the same line on stdout.
+    with pytest.raises(KeyboardInterrupt):
+        _ingest(tmp_path / "text.db", NOW, SNAPSHOT_AT, *gh)
+    out = capsys.readouterr()
+    assert out.out.startswith(f"GitHub export of example-org taken at {ts(SNAPSHOT_AT)}\n") and out.err == ""
+
+
 def test_ingest_json_refused_options_print_no_document(tmp_path, capsys):
     db = tmp_path / "m.db"
     with pytest.raises(SystemExit) as stop:
@@ -644,12 +728,36 @@ def test_cloudtrail_facts_follow_the_aws_period_and_a_bad_kept_value_reads_as_st
     assert store.refresh_period("aws.state") == 7200
     assert not store.is_stale(fact, ts("2026-11-14T11:55:00Z")) and store.is_stale(fact, ts("2026-11-14T11:55:01Z"))
     # A kept value that is not a whole number of seconds: the facts read as stale, never current.
-    for bad in ("2h", "-5", "", "٣"):
+    # "\u0667\u0662\u0660\u0660" is 7200 in Arabic-Indic digits: a period the option allows, were it read.
+    for bad in ("2h", "-5", "", "٣", "\u0667\u0662\u0660\u0660"):
         store.set_setting("refresh:aws.state", bad)
         assert store.refresh_period("aws.state") == 0 and store.is_stale(fact, ts("2026-11-14T09:55:01Z"))
     # Control: no kept value gives the default.
     store.db.execute("DELETE FROM settings")
     assert store.refresh_period("aws.state") == REFRESH_SECONDS["aws.state"]
+
+
+def test_a_kept_period_outside_the_bounds_of_the_option_reads_as_stale_never_as_current(tmp_path, capsys):
+    # The review of slice 8h: a whole number outside 1 h to 30 d can only be a hand edit, as a
+    # value that is no number is. Read as given, 99999999999 seconds turned staleness off: a
+    # year later the source read as current, and nothing showed the period.
+    db = tmp_path / "m.db"
+    assert _ingest(db, NOW, K8S_LAST, *K8S) == 0
+    capsys.readouterr()
+    year = "2027-11-14T10:00:00Z"
+    store = Store(str(db))
+    for kept, period in (("99999999999", 0), ("2592001", 0), ("3599", 0), ("0", 0),
+                         ("2592000", 2592000), ("3600", 3600)):  # the last two: the bounds, read as given
+        store.set_setting("refresh:k8s.state", kept)
+        assert store.refresh_period("k8s.state") == period, kept
+    store.set_setting("refresh:k8s.state", "99999999999")
+    store.commit()
+    store.close()
+    _, doc, _ = _document(db, year, capsys)
+    k8s = next(s for s in doc["sources"] if s["name"] == "k8s.state")
+    assert (k8s["state"], k8s["current"], k8s["refresh_seconds"]) == ("stale", False, 0)
+    assert _findings(db, year, "--strict") == 2
+    assert "- source k8s.state: STALE, last good run 2026-11-14T09:55:00.000000Z" in capsys.readouterr().out
 
 
 # case -> (the value, the words of the refusal; None: taken)
@@ -672,6 +780,8 @@ STALE_AFTER = {
     "negative": ("k8s.state=-2h", "-2h is not a duration"),
     "eight-digits": ("k8s.state=99999999h", "99999999h is not a duration"),
     "hostile-name": ("x\x1b[2J=2h", "x\\x1b[2J is not a source"),
+    # The review of slice 8h: a duration is text from the command line too.
+    "hostile-duration": ("k8s.state=2\x1b[2Jh\u202e", "2\\x1b[2Jh\\u202e is not a duration"),
 }
 
 
@@ -718,9 +828,9 @@ def test_a_refused_command_keeps_no_period_and_no_option_sets_none(tmp_path, cap
     assert Store(str(db)).refresh_period("k8s.state") == 7200
 
 
-# --- 4. an export that could not read some parts exits 4 -------------------------------------
+# --- 4. an export that could not read some parts exits 5 -------------------------------------
 
-def test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it(tmp_path, fake_cli, capsys):
+def test_export_with_a_part_not_read_exits_5_and_its_manifest_names_it(tmp_path, fake_cli, capsys):
     plan = recorded_plan(iam="aws/iam-wide.json")
     fake_cli(plan)
     assert run_export("aws", tmp_path / "all") == 0
@@ -729,7 +839,7 @@ def test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it(tmp_path,
     plan[tagging("example-finance-records")] = aws_error("AccessDenied", message="Access Denied")
     fake_cli(plan)
     capsys.readouterr()
-    assert run_export("aws", tmp_path / "some") == NOT_ALL_READ == 4
+    assert run_export("aws", tmp_path / "some") == NOT_ALL_READ == 5
     out = capsys.readouterr()
     assert out.err == ("tags not read for bucket example-finance-records: AccessDenied; it will show as not"
                        " evaluated\n")
@@ -737,8 +847,6 @@ def test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it(tmp_path,
     assert m["not_evaluated"] == {"example-finance-records": "AccessDenied"}
     assert set(m) == set(whole) and {k: v for k, v in m.items() if k not in ("files", "not_evaluated")} == \
         {k: v for k, v in whole.items() if k not in ("files", "not_evaluated")}
-    # The status is not one any verb of version 2 gives: 0 to 3 each mean something already.
-    assert NOT_ALL_READ not in (0, 1, 2, 3)
     # Control: a failed export is still 2.
     plan[IAM_CALL] = aws_error("AccessDenied", "GetAccountAuthorizationDetails")
     fake_cli(plan)
@@ -748,7 +856,7 @@ def test_export_with_a_part_not_read_exits_4_and_its_manifest_names_it(tmp_path,
 IAM_CALL = "aws iam get-account-authorization-details --output json"
 
 
-def test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_4(tmp_path, fake_gh, capsys):
+def test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_5(tmp_path, fake_gh, capsys):
     data = github_fx()
     docs = next(e for e in data["repositories"] if e["repository"]["name"] == "docs-site")
     unread = docs["deploy_keys"]
@@ -774,8 +882,27 @@ def test_export_help_names_the_status_of_parts_not_read_for_the_kinds_that_have_
         export_main([kind, "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "exit status: 0 every part was read, 2 the export failed" in text
-    assert (", 4 the export was written but some parts could not be read" in text) is (kind in ("aws", "github",
+    assert (", 5 the export was written but some parts could not be read" in text) is (kind in ("aws", "github",
                                                                                                 "entra"))
+
+
+def _statuses(epilog):
+    """The exit statuses a help text names: each number after "exit status:" or a comma, before a word."""
+    text = " ".join((epilog or "").split())
+    return {int(n) for n in re.findall(r"(?:exit status: |, )([0-9]+) (?=[a-z(])", text[text.index("exit status:"):])}
+
+
+def test_the_status_of_an_export_with_parts_not_read_is_one_no_verb_of_version_2_gives():
+    # The review of slice 8h: slice 8c's review gave ingest 4 for a snapshot of another estate,
+    # so a scheduler that runs the export and then ingest would read 4 two ways. The export's
+    # status is read against the help of every verb, not against a list written by hand.
+    ap = argparse.ArgumentParser()
+    add_subcommands(ap.add_subparsers())
+    verbs = ap._subparsers._group_actions[0].choices
+    given = {name: _statuses(p.epilog) for name, p in verbs.items()}
+    assert NOT_ALL_READ not in set().union(*given.values()) and NOT_ALL_READ not in (0, 2)
+    # Control: the reading finds the statuses each verb names, 4 among them for ingest.
+    assert given["ingest"] == {0, 1, 2, 3, 4} and given["reach"] == {0, 1, 2, 3} and len(given) >= 10
 
 
 def test_findings_and_ingest_help_name_the_json_format(capsys):

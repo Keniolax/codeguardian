@@ -183,6 +183,8 @@ class Recorder:
 
     def __init__(self, store, pipe):
         self.store, self.jobs = store, []
+        # What ingest did with each export whose manifest could not be read (cli._ingest fills it).
+        self.manifests = {}
         snapshot = pipe.snapshot
 
         def recorded(**job):
@@ -224,9 +226,12 @@ class Recorder:
         out = {}
         for option, name in EXPORT_SOURCES.items():
             if getattr(a, option) and not any(name in j["sources"] for j in self.jobs):
-                # An export whose manifest could not be read: no job ran for it, and ingest
+                # An export whose manifest could not be read: no job ran for it. ingest refused it
+                # for its estate when the manifest names another one (slice 8c's review), else it
                 # recorded the source as failed with the reason.
-                out[name] = {"result": "failed", "reason": (self.store.source(name) or {}).get("error")}
+                result, verdict, reason = self.manifests.get(name) or (
+                    "failed", None, (self.store.source(name) or {}).get("error"))
+                out[name] = {"result": result, "reason": reason, "verdict": verdict}
         for j in self.jobs:
             c = j["changes"] or {}
             refused = {name: (verdict, reason) for name, verdict, reason in c.get("refused", [])}
@@ -258,14 +263,14 @@ def ingest(a, store, pipe, clock, run, set_periods):
         # run, so a refused command line leaves the model as it was.
         store.set_setting(f"refresh:{name}", str(seconds))
     if a.format == "text":
-        code = run(a, store, pipe, clock)
+        code = run(a, store, pipe, clock, recorder.manifests)
         for line in recorder.lines() + _period_lines(set_periods):
             print(line)
         return code
     out, err = io.StringIO(), io.StringIO()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = run(a, store, pipe, clock)
+            code = run(a, store, pipe, clock, recorder.manifests)
     except BaseException:
         # A refusal (exit 1): no document. What the text would have printed goes to stderr.
         sys.stderr.write(out.getvalue() + err.getvalue())
