@@ -4,8 +4,8 @@ Only `findings --history` reads a snapshot's content; every other read verb read
 other columns, so its work does not grow with the size of the snapshots. `prune --before T`
 removes the content that only the history before T needs, keeps the last snapshot of each
 source before T, and the history from T on is the one the whole journal gives. A Kubernetes
-input is scrubbed of the values the collector never reads before it is journaled, so the
-database file never holds them; prune scrubs the rows written before. The synthetic estate of
+input is scrubbed of the objects and values the collector never reads before it is journaled, so
+the database file never holds them; prune scrubs the rows written before. The synthetic estate of
 synth.py is deterministic and changes a little each day. Each claim has a control. Every test
 here must have a mutant in tests/mutants.py.
 """
@@ -232,8 +232,8 @@ a snapshot sent later and dated before 2026-11-14T09:55:00.000000Z is ordered by
 kept for every snapshot: its source, time, digest, status, time received and tool version, so the same file sent again\
  is still known, and other content at a time already taken is still refused as a conflict; the IAM change records are\
  kept whole
-no kept snapshot of k8s.state holds a value the collector never writes to the model (the\
- kubectl.kubernetes.io/last-applied-configuration annotation or a container env value)
+no kept snapshot of k8s.state holds a value the collector never writes to the model (an object of a kind it does\
+ not read, the kubectl.kubernetes.io/last-applied-configuration annotation or a container env value)
 """
 
 
@@ -583,6 +583,55 @@ def test_the_journal_keeps_what_the_export_keeps_and_the_model_is_the_same(tmp_p
     store.close()
 
 
+def _raw_with_other_kinds():
+    """The fixture as a wider `kubectl get` gives it: with objects of kinds the collector does not
+    read (and the export does not ask for), each holding the value: a Secret, a ConfigMap, and a
+    Deployment and a CronJob whose pod templates hold it in an env value."""
+    data = fixture("k8s/state.json")
+    template = {"spec": {"containers": [{"name": "app", "image": "registry.example.com/app:1",
+                                         "env": [{"name": "TOKEN", "value": SECRET}]}]}}
+    data["items"] += [
+        {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "db-credentials", "namespace": "agents"},
+         "type": "Opaque", "data": {"password": SECRET}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "settings", "namespace": "agents"},
+         "data": {"api_token": SECRET}},
+        {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "sentinel-agent", "namespace": "agents"},
+         "spec": {"template": copy.deepcopy(template)}},
+        {"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "nightly", "namespace": "agents"},
+         "spec": {"jobTemplate": {"spec": {"template": copy.deepcopy(template)}}}},
+    ]
+    return data
+
+
+def test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled(tmp_path, capsys, monkeypatch):
+    # The collector reads pods, Services, service accounts, NetworkPolicies and namespaces, the
+    # kinds the export asks for. An object of another kind gives the model nothing, so the journal
+    # keeps none: the file holds no value of it, and the model and the journal's row are those of
+    # the file without it.
+    raw = _write(tmp_path, "raw.json", _raw_with_other_kinds())
+    db, plain = tmp_path / "raw.db", tmp_path / "plain.db"
+    assert _ingest(db, "2026-11-14T10:00:00Z", "--k8s", raw) == 0
+    assert _ingest(plain, "2026-11-14T10:00:00Z", "--k8s", FX / "k8s/state.json") == 0
+    assert SECRET.encode() not in _settled(db)
+    assert dump(Store(str(db), create=False)) == dump(Store(str(plain), create=False))
+    assert [m[:4] for m in _meta(db)] == [m[:4] for m in _meta(plain)]
+    assert _sql(db, "SELECT content FROM snapshots") == _sql(plain, "SELECT content FROM snapshots")
+    # Control: the namespaces, which the collector reads, are kept, and the model holds what they say.
+    assert '"kind": "Namespace"' in _sql(db, "SELECT content FROM snapshots")[0][0]
+    # A row journaled before slice 8g holds them; prune takes them out, and counts each one, and
+    # the same file sent again is still known by the row's digest.
+    old = tmp_path / "old.db"
+    assert _old_ingest(monkeypatch, old, "2026-11-14T10:00:00Z", raw) == 0
+    assert SECRET.encode() in _settled(old)
+    capsys.readouterr()
+    assert _run("prune", "--db", old, "--now", NOW) == 0
+    assert "scrub 1 kept snapshots of k8s.state of 4 objects and values" in capsys.readouterr().out
+    assert SECRET.encode() not in _settled(old)
+    assert _sql(old, "SELECT content FROM snapshots") == _sql(plain, "SELECT content FROM snapshots")
+    assert _ingest(old, "2026-11-14T10:00:00Z", "--k8s", raw) == 0
+    assert "already in the model" in capsys.readouterr().out
+
+
 def _old_ingest(monkeypatch, db, at, path):
     """Ingest as the tool did before slice 8g: the content journaled, and its digest taken, unscrubbed."""
     with monkeypatch.context() as before_8g:
@@ -668,9 +717,9 @@ def test_prune_scrubs_the_rows_written_before_and_the_file_no_longer_holds_the_v
     journal, model = _meta(db), dump(Store(str(db), create=False))
     raw_items = _raw_everywhere()["items"]
     values = len(raw_items) + 3 * sum(1 for i in raw_items if i["kind"] == "Pod")
-    line = (f"scrub 1 kept snapshots of k8s.state of {values} values the collector never writes to the model (the"
-            f" {LAST_APPLIED} annotation and container env values), as a new snapshot is scrubbed before it is"
-            " journaled\n")
+    line = (f"scrub 1 kept snapshots of k8s.state of {values} objects and values the collector never writes to the"
+            f" model (objects of a kind it does not read, the {LAST_APPLIED} annotation and container env values), as a"
+            " new snapshot is scrubbed before it is journaled\n")
     capsys.readouterr()
     # Control: a dry run says so and leaves the value in the file.
     before = _settled(db)

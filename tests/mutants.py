@@ -6691,6 +6691,18 @@ MUTANTS += [
      J_NOT_OPENED[:1]),
 ]
 
+# The review of slice 8g: an object of a kind the collector does not read (a Secret, a ConfigMap, a
+# workload's pod template) was journaled whole, so a raw file put its values in the database file.
+J_KINDS = "test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled"
+J_KIND_SKIP = '        if item.get("kind") not in READ_KINDS:\n            removed += 1\n            continue\n'
+MUTANTS += [
+    ("an object of a kind the collector does not read is journaled", K8S, J_KIND_SKIP, "", [JT(J_KINDS)]),
+    ("an object left out of the journal is not counted, so prune leaves it in a row written before", K8S,
+     "            removed += 1\n            continue\n", "            continue\n", [JT(J_KINDS)]),
+    ("a namespace is left out of the journal", K8S, "READ_KINDS = KINDS + (NAMESPACE,)", "READ_KINDS = KINDS",
+     [JT(J_KINDS)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

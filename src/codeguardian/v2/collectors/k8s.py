@@ -94,19 +94,28 @@ def _labels(md):
 # What the export writes in place of a container's env value, which this collector never reads.
 REMOVED = "<removed by export>"
 CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")
+# The kinds the collector reads, which are the kinds the export asks kubectl for. An object of
+# another kind (a Secret, a ConfigMap, a Deployment whose pod template holds env values) gives the
+# model nothing, and no export holds one.
+READ_KINDS = KINDS + (NAMESPACE,)
 
 
 def scrub(data):
     """The input as the journal keeps it: what the export keeps of it, so raw kubectl output does
-    not put in the database file a value the collector never writes to the model (the last-applied
-    annotation, and each container's env value, either of which can hold a secret). Returns a copy
-    and the number of values taken out; an export's own file comes back equal, with 0. The model
-    written from either is the same: the collector reads neither value."""
+    not put in the database file a value the collector never writes to the model (an object of a
+    kind it does not read, the last-applied annotation, and each container's env value, any of
+    which can hold a secret). Returns a copy and the number of objects and values taken out; an
+    export's own file comes back equal, with 0. The model written from either is the same: the
+    collector reads none of them. What else of an object the collector does not read, such as a
+    container's arguments, is kept, as the export keeps it."""
     items, removed = [], 0
     for item in data.get("items") or []:
         md = item.get("metadata") if isinstance(item, dict) else None
         if not isinstance(md, dict):
             items.append(item)
+            continue
+        if item.get("kind") not in READ_KINDS:
+            removed += 1
             continue
         item = dict(item)
         ann = md.get("annotations")
