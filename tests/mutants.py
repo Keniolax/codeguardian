@@ -5418,8 +5418,8 @@ def BT(name, case=None):
 
 
 TB_EVERY_KIND = [BT(TB_KINDS, c) for c in TB_KIND_CASES]
-TB_LATER = "    return value > shift(now, FUTURE_MARGIN_SECONDS)"
-TB_ADMIT = '        if later_than_now(at, now):\n            self.store.bump("snapshot_future")'
+TB_LATER = "    return seconds_between(now, value) > FUTURE_MARGIN_SECONDS"
+TB_ADMIT = '        if not journaled and later_than_now(at, now):\n            self.store.bump("snapshot_future")'
 TB_COUNT = '            self.store.bump("snapshot_future")\n'
 TB_ERRORS = ('        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"]'
              ' if verdict == "future"]\n')
@@ -5433,7 +5433,7 @@ MUTANTS += [
     ("no time is later than now", SCHEMA, TB_LATER, "    return False",
      [BT(TB_MARGIN), BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_BROKEN), BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT),
       BT(TB_SAYS), BT(TB_EARLY)] + TB_EVERY_KIND),
-    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if later_than_now(at, now):", "if False:"),
+    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if not journaled and later_than_now(at, now):", "if False:"),
      [BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_TEXT)] + TB_EVERY_KIND),
     ("a refused snapshot dated later than now is written to the journal", PL, TB_COUNT,
      '            self.store.add_snapshot(source, at, d, "future", now, json.dumps(content, sort_keys=True))\n' + TB_COUNT,
@@ -5487,6 +5487,53 @@ MUTANTS += [
      "                if last is not None and at < last and not later_than_now(last, self.clock.now()):", [BT(TB_EARLY)]),
 ]
 
+# The review of 2026-12-11: the history replays the journal whatever the clock reads; a long name in
+# a broken export cannot push the reason out of the line; a now near the end of the time range.
+TB_HISTORY = "test_history_of_a_model_dated_later_than_the_clock_replays_every_snapshot_it_holds"
+TB_LONG = "test_a_long_name_in_a_broken_export_cannot_push_the_reason_out_of_the_line"
+TB_END = "test_a_clock_near_the_end_of_the_time_range_is_no_error"
+TB_KEPT = "test_a_kept_fact_of_a_source_whose_last_snapshot_is_dated_later_than_now_is_stale"
+TB_HELP = "test_ingest_help_names_the_refusal_of_a_snapshot_dated_later_than_now"
+TB_FAILED = "test_a_failed_source_whose_last_snapshot_is_dated_later_than_now_reads_as_failed"
+TB_HELD = "test_a_held_change_record_dated_later_than_now_sent_again_is_skipped_as_such_not_as_a_duplicate"
+TB_COUNTED = "test_a_skipped_record_dated_later_than_now_stays_counted_when_it_ends_the_feed"
+TB_CUT_FUTURE = '{str(exc)[:ERROR_LIMIT]} ({self._future(name, at)}; nothing changed)'
+TB_CUT_OLDER = '{str(exc)[:ERROR_LIMIT]} (older than the last applied snapshot of {name};'
+MUTANTS += [
+    ("the history replays the journal through the clock's gate", HIST,
+     "            pipe.apply_snapshot(payload, at, journaled=True)", "            pipe.apply_snapshot(payload, at)",
+     [BT(TB_HISTORY)]),
+    ("the clock's gate refuses a journaled snapshot", PL, "        if not journaled and later_than_now(at, now):",
+     "        if later_than_now(at, now):", [BT(TB_HISTORY)]),
+    ("a broken export dated later than now shows the collector's words uncut", PL, TB_CUT_FUTURE,
+     TB_CUT_FUTURE.replace("str(exc)[:ERROR_LIMIT]", "exc"), [BT(TB_LONG, "future")]),
+    ("a broken export older than the last snapshot shows the collector's words uncut", PL, TB_CUT_OLDER,
+     TB_CUT_OLDER.replace("str(exc)[:ERROR_LIMIT]", "exc"), [BT(TB_LONG, "older")]),
+    ("the collector's words are cut at the line's own limit", PL, "ERROR_LIMIT = 300", "ERROR_LIMIT = 1000",
+     [BT(TB_LONG, "future"), BT(TB_LONG, "older")]),
+    ("a broken export dated later than now does not show the collector's words", PL, TB_CUT_FUTURE,
+     TB_CUT_FUTURE.replace("{str(exc)[:ERROR_LIMIT]} ", ""), [BT(TB_LONG, "future")]),
+    ("a broken export older than the last snapshot does not show the collector's words", PL, TB_CUT_OLDER,
+     TB_CUT_OLDER.replace("{str(exc)[:ERROR_LIMIT]} ", ""), [BT(TB_LONG, "older")]),
+    ("the margin is added to now, which overflows near the end of the time range", SCHEMA, TB_LATER,
+     "    return value > shift(now, FUTURE_MARGIN_SECONDS)", [BT(TB_END)]),
+    ("a fact's own time is compared with the clock, not its source's last snapshot", STORE_PY,
+     '        if later_than_now(health["last_success"], now):\n            return True',
+     '        if later_than_now(fact["last_seen"], now):\n            return True', [BT(TB_KEPT)]),
+    ("ingest --help does not name the refusal of a snapshot dated later than now", CLI,
+     '" snapshot was refused; a snapshot dated later than now is refused with exit status 2 and"\n'
+     '                " changes nothing")', '" snapshot was refused")', [BT(TB_HELP)]),
+    ("a failed source whose last snapshot is dated later than now reads NOT CURRENT", REN,
+     '    elif s["status"] != "ok":\n        return (f"source {name}: FAILED',
+     '    elif s["status"] != "ok" and not later_than_now(s["last_success"] or "", now):\n'
+     '        return (f"source {name}: FAILED', [BT(TB_FAILED)]),
+    ("a held change record dated later than now sent again is a duplicate", PL, TB_SKIP,
+     '        if change is not None and later_than_now(ev["time"], self.clock.now())'
+     ' and not self.store.has_event(ev["event_id"]):\n', [BT(TB_HELD)]),
+    ("a skipped record dated later than now is not committed", PL,
+     '            self.store.bump("record_future")\n            self.store.commit()\n',
+     '            self.store.bump("record_future")\n', [BT(TB_COUNTED)]),
+]
 
 # Slice 8c: one database holds one estate (tests/test_v2_estate.py).
 EST = "tests/test_v2_estate.py"
