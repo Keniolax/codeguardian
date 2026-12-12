@@ -31,8 +31,9 @@ which exports have also run on a real account.
 - `watch` reads CloudTrail, Kubernetes audit and Falco records and joins each one to the model.
   Detections open incidents. `plan` prints a dry-run response for a person to review, and
   nothing runs it.
-- `explain` and `ask` use a model to explain an incident or to write a query. Its answer is
-  joined to findings by ID, and it cannot open, close or change a finding.
+- `explain` asks a model to explain an incident, and its answer is joined to the findings by ID.
+  `ask` asks a model to write a query, which code checks and runs. The model cannot open, close
+  or change a finding.
 
 ### Version 1: the pull-request reviewer
 

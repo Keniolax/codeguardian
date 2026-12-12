@@ -78,9 +78,10 @@ makes only the calls below.
 
 Every call goes through one function. It refuses any command that is not on the list below,
 and it passes an argument list, never a shell string. A value in braces is the only part that
-varies, and the export checks its form before the call: a bucket name, a region, a context
-name, a namespace, a label selector, a time, a login, a repository name, a percent-encoded
-branch name, a page number or a GUID.
+varies. The export checks the form of a bucket name, a region, a namespace, a label selector, a
+time, a login, a repository name, a branch name (percent-encoded), a page number and a GUID
+before it puts one in a call. The context is the name that `kubectl config current-context`
+printed, and the directory is the export directory's full path.
 
 ### AWS, Kubernetes, Falco and local reads
 
@@ -182,7 +183,8 @@ codeguardian ingest --db model.db --aws-export exports/aws --k8s-export exports/
   The cluster name in the inventory must match the one the k8s export gives.
 - `ingest` also reads raw files: `--aws-iam`, `--aws-buckets`, `--aws-tags`, `--k8s`,
   `--github` and `--entra`, with `--at` for the time they were taken. Only a manifest names an
-  estate, so a raw file is not checked against the estate the model holds.
+  estate, so a raw file is not checked against the estate the model holds; `ingest` prints a
+  note that says so.
 - One model holds one estate. The first export of each collector pins the estate it names: the
   AWS account ID, the cluster name, the GitHub owner or the Entra ID tenant ID. An export of
   another is refused, nothing in the model changes, and `ingest` exits 4. Use one database file
@@ -408,11 +410,15 @@ exit $fail
 An export that exits 5 is ingested: each part it could not read opens a finding, so nothing is
 lost. A failed export is not ingested. The script still runs `findings`, and its check fails
 once that source is past its refresh period. Run it each hour, since the Kubernetes source has a
-period of one hour, for example from cron:
+period of one hour, for example from cron. cron gives a command a short `PATH`, so set one that
+holds the tool's venv and the `aws` and `kubectl` CLIs (the directories here are examples):
 
 ```
+PATH=/opt/codeguardian/venv/bin:/usr/local/bin:/usr/bin:/bin
 7 * * * * codeguardian-hourly >> /var/log/codeguardian-hourly.log 2>&1
 ```
+
+The script runs `python3` from that `PATH`; the venv's own `python3` comes first.
 
 ## Backup and restore
 
