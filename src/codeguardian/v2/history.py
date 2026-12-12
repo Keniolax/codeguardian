@@ -52,8 +52,9 @@ def replay(store, rules, now):
         if kind == 0:
             pipe.cause = ("snapshot", key, at)
             # Read when applied, one time at a time: a year of snapshots need not fit in memory.
-            pipe.apply_snapshot({source: json.loads(store.snapshot_content(source, at, d))
-                                 for source, d in payload.items()}, at)
+            payload = {source: json.loads(store.snapshot_content(source, at, d))
+                       for source, d in payload.items()}
+            pipe.apply_snapshot(payload, at, journaled=True)
         else:
             pipe.cause = ("record", key, at)
             pipe.apply_change_record({"time": at, "event_id": key}, payload)

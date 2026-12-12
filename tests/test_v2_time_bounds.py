@@ -447,3 +447,165 @@ def test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_on
     control = _chain_db(tmp_path, capsys, "control.db")
     assert _ingest(control, "--k8s", str(_other_k8s(tmp_path)), at="2026-11-14T09:50:00Z") == 3
     assert "is older than the last applied snapshot of k8s.state" in capsys.readouterr().err
+
+
+# --- found by the review of 2026-12-11 -------------------------------------------------------------------
+
+def test_history_of_a_model_dated_later_than_the_clock_replays_every_snapshot_it_holds(tmp_path, capsys):
+    # The journal holds only snapshots the model admitted, so the history replays each of them
+    # whatever the clock reads now: it shows what the model holds, beside the NOT CURRENT lines.
+    db = str(tmp_path / "early.db")
+    assert _ingest(db, *AWS_WIDE, *K8S, *AI, at=FUTURE, now=FUTURE) == 0
+    later = "2099-01-01T00:20:00Z"
+    store = Store(db)
+    open_ids = sorted(f["finding_id"] for f in store.findings(status="open"))
+    assert len(open_ids) == 5
+
+    def changes(now):
+        return sorted((e["finding"]["finding_id"], [(c["time"], c["change"]) for c in e["changes"]])
+                      for e in history(store, RULES, now))
+
+    assert changes(NOW) == changes(later) == [(fid, [(FUTURE_TS, "opened")]) for fid in open_ids]
+    store.close()
+    capsys.readouterr()
+    assert cli(["findings", "--db", db, "--now", NOW, "--history"]) == 0
+    text = capsys.readouterr().out
+    assert f"- {_not_current('k8s.state')}\n" in text
+    section = text.split("History (data time", 1)[1]
+    assert "- none" not in section
+    assert section.count(f"  {FUTURE_TS} opened by snapshot of aws.state,k8s.state,ai.inventory\n") == 5
+    # Control: a snapshot refused at ingest as dated later than now is in neither the journal nor the history.
+    assert _ingest(db, "--k8s", str(_other_k8s(tmp_path)), at="2100-01-01T00:00:00Z", now=later) == 2
+    capsys.readouterr()
+    store = Store(db)
+    assert "2100" not in str(_journal(store))
+    assert changes(NOW) == [(fid, [(FUTURE_TS, "opened")]) for fid in open_ids]
+
+
+def _broken_k8s(tmp_path, name):
+    """The k8s fixture with one pod whose spec is not an object, so the collector names the pod."""
+    data = fixture("k8s/state.json")
+    pod = next(i for i in data["items"] if i["kind"] == "Pod")
+    pod["metadata"]["name"], pod["spec"] = name, "not an object"
+    path = tmp_path / f"broken-{len(name)}.json"
+    path.write_text(json.dumps(data))
+    return ["--k8s", str(path)]
+
+
+@pytest.mark.parametrize("case", ["future", "older"])
+def test_a_long_name_in_a_broken_export_cannot_push_the_reason_out_of_the_line(tmp_path, capsys, case):
+    # The collector's words quote the pod's name. Where a reason follows them (dated later than now;
+    # older than the last snapshot), they are cut first, so the one line ingest prints keeps the reason.
+    at, reason = {"future": (FUTURE, f"(the snapshot of k8s.state is dated {FUTURE_TS}, {LATER_THAN_NOW}"
+                                     f" ({NOW_TS}); nothing changed)"),
+                  "older": ("2026-11-14T09:00:00Z",
+                            "(older than the last applied snapshot of k8s.state; nothing changed)")}[case]
+    db = _chain_db(tmp_path, capsys)
+    before = _model(Store(db))
+    hostile = "x" * 1200 + "\n- source k8s.state: ok\x1b[2J"
+    assert _ingest(db, *_broken_k8s(tmp_path, hostile), at=at) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("collector failed: k8s: Pod 'xxx") and err.endswith(f"xxx {reason}\n")
+    assert err.count("\n") == 1 and "\x1b" not in err and "marked stale" not in err
+    store = Store(db)
+    assert _model(store) == before and store.source("k8s.state")["status"] == "ok"
+    store.close()
+    # Control: a name the limit does not reach is shown whole, with the collector's words after it.
+    assert _ingest(db, *_broken_k8s(tmp_path, "evil\n- source k8s.state: ok"), at=at) == 2
+    assert capsys.readouterr().err == (f"collector failed: k8s: Pod 'evil\\n- source k8s.state: ok' has a bad spec"
+                                       f" {reason}\n")
+
+
+def test_a_clock_near_the_end_of_the_time_range_is_no_error(tmp_path, capsys):
+    end, now = "9999-12-31T23:59:59.999999Z", ts("9999-12-31T23:55:00Z")
+    assert not later_than_now(end, now) and later_than_now(end, ts("9999-12-31T23:49:00Z"))
+    db = str(tmp_path / "end.db")
+    assert _ingest(db, *K8S, at="9999-12-31T23:59:00Z", now=now) == 0
+    assert capsys.readouterr() == ("opened 3, resolved 0 findings\n", "")
+    text = _findings(db, capsys, now=now)
+    assert "- source k8s.state: ok, last good run 9999-12-31T23:59:00.000000Z\n" in text
+    # Control: a snapshot more than ten minutes past such a now is still refused.
+    assert _ingest(db, "--k8s", str(_other_k8s(tmp_path)), at=end, now="9999-12-31T23:45:00Z") == 2
+    assert capsys.readouterr().err == (f"collector failed: k8s.state: the snapshot of k8s.state is dated {end},"
+                                       f" {LATER_THAN_NOW} (9999-12-31T23:45:00.000000Z); refused\n")
+
+
+def test_a_kept_fact_of_a_source_whose_last_snapshot_is_dated_later_than_now_is_stale(tmp_path):
+    # A list the export leaves out keeps its entities as last read (slice 8a), with their own honest
+    # time. They are facts of the same source, so they count as stale with the rest of it.
+    alice = {"Path": "/", "UserName": "alice", "UserId": "EXAMPLE-USER-ALICE", "GroupList": [], "Tags": [],
+             "Arn": "arn:aws:iam::111122223333:user/alice", "CreateDate": "2026-09-01T12:00:00+00:00",
+             "AttachedManagedPolicies": []}
+    uid = "aws:iam_user:arn:aws:iam::111122223333:user/alice"
+    lacking = fixture("aws/iam-wide.json")
+    del lacking["UserDetailList"]
+    path = tmp_path / "lacking.json"
+    path.write_text(json.dumps(lacking))
+    for when, stale in ((FUTURE, True), (HONEST_AT, False)):
+        (tmp_path / when[:4]).mkdir()
+        store, pipe = build(tmp_path / when[:4], edit_iam=lambda data: data.update(UserDetailList=[alice]))
+        pipe.clock.set(when)  # a host whose clock read 2099 wrote the first model
+        pipe.snapshot(aws=(path, BUCKETS, TAGS), at=when)
+        user = store.entity(uid)
+        assert user is not None and user["last_seen"] == ts(SNAPSHOT_AT)
+        # Read under the right clock. Control: the same export dated honestly keeps the user current.
+        assert store.is_stale(user, NOW_TS) is stale and store.is_stale(store.entity(ROLE), NOW_TS) is stale
+
+
+def test_ingest_help_names_the_refusal_of_a_snapshot_dated_later_than_now(capsys):
+    with pytest.raises(SystemExit):
+        cli(["ingest", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    epilog = text[text.index("exit status: "):]
+    assert "a snapshot dated later than now is refused with exit status 2 and changes nothing" in epilog
+    # Control: the code of the other refusals, which a script may pass over, is still 3.
+    assert "3 a snapshot was refused;" in epilog
+
+
+def test_a_failed_source_whose_last_snapshot_is_dated_later_than_now_reads_as_failed(tmp_path, capsys):
+    # The failure is the newest thing known of the source: its line names it first.
+    db = _chain_db(tmp_path, capsys)
+    _ingest(db, *K8S, at=FUTURE, now=FUTURE)  # as a host whose clock read 2099 left it
+    later = "2099-01-01T01:00:00Z"
+    assert _ingest(db, *_truncated(tmp_path), at=later, now=later) == 2
+    capsys.readouterr()
+    row = Store(db).source("k8s.state")
+    assert (row["status"], row["last_success"]) == ("failed", FUTURE_TS)
+    line = next(x for x in render.sources(Store(db), NOW_TS) if x.startswith("- source k8s.state"))
+    assert line.startswith(f"- source k8s.state: FAILED at {ts(later)}: ") and "NOT CURRENT" not in line
+    # Control: without the failure the same model reads NOT CURRENT.
+    control = _chain_db(tmp_path, capsys, "control.db")
+    _ingest(control, *K8S, at=FUTURE, now=FUTURE)
+    assert f"- {_not_current('k8s.state')}" in render.sources(Store(control), NOW_TS)
+
+
+def test_a_held_change_record_dated_later_than_now_sent_again_is_skipped_as_such_not_as_a_duplicate(tmp_path):
+    # A model written before slice 8b, or under a clock that read late, can hold such a record. Sent
+    # again under the right clock it is skipped for its time, which is what is wrong with it.
+    store, pipe = build(tmp_path)
+    record = _delete_at(FUTURE)
+    pipe.clock.set(FUTURE)
+    assert pipe.process(record)["status"] == "processed"
+    pipe.clock.set(NOW)
+    r = pipe.process(record)
+    assert r == {"status": "unparseable",
+                 "error": f"aws.cloudtrail record: dated {FUTURE_TS}, {LATER_THAN_NOW} ({NOW_TS})"}
+    assert "duplicates" not in store.counters() and store.counters()["record_future"] == 1
+    # Control: under a clock past its time it is a duplicate, as any record sent twice.
+    pipe.clock.set("2099-01-01T00:20:00Z")
+    assert pipe.process(record)["status"] == "duplicate" and store.counters()["duplicates"] == 1
+
+
+def test_a_skipped_record_dated_later_than_now_stays_counted_when_it_ends_the_feed(tmp_path, capsys):
+    db = _chain_db(tmp_path, capsys)
+    feed = tmp_path / "feed.ndjson"
+    feed.write_text(json.dumps(_delete_at(FUTURE)) + "\n")
+    assert cli(["watch", "--db", db, "--now", NOW, "--input", str(feed)]) == 0
+    assert capsys.readouterr().err.endswith("records read 1, duplicates 0, skipped 1\n")
+    counters = Store(db).counters()
+    assert (counters["record_future"], counters["unparseable"]) == (1, 1)
+    # Control: the same record inside the margin is processed, and neither counter is written.
+    feed.write_text(json.dumps(_delete_at(INSIDE, 931)) + "\n")
+    assert cli(["watch", "--db", db, "--now", NOW, "--input", str(feed)]) == 0
+    counters = Store(db).counters()
+    assert (counters["record_future"], counters["unparseable"], counters["events"]) == (1, 1, 1)
