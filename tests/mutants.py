@@ -6733,7 +6733,8 @@ MUTANTS += [
 
 # Slice 8i: the package installs and runs on its own. The test that builds and installs the wheel
 # needs the build backend, which the mutation run does not have, so it is skipped here and has no
-# mutant; the CI package job runs it, and its mutants were proved by hand (see the slice report).
+# mutant; the CI package job runs it. Mutants of the package data, the extra, the export command,
+# the version, the install hint and bench's check each make it fail when it runs with the backend.
 PK = "tests/test_v2_packaging.py"
 PK_BUILD = "test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_the_known_finding"
 PK_SOURCE = "test_the_package_version_is_read_from_tool_version_and_nowhere_else"
@@ -6817,6 +6818,21 @@ MUTANTS += [
      '      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n        with:\n'
      '          python-version: "3.13"\n      - run: pip install --quiet --require-hashes -r requirements-dev.lock\n'
      '      - name: Download', [PT(PK_CI)]),
+]
+
+# The review of slice 8i: four controls of the slice that no test held.
+MUTANTS += [
+    ("bench prints the --fixtures path raw", CLI, "no chain fixture at {term(fx)} (missing", "no chain fixture at {fx} (missing",
+     [PT(PK_BENCH)]),
+    ("bench takes a directory in a fixture file's place as the file", CLI,
+     "    missing = [name for name in BENCH_FILES if not (fx / name).is_file()]\n",
+     "    missing = [name for name in BENCH_FILES if not (fx / name).exists()]\n", [PT(PK_BENCH)]),
+    ("bench makes its temporary directory before it checks the fixture", CLI,
+     "    fx = Path(a.fixtures) if a.fixtures else FIXTURES\n",
+     '    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")\n'
+     "    fx = Path(a.fixtures) if a.fixtures else FIXTURES\n", [PT(PK_BENCH)]),
+    ("--version prints a literal of today's version", "src/codeguardian/cli.py",
+     'version=f"codeguardian {__version__}")', 'version="codeguardian 0.1.0")', [PT(PK_FLAG)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
