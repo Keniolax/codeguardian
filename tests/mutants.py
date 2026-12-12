@@ -6701,6 +6701,14 @@ MUTANTS += [
      "            removed += 1\n            continue\n", "            continue\n", [JT(J_KINDS)]),
     ("a namespace is left out of the journal", K8S, "READ_KINDS = KINDS + (NAMESPACE,)", "READ_KINDS = KINDS",
      [JT(J_KINDS)]),
+    # prune's --now that is not a time ended in a traceback, where its --before is refused in one line.
+    ("prune's --now that is not a time ends in a traceback", CLI,
+     "    except (TypeError, ValueError):  # as --before: one line, and nothing changed\n",
+     "    except ZeroDivisionError:\n", [JT(J_REFUSE, "now-not-a-time")]),
+    ("prune's --now that is not a time is printed raw", CLI,
+     '        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None\n',
+     '        raise SystemExit(f"--now {a.now} is not an RFC 3339 time; nothing was changed") from None\n',
+     [JT(J_REFUSE, "now-not-a-time")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

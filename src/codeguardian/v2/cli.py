@@ -688,7 +688,10 @@ def _prune(a):
     from .schema import FixedClock, SystemClock, later_than_now, ts
     from .store import Store, StoreError
 
-    now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    try:
+        now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    except (TypeError, ValueError):  # as --before: one line, and nothing changed
+        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None
     before = None
     if a.before is not None:
         try:

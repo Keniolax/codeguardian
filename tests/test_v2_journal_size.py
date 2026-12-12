@@ -477,6 +477,8 @@ PRUNE_REFUSED = {
     "later-than-now": ("--before 2026-11-14T11:00:00.000000Z is later than now (2026-11-14T10:30:00.000000Z); nothing"
                        " was changed", ["--before", "2026-11-14T11:00:00Z"]),
     "not-a-time": ("--before yesterday is not an RFC 3339 time; nothing was changed", ["--before", "yesterday"]),
+    "now-not-a-time": ("--now \\x1b[2Jtomorrow is not an RFC 3339 time; nothing was changed",
+                       ["--now", "\x1b[2Jtomorrow"]),
     "locked": ("--db could not be pruned (database is locked); nothing was changed: {db}", ["--before", NOW]),
     "dry-run-older": ("--db was written by an older version of the tool (its schema version is 0, and this tool reads"
                       " version 1), and a verb that only reads does not change it; run ingest or watch on it once to"
