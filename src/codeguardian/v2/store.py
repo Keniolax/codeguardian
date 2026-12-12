@@ -8,12 +8,15 @@ collector that stops working makes its facts stale without any write.
 
 The file records the version of its layout in SQLite's user_version. A file of a newer version
 is refused, as its layout is not known here. A file of an older one is brought to this version
-in one transaction by a verb that writes, and refused by a verb that only reads.
+in one transaction by a verb that writes, and refused by a verb that only reads. What the
+transaction does is decided again once it holds the write lock, as another writer may have
+brought the file up to date in between.
 """
 
 import errno
 import json
 import os
+import re
 import sqlite3
 
 from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id,
@@ -23,8 +26,10 @@ from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, TOOL_VERSION, TO
 #   1: each journal row (snapshots) names the version of the tool that wrote it.
 SCHEMA_VERSION = 1
 WRITTEN_BY = f"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'"
-# Version 0 to 1, for a model that holds a journal: its rows were written by a tool that did not
-# say which version it was. A table the model lacks is made by SCHEMA, at this version.
+# Version 0 to 1, for a model whose journal lacks the column: its rows were written by a tool that
+# did not say which version it was. A journal that has it (a model of version 1 copied by a dump,
+# which does not keep user_version) keeps what its rows say. A table the model lacks is made by
+# SCHEMA, at this version.
 JOURNAL_TO_1 = f"ALTER TABLE snapshots ADD COLUMN {WRITTEN_BY};\n"
 
 SCHEMA = """
@@ -68,6 +73,22 @@ CREATE TABLE IF NOT EXISTS held (
   event_id TEXT NOT NULL, rule_id TEXT NOT NULL, hints TEXT NOT NULL, PRIMARY KEY (event_id, rule_id));
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+# The tables a file at this version holds. A file whose user_version says this version and that
+# lacks one is no model, or not a whole one: it is given the layout, as every file was before the
+# version was recorded.
+MODEL_TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
+
+
+def _statements(script):
+    """The statements of a script, one at a time, so that they run inside a transaction this
+    connection opened (executescript would commit it first)."""
+    out, part = [], ""
+    for line in script.splitlines(keepends=True):
+        part += line
+        if sqlite3.complete_statement(part):
+            out.append(part)
+            part = ""
+    return out
 
 _J = json.dumps
 # What a journal row's content holds once prune has removed it. A snapshot's own content is
@@ -137,26 +158,38 @@ class Store:
         file with no model in it is given the layout, by a reader too, and no table it holds is
         changed. A model of version 0 (every one written before the version was recorded holds
         entities) is brought up to date only when write is true. The change is one transaction:
-        all of it or none."""
-        version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version == SCHEMA_VERSION:
+        all of it or none. What it does is read again under the write lock."""
+        if self._steps(write) is None:
             return
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            steps = self._steps(write)  # another writer may have changed the file since the first read
+            for statement in _statements(steps or ""):
+                self.db.execute(statement)
+            self.db.commit()
+        except sqlite3.Error as exc:  # the caller closes the connection, which rolls the transaction back
+            raise StoreError(f"could not be brought to schema version {SCHEMA_VERSION}"
+                             f" ({type(exc).__name__}); nothing in it was changed") from None
+
+    def _steps(self, write):
+        """The statements that bring the file to SCHEMA_VERSION, None when it is there, or
+        StoreError when this verb does not use it."""
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise StoreError(f"was written by a newer version of the tool (its schema version is {version}, and"
                              f" this tool reads version {SCHEMA_VERSION}), so it is not read")
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        older = "entities" in tables
+        if version == SCHEMA_VERSION and tables >= MODEL_TABLES:
+            return None
+        older = version < SCHEMA_VERSION and "entities" in tables
         if older and not write:
             raise StoreError(f"was written by an older version of the tool (its schema version is {version}, and"
                              f" this tool reads version {SCHEMA_VERSION}), and a verb that only reads does not"
                              " change it; run ingest or watch on it once to bring it up to date (watch with an"
                              " empty --input changes nothing else)")
-        steps = (JOURNAL_TO_1 if older and "snapshots" in tables else "") + SCHEMA
-        try:
-            self.db.executescript(f"BEGIN IMMEDIATE;\n{steps}PRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;\n")
-        except sqlite3.Error as exc:  # the caller closes the connection, which rolls the transaction back
-            raise StoreError(f"could not be brought to schema version {SCHEMA_VERSION}"
-                             f" ({type(exc).__name__}); nothing in it was changed") from None
+        journal = older and "snapshots" in tables and "tool_version" not in {
+            r[1] for r in self.db.execute("PRAGMA table_info(snapshots)")}
+        return (JOURNAL_TO_1 if journal else "") + SCHEMA + f"PRAGMA user_version={SCHEMA_VERSION};\n"
 
     def commit(self):
         self.db.commit()
