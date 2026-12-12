@@ -271,6 +271,7 @@ Run each export more often than its period, or set a longer period with `--stale
 | `PATH-ENTRA-001` | path | critical | A principal that holds no privileged Entra ID role owns an application or service principal that holds one |
 | `PATH-ENTRA-002` | path | critical | GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application that holds a privileged role |
 | `PATH-ENTRA-003` | path | high | GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application whose privileged roles are not known |
+| `PATH-ENTRA-004` | path | high | A principal that holds no privileged Entra ID role owns an application or service principal whose privileged roles are not known |
 | `POST-IAM-001` | posture | high | A role policy allows every action on every resource |
 | `POST-IAM-002` | posture | medium | A role has policies whose documents the model does not hold, so its permissions are not fully known |
 | `POST-IAM-003` | posture | medium | A role has policy statements the resolver did not evaluate, so its permissions may be wider than the model shows |

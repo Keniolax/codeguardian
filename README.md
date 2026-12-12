@@ -22,7 +22,7 @@ which exports have also run on a real account.
 - `ingest` reads the exports into the model. Each source (AWS, Kubernetes, the AI inventory,
   GitHub and Entra ID) writes its own part and pins the estate it read, so one database holds
   one estate.
-- 39 rules in TOML run on the model: 22 posture, 11 path and 6 detection rules. A path rule
+- 40 rules in TOML run on the model: 22 posture, 12 path and 6 detection rules. A path rule
   follows edges across sources: for example, from the internet to an AI agent's pod, to the IAM
   role the pod takes, to a sensitive bucket that the role can read.
 - `findings` prints the findings and the state of each source, as text or as JSON. A source that

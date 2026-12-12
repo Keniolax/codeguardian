@@ -15,7 +15,7 @@ the model records it. It is on `main` since 2026-12-12.
   ID. Events from CloudTrail, Kubernetes audit and Falco.
 - Read-only exports for AWS, Kubernetes, GitHub, Entra ID and Falco. Each runs only the calls on
   its list; the [operator guide](docs/operator-guide.md) names every one.
-- 39 rules: 22 posture, 11 path and 6 detection. Paths cover an AI agent that the internet
+- 40 rules: 22 posture, 12 path and 6 detection. Paths cover an AI agent that the internet
   reaches and that can read sensitive data, a GitHub workflow that can take an AWS role or sign
   in as an Entra ID application, and an Entra ID owner of a privileged application.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,

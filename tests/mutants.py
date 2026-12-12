@@ -7199,9 +7199,9 @@ MUTANTS += [
     ("the guide leaves out a rule", GUIDE, DOC_RT_ROW, "", [DT(DOC_RULES)]),
     ("a rule's severity changes and the guide does not", V2 + "rules/posture.toml", DOC_GH_RULE,
      DOC_GH_RULE.replace('"high"', '"medium"'), [DT(DOC_RULES)]),
-    ("the README counts the path rules wrong", "README.md", "22 posture, 11 path and 6 detection rules",
-     "22 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
-    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 39 rules: 22 posture", "- 38 rules: 22 posture",
+    ("the README counts the path rules wrong", "README.md", "22 posture, 12 path and 6 detection rules",
+     "22 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 40 rules: 22 posture", "- 39 rules: 22 posture",
      [DT(DOC_RULES)]),
     ("the Kubernetes source's period changes and the guide does not", SCHEMA, '    "k8s.state": 3600,\n',
      '    "k8s.state": 7200,\n', [DT(DOC_SOURCES)]),
@@ -7275,6 +7275,68 @@ MUTANTS += [
      [DT(DOC_SCHEDULE, "ingest-refuses-an-older-export")]),
     ("the README gives the first command another count", "README.md", "The first command opens 4 findings",
      "The first command opens 3 findings", [DT(DOC_README)]),
+]
+
+# Slice 6i: an owner of an application or service principal whose privileged roles are not known
+# opens PATH-ENTRA-004, beside PATH-ENTRA-001, and its notes give the marks in roles_unread
+# (PATH_NOTE_ATTRS, with an entry for each type the hop can enter).
+I_CASE = "test_an_owner_of_an_application_whose_roles_are_not_known_opens_path_entra_004"
+I_NOT_LISTED = "test_an_owner_of_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_004"
+I_SP = "test_an_owner_of_a_service_principal_whose_roles_are_not_known_opens_path_entra_004"
+I_SP_CASES = ("role-definition-not-listed", "deeper-than-5-levels", "kept-membership")
+I_ROLE_HELD = ("test_an_owned_application_or_service_principal_that_holds_a_role_opens_path_entra_001_and_never_"
+               "path_entra_004")
+I_OWNER_HELD = "test_an_owner_that_holds_a_privileged_role_opens_neither_rule"
+I_OWNER_SP = "test_an_owner_that_is_a_service_principal_opens_path_entra_004"
+I_OWNER_UNKNOWN = "test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_001_does"
+I_SAME = "test_findings_other_than_path_entra_004_are_the_same_with_and_without_the_slice"
+I_RULE = 'id = "PATH-ENTRA-004"\nversion = 1\nkind = "path"\nseverity = "high"\n'
+I_START = 'start = [\n  "entra_user",\n  "service_principal",\n]\n'
+I_START_WHERE = 'start_where = [\n  { attr = "privileged_roles", op = "empty" },\n]\n'
+I_TO = 'to = [\n  "entra_application",\n  "service_principal",\n]\n'
+I_WHERE = 'where = [\n  { attr = "privileged_roles", op = "empty" },\n  { attr = "roles_unread", op = "nonempty" },\n]\n'
+I_SP_NOTE = ('    ("service_principal", "roles_unread"): "the service principal\'s privileged roles are not known;'
+             ' roles_unread names ",\n')
+I_ROW = ("| `PATH-ENTRA-004` | path | high | A principal that holds no privileged Entra ID role owns an application or"
+         " service principal whose privileged roles are not known |\n")
+
+
+def I_SKIPS(mark):
+    """PATH-ENTRA-004's hop with one more condition: roles_unread is not [mark]."""
+    return I_WHERE[:-2] + f'  {{ attr = "roles_unread", op = "ne", value = ["{mark}"] }},\n]\n'
+
+
+MUTANTS += [
+    ("PATH-ENTRA-004 as critical as PATH-ENTRA-001", ENT_PATHS, I_RULE, I_RULE.replace('"high"', '"critical"'),
+     [ET(I_CASE)]),
+    ("PATH-ENTRA-004 opens on what holds a privileged role", ENT_PATHS, I_WHERE,
+     'where = [\n  { attr = "roles_unread", op = "nonempty" },\n]\n', [ET(I_ROLE_HELD), ET(I_SAME)]),
+    ("PATH-ENTRA-004 opens on a list read whole", ENT_PATHS, I_WHERE,
+     'where = [\n  { attr = "privileged_roles", op = "empty" },\n]\n',
+     [ET(I_CASE), ET(I_NOT_LISTED), ET(I_SP, "role-definition-not-listed"), ET(D_FINDINGS)]),
+    ("PATH-ENTRA-004 tests no owner's roles", ENT_PATHS, I_START_WHERE, "", [ET(I_OWNER_HELD), ET(I_OWNER_SP)]),
+    ("PATH-ENTRA-004 skips an owner whose own roles are not known, which PATH-ENTRA-001 does not", ENT_PATHS,
+     I_START_WHERE, I_START_WHERE[:-2] + '  { attr = "roles_unread", op = "empty" },\n]\n', [ET(I_OWNER_UNKNOWN)]),
+    ("only a user owns in PATH-ENTRA-004", ENT_PATHS, I_START, 'start = "entra_user"\n', [ET(I_OWNER_SP)]),
+    ("PATH-ENTRA-004 enters no service principal", ENT_PATHS, I_TO, 'to = "entra_application"\n',
+     [ET(I_SP, c) for c in I_SP_CASES]),
+    ("PATH-ENTRA-004 enters no application", ENT_PATHS, I_TO, 'to = "service_principal"\n',
+     [ET(I_CASE), ET(I_NOT_LISTED), ET(I_OWNER_SP), ET(I_OWNER_UNKNOWN)]),
+    ("PATH-ENTRA-004 skips what has only the mark of a role definition not listed", ENT_PATHS, I_WHERE,
+     I_SKIPS("role definition not listed"), [ET(I_SP, "role-definition-not-listed"), ET(I_NOT_LISTED)]),
+    ("PATH-ENTRA-004 skips what has only the mark of groups past five levels", ENT_PATHS, I_WHERE,
+     I_SKIPS("deeper than 5 levels"), [ET(I_SP, "deeper-than-5-levels")]),
+    ("PATH-ENTRA-004 skips what has only the mark of a kept membership", ENT_PATHS, I_WHERE,
+     I_SKIPS("kept membership"), [ET(I_SP, "kept-membership")]),
+    ("PATH-ENTRA-004 skips an application whose only mark is an unjoined service principal", ENT_PATHS, I_WHERE,
+     I_SKIPS("unjoined service principal"), [ET(I_CASE), ET(I_OWNER_SP), ET(I_OWNER_UNKNOWN)]),
+    ("a path finding does not name the marks in a service principal's roles_unread", SCHEMA, I_SP_NOTE, "",
+     [ET(I_SP, c) for c in I_SP_CASES] + [ET(G_ANY_HOP)]),
+    ("a service principal's marks named in the application's words", SCHEMA, I_SP_NOTE,
+     I_SP_NOTE.replace("the service principal's", "the application's"), [ET(I_SP, c) for c in I_SP_CASES]),
+    ("the service principal's words keyed on privileged_roles, which PATH-ENTRA-001's hop tests", SCHEMA, I_SP_NOTE,
+     I_SP_NOTE.replace('"roles_unread"):', '"privileged_roles"):'), [ET(I_SAME), ET(I_SP, "role-definition-not-listed")]),
+    ("the guide leaves out PATH-ENTRA-004", GUIDE, I_ROW, "", [DT(DOC_RULES)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

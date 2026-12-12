@@ -431,10 +431,12 @@ NOTE_ATTRS = {
 
 # (entity type, attr) -> the words before each item of a list attr that a path finding names
 # when a hop of its rule tests that attr on the entity the hop enters (slice 6g: the marks that
-# say why an application's privileged roles are not known). Kept apart from NOTE_ATTRS, whose
+# say why an application's privileged roles are not known; slice 6i: a service principal's,
+# which PATH-ENTRA-004's hop can enter too). Kept apart from NOTE_ATTRS, whose
 # privileged_roles entries PATH-ENTRA-001's hop tests too, so no older path finding changes.
 PATH_NOTE_ATTRS = {
     ("entra_application", "roles_unread"): "the application's privileged roles are not known; roles_unread names ",
+    ("service_principal", "roles_unread"): "the service principal's privileged roles are not known; roles_unread names ",
 }
 
 

@@ -3804,19 +3804,25 @@ def test_findings_are_the_same_with_and_without_the_mark_on_an_application_whose
     store, pipe = model()
     snap(tmp_path, pipe, data)
 
+    # Slice 6i's PATH-ENTRA-004 reads the mark: it is the one finding the mark changes, and it is left out here.
     def found():
         return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
-                       json.dumps(f["notes"])) for f in store.findings())
+                       json.dumps(f["notes"])) for f in store.findings() if f["rule_id"] != "PATH-ENTRA-004")
 
     with_mark = found()
     assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
     # The mark adds no line: neither the application nor the tenant names it.
     assert store.entity(UNUSED_APP)["attrs"]["not_evaluated"] == []
     assert not any("unused-app" in n for f in store.findings() for n in f["notes"])
+    # With the mark, PATH-ENTRA-004 opens on bob's path to unused-app (slice 6i).
+    assert [f["path"] for f in store.findings(status="open", rule_id="PATH-ENTRA-004")] == [[BOB, UNUSED_APP]]
     # The model as the code before the slice wrote it: the mark empty.
     store.set_attrs(UNUSED_APP, {**store.entity(UNUSED_APP)["attrs"], "roles_unread": []})
     pipe.evaluate_all(SNAPSHOT_AT)
     assert found() == with_mark and len(with_mark) == 10
+    # Without the mark PATH-ENTRA-004 cannot tell unused-app's None from a list read whole, so it resolves until
+    # the next snapshot writes the mark, as slice 6g's PATH-ENTRA-003 does.
+    assert [f["status"] for f in store.findings(rule_id="PATH-ENTRA-004")] == ["resolved"]
     # Control: bob's path to deploy-bot, whose list names a role, is open with the mark and without it;
     # none reaches unused-app, whose roles are not known.
     assert (BOB, DEPLOY_APP) in paths(store) and (BOB, UNUSED_APP) not in paths(store)
@@ -4298,9 +4304,11 @@ def test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does(tmp_path):
 
 def test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
     # The slice adds a rule and the notes of PATH_NOTE_ATTRS. On each export, with the GitHub fixture,
-    # every other finding and its notes are the same with both and without both.
+    # every other finding and its notes are the same with both and without both. Slice 6i's PATH-ENTRA-004
+    # reads the same table and is left out on both sides: its own test compares the rest with and without it.
     exports = {"review-case": ROLES_UNKNOWN_EXPORT, "full": ENTRA, "unjoined": UNJOINED_EXPORT,
                "not-listed": NOT_LISTED_EXPORT}
+    later = ("PATH-ENTRA-003", "PATH-ENTRA-004")
 
     def found(rules):
         out = {}
@@ -4313,8 +4321,8 @@ def test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_sl
 
     after = found(load_rules())
     monkeypatch.setattr(path_rules, "PATH_NOTE_ATTRS", {})
-    before = found([r for r in load_rules() if r["id"] != "PATH-ENTRA-003"])
-    assert {k: [f for f in v if f[2] != "PATH-ENTRA-003"] for k, v in after.items()} == before
+    before = found([r for r in load_rules() if r["id"] not in later])
+    assert {k: [f for f in v if f[2] not in later] for k, v in after.items()} == before
     # What the slice adds: one finding, on the review's case.
     assert {k: [json.loads(f[3]) for f in v if f[2] == "PATH-ENTRA-003"] for k, v in after.items()} == {
         "review-case": [[GH_WEB, DEPLOY_APP]], "full": [], "unjoined": [], "not-listed": []}
@@ -4398,13 +4406,236 @@ def test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_i
     (f,) = path_rules.evaluate(store, owner, NOW)
     assert f["path"] == [GH_WEB, DEPLOY_APP, BOB] and MARK_NOTE + UNJOINED in f["notes"]
     # Control: the same table read for a service principal. Its mark is not the application's, and the
-    # finding takes no line from it.
+    # finding takes no line in the application's words from it. Since slice 6i the table holds a service
+    # principal's own words, so the line is in those.
     assert store.entity(CI_SP)["attrs"]["roles_unread"] == [NOT_LISTED]
     owned = validate({**base, "id": "T-6G-2", "start": "entra_user", "hops": [
         {"edge": "owns", "dir": "out", "to": "service_principal",
          "where": [{"attr": "roles_unread", "op": "nonempty"}]}]})
     (f,) = path_rules.evaluate(store, owned, NOW)
     assert f["path"] == [BOB, CI_SP] and not [n for n in f["notes"] if n.startswith(MARK_NOTE)]
+    assert SP_MARK_NOTE + NOT_LISTED in f["notes"]
+
+
+# --- slice 6i: an owner of an application or service principal whose roles are not known -----------------
+
+SP_MARK_NOTE = "the service principal's privileged roles are not known; roles_unread names "
+OWNER_UNKNOWN_TITLE = ("A principal that holds no privileged Entra ID role owns an application or service principal whose"
+                       " privileged roles are not known")
+
+
+def owner_unknown_paths(store):
+    return sorted(tuple(f["path"]) for f in store.findings(status="open", rule_id="PATH-ENTRA-004"))
+
+
+def lines_of(store, name, tail, eid):
+    """The not_evaluated lines of an entity, each after its name, as a path finding takes them."""
+    return [named_line(name, tail, line) for line in store.entity(eid)["attrs"]["not_evaluated"]]
+
+
+def _ci_runner_out_of_tier0(data):
+    """ci-runner leaves tier0-admins, the one group that gives it a role."""
+    group(data, "tier0-admins")["members"] = [ref("user", "b1")]
+
+
+def test_an_owner_of_an_application_whose_roles_are_not_known_opens_path_entra_004(tmp_path):
+    # The README's fixture of slice 6g: the appId of ci-runner, which holds Privileged Authentication Administrator,
+    # could not be read, and deploy-bot's own assignment is taken out. bob, who holds no role, owns deploy-bot, which
+    # holds no role that was read and may hold ci-runner's.
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, at=SNAPSHOT_AT)
+    assert app_roles(store, BOB) == ([], []) and app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    (f,) = store.findings(status="open", rule_id="PATH-ENTRA-004")
+    assert (f["severity"], f["primary_entity"], f["path"], f["entities"], f["title"]) == (
+        "high", DEPLOY_APP, [BOB, DEPLOY_APP], sorted([BOB, DEPLOY_APP]), OWNER_UNKNOWN_TITLE)
+    # The notes give the mark, so the reader sees why the roles are not known.
+    assert f["notes"] == [MARK_NOTE + UNJOINED]
+    # PATH-ENTRA-001 does not open on that pair. It opens as before on bob's path to ci-runner, which holds a role.
+    assert paths(store) == [(BOB, CI_SP)]
+    # Control: a later snapshot reads ci-runner's appId. deploy-bot holds [] and [], so the finding resolves and
+    # neither rule opens on it.
+    data = fx()
+    _no_deploy_bot_role(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert owner_unknown_paths(store) == [] and paths(store) == [(BOB, CI_SP)]
+    assert [x["status"] for x in store.findings(rule_id="PATH-ENTRA-004")] == ["resolved"]
+
+
+def test_an_owner_of_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_004(tmp_path):
+    # Slice 6c's mark: deploy-bot's service principal holds no listed role and one assignment, at the tenant scope,
+    # of a role definition that the snapshot does not list. deploy-bot's list is read, empty, and may be short.
+    store, _ = built(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1")))
+    assert app_roles(store, DEPLOY_APP) == ([], [NOT_LISTED])
+    assert owner_unknown_paths(store) == [(BOB, DEPLOY_APP)] and (BOB, DEPLOY_APP) not in paths(store)
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == [MARK_NOTE + NOT_LISTED]
+    # Control: without that assignment the list is whole and empty, and neither rule opens.
+    store, _ = built(tmp_path, _no_deploy_bot_role)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert owner_unknown_paths(store) == [] and (BOB, DEPLOY_APP) not in paths(store)
+
+
+@pytest.mark.parametrize("case", ["role-definition-not-listed", "deeper-than-5-levels", "kept-membership"])
+def test_an_owner_of_a_service_principal_whose_roles_are_not_known_opens_path_entra_004(tmp_path, case):
+    # bob owns ci-runner, a service principal. Each case leaves ci-runner with no role that was read and one mark.
+    if case == "role-definition-not-listed":
+        # Control: out of tier0-admins and with no other assignment, ci-runner holds [] and [], and neither rule opens.
+        store, _ = built(tmp_path, _ci_runner_out_of_tier0)
+        assert app_roles(store, CI_SP) == ([], []) and owner_unknown_paths(store) == [] and paths(store) == [
+            (BOB, DEPLOY_APP)]
+        store, _ = built(tmp_path, _edits(_ci_runner_out_of_tier0, _not_listed("f4")))
+        mark = NOT_LISTED
+    elif case == "deeper-than-5-levels":
+        # Control: tier0-admins five levels up. ci-runner holds its role, read whole: PATH-ENTRA-001 opens.
+        store, _ = built(tmp_path, lambda d: _chain(d, 5))
+        assert app_roles(store, CI_SP) == ([PAA], []) and (BOB, CI_SP) in paths(store)
+        assert owner_unknown_paths(store) == []
+        # Six levels: the walk stops before tier0-admins, so the empty list is not known.
+        store, _ = built(tmp_path, lambda d: _chain(d, 6))
+        mark = DEEPER
+    else:
+        # Control: ci-runner out of tier0-admins and a member of all-staff, which holds no role. The membership is
+        # read, ci-runner holds [] and [], and neither rule opens.
+        def edit(data):
+            _ci_runner_out_of_tier0(data)
+            group(data, "all-staff")["members"].append(ref("servicePrincipal", "f4"))
+
+        store, pipe = built(tmp_path, edit)
+        assert app_roles(store, CI_SP) == ([], []) and owner_unknown_paths(store) == []
+        # A later snapshot cannot read all-staff's members, so the membership is kept, and the empty list is not
+        # known. bob's membership of all-staff is kept too, and bob still holds no role that was read.
+        data = fx()
+        edit(data)
+        group(data, "all-staff")["members"] = error()
+        snap(tmp_path, pipe, data, at=LATER, name="later.json")
+        mark = KEPT_MEMBERSHIP
+    assert app_roles(store, CI_SP) == ([], [mark])
+    assert owner_unknown_paths(store) == [(BOB, CI_SP)] and (BOB, CI_SP) not in paths(store)
+    # The notes give the mark in the service principal's own words, and ci-runner's line after its name (slice 6h).
+    want = [*lines_of(store, "Bob", "b2", BOB), *lines_of(store, "ci-runner", "f4", CI_SP), SP_MARK_NOTE + mark]
+    assert notes(store, "PATH-ENTRA-004", CI_SP) == sorted(want)
+    assert lines_of(store, "ci-runner", "f4", CI_SP) and not [n for n in want if n.startswith(MARK_NOTE)]
+
+
+def test_an_owned_application_or_service_principal_that_holds_a_role_opens_path_entra_001_and_never_path_entra_004(
+        tmp_path):
+    # Control: deploy-bot's own assignment put back (export-unjoined.json). Its list names a role and may be short.
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == ([AA], [UNJOINED])
+    assert paths(store) == [(BOB, DEPLOY_APP), (BOB, CI_SP)] and owner_unknown_paths(store) == []
+    # A service principal whose list names a role and has a mark: ci-runner keeps tier0-admins and holds a role
+    # whose definition the snapshot does not list.
+    store, _ = built(tmp_path, _not_listed("f4"))
+    assert app_roles(store, CI_SP) == ([PAA], [NOT_LISTED])
+    assert (BOB, CI_SP) in paths(store) and owner_unknown_paths(store) == []
+    # The full export: every list is read whole.
+    store, _ = built(tmp_path)
+    assert paths(store) == [(BOB, DEPLOY_APP), (BOB, CI_SP)] and owner_unknown_paths(store) == []
+
+
+def test_an_owner_that_holds_a_privileged_role_opens_neither_rule(tmp_path):
+    # dave holds Global Administrator and owns reports-app. reports-app's service principal loses its own role and
+    # holds one whose definition the snapshot does not list, so reports-app's roles are not known.
+    def reports_not_known(data):
+        data["role_assignments"].remove(next(a for a in data["role_assignments"] if a["principalId"] == G("f2")))
+        _not_listed("f2")(data)
+
+    store, _ = built(tmp_path, reports_not_known)
+    assert app_roles(store, REPORTS_APP) == ([], [NOT_LISTED]) and app_roles(store, DAVE) == ([GLOBAL_ADMIN], [])
+    assert all(p[0] != DAVE for p in owner_unknown_paths(store) + paths(store))
+    # The review's case of slice 6g, with Global Administrator assigned to bob: neither rule opens from bob.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    data["role_assignments"].append({"principalId": G("b2"), "roleDefinitionId": GA, "directoryScopeId": "/"})
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, BOB) == ([GLOBAL_ADMIN], []) and app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    assert all(p[0] != BOB for p in owner_unknown_paths(store) + paths(store))
+    # Control: dave's own assignment taken out. dave holds no role, and PATH-ENTRA-004 opens on dave's path.
+    store, _ = built(tmp_path, _edits(reports_not_known, lambda d: d["role_assignments"].remove(
+        assignment(d, G("b4"), GA))))
+    assert app_roles(store, DAVE) == ([], []) and (DAVE, REPORTS_APP) in owner_unknown_paths(store)
+
+
+def test_an_owner_that_is_a_service_principal_opens_path_entra_004(tmp_path):
+    # helpdesk-tool, a service principal that holds no tenant-wide role, owns deploy-bot too, in the README's fixture
+    # of slice 6g. Its line goes in the notes after its name.
+    def owned_by(tail):
+        def edit(data):
+            app(data, "deploy-bot")["owners"].append(ref("servicePrincipal", tail))
+        return edit
+
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    owned_by("f5")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, HELPDESK_SP)[0] == []
+    assert owner_unknown_paths(store) == sorted([(BOB, DEPLOY_APP), (HELPDESK_SP, DEPLOY_APP)])
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-004") if f["path"][0] == HELPDESK_SP]
+    assert f["notes"] == sorted([*lines_of(store, "helpdesk-tool", "f5", HELPDESK_SP), MARK_NOTE + UNJOINED])
+    # Control: docs-sync, which holds Application Administrator, owns it in helpdesk-tool's place. Neither rule opens
+    # from docs-sync.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    owned_by("f3")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, DOCS_SP) == ([AA], []) and owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert all(p[0] != DOCS_SP for p in paths(store))
+
+
+def test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_001_does(tmp_path):
+    # bob holds a role whose definition the snapshot does not list (export-not-listed.json's case), so bob's empty
+    # list is not known. PATH-ENTRA-001 reads bob as holding no role, and its findings carry bob's line after bob's
+    # name (slices 6f and 6h). PATH-ENTRA-004 reads bob the same way, on the README's fixture of slice 6g.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    _not_listed("b2")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, BOB) == ([], [NOT_LISTED])
+    bob_line = named_line("Bob", "b2", NL_OWN_LINE)
+    assert paths(store) == [(BOB, CI_SP)] and bob_line in notes(store, "PATH-ENTRA-001", CI_SP)
+    assert owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == sorted([bob_line, MARK_NOTE + UNJOINED])
+    # Control: bob's list read whole. The same paths open, and neither holds a line of bob's.
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, at=SNAPSHOT_AT)
+    assert paths(store) == [(BOB, CI_SP)] and owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == [MARK_NOTE + UNJOINED]
+
+
+def test_findings_other_than_path_entra_004_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    # The slice adds a rule and the entry of PATH_NOTE_ATTRS for a service principal. On each export, with the GitHub
+    # fixture, every other finding and its notes are the same with both and without both: slice 6g's PATH-ENTRA-003
+    # among them.
+    sp_case = tmp_path / "sp-case.json"
+    data = fx()
+    _edits(_ci_runner_out_of_tier0, _not_listed("f4"))(data)
+    sp_case.write_text(json.dumps(data))
+    exports = {"review-case": ROLES_UNKNOWN_EXPORT, "full": ENTRA, "unjoined": UNJOINED_EXPORT,
+               "not-listed": NOT_LISTED_EXPORT, "sp-case": sp_case}
+
+    def found(rules):
+        out = {}
+        for name, path in exports.items():
+            store = Store()
+            Pipeline(store, rules, FixedClock(NOW)).snapshot(entra=path, github=GITHUB, at=SNAPSHOT_AT)
+            out[name] = sorted((f["finding_id"], f["status"], f["rule_id"], json.dumps(f["path"]),
+                                json.dumps(f["notes"])) for f in store.findings())
+        return out
+
+    after = found(load_rules())
+    monkeypatch.setattr(path_rules, "PATH_NOTE_ATTRS",
+                        {k: v for k, v in path_rules.PATH_NOTE_ATTRS.items() if k[0] != "service_principal"})
+    before = found([r for r in load_rules() if r["id"] != "PATH-ENTRA-004"])
+    assert {k: [f for f in v if f[2] != "PATH-ENTRA-004"] for k, v in after.items()} == before
+    # What the slice adds: one finding on the review's case of slice 6g, and one on the service principal's case.
+    assert {k: [json.loads(f[3]) for f in v if f[2] == "PATH-ENTRA-004"] for k, v in after.items()} == {
+        "review-case": [[BOB, DEPLOY_APP]], "full": [], "unjoined": [], "not-listed": [], "sp-case": [[BOB, CI_SP]]}
+    # The older path findings the comparison holds: slice 6g's PATH-ENTRA-003, and PATH-ENTRA-001 to an application
+    # with a mark and to a service principal that holds a role.
+    assert any(f[2] == "PATH-ENTRA-003" and json.loads(f[3]) == [GH_WEB, DEPLOY_APP] for f in after["review-case"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, DEPLOY_APP] for f in after["unjoined"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, CI_SP] for f in after["full"])
 
 
 # --- slice 6e: a federated credential that no token of its repository can match -----------------------
