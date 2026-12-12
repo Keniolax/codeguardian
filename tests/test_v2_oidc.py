@@ -1053,6 +1053,66 @@ def test_role_that_trusts_repositories_the_model_does_not_hold_opens_post_deploy
     assert store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"] == []
 
 
+# The review of slice 6e: the leading repo: of the ID form, as a trust may write it.
+REPO_SPELLINGS = {"capitals": "REPO:", "mixed-case": "Repo:"}
+
+
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside(tmp_path, case):
+    def read(value, op="StringEquals"):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value, op))
+        found = [f["notes"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")
+                 if f["primary_entity"] == rid("web-deploy")]
+        return store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"], found
+
+    repo_ = REPO_SPELLINGS[case]
+    # web-frontend uses the name form: no token of it matches this subject, and the model holds it. It was listed as
+    # "example-org@9001/web-frontend@7002, a repository the GitHub model does not hold".
+    assert read(f"{repo_}{ORG}@9001/web-frontend@7002:ref:refs/heads/main") == ([], [])
+    # The same with a wildcard after the repository.
+    assert read(f"{repo_}{ORG}@9001/web-frontend@7002:*", "StringLike") == ([], [])
+    for spelling in (repo_, "repo:"):
+        # Other IDs under a name the model holds in the ID form are outside it, in the words the lower-case repo: gets.
+        value = f"{spelling}{ORG}@9001/payments-api@7999:ref:refs/heads/main"
+        words = (f"{ORG}/payments-api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model"
+                 f" does not hold: the IDs differ from those of {PAY}, so the name may have been used again"
+                 f" (StringEquals:{value})")
+        assert read(value) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # A wildcard inside the repository segment reads as it did: an owner the model holds, and one whose ID differs.
+        assert read(f"{spelling}{ORG}@9001/web-*:ref:refs/heads/main", "StringLike") == ([], []), spelling
+        value = f"{spelling}{ORG}@9999/*:ref:refs/heads/main"
+        words = (f"repositories of {ORG}@9999, an account the GitHub model does not hold: the owner ID differs from that of"
+                 f" {ORG} in the subject forms read, so the name may have been used again (StringLike:{value})")
+        assert read(value, "StringLike") == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # Control: the same subject for a repository the model does not hold is listed, and POST-DEPLOY-001 opens.
+        for tail, op in (("ref:refs/heads/main", "StringEquals"), ("*", "StringLike")):
+            value = f"{spelling}{ORG}@9001/agent-infra@7555:{tail}"
+            words = f"{ORG}@9001/agent-infra@7555, a repository the GitHub model does not hold ({op}:{value})"
+            assert read(value, op) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), (spelling, op)
+    # Control: the lower-case repo: for web-frontend reads as it did.
+    assert read(f"repo:{ORG}@9001/web-frontend@7002:ref:refs/heads/main") == ([], [])
+    assert read(f"repo:{ORG}@9001/web-frontend@7002:*", "StringLike") == ([], [])
+
+
+# The review of slice 8l: only the start of a subject is its repository segment.
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names(tmp_path, case):
+    def read(value):
+        store, _ = oidc_model(tmp_path, edit_iam=subject("web-deploy", value))
+        found = [f["notes"] for f in store.findings(status="open", rule_id="POST-DEPLOY-001")
+                 if f["primary_entity"] == rid("web-deploy")]
+        return store.entity(rid("web-deploy"))["attrs"]["github_trust_outside"], found
+
+    for spelling in (REPO_SPELLINGS[case], "repo:"):
+        # agent-infra is not in the model. The environment's name holds web-frontend's segment in the ID form, which
+        # the model holds in the name form: read as the subject's repository segment, it would hide agent-infra.
+        value = f"{spelling}{ORG}/agent-infra:environment:repo:{ORG}@9001/web-frontend@7002:x"
+        words = f"{ORG}/agent-infra, a repository the GitHub model does not hold (StringEquals:{value})"
+        assert read(value) == ([words], [[f"its trust admits GitHub Actions of {words}"]]), spelling
+        # Control: the same segment at the start names web-frontend, and nothing is listed.
+        assert read(f"{spelling}{ORG}@9001/web-frontend@7002:environment:x") == ([], []), spelling
+
+
 def test_github_that_never_ran_is_named_by_ask_on_the_trust_and_on_deploys_to(tmp_path, capsys):
     db = str(tmp_path / "aws-only.db")
     args = ["--aws-iam", str(OIDC), "--aws-buckets", str(FX / "aws/s3-buckets.json"),
@@ -1438,3 +1498,67 @@ def test_repository_the_listing_left_out_keeps_no_gate_closed(tmp_path):
     edges = deploys(store)
     assert [edges[("payments-api", r)]["gate"] for r in ("payments-deploy", "payments-release")] == ["closed"] * 2
     assert [p for p in paths(store) if p[0] == "payments-api"] == [] and ("payments-api", "org-assets") not in edges
+
+
+# --- slice 6h: a line a path finding takes from an IAM role names the role -------------------------
+
+BOUNDARY_LINE = "permissions boundary not evaluated"
+H_ARNS = {
+    "plain": ("web-deploy", f"arn:aws:iam::{ACCT}:role/web-deploy"),
+    # As long as IAM's quotas let a role's ARN be: a path of 512 characters and a name of 64. Read on
+    # 2026-12-11 in the IAM User Guide, "IAM and AWS STS quotas".
+    "longest-arn": ("r" * 64, f"arn:aws:iam::{ACCT}:role/" + "p" * 510 + "/" + "r" * 64),
+    # A path IAM accepts may hold " and \ (CreateRole's Path pattern, ! to ~, read on 2026-12-11).
+    # JSON writes each as two characters, so this ARN of 552 characters is 1062 as JSON, and it is cut.
+    "escaped-path": ("web-deploy", f"arn:aws:iam::{ACCT}:role/" + '"\\' * 255 + "/web-deploy"),
+    # Text no export of IAM holds: the export's text is the environment's all the same.
+    "hostile-arn": (HOSTILE, f"arn:aws:iam::{ACCT}:role/{HOSTILE}" + "é" * 5000),
+}
+
+
+def _boundary_role(name, arn):
+    """web-deploy, under this name and ARN, with a permissions boundary, which the resolver does not
+    evaluate: the role's not_evaluated holds one line."""
+    def edit(data):
+        role_entry(data, "web-deploy").update(RoleName=name, Arn=arn, PermissionsBoundary={
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": f"arn:aws:iam::{ACCT}:policy/boundary"})
+    return edit
+
+
+@pytest.mark.parametrize("case", list(H_ARNS))
+def test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn(tmp_path, case):
+    name, arn = H_ARNS[case]
+    store, _ = oidc_model(tmp_path, edit_iam=_boundary_role(name, arn))
+    role = f"aws:iam_role:{arn}"
+    assert store.entity(role)["attrs"]["not_evaluated"] == [BOUNDARY_LINE]
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-DEPLOY-001") if f["path"][1] == role]
+    (line,) = [n for n in f["notes"] if n.endswith("): " + BOUNDARY_LINE)]
+    shown_name, rest = line.split(" (", 1)
+    shown_arn = rest[:-len("): " + BOUNDARY_LINE)]
+    if case == "hostile-arn":
+        # The name and the ARN are each one escaped value, cut, so the role's line keeps its words.
+        assert shown_name == json.dumps(HOSTILE)
+        assert arn.startswith(json.loads(f'"{shown_arn}"')) and 700 <= len(shown_arn) <= 718
+        assert all(c.isprintable() for c in line)
+    elif case == "escaped-path":
+        # The ARN is cut by its length as JSON: its start shows, escaped, and its end, the role's name, does not.
+        # The role's line still ends the note, after its name in quotes.
+        assert shown_name == json.dumps(name) and len(arn) <= 613 < len(json.dumps(arn))
+        assert arn.startswith(json.loads(f'"{shown_arn}"')) and 700 <= len(shown_arn) <= 718
+        assert not shown_arn.endswith("web-deploy") and shown_arn.startswith(f"arn:aws:iam::{ACCT}:role/\\\"\\\\")
+    else:
+        assert line == f"{json.dumps(name)} ({arn}): {BOUNDARY_LINE}"
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # The has_permission edge carries the resolver's line as its own, and an edge's lines take no name.
+    # Every other note is the path's notes without the boundary.
+    plain, _ = oidc_model(tmp_path, edit_iam=lambda data: role_entry(data, "web-deploy").update(RoleName=name, Arn=arn))
+    (g,) = [g for g in plain.findings(status="open", rule_id="PATH-DEPLOY-001") if g["path"][1] == role]
+    assert f["notes"] == sorted({*g["notes"], line, BOUNDARY_LINE})
+    # Control: no posture finding names the role before its line.
+    (p,) = [p for p in store.findings(status="open", rule_id="POST-IAM-003") if p["primary_entity"] == role]
+    assert BOUNDARY_LINE in p["notes"] and not any(n.endswith("): " + BOUNDARY_LINE) for n in p["notes"])
