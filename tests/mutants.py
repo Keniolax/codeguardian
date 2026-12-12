@@ -6394,6 +6394,14 @@ MUTANTS += [
      '    places.update(i for i in range(n + 1) if _scan(resource[:i], name + "/", False)[0])\n', [HT(H_BOUND)]),
 ]
 
+# The review of slice 8k: the first field of a Resource of six fields is held to "arn" as the
+# other four are; no test held it.
+MUTANTS += [
+    ('a Resource whose first field is not "arn" reaches the bucket', POL, W_FIELDS,
+     W_FIELDS.replace('zip(fields, S3_PREFIX.split(":")[:5])', 'zip(fields[1:], S3_PREFIX.split(":")[1:5])'),
+     [HT(W_TABLE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
