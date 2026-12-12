@@ -6016,12 +6016,24 @@ EG_READS_BACK = "test_the_data_block_reads_back_to_the_data_and_the_catalog_is_a
 EG_ANNOTATION = "test_the_last_applied_annotation_is_not_stored_and_not_sent"
 EG_KEPT = "test_every_other_label_and_annotation_is_kept_and_the_model_is_the_same_without_it"
 EG_HERE = ("not-set", "localhost", "ipv4-loopback", "ipv6-loopback")
-EG_AWAY = ("private-address", "another-host", "localhost-in-a-longer-name", "localhost-as-the-user", "no-scheme")
+EG_AWAY = ("private-address", "another-host", "localhost-in-a-longer-name", "localhost-as-the-user", "no-scheme",
+           "link-local-address", "a-name-that-ends-in-localhost", "ipv6-another-host", "user-and-password",
+           "control-characters")
 EG_PLANTS = ("name", "label-key", "label-value", "event-attr", "finding-note")
-EG_OBJECTS = ("pod", "namespace", "service-account")
+EG_OBJECTS = ("pod", "namespace", "service-account", "service", "network-policy")
 EG_BEFORE = "    if before:\n        before(user)\n    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n"
 EG_ESCAPE = '"timeline": events}, indent=1, sort_keys=True).replace("<", "\\\\u003c")'
 EG_KEEP = '            "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}\n'
+# The review of 2026-12-12: a proxy on the way to a local Ollama; whom the notice names; a model that
+# holds the last-applied annotation from before; the two other kinds whose labels the collector keeps.
+EG_ROUTE = "test_ollama_on_this_machine_through_a_proxy_counts_as_leaving_and_the_notice_names_the_proxy"
+EG_THROUGH = ("http-proxy", "lower-case-proxy-with-a-password", "another-host-through-a-proxy")
+EG_DIRECT = ("no-proxy-for-localhost", "a-proxy-for-https-only")
+EG_HELD = "test_a_model_that_holds_the_last_applied_annotation_does_not_send_it"
+EG_NONE = '            to += f", through the proxy {_where(proxy)}"\n'
+EG_FULL = '{"labels": dict(md.get("labels") or {}), "annotations": dict(md.get("annotations") or {})})'
+EG_SVC = '"selector": selector, "internet_facing": facing, "ports": ports}, _labels(md))'
+EG_NP = 'ent(entity_id("network_policy", native), "network_policy", attrs, _labels(md))'
 
 
 def XT(name, case=None):
@@ -6067,13 +6079,13 @@ MUTANTS += [
     ("the notice counts the store, not the input", CLI, "        n = sent(user)\n",
      '        n = {"findings": 8, "entities": 7, "timeline": 7, "bytes": len(user.encode("utf-8"))}\n',
      [XT(EG_OTHER)]),
-    ("the notice does not name the provider", CLI, "to the provider {name}:", "to the provider:",
+    ("the notice does not name the provider", CLI, "to the provider {term(to)}:", "to the provider:",
      [XT(EG_WIRE), XT(EG_OLLAMA, "private-address")]),
     ("the notice goes to stdout", CLI, "bytes in all\", file=sys.stderr, flush=True)", "bytes in all\", flush=True)",
      [XT(EG_WIRE)]),
     ("no notice for a provider that is neither recorded nor ollama", CLI,
-     '        return _loopback(getattr(provider, "host", None))\n    return False\n',
-     '        return _loopback(getattr(provider, "host", None))\n    return True\n', [XT(EG_WIRE), XT(EG_OTHER)]),
+     "        return _loopback(host) and _proxy(host) is None\n    return False\n",
+     "        return _loopback(host) and _proxy(host) is None\n    return True\n", [XT(EG_WIRE), XT(EG_OTHER)]),
     ("the provider is handed more than the input that was built and counted", EXPL,
      "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n",
      '    raw, meta = provider.complete_json(SYSTEM, user + "\\n", SCHEMA)\n', [XT(EG_WIRE)]),
@@ -6085,11 +6097,11 @@ MUTANTS += [
      [XT(EG_RECORDED)]),
     # Ollama: here only when its host is a loopback address.
     ("every Ollama host counts as this machine", CLI,
-     '        return _loopback(getattr(provider, "host", None))\n', "        return True\n",
-     [XT(EG_OLLAMA, c) for c in EG_AWAY]),
+     "        return _loopback(host) and _proxy(host) is None\n", "        return True\n",
+     [XT(EG_OLLAMA, c) for c in EG_AWAY] + [XT(EG_ROUTE, c) for c in EG_THROUGH]),
     ("no Ollama host counts as this machine", CLI,
-     '        return _loopback(getattr(provider, "host", None))\n', "        return False\n",
-     [XT(EG_OLLAMA, c) for c in EG_HERE]),
+     "        return _loopback(host) and _proxy(host) is None\n", "        return False\n",
+     [XT(EG_OLLAMA, c) for c in EG_HERE] + [XT(EG_ROUTE, c) for c in EG_DIRECT]),
     ("a private address counts as this machine", CLI, "ipaddress.ip_address(host).is_loopback",
      "ipaddress.ip_address(host).is_private", [XT(EG_OLLAMA, "private-address")]),
     ("an Ollama host with localhost anywhere in it counts as this machine", CLI,
@@ -6124,6 +6136,57 @@ MUTANTS += [
      [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
     ("every annotation of kubectl is dropped", K8S, EG_KEEP,
      EG_KEEP.replace("if k != LAST_APPLIED", 'if not k.startswith("kubectl.")'), [XT(EG_ANNOTATION, c) for c in EG_OBJECTS]),
+]
+
+MUTANTS += [
+    # A proxy on the way: urllib sends a request for a loopback host to it unless no_proxy exempts the host.
+    ("a proxy on the way to a loopback Ollama is not counted", CLI,
+     "        return _loopback(host) and _proxy(host) is None\n", "        return _loopback(host)\n",
+     [XT(EG_ROUTE, "http-proxy"), XT(EG_ROUTE, "lower-case-proxy-with-a-password")]),
+    ("no_proxy is not read", CLI, "    if not proxy or (request.host and urllib.request.proxy_bypass(request.host)):\n",
+     "    if not proxy:\n", [XT(EG_ROUTE, "no-proxy-for-localhost")]),
+    ("a proxy for another scheme counts", CLI, "    proxy = urllib.request.getproxies().get(request.type)\n",
+     "    proxy = next(iter(urllib.request.getproxies().values()), None)\n", [XT(EG_ROUTE, "a-proxy-for-https-only")]),
+    # Whom the notice names.
+    ("the notice does not name the proxy", CLI, EG_NONE, "            pass\n",
+     [XT(EG_ROUTE, "http-proxy"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("the notice names the proxy with its user name and password", CLI, EG_NONE,
+     EG_NONE.replace("{_where(proxy)}", "{proxy}"), [XT(EG_ROUTE, "lower-case-proxy-with-a-password")]),
+    ("the notice does not name the Ollama host", CLI, '        to = f"ollama at {_where(host)}"\n',
+     '        to = "ollama"\n', [XT(EG_OLLAMA, "another-host"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("the notice names the Ollama host with its user name and password", CLI, '        to = f"ollama at {_where(host)}"\n',
+     '        to = f"ollama at {host}"\n', [XT(EG_OLLAMA, "user-and-password")]),
+    ("the notice leaves out the port", CLI, '    return host if port is None else f"{host}:{port}"\n',
+     "    return host\n", [XT(EG_OLLAMA, "private-address"), XT(EG_ROUTE, "http-proxy")]),
+    ("an IPv6 host is not put in brackets", CLI, '    host = f"[{host}]" if ":" in host else host\n', "",
+     [XT(EG_OLLAMA, "ipv6-another-host")]),
+    ("a host with no scheme cannot be read", CLI, 'urlsplit(url if "//" in url else "//" + url)', "urlsplit(url)",
+     [XT(EG_OLLAMA, "no-scheme"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("whom the notice names is not escaped", CLI, "to the provider {term(to)}:", "to the provider {to}:",
+     [XT(EG_OLLAMA, "control-characters")]),
+    ("a notice that cannot be written does not stop the call", EXPL, "    if before:\n        before(user)\n",
+     "    if before:\n        try:\n            before(user)\n        except Exception:\n            pass\n",
+     [XT("test_a_notice_that_cannot_be_written_stops_the_call")]),
+    # Here is a loopback host and nothing else.
+    ("a link-local address counts as this machine", CLI, "ipaddress.ip_address(host).is_loopback",
+     "(ipaddress.ip_address(host).is_loopback or ipaddress.ip_address(host).is_link_local)",
+     [XT(EG_OLLAMA, "link-local-address")]),
+    ("a name that ends in localhost counts as this machine", CLI, '        return host == "localhost" or ipaddress',
+     '        return str(host).endswith("localhost") or ipaddress', [XT(EG_OLLAMA, "a-name-that-ends-in-localhost")]),
+    # A model that holds the copy from before the collector dropped it.
+    ("a model that holds the last-applied annotation sends it", EXPL, '"labels": _labels(e["labels"])})',
+     '"labels": e["labels"]})', [XT(EG_HELD)]),
+    ("every annotation of an entity that holds the copy is left out", EXPL,
+     '    return {**labels, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '    return {**labels, "annotations": {}}\n', [XT(EG_HELD)]),
+    ("the labels of an entity that holds the copy are left out", EXPL,
+     '    return {**labels, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '    return {"annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n', [XT(EG_HELD)]),
+    # The two other kinds whose labels the collector keeps.
+    ("a Service keeps the last-applied annotation", K8S, EG_SVC, EG_SVC.replace("_labels(md))", EG_FULL),
+     [XT(EG_ANNOTATION, "service")]),
+    ("a NetworkPolicy keeps the last-applied annotation", K8S, EG_NP, EG_NP.replace("_labels(md))", EG_FULL),
+     [XT(EG_ANNOTATION, "network-policy")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
