@@ -6,6 +6,7 @@ import platform
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -99,8 +100,8 @@ def add_subcommands(sub):
     p.add_argument("--incident", required=True)
     p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"],
                    help="required. recorded replays a saved answer and sends nothing; ollama sends the"
-                        " incident's data to OLLAMA_HOST, which is this machine unless it is set to another;"
-                        " anthropic sends it to the Claude API")
+                        " incident's data to OLLAMA_HOST, which is this machine unless it is set to another or"
+                        " a proxy is set for it; anthropic sends it to the Claude API")
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
 
     p = common(sub.add_parser("ask", help="ask a question; the model writes a query, code checks and runs it",
@@ -271,7 +272,7 @@ def run(a):
             incident = _incident(store, a.incident)
             try:
                 p = provider()
-                notice = None if _stays_here(a.provider, p) else _leaving(a.provider)
+                notice = None if _stays_here(a.provider, p) else _leaving(a.provider, p)
                 result = explain(store, incident, p, notice)
             except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read
                 print(f"no explanation: {render.term(type(exc).__name__)}: {render.term(exc)}", file=sys.stderr)
@@ -314,17 +315,49 @@ def run(a):
 
 NO_PROVIDER = ("codeguardian explain: error: --provider is required, one of: recorded (replays a saved answer;"
                " nothing leaves this machine), ollama (the incident's data goes to OLLAMA_HOST, which is this"
-               " machine unless it is set to another), anthropic (the incident's data goes to the Claude API)")
+               " machine unless it is set to another or a proxy is set for it), anthropic (the incident's data"
+               " goes to the Claude API)")
 
 
 def _stays_here(name, provider):
     """Whether the input stays on this machine: a recorded answer sends nothing, and Ollama
-    keeps it here only when its host is a loopback address. Anything else leaves."""
+    keeps it here only when its host is a loopback address that the request reaches without
+    a proxy. Anything else leaves."""
     if name == "recorded":
         return True
     if name == "ollama":
-        return _loopback(getattr(provider, "host", None))
+        host = getattr(provider, "host", None)
+        return _loopback(host) and _proxy(host) is None
     return False
+
+
+def _proxy(url):
+    """The proxy that urlopen sends a request for this URL to, or None when it goes straight
+    to the host. Its ProxyHandler takes the proxy for the URL's scheme from getproxies() (the
+    *_proxy variables, and on macOS the system's settings) unless proxy_bypass() exempts the
+    host (no_proxy). This asks the same two, so a proxy on localhost's way is not missed."""
+    try:
+        request = urllib.request.Request(url)
+    except (AttributeError, TypeError, ValueError):  # urlopen cannot send it anywhere
+        return None
+    proxy = urllib.request.getproxies().get(request.type)
+    if not proxy or (request.host and urllib.request.proxy_bypass(request.host)):
+        return None
+    return proxy
+
+
+def _where(url):
+    """The host and port of a URL, for the notice: never the user name or password that a
+    proxy setting or OLLAMA_HOST can carry."""
+    try:
+        parts = urlsplit(url if "//" in url else "//" + url)
+        host, port = parts.hostname, parts.port
+    except (TypeError, ValueError):
+        host = None
+    if not host:
+        return "a host that cannot be read"
+    host = f"[{host}]" if ":" in host else host
+    return host if port is None else f"{host}:{port}"
 
 
 def _loopback(url):
@@ -337,13 +370,23 @@ def _loopback(url):
         return False
 
 
-def _leaving(name):
-    """The notice explain prints before an input leaves this machine, counted from that input."""
+def _leaving(name, provider):
+    """The notice explain prints before an input leaves this machine, counted from that input.
+    It says to whom: the provider and, for Ollama, its host and the proxy on the way, if any."""
+    to = name
+    if name == "ollama":
+        host = getattr(provider, "host", None)
+        to = f"ollama at {_where(host)}"
+        proxy = _proxy(host)
+        if proxy:
+            to += f", through the proxy {_where(proxy)}"
+
     def notice(user):
         from .explain import sent
+        from .render import term
 
         n = sent(user)
-        print(f"notice: explain is about to send this incident's data off this machine, to the provider {name}:"
+        print(f"notice: explain is about to send this incident's data off this machine, to the provider {term(to)}:"
               f" {n['findings']} findings, {n['entities']} entities and {n['timeline']} timeline events,"
               f" {n['bytes']} bytes in all", file=sys.stderr, flush=True)
     return notice
