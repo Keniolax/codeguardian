@@ -577,7 +577,8 @@ def outside(trust, repos, accounts):
                 head = v if k is None else v[:k]
                 if _held(head, repos):
                     continue
-                m = ID_SEGMENT.match(head)
+                # The leading repo: is read in any letter case, as _held and the edge read it.
+                m = ID_SEGMENT.match(head[:5].lower() + head[5:])
                 same = [a for a in repos if m and a["name"].lower() == f"{m.group(1)}/{m.group(3)}".lower()]
                 if same:
                     a = same[0]
