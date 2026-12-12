@@ -41,7 +41,7 @@ def replay(store, rules, now):
     for at, kind, key, payload in inputs(store):
         if kind == 0:
             pipe.cause = ("snapshot", key, at)
-            pipe.apply_snapshot(payload, at)
+            pipe.apply_snapshot(payload, at, journaled=True)
         else:
             pipe.cause = ("record", key, at)
             pipe.apply_change_record({"time": at, "event_id": key}, payload)
