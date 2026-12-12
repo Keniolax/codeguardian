@@ -71,8 +71,8 @@ def add_subcommands(sub):
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
     p.add_argument("--follow", action="store_true", help="keep reading a file as it grows")
     p.epilog = ("exit status: 0 the input was read to its end or the command was interrupted (a line or record"
-                " that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"
-                " understood")
+                " that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"
+                " be read, 2 the command line was not understood")
 
     p = common(sub.add_parser("findings", help="list findings"))
     p.add_argument("--status", choices=["open", "resolved"])
@@ -82,8 +82,9 @@ def add_subcommands(sub):
                    help="exit 2 when a source is not current; the output is the same")
     p.epilog = ("exit status: 0 the findings were printed (without --strict that says nothing of the sources: read"
                 " their lines), 1 the --db path was refused and nothing was read, 2 with --strict a source is not"
-                " current (it never ran, its last run failed, it is past its refresh period, or a snapshot of it"
-                " was refused as a conflict), or the command line was not understood")
+                " current (it never ran, its last run failed, it is past its refresh period, a snapshot of it"
+                " was refused as a conflict, or its last snapshot is dated later than now), or the command line was"
+                " not understood")
     p = common(sub.add_parser("incidents", help="list incidents with their timelines"))
     p.epilog = ("exit status: 0 the incidents were printed, 1 the --db path was refused and nothing was read, 2 the"
                 " command line was not understood")
@@ -108,7 +109,8 @@ def add_subcommands(sub):
                                      " note names a source the answer rests on that is not current or a GitHub list"
                                      " the last snapshot could not read, a note names an Entra ID group whose members"
                                      " the last snapshot could not read, or a row could not be evaluated for an attr"
-                                     " the query filters on)"))
+                                     " the query filters on), or the options were refused (the --db path, or"
+                                     " --provider recorded with no --answer) or not understood"))
     p.add_argument("--question", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -152,7 +154,12 @@ def refuse_extra(a, extra):
 
 def _open(cmd, path):
     """The store at the path --db gives. A verb that only reads does not create it, and no
-    verb follows a link. StoreError says why a path was refused, and names it, escaped."""
+    verb follows a link. StoreError says why a path was refused, and names it, escaped. A
+    path the store cannot open as a model (a directory, a file that is not SQLite, a
+    directory that is not there) is refused the same way: a traceback would exit 1, which
+    for ask is no status at all."""
+    import sqlite3
+
     from .render import term
     from .store import Store, StoreError
 
@@ -162,6 +169,9 @@ def _open(cmd, path):
         return Store(path, create=cmd not in READ_ONLY)
     except StoreError as exc:
         raise StoreError(f"--db {exc}: {term(path)}") from None
+    except (OSError, sqlite3.DatabaseError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None
 
 
 def _setup(a):
@@ -566,6 +576,7 @@ def _lines(path, follow):
 
 def _watch(a, store, pipe):
     from ..render import safe
+    from .render import term
 
     seen = dup = bad = 0
     try:
@@ -599,6 +610,10 @@ def _watch(a, store, pipe):
             sys.stdout.flush()
     except KeyboardInterrupt:
         pass
+    except OSError as exc:  # the input could not be opened or read: one line, not a traceback
+        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)
+        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
+        return 1
     print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
     return 0
 
