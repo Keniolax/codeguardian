@@ -118,7 +118,15 @@ schedule, how to back up the model, and the known limits.
 ```
 
 The second command removes one control at a time and checks that a test fails. CI runs both on
-every push.
+every push, on Linux. The tests use the recorded fixtures and fake `aws`, `kubectl`, `gh` and `az`
+programs; no test calls a real account.
+
+Measured at commit `b797253`, from a clean clone (x86_64 Linux, Python 3.13): 1778 tests pass and
+1 is skipped, the one that builds the wheel (107 for version 1, 1671 for version 2).
+`tests/mutants.py` holds 2163 mutants in 3956 mutant-test pairs. The documents of this page,
+the operator guide, the security policy and the changelog added 11 test cases, in
+`tests/test_v2_docs.py`, and 28 mutants, in 28 pairs. Before, at `3c597b9`: 1767 tests, 2135
+mutants, 3928 pairs.
 
 ### Version 1
 
