@@ -3127,6 +3127,16 @@ the `v2/arn-field-wildcard-mark` branch, which this branch is built on.
   the mutant in place, and CI's mutation run on the first push of this branch said so. The
   collector's own drop still matters for a row journaled before this slice. One new test
   writes such a row and reads the model, and the mutant is now set against that test alone.
+- The reviewed heads of slices 8b, 8c, 8d, 8e, 8f, 8k and 8m were merged into this branch on
+  2026-12-12 before its review, at commits `6ecb764`, `e21e9e0`, `3dd92a9`, `7a0fec4`,
+  `ee02ab2`, `7944925` and `fe8a33d`. The third of them brought `main` with slices 8l and 6h.
+  The review of slice 8d made every verb refuse a `--db` path that is a directory or a file
+  that is not SQLite in one line, and its test names every verb. `prune` ended in a traceback
+  on both. It now refuses them in one line with exit status 1, as the other verbs do; a path in
+  a directory that is not there gets its own line, since `prune` creates no file. With the
+  merges, 1661 tests pass (107 for v1, 1554 for v2), and `tests/mutants.py` holds 1992 mutants
+  in 3646 mutant-test pairs; 3 of the mutants are for this change. Before, on the reviewed head
+  of slice 8m: 1631 tests, 1947 mutants, 3573 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`

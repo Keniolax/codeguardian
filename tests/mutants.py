@@ -6671,6 +6671,22 @@ MUTANTS += [
      '    rng = random.Random(f"role:{i}:{version}")\n', [JT(J_SYNTH)]),
 ]
 
+# The merges before the review of slice 8g: prune refuses a --db path it cannot open in one line,
+# as the review of slice 8d made every other verb do (its test names every verb).
+J_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as err:"
+J_NOT_OPENED_LINE = '        raise SystemExit(f"--db cannot be opened as a model ({term(why)}): {term(a.db)}") from None\n'
+# XT names the egress file by now (slice 8e), so the nodes of the exit-code file are written out.
+J_NOT_OPENED = [f"{XC}::{X_NOT_OPENED}[{c}]" for c in ("directory", "not-a-database")]
+MUTANTS += [
+    ("prune leaves a --db path it cannot open as a traceback", CLI, J_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as err:", J_NOT_OPENED),
+    ("prune prints a --db path it cannot open raw", CLI, J_NOT_OPENED_LINE,
+     J_NOT_OPENED_LINE.replace("{term(a.db)}", "{a.db}"), J_NOT_OPENED),
+    ("prune's reason for a --db path it cannot open is the system's whole message", CLI,
+     "        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)\n", "        why = str(err)\n",
+     J_NOT_OPENED[:1]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
