@@ -1912,9 +1912,10 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     # Slice 3c moved this line of the help: the anchor moved with it.
-     ' for an attr"\n                                     " the query filters on)"))',
-     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help, and the review of slice 8d added words after it: the anchor
+     # moved with them.
+     ' for an attr"\n                                     " the query filters on), or the options were refused',
+     '"\n                                     "), or the options were refused', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
      # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
      # only the case whose parts were all read shows the value "not evaluated" on its own.
@@ -5394,6 +5395,93 @@ MUTANTS += [
 ]
 
 
+# --- slice 8l: what a trust admits outside the model reads the leading repo: of the ID form in any letter case ---
+
+RC_AWS = "test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_ENTRA = "test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_LATER = "test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names"
+RC_CASES = ("capitals", "mixed-case")
+RC_ALL = [*(OT(RC_AWS, c) for c in RC_CASES), *(ET(RC_ENTRA, c) for c in RC_CASES)]
+RC_MATCH = "                m = ID_SEGMENT.match(head[:5].lower() + head[5:])\n"
+
+MUTANTS += [
+    ("the leading repo: of the ID form compared in its own letter case, in what a trust admits outside the model", ODM,
+     RC_MATCH, "                m = ID_SEGMENT.match(head)\n", RC_ALL),
+    ("only REPO: in capitals read as repo:, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match(head[:5].replace("REPO:", "repo:") + head[5:])\n',
+     [OT(RC_AWS, "mixed-case"), ET(RC_ENTRA, "mixed-case")]),
+    # The controls of the two tests.
+    ("the lower-case repo: of the ID form not read, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match("repo:" + head[5:]) if head[:5] != "repo:" else None\n', RC_ALL),
+    ("a subject in the ID form for a repository the model does not hold not listed", ODM, "                if colon:\n",
+     '                if colon and "@" not in owner:\n', RC_ALL),
+    # The review of slice 8l.
+    ("an ID form segment later in a subject read as its repository segment, in what a trust admits outside the model",
+     ODM, RC_MATCH, "                m = ID_SEGMENT.search(head[:5].lower() + head[5:])\n",
+     [OT(RC_LATER, c) for c in RC_CASES]),
+]
+
+# Slice 6h: a path finding names the entity before each line it takes from one (named() in paths.py).
+H_EACH = "test_a_line_a_path_finding_takes_from_an_entity_names_that_entity"
+H_TWO = "test_a_path_that_takes_lines_from_two_entities_names_each"
+H_SAME = "test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice"
+H_OPEN = "test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot"
+H_HOSTILE = "test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut"
+H_IAM = "test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn"
+H_LINE = '                notes.update(named(ent) + line for line in ent["attrs"].get("not_evaluated", []))\n'
+H_NAMED = "    return f\"{_shown(ent['attrs'].get('name'))} ({_shown(native, ID_LIMIT)[1:-1]}): \"\n"
+H_NATIVE = '    native = ent["id"].split(":", 2)[2]\n'
+H_ENDS = [ET(H_EACH, "end-deeper"), ET(H_EACH, "end-not-listed")]
+MUTANTS += [
+    ("a path finding's line from an entity does not name the entity", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", "line"),
+     [*H_ENDS, ET(H_EACH, "start-not-listed"), ET(H_TWO), ET(H_OPEN), OT(H_IAM, "plain")]),
+    ("only lines from an entity other than the path's start named (option b)", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n != nodes[0] else "") + line'),
+     [ET(H_EACH, "start-not-listed"), ET(H_TWO)]),
+    ("every line of a path named after the path's start", PATHS, H_LINE,
+     H_LINE.replace("named(ent)", "named(store.entity(nodes[0]))"), [*H_ENDS, ET(H_TWO)]),
+    ("the lines of an entity a hop requires not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n in nodes else "") + line'), [ET(H_TWO)]),
+    ("the whole entity ID before a line, not the native ID the tenant names", PATHS, H_NATIVE,
+     '    native = ent["id"]\n', [ET(H_EACH, "end-deeper"), OT(H_IAM, "plain")]),
+    ("the ID before a line neither escaped nor cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{native}"), [OT(H_IAM, "hostile-arn")]),
+    ("the ID before a line cut shorter than a role's ARN can be", PATHS, "ID_LIMIT = 700\n", "ID_LIMIT = 300\n",
+     [OT(H_IAM, "longest-arn"), OT(H_IAM, "hostile-arn")]),
+    ("the name before a line neither quoted nor escaped", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{str(ent['attrs'].get('name'))[:100]}"),
+     [ET(H_HOSTILE, "hostile"), ET(H_EACH, "end-deeper")]),
+    ("a name that is not text written as empty text, not null as on the tenant", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name') or '')}"),
+     [ET(H_EACH, "end-no-name")]),
+    ("the name before a line not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name'), 10 ** 6)}"),
+     [ET(H_HOSTILE, "long")]),
+    ("the lines slice 6g takes from a hop's list attr named too", PATHS, G_NOTE,
+     G_NOTE.replace("notes.update(prefix + str(item)", "notes.update(named(ent) + prefix + str(item)"), [ET(H_SAME)]),
+    ("an edge's lines named after its source", PATHS, '            notes.update(e["attrs"].get("not_evaluated", []))\n',
+     '            notes.update(named(store.entity(e["src"])) + n for n in e["attrs"].get("not_evaluated", []))\n',
+     [OT(H_IAM, c) for c in ("plain", "longest-arn", "hostile-arn")]),
+    ("a posture finding names its entity before each line", V2 + "posture.py",
+     '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []\n',
+     '    notes += [__import__("codeguardian.v2.paths", fromlist=["named"]).named(ent) + n'
+     ' for n in ent["attrs"].get("not_evaluated", [])] if ent["type"] in NOTED else []\n',
+     [ET(H_SAME), OT(H_IAM, "plain")]),
+    ("a path finding's ID takes its notes, so a new text is a new finding", PATHS,
+     '"finding_id": finding_id(rule["id"], primary, nodes),',
+     '"finding_id": finding_id(rule["id"], primary, nodes + sorted(notes)),', [ET(H_OPEN)]),
+    # The review of slice 6h: IAM accepts " and \ in a role's path, and JSON writes each as two characters.
+    ("the ID before a line cut by its characters only, so an ARN that JSON writes longer is not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{__import__('json').dumps(native[:ID_LIMIT])[1:-1]}"),
+     [OT(H_IAM, "escaped-path"), OT(H_IAM, "hostile-arn")]),
+    ("the lines of an entity whose facts are stale not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '("" if store.is_stale(ent, now) else named(ent)) + line'),
+     [ET("test_a_stale_entity_on_a_path_still_names_itself_before_its_lines", c)
+      for c in ("a-day-later", "a-failed-snapshot")]),
+]
+
+
 # Slice 8b: no time in the data may be later than the clock by more than a margin.
 TB = "tests/test_v2_time_bounds.py"
 STORE_PY = V2 + "store.py"
@@ -5718,7 +5806,7 @@ X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask",
 X_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
 X_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
              "k8s", "ai", "github", "entra")
-X_STRICT = ("never-run", "failed", "stale", "conflict")
+X_STRICT = ("never-run", "failed", "stale", "conflict", "later-than-now")
 X_SIX = "test_the_verbs_that_only_read_are_the_six_that_write_nothing"
 X_MISSING = "test_a_read_verb_refuses_a_db_that_does_not_exist_and_creates_none"
 X_EMPTY = "test_a_read_verb_reads_an_empty_file_as_a_model_with_nothing_in_it"
@@ -5846,6 +5934,74 @@ MUTANTS += [
      '2 nothing (the model"', [XT(X_HELP, "explain")]),
 ]
 
+# The review of slice 8d: a --db path that the store cannot open as a model is refused in one line, and
+# ask's help names the refusals it exits 2 with.
+X_NOT_OPENED = "test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line"
+X_NOT_OPENED_CASES = ("directory", "no-such-directory", "not-a-database")
+X_ASK_HELP = "test_ask_help_names_each_refusal_it_exits_2_with"
+X_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as exc:\n"
+X_NOT_OPENED_LINE = '        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None\n'
+MUTANTS += [
+    ("a --db path the store cannot open leaves as a traceback", CLI, X_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as exc:\n", [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("a file at --db that is not SQLite leaves as SQLite's error", CLI, X_NOT_OPENED_EXCEPT,
+     "    except OSError as exc:\n", [XT(X_NOT_OPENED, "not-a-database")]),
+    ("a directory at --db, or a directory that is not there, leaves as the system's error", CLI,
+     X_NOT_OPENED_EXCEPT, "    except sqlite3.DatabaseError as exc:\n",
+     [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("a --db path the store cannot open is printed raw", CLI, X_NOT_OPENED_LINE,
+     X_NOT_OPENED_LINE.replace("{term(path)}", "{path}"), [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("the reason a --db path cannot be opened is the system's whole message, the path in it unescaped", CLI,
+     "        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)\n",
+     "        why = str(exc)\n", [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("ask's help does not name the refusals it exits 2 with", CLI,
+     '" the query filters on), or the options were refused (the --db path, or"', '" the query filters on)"',
+     [XT(X_ASK_HELP)]),
+]
+
+# The review of slice 8d: --strict reads each collector, and the reason of slice 8b that its help did not name.
+X_EACH = "test_findings_strict_reads_every_collector"
+X_COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
+X_LATER = '" rebuilt by ingesting into a new database file."), False'
+MUTANTS += [
+    (f"--strict leaves {name} out", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("for name in render.COLLECTORS)", f"for name in render.COLLECTORS if name != {name!r})"),
+     [XT(X_EACH, name)])
+    for name in X_COLLECTORS
+] + [
+    ("--strict reads a source whose last snapshot is dated later than now as current", REN, X_LATER,
+     X_LATER.replace("), False", "), True"), [XT(X_STRICT_2, "later-than-now")]),
+    ("findings --help does not name a source dated later than now", CLI,
+     '" was refused as a conflict, or its last snapshot is dated later than now), or the command line was"',
+     '" was refused as a conflict), or the command line was"', [XT(X_HELP, "findings")]),
+]
+
+# The review of slice 8d: watch refuses an input it cannot read in one line, and its help says so.
+X_WATCH_INPUT = "test_watch_refuses_an_input_it_cannot_read_in_one_line"
+X_WATCH_CASES = ("directory", "missing")
+X_WATCH_LINE = '        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)\n'
+MUTANTS += [
+    ("watch's input that cannot be read leaves as a traceback", CLI,
+     "    except OSError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     "    except ZeroDivisionError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read exits 0", CLI,
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 1\n',
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 0\n',
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read is named raw", CLI, X_WATCH_LINE, X_WATCH_LINE.replace("{term(a.input)}", "{a.input}"),
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read gives the system's whole message", CLI, X_WATCH_LINE,
+     X_WATCH_LINE.replace("{term(exc.strerror or exc)}", "{term(exc)}"), [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("an empty source option counts as a source", CLI, "not any(getattr(a, option) for option in SOURCE_OPTIONS)",
+     "not any(getattr(a, option) is not None for option in SOURCE_OPTIONS)",
+     [XT("test_ingest_with_only_empty_source_options_is_refused_as_having_none")]),
+    ("watch --help names 1 for the --db path only", CLI,
+     '" that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"\n'
+     '                " be read, 2 the command line was not understood")',
+     '" that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"\n'
+     '                " understood")', [XT(X_WATCH_INPUT, "missing")]),
+]
 
 # Slice 8e: what explain sends, to whom, and what it says first.
 EG = "tests/test_v2_egress.py"
