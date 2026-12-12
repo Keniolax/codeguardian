@@ -6694,6 +6694,8 @@ MUTANTS += [
 # The review of slice 8g: an object of a kind the collector does not read (a Secret, a ConfigMap, a
 # workload's pod template) was journaled whole, so a raw file put its values in the database file.
 J_KINDS = "test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled"
+J_SHAPES = "test_the_scrub_keeps_a_part_of_another_shape_as_it_is"
+J_CONFLICT_BASE = "test_prune_starts_the_history_from_an_applied_snapshot_never_from_a_conflict"
 J_KIND_SKIP = '        if item.get("kind") not in READ_KINDS:\n            removed += 1\n            continue\n'
 MUTANTS += [
     ("an object of a kind the collector does not read is journaled", K8S, J_KIND_SKIP, "", [JT(J_KINDS)]),
@@ -6701,6 +6703,22 @@ MUTANTS += [
      "            removed += 1\n            continue\n", "            continue\n", [JT(J_KINDS)]),
     ("a namespace is left out of the journal", K8S, "READ_KINDS = KINDS + (NAMESPACE,)", "READ_KINDS = KINDS",
      [JT(J_KINDS)]),
+    # Two controls of the slice that no test held.
+    ("a change at the start of a pruned history is shown as open at it, without its cause", HIST_PY,
+     "        if start is not None and at < start:\n", "        if start is not None and at <= start:\n",
+     [JT(J_START)]),
+    ("a snapshot refused as a conflict can be the one the history starts from", PRUNE,
+     '            if r["at"] < before and r["status"] in REPLAYED:\n', '            if r["at"] < before:\n',
+     [JT(J_CONFLICT_BASE)]),
+    ("an ephemeral container's env value is journaled", K8S,
+     'CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")',
+     'CONTAINER_GROUPS = ("containers", "initContainers")', [JT(J_EXPORT)]),
+    ("an object's spec that is not an object stops the scrub", K8S,
+     '        spec = item.get("spec")\n        if isinstance(spec, dict):\n',
+     '        spec = item.get("spec")\n        if spec is not None:\n', [JT(J_SHAPES)]),
+    ("the scrub makes a list of a container's env that is a string", K8S,
+     '                    if isinstance(c, dict) and isinstance(c.get("env"), list):\n',
+     '                    if isinstance(c, dict) and c.get("env"):\n', [JT(J_SHAPES)]),
     # prune's --now that is not a time ended in a traceback, where its --before is refused in one line.
     ("prune's --now that is not a time ends in a traceback", CLI,
      "    except (TypeError, ValueError):  # as --before: one line, and nothing changed\n",
