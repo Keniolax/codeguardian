@@ -6,8 +6,11 @@ in the data can close the data block, and the annotation that holds a copy of a 
 Kubernetes object never reaches the model.
 """
 
+import http.client
 import json
+import os
 import sys
+import urllib.request
 
 import pytest
 
@@ -189,26 +192,69 @@ def test_recorded_hands_nothing_to_a_provider_and_prints_no_notice(tmp_path, mon
     assert capsys.readouterr().out.startswith(f"Explanation of incident {inc['incident_id']} by recorded answer\n")
 
 
+class FullStderr(Stderr):
+    """A stderr that cannot take the notice, as a closed pipe or a full disk would refuse it."""
+
+    def write(self, text):
+        if text.startswith("notice:"):
+            raise OSError("stderr cannot be written")
+        super().write(text)
+
+
+def test_a_notice_that_cannot_be_written_stops_the_call(tmp_path, monkeypatch, capsys):
+    # The review of 2026-12-12: the notice comes first, so when it cannot be said nothing is sent.
+    db, store, inc = _model(tmp_path)
+    stub, asked, _, events = _wire(monkeypatch)
+    err = FullStderr(events)
+    monkeypatch.setattr(sys, "stderr", err)
+    assert _explain(db, inc, "--provider", "anthropic") == 2
+    assert asked == ["anthropic"] and stub.calls == [] and "provider called" not in events
+    assert err.text == "no explanation: OSError: stderr cannot be written\n"
+    assert capsys.readouterr().out == ""
+    # Control: the same stderr takes the notice of nothing when nothing leaves; recorded goes on.
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps(ANSWER))
+    assert _explain(db, inc, "--provider", "recorded", "--answer", str(answer)) == 0
+    assert err.text == "no explanation: OSError: stderr cannot be written\n"
+
+
 OLLAMA_HOSTS = {
-    # case -> (OLLAMA_HOST, whether the input leaves this machine)
-    "not-set": (None, False),
-    "localhost": ("http://localhost:11434/", False),
-    "ipv4-loopback": ("http://127.0.0.1:11434", False),
-    "ipv6-loopback": ("http://[::1]:11434", False),
-    "private-address": ("http://10.0.0.5:11434", True),
-    "another-host": ("https://ollama.example.com", True),
-    "localhost-in-a-longer-name": ("http://localhost.example.com:11434", True),
-    "localhost-as-the-user": ("http://localhost@ollama.example.com:11434", True),
-    "no-scheme": ("ollama.example.com:11434", True),
+    # case -> (OLLAMA_HOST, whom the notice names, or None: the input stays on this machine)
+    "not-set": (None, None),
+    "localhost": ("http://localhost:11434/", None),
+    "ipv4-loopback": ("http://127.0.0.1:11434", None),
+    "ipv6-loopback": ("http://[::1]:11434", None),
+    "private-address": ("http://10.0.0.5:11434", "ollama at 10.0.0.5:11434"),
+    "another-host": ("https://ollama.example.com", "ollama at ollama.example.com"),
+    "localhost-in-a-longer-name": ("http://localhost.example.com:11434", "ollama at localhost.example.com:11434"),
+    "localhost-as-the-user": ("http://localhost@ollama.example.com:11434", "ollama at ollama.example.com:11434"),
+    "no-scheme": ("ollama.example.com:11434", "ollama at ollama.example.com:11434"),
+    # Found by the review of 2026-12-12.
+    "link-local-address": ("http://169.254.0.5:11434", "ollama at 169.254.0.5:11434"),
+    "a-name-that-ends-in-localhost": ("http://example-localhost:11434", "ollama at example-localhost:11434"),
+    "ipv6-another-host": ("http://[2001:db8::5]:11434", "ollama at [2001:db8::5]:11434"),
+    "user-and-password": ("http://ops:example-not-a-password@ollama.example.com:11434",
+                          "ollama at ollama.example.com:11434"),
+    "control-characters": ("http://ollama\x1bc.example.com:11434", "ollama at ollama\\x1bc.example.com:11434"),
 }
+
+
+def _no_proxy(monkeypatch):
+    """No proxy from the environment, nor from the settings of the machine that runs the test
+    (macOS has its own): urllib then goes straight to each host, unless a test sets a proxy."""
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(urllib.request, "getproxies", urllib.request.getproxies_environment)
 
 
 @pytest.mark.parametrize("case", OLLAMA_HOSTS)
 def test_ollama_prints_the_notice_unless_its_host_is_this_machine(tmp_path, monkeypatch, capsys, case):
-    host, leaves = OLLAMA_HOSTS[case]
+    host, to = OLLAMA_HOSTS[case]
     db, store, inc = _model(tmp_path)
     events = []
     stub, err = Stub(events), Stderr(events)
+    _no_proxy(monkeypatch)
     # The real provider, configured the way it is in use; only its call is replaced.
     monkeypatch.setattr(providers.OllamaProvider, "complete_json", stub.complete_json)
     monkeypatch.setattr(providers.urllib.request, "urlopen", None)
@@ -220,8 +266,59 @@ def test_ollama_prints_the_notice_unless_its_host_is_this_machine(tmp_path, monk
     assert _explain(db, inc, "--provider", "ollama") == 0
     user = explain.build_input(store, inc)
     assert [c[1] for c in stub.calls] == [user]
-    assert err.text == (_notice("ollama", user) if leaves else "")
+    assert err.text == (_notice(to, user) if to else "")
     assert events[-1] == "provider called" and events.count("provider called") == 1
+    # The notice is one line, and names a host but never a password or a control character.
+    assert err.text.count("\n") == (1 if to else 0) and "example-not-a-password" not in err.text
+    assert "\x1b" not in err.text
+
+
+ROUTES = {
+    # case -> (environment, the first hop of the request, whom the notice names or None)
+    "http-proxy": ({"HTTP_PROXY": "http://198.51.100.7:3128"}, "198.51.100.7",
+                   "ollama at localhost:11434, through the proxy 198.51.100.7:3128"),
+    "lower-case-proxy-with-a-password": (
+        {"http_proxy": "http://ops:example-not-a-password@198.51.100.7:3128", "OLLAMA_HOST": "http://127.0.0.1:11434"},
+        "198.51.100.7", "ollama at 127.0.0.1:11434, through the proxy 198.51.100.7:3128"),
+    "another-host-through-a-proxy": (
+        {"HTTP_PROXY": "198.51.100.7:3128", "OLLAMA_HOST": "http://ollama.example.com:11434"}, "198.51.100.7",
+        "ollama at ollama.example.com:11434, through the proxy 198.51.100.7:3128"),
+    # Controls: urllib goes straight to the loopback host, so nothing leaves and nothing is said.
+    "no-proxy-for-localhost": ({"HTTP_PROXY": "http://198.51.100.7:3128", "NO_PROXY": "localhost"}, "localhost", None),
+    "a-proxy-for-https-only": ({"HTTPS_PROXY": "http://198.51.100.7:3128"}, "localhost", None),
+}
+
+
+@pytest.mark.parametrize("case", ROUTES)
+def test_ollama_on_this_machine_through_a_proxy_counts_as_leaving_and_the_notice_names_the_proxy(
+        tmp_path, monkeypatch, case):
+    # The review of 2026-12-12: with a proxy set for http and no no_proxy, urllib sent the request
+    # for a local Ollama to the proxy, and explain said nothing. Here the real provider and urllib
+    # run, up to the connection, so the notice is held against the hop urllib takes.
+    env, hop, to = ROUTES[case]
+    db, store, inc = _model(tmp_path)
+    _no_proxy(monkeypatch)
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    hops = []
+
+    def connect(self):
+        hops.append(self.host)
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
+    err = Stderr([])
+    monkeypatch.setattr(sys, "stderr", err)
+    urllib.request.install_opener(None)  # urlopen builds its opener again, from this environment
+    try:
+        assert _explain(db, inc, "--provider", "ollama") == 2
+    finally:
+        urllib.request.install_opener(None)
+    assert hops == [hop]
+    notice = _notice(to, explain.build_input(store, inc)) if to else ""
+    assert err.text == notice + "no explanation: URLError: <urlopen error no network in this test>\n"
+    assert "example-not-a-password" not in err.text
 
 
 # --- 3: no value can close the data block ------------------------------------------------------
@@ -307,7 +404,14 @@ def test_the_data_block_reads_back_to_the_data_and_the_catalog_is_as_it_was(tmp_
 # --- 4: the copy of the whole object in an annotation is not stored ----------------------------
 
 OBJECTS = {"pod": ("Pod", "sentinel-agent-7d9f", POD), "namespace": ("Namespace", "agents", NAMESPACE),
-           "service-account": ("ServiceAccount", "sentinel-agent", SA)}
+           "service-account": ("ServiceAccount", "sentinel-agent", SA),
+           # The review of 2026-12-12: the two other kinds the collector keeps labels of.
+           "service": ("Service", "sentinel-agent", "k8s:service:lab/agents/sentinel-agent"),
+           "network-policy": ("NetworkPolicy", "agents-none-8e", "k8s:network_policy:lab/agents/agents-none-8e")}
+# The fixture has no NetworkPolicy: one that selects no pod is added, so no answer changes.
+NETPOL = {"kind": "NetworkPolicy", "metadata": {"name": "agents-none-8e", "namespace": "agents"},
+          "spec": {"podSelector": {"matchLabels": {"app": "no-such-pod-8e"}}, "policyTypes": ["Ingress"]}}
+IN_THE_INCIDENT = {"pod", "service-account", "service"}
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 # Another annotation kubectl writes, which holds no copy of the object: it is kept.
 KEPT = "kubectl.kubernetes.io/restartedAt"
@@ -315,6 +419,8 @@ KEPT = "kubectl.kubernetes.io/restartedAt"
 
 def _with_last_applied(kind, name, also=None):
     def edit(d):
+        if kind == "NetworkPolicy":
+            d["items"].append(json.loads(json.dumps(NETPOL)))
         md = k8s_item(d, kind, name)["metadata"]
         md.setdefault("annotations", {})[LAST_APPLIED] = json.dumps(
             {"spec": {"containers": [{"env": [{"name": "DB_PASSWORD", "value": SECRET}]}]}})
@@ -333,22 +439,49 @@ def test_the_last_applied_annotation_is_not_stored_and_not_sent(tmp_path, case):
     # The object is in the model with its other annotation, and (but for the namespace, which
     # no incident holds) in the input.
     assert store.entity(eid)["labels"]["annotations"][KEPT] == "kept-8e"
-    assert ("kept-8e" in explain.build_input(store, inc)) == (case != "namespace")
+    assert ("kept-8e" in explain.build_input(store, inc)) == (case in IN_THE_INCIDENT)
 
 
 def test_every_other_label_and_annotation_is_kept_and_the_model_is_the_same_without_it(tmp_path):
-    def all_three(d):
-        for kind, name, _ in OBJECTS.values():
+    in_fixture = [v for k, v in OBJECTS.items() if k != "network-policy"]
+
+    def every_kind(d):
+        for kind, name, _ in in_fixture:
             _with_last_applied(kind, name)(d)
 
     _, plain, _ = _model(tmp_path / "plain")
-    _, edited, _ = _model(tmp_path / "edited", edit_k8s=all_three)
+    _, edited, _ = _model(tmp_path / "edited", edit_k8s=every_kind)
     assert dump(edited)["entities"] == dump(plain)["entities"]
     # What the fixture's objects carry is kept as it was, key for key.
     state = json.loads((FX / "k8s/state.json").read_text())
-    for kind, name, eid in OBJECTS.values():
+    for kind, name, eid in in_fixture:
         md = k8s_item(state, kind, name)["metadata"]
         assert edited.entity(eid)["labels"] == {"labels": md.get("labels") or {},
                                                 "annotations": md.get("annotations") or {}}
     assert edited.entity(POD)["labels"]["annotations"] and edited.entity(SA)["labels"]["annotations"]
     assert edited.entity(NAMESPACE)["labels"]["labels"] and edited.entity(POD)["labels"]["labels"]
+
+
+def test_a_model_that_holds_the_last_applied_annotation_does_not_send_it(tmp_path):
+    # The review of 2026-12-12: a model ingested from raw kubectl output before the collector
+    # dropped the annotation still holds the copy, until the next snapshot of the cluster
+    # replaces the entity, and explain sent it. The input leaves it out; the model is not rewritten.
+    db, store, inc = _model(tmp_path)
+    copy = json.dumps({"spec": {"containers": [{"env": [{"name": "DB_PASSWORD", "value": SECRET}]}]}})
+    for eid in (POD, SA):
+        _set(store, eid, "labels", lambda labels: labels["annotations"].update({LAST_APPLIED: copy, KEPT: "kept-8e"}))
+    assert store.entity(POD)["labels"]["annotations"][LAST_APPLIED] == copy
+    user = explain.build_input(store, inc)
+    assert SECRET not in user and LAST_APPLIED not in user
+    data = json.loads(_block(user))
+    sent = {e["id"]: e["labels"] for e in data["entities"]}
+    # Control: every other annotation and label of the same entities is sent as the model holds it.
+    for eid in (POD, SA):
+        held = store.entity(eid)["labels"]
+        assert sent[eid]["annotations"][KEPT] == "kept-8e"
+        assert sent[eid] == {**held, "annotations": {k: v for k, v in held["annotations"].items() if k != LAST_APPLIED}}
+    assert store.entity(POD)["labels"]["annotations"][LAST_APPLIED] == copy
+    expected = _data(store, inc)
+    for e in expected["entities"]:
+        e["labels"] = sent[e["id"]]
+    assert data == expected

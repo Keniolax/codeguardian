@@ -11,6 +11,7 @@ come from the store, and nothing here writes to it.
 import json
 
 from . import respond
+from .collectors.k8s import LAST_APPLIED
 from .correlate import all_entities, members, timeline
 
 MAX_TEXT = 1500
@@ -61,13 +62,23 @@ FINDING_FIELDS = ("finding_id", "kind", "rule_id", "severity", "title", "status"
 DATA_OPEN, DATA_CLOSE = "<untrusted_environment_data>\n", "\n</untrusted_environment_data>"
 
 
+def _labels(labels):
+    """An entity's labels without the last-applied annotation. The collector no longer keeps
+    it, but a model ingested from raw kubectl output before it dropped the annotation holds the
+    copy, env values and all, until the next snapshot of the cluster replaces the entity."""
+    ann = labels.get("annotations") if isinstance(labels, dict) else None
+    if not isinstance(ann, dict) or LAST_APPLIED not in ann:
+        return labels
+    return {**labels, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}
+
+
 def build_input(store, incident):
     findings = [{k: f[k] for k in FINDING_FIELDS} for f in members(store, incident)]
     ents = []
     for eid in sorted(all_entities(store, incident)):
         e = store.entity(eid)
         if e:
-            ents.append({"id": e["id"], "type": e["type"], "attrs": e["attrs"], "labels": e["labels"]})
+            ents.append({"id": e["id"], "type": e["type"], "attrs": e["attrs"], "labels": _labels(e["labels"])})
     events = [{k: ev[k] for k in ("time", "source", "action", "actor", "targets", "outcome", "attrs")}
               for ev in timeline(store, incident)]
     catalog = {k: {"summary": v["summary"], "params": sorted(v["params"])} for k, v in respond.CATALOG.items()}
