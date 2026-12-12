@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 import codeguardian
+import codeguardian.cli as cli_module
 from codeguardian.cli import main as cli
 from codeguardian.v2 import cli as v2_cli
 from codeguardian.v2.rules import RULES_DIR, load_rules
@@ -93,13 +94,20 @@ def test_the_package_version_is_read_from_tool_version_and_nowhere_else():
     assert _static_attr("codeguardian.v2.schema.TOOL_VERSION_NOT_KNOWN") == "not known" != TOOL_VERSION
 
 
-def test_version_flag_prints_the_tool_version_and_a_verb_is_still_required(capsys):
+def test_version_flag_prints_the_tool_version_and_a_verb_is_still_required(capsys, monkeypatch):
     with pytest.raises(SystemExit) as stop:
         cli(["--version"])
     assert stop.value.code == 0 and capsys.readouterr().out == f"codeguardian {TOOL_VERSION}\n"
     code, out, err = _child("import runpy, sys\nsys.argv = ['codeguardian', '--version']\n"
                             "runpy.run_module('codeguardian', run_name='__main__')")
     assert (code, out, err) == (0, f"codeguardian {TOOL_VERSION}\n", "")
+    # The flag shows the package's version, so the next version is shown with no second edit:
+    # what it prints follows the name it reads, not a literal of today's value.
+    monkeypatch.setattr(cli_module, "__version__", "9.8.7")
+    with pytest.raises(SystemExit) as stop:
+        cli(["--version"])
+    assert stop.value.code == 0 and capsys.readouterr().out == "codeguardian 9.8.7\n"
+    monkeypatch.undo()
     # Control: without the flag a verb is still required, and the usage line names the flag.
     with pytest.raises(SystemExit) as stop:
         cli([])
@@ -227,11 +235,28 @@ def test_bench_without_its_fixture_says_where_to_point_it_and_writes_nothing(tmp
     (part / "k8s" / "state.json").unlink()
     assert cli(["bench", "--fixtures", str(part), *more]) == 2
     assert capsys.readouterr().err == f"{head}{part} (missing k8s/state.json){tail}"
-    # Installed, the default is a path beside site-packages that holds nothing.
+    # A directory in the place of a fixture file is no file: it is named, and nothing is written.
+    (part / "k8s" / "state.json").mkdir()
+    (part / "events" / "chain.ndjson").unlink()
+    (part / "events" / "chain.ndjson").mkdir()
+    assert cli(["bench", "--fixtures", str(part), *more]) == 2
+    assert capsys.readouterr().err == f"{head}{part} (missing events/chain.ndjson, k8s/state.json){tail}"
+    # The path is the user's text: a line break or an escape in it is shown escaped, on one line.
+    odd = tmp_path / "x\n\x1b[31mok: bench ran"
+    assert cli(["bench", "--fixtures", str(odd), *more]) == 2
+    said = capsys.readouterr().err
+    assert said == f"{head}{tmp_path}/x\\x0a\\x1b[31mok: bench ran (missing {every}){tail}"
+    assert said.count("\n") == 1 and "\x1b" not in said
+    # Installed, the default is a path beside site-packages that holds nothing. With no --db,
+    # not even the temporary directory for the database is made.
     nowhere = tmp_path / "lib" / "fixtures" / "chain"
     monkeypatch.setattr(v2_cli, "FIXTURES", nowhere)
+    made = []
+    monkeypatch.setattr(v2_cli.tempfile, "mkdtemp", lambda *args, **kw: made.append(kw) or str(tmp_path / "made"))
     assert cli(["bench", *more]) == 2
     assert capsys.readouterr().err.startswith(f"{head}{nowhere} (missing")
+    assert cli(["bench", "--events", "5"]) == 2 and made == []
+    capsys.readouterr()
     assert not db.exists() and not written.exists()
     monkeypatch.undo()
     # Control: from the source tree the default finds the fixture, and --fixtures names it too.
