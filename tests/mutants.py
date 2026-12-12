@@ -6330,7 +6330,9 @@ MUTANTS += [
      "received_at, content, TOOL_VERSION_NOT_KNOWN))", [VT(SV_ROW)]),
     ("the tool's version is the words for not known", SCHEMA, 'TOOL_VERSION = "0.1.0"\n',
      'TOOL_VERSION = "not known"\n', [VT(SV_ROW)]),
-    ("the tool's version is not the package's", SCHEMA, 'TOOL_VERSION = "0.1.0"\n', 'TOOL_VERSION = "0.1.1"\n',
+    # Since slice 8i the package's version is read from TOOL_VERSION, so a new value of the constant
+    # is the package's too: the version that can differ is one pyproject.toml writes itself.
+    ("the tool's version is not the package's", "pyproject.toml", 'dynamic = ["version"]\n', 'version = "0.1.1"\n',
      [VT(SV_PACKAGE)]),
 ]
 

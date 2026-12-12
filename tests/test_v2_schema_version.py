@@ -11,6 +11,7 @@ file beside it gives the commands. Each test works on a copy.
 
 import gc
 import hashlib
+import importlib
 import shutil
 import sqlite3
 import threading
@@ -520,11 +521,17 @@ def test_a_writer_that_waited_while_another_brought_the_model_up_to_date_opens_i
 
 
 def test_the_tool_version_a_journal_row_names_is_the_package_version(tmp_path, capsys):
-    # One constant until the packaging slice reads it from the package: it must say what
-    # pyproject.toml says, or every row would name a version that was never released.
-    project = tomllib.loads((FX.parents[1] / "pyproject.toml").read_text())["project"]
-    assert TOOL_VERSION == project["version"]
+    # The version the package is built with must be this constant, or every row would name a
+    # version that was never released. Since the packaging slice, pyproject.toml has no version of
+    # its own: it names the constant setuptools reads it from.
+    pyproject = tomllib.loads((FX.parents[1] / "pyproject.toml").read_text())
+    version = pyproject["project"].get("version")
+    if version is None:
+        assert pyproject["project"]["dynamic"] == ["version"]
+        module, name = pyproject["tool"]["setuptools"]["dynamic"]["version"]["attr"].rsplit(".", 1)
+        version = getattr(importlib.import_module(module), name)
+    assert TOOL_VERSION == version
     db = _new(tmp_path, capsys)
-    assert set(_written_by(db)) == {project["version"]}
+    assert set(_written_by(db)) == {version}
     # Control: the words a row written before this slice holds are no version.
-    assert TOOL_VERSION_NOT_KNOWN != project["version"] and not TOOL_VERSION_NOT_KNOWN[0].isdigit()
+    assert TOOL_VERSION_NOT_KNOWN != version and not TOOL_VERSION_NOT_KNOWN[0].isdigit()
