@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size or packaging files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output or docs files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
--NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size and
-packaging files every parametrized case must also have a mutant of its own.
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
+packaging, machine-output and docs files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -7143,6 +7143,97 @@ MUTANTS += [
      'f"{value} is not a duration;', [MT(MO_BAD, "hostile-duration")]),
 ]
 
+# Slice 8j: the operator guide, the README's first commands, the links of the documents, the
+# license, the changelog and the security policy, each read against the code it describes.
+DOCS = "tests/test_v2_docs.py"
+GUIDE = "docs/operator-guide.md"
+EXPORT_PKG = "src/codeguardian/export/__init__.py"
+DOC_STATUSES = "test_the_guide_gives_each_command_exactly_the_exit_statuses_its_help_names"
+DOC_CALLS = "test_the_guide_lists_every_call_each_export_may_make_and_only_those"
+DOC_RULES = "test_the_guide_lists_every_rule_with_its_kind_severity_and_title"
+DOC_SOURCES = "test_the_guide_gives_each_source_its_estate_and_default_refresh_period"
+DOC_SCHEDULE = "test_the_guides_schedule_script_ingests_what_it_may_and_exits_as_the_guide_says"
+DOC_README = "test_the_readmes_first_commands_print_what_the_readme_says"
+DOC_LINKS = "test_every_relative_link_of_the_documents_names_a_file_and_heading_that_exist"
+DOC_PACKAGE = "test_the_license_changelog_and_security_policy_agree_with_the_package"
+DOC_GH_ROW = "| `gh api repos/{owner}/{repo}/environments?per_page=100&page={n}` | environments |\n"
+DOC_GH_LAST = '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",\n))'
+DOC_RT_ROW = "| `DET-RT-003` | detection | medium | A runtime alert of priority Warning or higher names no pod |\n"
+DOC_GH_RULE = 'id = "POST-GH-002"\nversion = 1\nkind = "posture"\nseverity = "high"\n'
+DOC_CHECK = 'late = [s for s in doc["sources"] if s["name"] in sys.argv[2:] and not s["current"]]'
+DOC_ESTATE = '    4) echo "ingest: an export is of another estate than $DB holds" >&2; exit 4 ;;\n'
+
+
+def DT(name, case=None):
+    return f"{DOCS}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The exit statuses: the guide's table against the help of every verb and export kind.
+    ("the guide gives ingest's status 4 to 3", GUIDE, "| `codeguardian ingest` | 4 | a snapshot was refused because",
+     "| `codeguardian ingest` | 3 | a snapshot was refused because", [DT(DOC_STATUSES)]),
+    ("the guide gives the AWS export 4 where it exits 5", GUIDE, "| `codeguardian-export aws` | 5 |",
+     "| `codeguardian-export aws` | 4 |", [DT(DOC_STATUSES)]),
+    ("reach's help no longer names 3, which the guide gives", CLI, ", 3 no answer (a pod or", "; no answer (a pod or",
+     [DT(DOC_STATUSES)]),
+    ("the Falco export's help names 5, which the guide does not give it", EXPORT_MAIN,
+     '(NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")',
+     '(NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra", "falco") else "")', [DT(DOC_STATUSES)]),
+    # The calls each export may make: the guide's tables against the read-only lists.
+    ("the guide leaves out a GitHub call", GUIDE, DOC_GH_ROW, "", [DT(DOC_CALLS)]),
+    ("the export may make a GitHub call the guide does not list", EXPORT_PKG, DOC_GH_LAST,
+     DOC_GH_LAST.replace("\n))", '\n    rf"repos/{_LOGIN}/{_REPO}/collaborators\\?{_PAGE}",\n))'), [DT(DOC_CALLS)]),
+    ("the export may run an AWS command the guide does not list", EXPORT_PKG,
+     '    ("aws", "s3api", "get-bucket-tagging"),\n',
+     '    ("aws", "s3api", "get-bucket-tagging"),\n    ("aws", "s3api", "get-bucket-policy"),\n', [DT(DOC_CALLS)]),
+    ("the guide lists a Graph call the export refuses", GUIDE, "| `organization?$select=id,displayName` |",
+     "| `organization?$select=id,displayName,tenantType` |", [DT(DOC_CALLS)]),
+    ("the export may make a Graph call the guide does not list", EXPORT_PKG,
+     '"applications/{}/federatedIdentityCredentials")', '"applications/{}/federatedIdentityCredentials", "users/{}/memberOf")',
+     [DT(DOC_CALLS)]),
+    ("the guide leaves out the Falco log call", GUIDE, "| `kubectl logs --namespace", "| `kubectl-logs --namespace",
+     [DT(DOC_CALLS)]),
+    # The rules and the sources.
+    ("the guide gives a rule another severity", GUIDE, "| `POST-K8S-001` | posture | high |",
+     "| `POST-K8S-001` | posture | medium |", [DT(DOC_RULES)]),
+    ("the guide leaves out a rule", GUIDE, DOC_RT_ROW, "", [DT(DOC_RULES)]),
+    ("a rule's severity changes and the guide does not", V2 + "rules/posture.toml", DOC_GH_RULE,
+     DOC_GH_RULE.replace('"high"', '"medium"'), [DT(DOC_RULES)]),
+    ("the README counts the path rules wrong", "README.md", "22 posture, 11 path and 6 detection rules",
+     "22 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 39 rules: 22 posture", "- 38 rules: 22 posture",
+     [DT(DOC_RULES)]),
+    ("the Kubernetes source's period changes and the guide does not", SCHEMA, '    "k8s.state": 3600,\n',
+     '    "k8s.state": 7200,\n', [DT(DOC_SOURCES)]),
+    ("the guide gives the Kubernetes source another period", GUIDE, "| `k8s.state` | Kubernetes cluster | 1 h |",
+     "| `k8s.state` | Kubernetes cluster | 2 h |", [DT(DOC_SOURCES)]),
+    # The schedule script, one mutant for each case.
+    ("the schedule's check counts a source the site does not export", GUIDE, DOC_CHECK,
+     'late = [s for s in doc["sources"] if not s["current"]]', [DT(DOC_SCHEDULE, "all-read")]),
+    ("the schedule does not ingest an AWS export with a part not read", GUIDE,
+     '  0|5) set -- "$@" --aws-export "$OUT/aws" ;;', '  0) set -- "$@" --aws-export "$OUT/aws" ;;',
+     [DT(DOC_SCHEDULE, "aws-part-not-read")]),
+    ("the schedule passes over a failed Kubernetes export", GUIDE, '  *) fail=1; echo "k8s: the export failed',
+     '  *) echo "k8s: the export failed', [DT(DOC_SCHEDULE, "k8s-fails-later")]),
+    ("the schedule does not stop with 4 for another estate", GUIDE, DOC_ESTATE, "",
+     [DT(DOC_SCHEDULE, "another-cluster")]),
+    # The README's first commands, the links, and the package's license and version.
+    ("the README's findings command without --strict", "README.md", '--strict; echo "exit $?"', '; echo "exit $?"',
+     [DT(DOC_README)]),
+    ("the README names a rule that is not open", "README.md", "`POST-K8S-001` on a privileged pod",
+     "`POST-K8S-002` on a privileged pod", [DT(DOC_README)]),
+    ("a README link to a heading the guide does not have", "README.md", "(docs/operator-guide.md#least-privilege)",
+     "(docs/operator-guide.md#least-privileges)", [DT(DOC_LINKS)]),
+    ("a link to a file that is not there", "SECURITY.md", "[operator guide](docs/operator-guide.md)",
+     "[operator guide](docs/operator.md)", [DT(DOC_LINKS)]),
+    ("the changelog's version is not the package's", "CHANGELOG.md", "## 0.1.0 (not tagged)", "## 0.2.0 (not tagged)",
+     [DT(DOC_PACKAGE)]),
+    ("the security policy takes no report for the package's version", "SECURITY.md", "| `0.1.0` | yes |",
+     "| `0.1.0` | no |", [DT(DOC_PACKAGE)]),
+    ("the license names another holder", "LICENSE", "Copyright (c) 2026 Joseph Eniola", "Copyright (c) 2026 the authors",
+     [DT(DOC_PACKAGE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7160,7 +7251,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel) and machine-output test,
+    (but the test that builds the wheel), machine-output and docs test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -7169,7 +7260,8 @@ def chain_tests():
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
-                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True)):
+                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
+                       (DOCS, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -7195,9 +7287,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, DOCS], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, DOCS)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -7230,7 +7322,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging and machine-output tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output and docs tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

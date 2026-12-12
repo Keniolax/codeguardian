@@ -1,0 +1,474 @@
+# CodeGuardian operator guide
+
+This guide is for the person who runs CodeGuardian version 2 on an estate: an AWS account, a
+Kubernetes cluster, a GitHub owner and a Microsoft Entra ID tenant. It describes version
+`0.1.0`. Each command below names its exit statuses, and a test in
+`tests/test_v2_docs.py` checks the tables of this guide against the code.
+
+The examples use the recorded data in `fixtures/`: the documentation account `111122223333`,
+example names and example addresses. Nothing in this guide was run against a real account.
+The [build diary](build-diary.md) says which exports have run on real data, and when.
+
+## How the parts fit
+
+1. An export runs in your environment, under a read-only identity that you give it. It
+   runs the `aws`, `kubectl`, `gh` or `az` CLI you already have, and only the calls on its
+   read-only list. It writes the files the collectors read and a manifest that records the
+   SHA-256 of each file.
+2. `ingest` reads an export into the model: one SQLite file. Each collector writes its
+   own part, which is its source: `aws.state`, `k8s.state`, `ai.inventory`, `github.state`
+   and `entra.state`.
+3. Posture, path and detection rules run on the model. A rule opens a finding, and a
+   later snapshot resolves it when the rule no longer matches.
+4. `findings` prints the findings and the state of each source, as text or as JSON.
+5. `watch` reads events (CloudTrail, Kubernetes audit, Falco) one record at a time and
+   joins each one to the model. `incidents`, `plan` and `explain` work on the incidents that
+   detections open.
+
+The tool holds no credential. The core reads files and writes the model. Only the export
+package starts a process, and only for a command on its list. No command changes anything in
+the estate: `plan` prints commands for a person to review, and nothing runs them.
+
+## What you need
+
+- Python 3.12 or later. The tool uses the standard library only.
+- The `anthropic` package only for `explain --provider anthropic`, `ask` with its default
+  provider, and version 1's `review`. Install it as the extra `codeguardian[anthropic]`.
+  `ingest`, `findings`, `watch`, `prune` and the exports do not need it.
+- For each source you export, its CLI, signed in as an identity that holds the permissions in
+  [Least privilege](#least-privilege): `aws` for AWS, `kubectl` for Kubernetes and Falco, `gh`
+  for GitHub, `az` for Entra ID.
+- A directory that only the account which runs the tool can read. Exports and the model hold
+  real account IDs, names, pod specs and, from Falco, command lines. The tool creates each file
+  with mode 0600 and each export directory with mode 0700.
+- `git`, if the export directory is inside a git work tree: the export then refuses the
+  directory unless `git check-ignore` says that git ignores it.
+
+## Install
+
+From a clone of the repository, with every dependency checked against its hash:
+
+```
+python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
+export PYTHONPATH=src
+.venv/bin/python -m codeguardian --version
+```
+
+The last command prints `codeguardian 0.1.0`. To build a wheel and install it in its own venv
+with no package index, use the build block in the [build diary](build-diary.md) (slice 8i). The
+wheel installs two commands: `codeguardian` and `codeguardian-export`. They are the same as
+`python -m codeguardian` and `python -m codeguardian.export`. This guide uses the two short
+names.
+
+## Least privilege
+
+| Source | What the identity needs | Measured |
+|---|---|---|
+| AWS | `iam:GetAccountAuthorizationDetails`, `s3:ListAllMyBuckets`, `s3:GetBucketTagging` | Yes: on 2026-11-23 the export ran on a throwaway account through an IAM user whose one policy allowed only these three actions. |
+| Kubernetes | `list` on `pods`, `services` and `serviceaccounts` (core group) and on `networkpolicies` (`networking.k8s.io`) in all namespaces, and `list` on `namespaces`. kubectl also reads API discovery, which every authenticated user may do by default. | No. The export has not run on a real cluster. |
+| Falco | `get` on `pods/log` and `list` on `pods` in Falco's namespace | No. The export has not run on a real cluster. |
+| GitHub | The REST reference says that a classic token needs the `repo` scope for the workflow permissions and the secret list, and that the secret list needs collaborator access. | No. The export ran once on a real account. |
+| Entra ID | One Microsoft Graph permission for each call: see the table under [Microsoft Entra ID](#microsoft-entra-id). Security defaults and Conditional Access need `Policy.Read.All`. | No. The export ran on one test tenant, signed in as an administrator. |
+
+Give the export an identity of its own, with these permissions and no others. The tool does
+not check what the identity can do: a wider identity works the same way, and the export still
+makes only the calls below.
+
+## What each export runs
+
+Every call goes through one function. It refuses any command that is not on the list below,
+and it passes an argument list, never a shell string. A value in braces is the only part that
+varies, and the export checks its form before the call: a bucket name, a region, a context
+name, a namespace, a label selector, a time, a login, a repository name, a percent-encoded
+branch name, a page number or a GUID.
+
+### AWS, Kubernetes, Falco and local reads
+
+| Call | What it reads |
+|---|---|
+| `aws iam get-account-authorization-details --output json` | roles, users, groups, policies and their documents, trust policies |
+| `aws s3api list-buckets --output json` | the bucket list |
+| `aws s3api get-bucket-tagging --bucket {bucket} --output json --region {region}` | one bucket's tags; `--region` only when the bucket list gives the bucket's region |
+| `kubectl config current-context` | the context name, from the local kubeconfig |
+| `kubectl get pods,services,serviceaccounts,networkpolicies,namespaces -A -o json --context {context}` | the five kinds the collector reads |
+| `kubectl logs --namespace {namespace} --selector {selector} --since-time {time} --all-containers=false --prefix=false --tail=-1` | the Falco pods' logs since a time |
+| `git check-ignore -q -- {dir}` | whether git ignores the export directory, in the local repository |
+
+### GitHub
+
+Each call is `gh api PATH` and nothing more, so `gh` sends a GET. The export refuses every
+option. A list is read 100 entries at a time, page by page.
+
+| Call | What it reads |
+|---|---|
+| `gh api users/{owner}` | whether the owner is a user or an organisation |
+| `gh api user` | the token's own login, to know whether the owner is that account |
+| `gh api orgs/{owner}/repos?type=all&per_page=100&page={n}` | an organisation's repositories |
+| `gh api users/{owner}/repos?type=owner&per_page=100&page={n}` | another user's public repositories |
+| `gh api user/repos?affiliation=owner&per_page=100&page={n}` | the token owner's own repositories |
+| `gh api repos/{owner}/{repo}/rulesets?includes_parents=true&per_page=100&page={n}` | rulesets |
+| `gh api repos/{owner}/{repo}/rules/branches/{branch}?per_page=100&page={n}` | the active rules of the default branch |
+| `gh api repos/{owner}/{repo}/branches/{branch}` | classic branch protection of the default branch |
+| `gh api repos/{owner}/{repo}/actions/permissions/workflow` | the default permissions of `GITHUB_TOKEN`, and whether Actions may approve pull requests |
+| `gh api repos/{owner}/{repo}/keys?per_page=100&page={n}` | deploy keys (the export keeps no key text) |
+| `gh api repos/{owner}/{repo}/actions/secrets?per_page=100&page={n}` | the names of Actions secrets (GitHub returns no value) |
+| `gh api repos/{owner}/{repo}/actions/workflows?per_page=100&page={n}` | workflows |
+| `gh api repos/{owner}/{repo}/actions/oidc/customization/sub` | the OIDC subject settings |
+| `gh api repos/{owner}/{repo}/environments?per_page=100&page={n}` | environments |
+
+### Microsoft Entra ID
+
+Each call is `az rest --method get --url URL --output json` and nothing more, where URL is
+`https://graph.microsoft.com/v1.0/` followed by a path below. The export follows a next page
+only when its link is the same call with a `$skiptoken` or a `$skip` added. The permissions are
+the least privileged ones that the Microsoft Graph v1.0 reference names (read on 2026-12-04 and
+2026-12-07), for a delegated sign-in such as `az login` and for an application; one name stands
+for both. They were not measured.
+
+| Path | What it reads | Permission |
+|---|---|---|
+| `organization?$select=id,displayName` | the tenant | `User.Read` (delegated), `Organization.Read.All` (application) |
+| `users?$select=id,userPrincipalName,displayName,accountEnabled,userType` | users | `User.ReadBasic.All` (delegated), `User.Read.All` (application) |
+| `groups?$select=id,displayName,securityEnabled,isAssignableToRole` | groups | `Group.ReadBasic.All` (the reference's page names another first, which looks like an error in the page; see the build diary) |
+| `applications?$select=id,appId,displayName,passwordCredentials,keyCredentials` | applications and the metadata of their credentials | `Application.Read.All` |
+| `servicePrincipals?$select=id,appId,displayName,servicePrincipalType,accountEnabled` | service principals | `Application.Read.All` |
+| `roleManagement/directory/roleDefinitions` | role definitions | `RoleManagement.Read.Directory` |
+| `roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId,directoryScopeId` | role assignments | `RoleManagement.Read.Directory` |
+| `groups/{id}/members` | one group's members | `GroupMember.ReadBasic.All` |
+| `groups/{id}/members/microsoft.graph.servicePrincipal` | the service principals among one group's members | `GroupMember.ReadBasic.All` |
+| `applications/{id}/owners` | one application's owners | `Application.Read.All` |
+| `servicePrincipals/{id}/owners` | one service principal's owners | `Application.Read.All` |
+| `applications/{id}/federatedIdentityCredentials` | one application's federated credentials | `Application.Read.All` |
+| `policies/identitySecurityDefaultsEnforcementPolicy` | whether security defaults are on | `Policy.Read.All` |
+| `identity/conditionalAccess/policies` | Conditional Access policies | `Policy.Read.All` |
+
+## Export
+
+```
+codeguardian-export aws --out exports/aws
+codeguardian-export k8s --out exports/k8s --cluster-name prod
+codeguardian-export github --owner example-org --out exports/github
+codeguardian-export entra --out exports/entra
+codeguardian-export falco --cluster prod --since 2026-12-05T09:00:00Z --out exports/falco
+```
+
+- `--now` records another time as the export time. Without it, the export reads the system
+  clock.
+- An export writes its files, then its manifest, last. `ingest` refuses an export whose files
+  do not match its manifest, so it never reads a partial or mixed set.
+- A failure of a call that the whole export rests on stops it, and it writes nothing new: the
+  IAM call, the bucket list, the kubectl call, the GitHub account or repository list, an Entra
+  ID top-level list, or the Falco log call. The export exits 2, and an earlier export in that
+  directory is unchanged.
+- A failure of one part (one bucket's tags, one part of one repository, one group's members,
+  one policy answer) is recorded as that part's error. The export goes on, exits 5, and names
+  each part on stderr. `ingest` shows each such part as not evaluated, and a finding opens on
+  it: `POST-S3-001`, `POST-GH-005` or `POST-ENTRA-005`. A part that could not be read never
+  reads as safe.
+- The k8s export drops each container's env values and the
+  `kubectl.kubernetes.io/last-applied-configuration` annotation, which can hold secrets.
+- The Falco export adds the alerts it has not seen yet to the end of `falco.ndjson`, so `watch
+  --follow` can read the file as it grows.
+
+## Ingest
+
+```
+codeguardian ingest --db model.db --aws-export exports/aws --k8s-export exports/k8s \
+  --github-export exports/github --entra-export exports/entra --ai inventory.json --format json
+```
+
+- `--ai FILE` reads the declared AI inventory (`codeguardian.ai-inventory/v1`; see
+  `fixtures/chain/ai/inventory.json`). It names each agent, the pod it runs in and its tools.
+  The cluster name in the inventory must match the one the k8s export gives.
+- `ingest` also reads raw files: `--aws-iam`, `--aws-buckets`, `--aws-tags`, `--k8s`,
+  `--github` and `--entra`, with `--at` for the time they were taken. Only a manifest names an
+  estate, so a raw file is not checked against the estate the model holds.
+- One model holds one estate. The first export of each collector pins the estate it names: the
+  AWS account ID, the cluster name, the GitHub owner or the Entra ID tenant ID. An export of
+  another is refused, nothing in the model changes, and `ingest` exits 4. Use one database file
+  for each estate.
+- Snapshots are applied in the order of their time. A snapshot older than the last one applied
+  is refused (exit 3). The same snapshot sent again changes nothing. A snapshot dated more than
+  10 minutes later than the clock is refused (exit 2), so a wrong clock cannot pin the model.
+- `--stale-after SOURCE=DURATION` sets a source's refresh period, from `1h` to `30d`. The model
+  keeps it for every later command.
+- `--format json` prints one `codeguardian.ingest/1` document: what became of each input, and
+  the IDs of the findings the run opened, resolved and reopened. The text output lists the same
+  IDs.
+
+## Findings
+
+```
+codeguardian findings --db model.db
+codeguardian findings --db model.db --format json
+codeguardian findings --db model.db --history
+```
+
+- Each source gets a line: `ok` with the time of its last good run, `NEVER RUN`, `FAILED`,
+  `STALE` (its last good run is older than its refresh period) or `NOT CURRENT` (its last
+  snapshot is dated later than the clock). The line also names each part of the export that the
+  collector does not read, and each list it could not read. A snapshot refused as a conflict, or
+  as older than the one the model holds, gets a line of its own.
+- `--format json` prints one `codeguardian.findings/1` document. It holds everything the text
+  shows. Each source is an object with `state` and `current`. Each note on a finding is under
+  one of four marks: `stale`, `kept`, `not_evaluated` or `other`. A program that reads it cannot
+  take "not known" for "clean".
+- `--strict` exits 2 when any source is not current, also a source you never export. Where you
+  export only some sources, read the `sources` of the JSON instead, as the schedule example
+  below does.
+- `--history` shows each finding's changes in the time of the data, rebuilt from the journal.
+- Text from the estate (names, tags, labels, descriptions) is escaped in the text and in the
+  JSON, so it cannot add a line, a field or a terminal escape code.
+
+## Events
+
+```
+codeguardian watch --db model.db --input cloudtrail.ndjson
+codeguardian watch --db model.db --input exports/falco/falco.ndjson --follow
+```
+
+`watch` reads one JSON record per line, from a file or from stdin: a CloudTrail record, a
+Kubernetes audit event or a Falco alert. A line it cannot read is skipped and named on stderr,
+and the next line is read. A record that changes the model and is dated more than 10 minutes
+later than the clock is skipped too. `PutRolePolicy` and `DeleteRolePolicy` change the model at
+once, in whatever order the records arrive.
+
+## Sources and refresh periods
+
+A fact that its collector has not confirmed within the source's refresh period is stale. A
+stale fact still counts, and every answer that rests on it says so.
+
+| Source | Estate it pins | Default refresh period |
+|---|---|---|
+| `aws.state` | AWS account | 24 h |
+| `k8s.state` | Kubernetes cluster | 1 h |
+| `ai.inventory` | none | 24 h |
+| `github.state` | GitHub owner | 24 h |
+| `entra.state` | Entra ID tenant | 24 h |
+
+Run each export more often than its period, or set a longer period with `--stale-after`.
+
+## Rules
+
+| Rule | Kind | Severity | Opens when |
+|---|---|---|---|
+| `DET-AI-001` | detection | high | An AI agent's role read an S3 bucket that none of the agent's tools declares |
+| `DET-AI-002` | detection | high | Permissions were added to a role that an AI agent runs as |
+| `DET-RT-001` | detection | medium | A shell started in a container |
+| `DET-RT-002` | detection | high | A process read a service account token in a pod |
+| `DET-RT-003` | detection | medium | A runtime alert of priority Warning or higher names no pod |
+| `DET-K8S-001` | detection | medium | Someone ran a command in a pod through the API server (pods/exec) |
+| `PATH-AI-001` | path | critical | An AI agent reachable from the internet runs with an identity that can read sensitive data |
+| `PATH-AI-001-NP` | path | low | An AI agent reachable from the internet runs with an identity that can read sensitive data, held back only by NetworkPolicy |
+| `PATH-AI-002` | path | high | An AI agent reachable from the internet runs with an identity that can read a bucket whose sensitivity is not known |
+| `PATH-AI-002-NP` | path | low | An AI agent reachable from the internet runs with an identity that can read a bucket whose sensitivity is not known, held back only by NetworkPolicy |
+| `PATH-EXPOSED-001` | path | medium | A pod reachable from the internet through a Service |
+| `PATH-EXPOSED-001-NP` | path | low | A pod reachable from the internet through a Service, held back only by NetworkPolicy |
+| `PATH-DEPLOY-001` | path | critical | GitHub Actions workflows that no required status check holds back can take an IAM role with S3 permissions on a sensitive bucket |
+| `PATH-DEPLOY-002` | path | high | GitHub Actions workflows that no required status check holds back can take an IAM role with S3 permissions on a bucket whose sensitivity is not known |
+| `PATH-ENTRA-001` | path | critical | A principal that holds no privileged Entra ID role owns an application or service principal that holds one |
+| `PATH-ENTRA-002` | path | critical | GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application that holds a privileged role |
+| `PATH-ENTRA-003` | path | high | GitHub Actions workflows that no required status check holds back can sign in as an Entra ID application whose privileged roles are not known |
+| `POST-IAM-001` | posture | high | A role policy allows every action on every resource |
+| `POST-IAM-002` | posture | medium | A role has policies whose documents the model does not hold, so its permissions are not fully known |
+| `POST-IAM-003` | posture | medium | A role has policy statements the resolver did not evaluate, so its permissions may be wider than the model shows |
+| `POST-IAM-004` | posture | high | An IAM user's policies, or its groups' policies, allow every action on every resource |
+| `POST-IAM-005` | posture | medium | An IAM user has policies whose documents the model does not hold, so its permissions are not fully known |
+| `POST-IAM-006` | posture | medium | An IAM user has policy statements the resolver did not evaluate, so its permissions may be wider than the model shows |
+| `POST-IAM-007` | posture | medium | A role's trust policy could not be read, so who can take the role is not known |
+| `POST-K8S-001` | posture | high | A pod runs a privileged container |
+| `POST-S3-001` | posture | medium | A bucket's tags could not be read, so whether it holds sensitive data is not known |
+| `POST-GH-001` | posture | medium | No ruleset or branch protection requires a status check on a repository's default branch |
+| `POST-GH-002` | posture | high | A deploy key can write to its repository |
+| `POST-GH-003` | posture | medium | GitHub Actions may approve pull requests in a repository |
+| `POST-GH-004` | posture | medium | Workflows in a repository get a GITHUB_TOKEN that can write by default |
+| `POST-GH-005` | posture | medium | Parts of a repository's GitHub settings could not be read, so its findings may be incomplete |
+| `POST-DEPLOY-001` | posture | medium | An IAM role trusts GitHub Actions workflows that the GitHub model does not hold, so who can take it is not known |
+| `POST-ENTRA-001` | posture | high | A service principal holds a privileged Entra ID role, directly or through a role-assignable group |
+| `POST-ENTRA-002` | posture | high | An enabled guest user holds a privileged Entra ID role |
+| `POST-ENTRA-003` | posture | high | Multi-factor sign-in is not required tenant-wide: security defaults are off and no enabled Conditional Access policy requires it for all users |
+| `POST-ENTRA-004` | posture | medium | An application has a client secret that ends more than 365 days after the snapshot |
+| `POST-ENTRA-005` | posture | medium | Parts of the Entra ID state could not be read or evaluated, so the tenant's findings may be incomplete |
+| `POST-ENTRA-006` | posture | medium | An Entra ID application's federated credentials admit GitHub Actions workflows that the GitHub model does not hold, so who can sign in as it is not known |
+| `POST-ENTRA-007` | posture | low | An Entra ID application has a federated credential that no token of the repository it names can match, so it signs no workflow in today and a change of that repository's subject form would open it |
+
+A rule whose ID ends in `-NP` finds the same path as the rule before it, but only where a
+NetworkPolicy denies the step into the pod. "Denied" holds only if the cluster's network plugin
+enforces NetworkPolicy, and the model cannot see the plugin.
+
+## Exit statuses
+
+Each verb's `--help` gives the same statuses. A scheduler can act on each one.
+
+| Command | Status | Meaning |
+|---|---|---|
+| `codeguardian ingest` | 0 | every snapshot was applied or was already in the model |
+| `codeguardian ingest` | 1 | the options were refused, and the model is unchanged |
+| `codeguardian ingest` | 2 | a collector failed, a snapshot applied or sent again is of a source that is not current (a note says why), a snapshot is dated later than now, or the command line was not understood |
+| `codeguardian ingest` | 3 | a snapshot was refused, such as one older than the last one applied |
+| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this database holds |
+| `codeguardian watch` | 0 | the input was read to its end, or the command was interrupted; skipped lines are named on stderr |
+| `codeguardian watch` | 1 | the `--db` path was refused, or the `--input` file could not be read |
+| `codeguardian watch` | 2 | the command line was not understood |
+| `codeguardian findings` | 0 | the findings were printed; without `--strict` this says nothing of the sources |
+| `codeguardian findings` | 1 | the `--db` path was refused, and nothing was read |
+| `codeguardian findings` | 2 | with `--strict`, a source is not current; or the command line was not understood |
+| `codeguardian incidents` | 0 | the incidents were printed |
+| `codeguardian incidents` | 1 | the `--db` path was refused, and nothing was read |
+| `codeguardian incidents` | 2 | the command line was not understood |
+| `codeguardian plan` | 0 | the plan was printed |
+| `codeguardian plan` | 1 | the `--db` path was refused, or no single incident matches `--incident` |
+| `codeguardian plan` | 2 | the command line was not understood |
+| `codeguardian explain` | 0 | an explanation was printed |
+| `codeguardian explain` | 1 | the options were refused |
+| `codeguardian explain` | 2 | no explanation (the model call failed or its answer could not be read), or the command line was not understood |
+| `codeguardian ask` | 0 | an answer from sources that are current |
+| `codeguardian ask` | 2 | no answer to act on, the options were refused, or the command line was not understood |
+| `codeguardian reach` | 0 | allowed |
+| `codeguardian reach` | 1 | denied |
+| `codeguardian reach` | 2 | not evaluated |
+| `codeguardian reach` | 3 | no answer: a pod or a port the model does not hold, a model that could not be read, or a command line that was not understood |
+| `codeguardian bench` | 0 | the replay ran, and its timings were printed |
+| `codeguardian bench` | 1 | the `--db` path was refused, and nothing was written |
+| `codeguardian bench` | 2 | the command line was not understood, or the chain fixture is not there |
+| `codeguardian prune` | 0 | the journal was pruned, or with `--dry-run` the plan was printed |
+| `codeguardian prune` | 1 | the options were refused, or another command holds the model; nothing was changed |
+| `codeguardian prune` | 2 | the command line was not understood |
+| `codeguardian-export aws` | 0 | every part was read |
+| `codeguardian-export aws` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+| `codeguardian-export aws` | 5 | the export was written, but some parts could not be read |
+| `codeguardian-export k8s` | 0 | every part was read |
+| `codeguardian-export k8s` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+| `codeguardian-export github` | 0 | every part was read |
+| `codeguardian-export github` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+| `codeguardian-export github` | 5 | the export was written, but some parts could not be read |
+| `codeguardian-export entra` | 0 | every part was read |
+| `codeguardian-export entra` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+| `codeguardian-export entra` | 5 | the export was written, but some parts could not be read |
+| `codeguardian-export falco` | 0 | every part was read |
+| `codeguardian-export falco` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+
+When one run of `ingest` has more than one outcome, it exits with one status: 2 comes before 4,
+and 4 before 3. The `codeguardian.ingest/1` document says what became of each input. No verb
+gives 5, so a script that runs an export and then `ingest` cannot take the one for the other.
+
+## Schedule
+
+This script runs the AWS and Kubernetes exports, ingests what they wrote, and checks the
+sources it exports. It exits 0 when both exports were ingested and both sources are current, 4
+when an export is of another estate than the database holds, and 1 for anything else that a
+person must look at. It writes the two JSON documents beside the exports for that person. Put it on the
+`PATH` of the account that runs the tool, as `codeguardian-hourly`, and change the names at its
+top.
+
+```sh
+#!/bin/sh
+# codeguardian-hourly: export, ingest, and check the sources this site exports.
+set -u
+DB=${CODEGUARDIAN_DB:-/var/lib/codeguardian/model.db}
+OUT=${CODEGUARDIAN_EXPORTS:-/var/lib/codeguardian/exports}
+CLUSTER=${CODEGUARDIAN_CLUSTER:-prod}
+USED="aws.state k8s.state"
+umask 077
+fail=0
+set --
+
+codeguardian-export aws --out "$OUT/aws"
+case $? in
+  0|5) set -- "$@" --aws-export "$OUT/aws" ;;
+  *) fail=1; echo "aws: the export failed; the model keeps its last snapshot" >&2 ;;
+esac
+codeguardian-export k8s --out "$OUT/k8s" --cluster-name "$CLUSTER"
+case $? in
+  0) set -- "$@" --k8s-export "$OUT/k8s" ;;
+  *) fail=1; echo "k8s: the export failed; the model keeps its last snapshot" >&2 ;;
+esac
+
+if [ $# -gt 0 ]; then
+  codeguardian ingest --db "$DB" "$@" --format json > "$OUT/ingest.json"
+  case $? in
+    0) ;;
+    4) echo "ingest: an export is of another estate than $DB holds" >&2; exit 4 ;;
+    *) fail=1; echo "ingest: see $OUT/ingest.json" >&2 ;;
+  esac
+fi
+
+codeguardian findings --db "$DB" --format json > "$OUT/findings.json" || exit 1
+python3 - "$OUT/findings.json" $USED <<'EOF' || fail=1
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+late = [s for s in doc["sources"] if s["name"] in sys.argv[2:] and not s["current"]]
+for s in late:
+    print(f"{s['name']}: {s['state']}", file=sys.stderr)
+sys.exit(1 if late else 0)
+EOF
+exit $fail
+```
+
+An export that exits 5 is ingested: each part it could not read opens a finding, so nothing is
+lost. A failed export is not ingested. The script still runs `findings`, and its check fails
+once that source is past its refresh period. Run it each hour, since the Kubernetes source has a
+period of one hour, for example from cron:
+
+```
+7 * * * * codeguardian-hourly >> /var/log/codeguardian-hourly.log 2>&1
+```
+
+## Backup and restore
+
+The model is one SQLite file. Copy it with SQLite's backup function, which makes a whole copy
+even while another command reads the file:
+
+```
+umask 077
+python3 -c "import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))" model.db backup.db
+```
+
+- The copy holds the same data as the exports. Keep it with mode 0600, as the tool keeps the
+  model.
+- To restore, put the copy in place of the model while no command runs. The file records the
+  version of its layout. A file written by a newer version of the tool is refused, and its bytes
+  are not changed. A file of an older layout is brought up to date by the next `ingest` or
+  `watch`.
+- The journal keeps each snapshot whole, so `findings --history` can replay them. It grows with
+  each snapshot: about 10 MB a day for a synthetic estate of 2,000 roles, 500 repositories, 5,000
+  pods and 10,000 principals with four sources a day (generated data; see slice 8g in the build
+  diary). `prune --before TIME` removes the content of the snapshots dated before the time, but
+  for the last one of each source. `--dry-run` prints what it would remove and what that costs:
+
+```
+codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
+```
+
+## Known limits
+
+- The AWS export has run on one throwaway account, the GitHub export on one account and the
+  Entra ID export on one test tenant. The Kubernetes and Falco exports have not run on a real
+  cluster.
+- The IAM resolver reads Allow statements and wildcards only. Anything else (conditions, Deny,
+  `NotAction`, permissions boundaries, SCPs, bucket policies) is listed as not evaluated. The
+  export does not hold access keys, and the source line says so.
+- GitHub: the export does not read the bypass lists of rulesets and branch protection, the
+  secrets of an organisation or an environment, the organisation's OIDC subject template, the
+  branch patterns and reviewers of environments, or the protection of branches other than the
+  default branch. The source line names each. A private repository that a listing leaves out
+  stays in the model and goes stale; a repository that was really deleted stays too.
+- Entra ID: the export does not read Azure RBAC role assignments, eligible role assignments
+  (Privileged Identity Management), sign-in and audit logs, each user's authentication methods,
+  administrative unit membership, the permissions of custom directory roles (only five built-in
+  roles count as privileged), or the federated credentials of managed identities. The source
+  line names each.
+- The Falco export does not record which kubectl context it read. `--cluster` takes the name
+  on your word.
+- `findings --strict` counts every source, also one that you never export.
+- A `--now` that is not an RFC 3339 time ends `findings`, `ingest`, `watch`, `incidents` and
+  `ask` with a Python traceback and exit status 1. `prune` refuses it in one line.
+- `ask` sends the question and the model's schema, but no data of the estate, to its provider.
+  Its default provider is the Claude API. `explain` has no default: name its provider with
+  `--provider`, and it says on stderr what it sends and to which host before it sends it.
+- Version 1's `review` needs the `anthropic` extra, or `--provider ollama`. Without either it
+  stops with a traceback and exit status 1.
+- `ingest` of one day at the full size of the synthetic estate above takes about a minute; most
+  of it is the wildcard matcher, which is pure Python.
+
+Report a security problem in the tool as [`SECURITY.md`](../SECURITY.md) says.

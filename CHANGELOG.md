@@ -1,0 +1,73 @@
+# Changelog
+
+Each version lists what changed for a person who runs the tool. The
+[build diary](docs/build-diary.md) has the detail of each change and how it was measured.
+
+## 0.1.0 (not tagged)
+
+The first version with a number. `codeguardian --version` prints it, and each journal row of
+the model records it. It is on `main` since 2026-12-12.
+
+### Version 2: one model of the estate
+
+- One SQLite model of entities and edges, each with its source and time. Collectors for AWS IAM
+  and S3, Kubernetes (with NetworkPolicy), a declared AI inventory, GitHub and Microsoft Entra
+  ID. Events from CloudTrail, Kubernetes audit and Falco.
+- Read-only exports for AWS, Kubernetes, GitHub, Entra ID and Falco. Each runs only the calls on
+  its list; the [operator guide](docs/operator-guide.md) names every one.
+- 39 rules: 22 posture, 11 path and 6 detection. Paths cover an AI agent that the internet
+  reaches and that can read sensitive data, a GitHub workflow that can take an AWS role or sign
+  in as an Entra ID application, and an Entra ID owner of a privileged application.
+- Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
+  `bench` and `prune`.
+
+### Changed to run unattended
+
+- Every verb names its exit statuses in its `--help`. A verb that only reads creates no
+  database. `findings --strict` exits 2 when a source is not current.
+- `findings --format json` and `ingest --format json` print documents for programs
+  (`codeguardian.findings/1`, `codeguardian.ingest/1`). `ingest` lists the findings each run
+  opened, resolved and reopened.
+- `ingest --stale-after SOURCE=DURATION` sets a source's refresh period, and the model keeps it.
+- An export that could not read some parts exits 5.
+- One database holds one estate. `ingest` refuses an export of another, with exit status 4.
+- The model file records the version of its layout. A newer one is refused. An older one is
+  brought up to date by the next `ingest` or `watch`.
+- `prune` removes old snapshot content from the journal.
+- The project installs as a package. The rule files are package data, and `anthropic` is an
+  optional extra.
+- `explain` has no default provider, and it says on stderr what it sends, and where, before it
+  sends it.
+- A Resource whose wildcard takes in a `/` now reaches the objects it names. A Resource with a
+  leading ARN field that ends in `*` marks its role or user as not evaluated.
+- A trust subject in GitHub's ID form that begins `REPO:` in capitals is no longer listed as
+  naming a repository that the model does not hold.
+- An operator guide, this changelog, a security policy and a license. The README is a front
+  page, and the record of the build moved to `docs/build-diary.md`.
+
+### Security fixes
+
+- A policy pattern with many wildcards could make matching take longer than any run would wait.
+  The matcher now reads the text once.
+- A Resource with a wildcard before the bucket name read as no grant. It now reaches the bucket.
+- A feed record, a data file or a manifest of an unexpected form could stop `watch` or `ingest`
+  with a traceback, and the source was not marked failed. Each is now a skipped record or a
+  failed read.
+- An IAM export without a user list or a group list removed the users or groups, and their
+  findings showed as resolved. The model now keeps them, marked.
+- A snapshot or a change record dated far ahead could pin the model. Such input is now refused
+  or skipped.
+- A snapshot of another estate replaced the model, and its findings showed as resolved. It is
+  now refused.
+- A verb that only reads created the database it was given, and a link at `--db` was followed.
+  Neither happens now.
+- `explain` sent an incident's data to the Claude API by default, with no notice. Raw `kubectl`
+  output could carry a secret into the model, the journal and `explain`'s input. The journal
+  now keeps only what the export keeps.
+
+## Before 0.1.0: version 1, the pull-request reviewer
+
+The reviewer explains the findings of a security gate on a pull request. Scanners decide, and a
+model explains. It has a scoped standards lookup, three advisory reviewers, approval for
+protected changes, and an attack harness that replays saved attacks against it. Its files are
+frozen; the [week 17 report](docs/week-17-report.md) has its results.

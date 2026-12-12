@@ -318,6 +318,7 @@ def test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_t
     tree = tmp_path / "tree"
     shutil.copytree(SRC, tree / "src", ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
     shutil.copy(ROOT / "pyproject.toml", tree)
+    shutil.copy(ROOT / "LICENSE", tree)
 
     def run(*cmd, cwd=tmp_path, env=None):
         return subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
@@ -331,6 +332,8 @@ def test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_t
     names = set(zipfile.ZipFile(wheel).namelist())
     assert {f"codeguardian/v2/rules/{p.name}" for p in RULES_DIR.glob("*.toml")} <= names
     assert not any(n.startswith(("tests/", "fixtures/")) for n in names)
+    # The license goes with the package (slice 8j), as `license = "MIT"` in pyproject.toml says.
+    assert f"codeguardian-{TOOL_VERSION}.dist-info/licenses/LICENSE" in names
 
     venv = tmp_path / "venv"
     made = run(sys.executable, "-m", "venv", venv, env=clean)
