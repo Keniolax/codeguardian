@@ -2800,20 +2800,22 @@ addresses and bucket names off the machine without a word.
 - **`explain --provider` has no default.** A command without it is refused with exit status 2,
   before the database is opened, and the message names the three choices: `recorded` replays a
   saved answer and sends nothing; `ollama` sends to `OLLAMA_HOST`, which is this machine unless
-  it is set to another; `anthropic` sends to the Claude API.
-- **Before an input leaves the machine, `explain` says so** on stderr: the provider, the number
-  of findings, entities and timeline events, and the size in bytes. The counts are read back
-  from the input that is handed to the provider, not from the model, and a test holds the
-  provider's input against them. An Ollama host that is not `localhost` or a loopback address
-  counts as another machine.
+  it is set to another or a proxy is set for it; `anthropic` sends to the Claude API.
+- **Before an input leaves the machine, `explain` says so** on stderr: the provider (for
+  Ollama, its host and the proxy on the way, if any), the number of findings, entities and
+  timeline events, and the size in bytes. The counts are read back from the input that is
+  handed to the provider, not from the model, and a test holds the provider's input against
+  them. An Ollama host that is not `localhost` or a loopback address counts as another machine,
+  and so does a loopback host that the request reaches through a proxy.
 - **No value can close the data block.** A `<` in the data is written as the JSON escape
   `\u003c`, which reads back as the same value. A name or a label that held the block's closing
   tag could pass the text after it as the tool's own.
 - **The `kubectl.kubernetes.io/last-applied-configuration` annotation is not kept.** It holds a
   copy of the whole object, env values and all. The export already removed it; raw `kubectl`
   output given to `ingest --k8s` still carried it into the model and into `explain`'s input.
-  The journal still keeps each raw snapshot whole, so a raw file's copy stays in the database
-  file: use the export, which strips it.
+  A model ingested before this change holds the copy until the next snapshot of the cluster,
+  and `explain` leaves it out of its input. The journal still keeps each raw snapshot whole, so
+  a raw file's copy stays in the database file: use the export, which strips it.
 - `ask` is as it was. It sends the question and the schema, and no data of the estate; its
   default provider is still the Claude API.
 
@@ -2825,6 +2827,36 @@ No finding ID, rule or schema table changes. The branch is built on slice 8d's. 
 - 1517 tests pass (107 for v1, 1410 for v2; 23 are new, in `tests/test_v2_egress.py`).
   `tests/mutants.py` holds 1761 mutants in 3186 mutant-test pairs; 34 mutants are new, in 73
   pairs. CI runs the whole mutation run on Linux.
+- The reviewed heads of slices 8b, 8c and 8d were merged into this branch on 2026-12-12 before
+  its review, at commits `f3ef638`, `cd0b33a` and `0fa2955`. The last of them brought `main`
+  with slices 8l and 6h. With them, 1570 tests pass (107 for v1, 1463 for v2), and
+  `tests/mutants.py` holds 1830 mutants in 3308 mutant-test pairs.
+
+A review on 2026-12-12 found three faults and four controls with no test. It fixed all of them.
+
+- With `HTTP_PROXY` or `http_proxy` set and no `NO_PROXY` entry for the host, Python's `urllib`
+  sends the request for a local Ollama to the proxy. `explain` judged the host alone, so it
+  sent the incident's data to the proxy and printed no notice. It now asks `urllib` which proxy
+  the request takes. A loopback host that the request reaches through a proxy counts as another
+  machine, and the notice names the proxy. A test lets `urllib` run up to the connection and
+  checks the notice against the host it connects to.
+- The notice named the provider but not where the data goes. For Ollama it now names the host
+  and port, and the proxy, if there is one. It shows no user name or password from `OLLAMA_HOST`
+  or a proxy setting, and it escapes characters that are not printable.
+- A model ingested from raw `kubectl` output before this slice still holds the last-applied
+  annotation until the next snapshot of the cluster replaces the entity. `explain` sent that
+  copy, env values and all. It now leaves the annotation out of its input. The model is not
+  rewritten.
+- The review made twelve small changes to the slice's code, each of which a test should catch.
+  Five made a test fail. Three cannot change what a command does: a size counted in characters
+  (the input is all ASCII), an empty `--provider` (the parser refuses it first), and an Ollama
+  provider with no host (it always has one). Four left every test green: a Service or a
+  NetworkPolicy that keeps the annotation, a link-local address read as this machine, and a
+  call that goes on when the notice cannot be written. New tests now catch each of the four.
+- At commit `8ffb766` (x86_64, Linux, Python 3.13), 1584 tests pass (107 for v1, 1477 for v2;
+  14 are new). `tests/mutants.py` holds 1849 mutants in 3348 mutant-test pairs, all caught; 19
+  mutants are new. Every command in this README prints what it printed before the review, except the
+  benchmark's timings.
 
 Slice 8f makes the model file say which layout it holds. A review of readiness found that the
 store made its tables when they were missing and recorded no version, so a file written by an
