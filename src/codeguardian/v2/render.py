@@ -101,12 +101,17 @@ def sources(store, now):
     for name in COLLECTORS:
         s = store.source(name)
         lines.append("- " + source_status(name, s, now)[0])
+        # Each part is added to the words of the status, not to a part before it: a name may
+        # end in a full stop, which must not be taken for the end of the line.
+        parts = []
         estate = store.setting(f"identity:{name}")
         if estate is not None:
-            lines[-1] = lines[-1].rstrip(".") + f"; holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}."
+            parts.append(f"holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}")
         unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
         if unread:
-            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."
+            parts.append(f"not evaluated: {_list(unread)}")
+        if parts:
+            lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts) + "."
     return lines
 
 

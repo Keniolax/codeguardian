@@ -559,7 +559,7 @@ def test_ingest_help_names_the_refusal_of_a_snapshot_dated_later_than_now(capsys
     epilog = text[text.index("exit status: "):]
     assert "a snapshot dated later than now is refused with exit status 2 and changes nothing" in epilog
     # Control: the code of the other refusals, which a script may pass over, is still 3.
-    assert "3 a snapshot was refused;" in epilog
+    assert "3 a snapshot was refused," in epilog
 
 
 def test_a_failed_source_whose_last_snapshot_is_dated_later_than_now_reads_as_failed(tmp_path, capsys):

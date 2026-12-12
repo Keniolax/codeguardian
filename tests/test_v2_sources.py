@@ -488,7 +488,7 @@ def test_ingest_help_names_every_code_ingest_exits_with(tmp_path, capsys):
         cli(["ingest", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     epilog = text[text.index("exit status: "):]
-    assert re.findall(r"(?:status:|,) (\d) ", epilog) == ["0", "1", "2", "3"], epilog
+    assert re.findall(r"(?:status:|,) (\d) ", epilog) == ["0", "1", "2", "3", "4"], epilog
     # Each code's words cover the ways out taken above: 2 is also argparse's code for a
     # command line it cannot read, as `ingest --k8s` with no value showed.
     parts = re.split(r"(?:status:|,) (\d) ", epilog)
@@ -496,6 +496,8 @@ def test_ingest_help_names_every_code_ingest_exits_with(tmp_path, capsys):
     assert "command line was not understood" in meaning["2"], epilog
     # Slice 2h: an applied snapshot of a source that is not current exits 2 too.
     assert "a snapshot applied or sent again is of a source that is not current" in meaning["2"], epilog
+    # Slice 8c: a snapshot of another estate than the database holds has a code of its own.
+    assert "of another estate" in meaning["4"] and "2 comes before 4, and 4 before 3" in meaning["4"], epilog
 
 
 def test_noted_repeat_is_named_when_another_collector_fails_in_the_same_ingest(tmp_path, capsys):
