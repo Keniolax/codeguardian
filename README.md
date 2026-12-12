@@ -2942,8 +2942,8 @@ A Resource is now held against the bucket's ARN and against the ARNs of the buck
   whole.
 - AWS's reference says that a `*` at the end of a field "can expand to match beyond the colon
   boundaries". This slice does not read it so: for `arn:*:s3:::other/*` it would mean an
-  object of any bucket whose key holds `:s3:::other/`. This is a known limit, and whether to
-  mark such a Resource as not evaluated is an open choice.
+  object of any bucket whose key holds `:s3:::other/`. This was a known limit. Slice 8m,
+  below, marks such a Resource as not evaluated.
 - `arn:aws:s3:::name/`, with nothing after the `/`, names no object and now reaches nothing.
 - The matcher is slice 8a's, so a hostile pattern still takes a bounded number of steps, and a
   test now counts them through this path.
@@ -2994,9 +2994,12 @@ which objects those are, so it now says so.
   of an ARN field may reach past the colon, so the objects it may reach in any bucket by a ':'
   in their key were not read". `POST-IAM-003` opens on the role, or `POST-IAM-006` on the user.
   A user takes the line from each group policy that reaches it.
-- The grant itself is read as slice 8k reads it. No path finding changes.
+- The grant itself is read as slice 8k reads it, so no path finding opens or closes for the
+  line. A path finding that passes a marked role carries the line, as it carries every other
+  line of the role.
 - A Resource is marked when it has five colons or more, one of its five leading fields ends in
-  a `*`, and the fields up to there can match an S3 ARN. `arn:*:s3:::other/*` and
+  a `*` (or in a run of `*` and `?` that holds one), and the fields up to there can match an
+  S3 ARN, in its letter case. `arn:*:s3:::other/*` and
   `arn:aws:s3:*:*:b/*` are marked. So is `arn:*:sqs:::q/*` in a statement whose action can be
   an S3 action, since past the colon it may reach an S3 object.
 - It is not marked when the fields read one by one already reach the same objects:
@@ -3027,6 +3030,34 @@ branch, which this branch is built on.
   6h, a path finding names the role before each line it takes from it, so one test of this
   slice now expects the role's name before its line. With the merges, 1631 tests pass (107
   for v1, 1524 for v2), and `tests/mutants.py` holds 1941 mutants in 3567 mutant-test pairs.
+
+A review on 2026-12-12 found no fault in the code and six controls with no test. It added a
+test or a case for each, and corrected three sentences of this README.
+
+- Each field before the `*`, and the start of the field that ends in it, is held to the ARN in
+  its letter case, as slice 8k holds the fields. So is each field when the name part already
+  reaches every key. No test held any of the three. Matched in any letter case,
+  `ARN:*:s3:::other/*` and `arn:AW*:s3:::other/*` were marked, though no S3 ARN can match
+  them, and `arn:*:S3:::*` was not marked, though past the colon it reaches the keys that hold
+  `:S3:::`. The table of cases now holds all three.
+- Each statement of a policy adds the Resources it marks to the policy's. No test held this.
+  When a statement put its Resources in place of an earlier one's, a policy whose first
+  statement held the form and whose second did not gave no line. A test now holds both orders.
+- The cut at 200 characters had no test. Two changes left every test green: values cut at
+  100 characters, and a value cut only after its quotes were written, which lost the closing
+  quote. A test now holds a Resource of 200 characters whole, and one of 250 cut to the same
+  200.
+- The README said "No path finding changes". A path finding that passes a marked role carries
+  its line, so the sentence now says that no path finding opens or closes. It said that a
+  Resource is marked when a field ends in a `*`. A field that ends in `*?` marks it too, and
+  the sentence now says so. Slice 8k's part still called the wider reading an open choice. It
+  now points to this slice, as the slice's entry asks.
+- The review made fourteen small changes to the slice's code, each of which a test should
+  catch. Eight made a test fail. The other six are the six controls above.
+- At commit `2b44c38` (x86_64, Linux, Python 3.13), 1631 tests pass (107 for v1, 1524 for
+  v2; none is new, and three tests have new cases). `tests/mutants.py` holds 1947 mutants in
+  3573 mutant-test pairs, all caught; 6 mutants are new. Every command in this README prints
+  what it printed before the review, except the benchmark's timings.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
