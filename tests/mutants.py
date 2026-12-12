@@ -6201,12 +6201,26 @@ SV_FAILS = "test_a_migration_that_fails_midway_leaves_the_file_as_it_was"
 SV_TWICE = "test_bringing_a_model_up_to_date_twice_changes_nothing_the_second_time"
 SV_NEW = "test_a_new_database_is_at_this_version_and_its_journal_has_the_column"
 SV_OTHER = "test_a_file_that_is_no_model_is_treated_as_before_and_never_as_an_older_one"
+SV_LACKS = "test_a_file_at_this_version_that_lacks_a_table_of_the_model_is_given_the_layout"
+SV_DUMP = "test_a_dump_of_a_model_of_this_version_is_brought_up_to_date_and_keeps_what_its_rows_say"
+SV_RACE = "test_a_writer_that_waited_while_another_brought_the_model_up_to_date_opens_it"
+SV_PACKAGE = "test_the_tool_version_a_journal_row_names_is_the_package_version"
+SV_LACKS_CASES = ("no-model", "model-without-a-table")
+SV_DUMP_CASES = ("this-version", "migrated")
 SV_WRITE = ("ingest", "watch", "bench")
 SV_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
 SV_CASES = ("new-file", "empty-file", "empty-file-read", "in-memory")
-SV_SCRIPT = '            self.db.executescript(f"BEGIN IMMEDIATE;\\n{steps}PRAGMA user_version={SCHEMA_VERSION};\\nCOMMIT;\\n")\n'
+SV_SCRIPT = '        return (JOURNAL_TO_1 if journal else "") + SCHEMA + f"PRAGMA user_version={SCHEMA_VERSION};\\n"\n'
+SV_BEGIN = '            self.db.execute("BEGIN IMMEDIATE")\n'
+SV_RUN = '                self.db.execute(statement)\n'
+SV_AGAIN = ("        if self._steps(write) is None:\n            return\n        try:\n" + SV_BEGIN
+            + "            steps = self._steps(write)  # another writer may have changed the file since the first read\n")
+SV_CURRENT = "        if version == SCHEMA_VERSION and tables >= MODEL_TABLES:\n"
+SV_KIND = '        older = version < SCHEMA_VERSION and "entities" in tables\n'
+SV_JOURNAL = '        journal = older and "snapshots" in tables and "tool_version" not in {\n'
+SV_HAS = (' and "tool_version" not in {\n'
+          '            r[1] for r in self.db.execute("PRAGMA table_info(snapshots)")}\n')
 SV_OLDER = '        if older and not write:\n'
-SV_STEPS = '        steps = (JOURNAL_TO_1 if older and "snapshots" in tables else "") + SCHEMA\n'
 SV_INSERT = ('        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",\n'
              "                        (source, at, digest, status, received_at, content, TOOL_VERSION))")
 
@@ -6218,7 +6232,7 @@ def VT(name, case=None):
 MUTANTS += [
     # A new database is at this version.
     ("the version is not set when the layout is written", STORE, SV_SCRIPT,
-     SV_SCRIPT.replace("PRAGMA user_version={SCHEMA_VERSION};\\n", ""),
+     SV_SCRIPT.replace(' + f"PRAGMA user_version={SCHEMA_VERSION};\\n"', ""),
      [VT(SV_NEW, c) for c in SV_CASES] + [VT(SV_WATCH), VT(SV_WRITERS, "watch"), VT(SV_TWICE)]),
     ("the journal of a new database has no column for the tool's version", STORE,
      'content TEXT NOT NULL, """ + WRITTEN_BY + """,\n', "content TEXT NOT NULL,\n",
@@ -6238,10 +6252,11 @@ MUTANTS += [
      '        self.db.row_factory = sqlite3.Row\n        self.db.execute("PRAGMA journal_mode=DELETE")\n        try:\n',
      [VT(SV_NEWER, "findings"), VT(SV_READERS, "findings")]),
     # An older model: a writer brings it up to date, a reader does not.
-    ("an older model is stamped with this version and not changed", STORE, SV_STEPS, "        steps = SCHEMA\n",
+    ("an older model is stamped with this version and not changed", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace('(JOURNAL_TO_1 if journal else "") + ', ""),
      [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
-    ("a writer opens an older model as it is", STORE, "        if version == SCHEMA_VERSION:\n",
-     "        if version == SCHEMA_VERSION or write and version == 0 and self.db.execute(\"SELECT 1 FROM sqlite_master\").fetchone():\n",
+    ("a writer opens an older model as it is", STORE, SV_CURRENT,
+     SV_CURRENT.replace(":\n", ' or write and version == 0 and "entities" in tables:\n'),
      [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
     ("a reader brings an older model up to date", STORE, SV_OLDER, "        if False:\n",
      [VT(SV_READERS, v) for v in SV_READ] + [VT(SV_EARLY), VT(SV_OTHER)]),
@@ -6251,20 +6266,43 @@ MUTANTS += [
     ("a writer is refused an older model too", STORE, SV_OLDER, "        if older:\n",
      [VT(SV_WATCH), VT(SV_WRITERS, "bench"), VT(SV_FAILS)]),
     ("an older model is known by its journal, which the first ones did not have", STORE,
-     '        older = "entities" in tables\n', '        older = "snapshots" in tables\n', [VT(SV_EARLY), VT(SV_OTHER)]),
+     SV_KIND, SV_KIND.replace('"entities"', '"snapshots"'), [VT(SV_EARLY), VT(SV_OTHER)]),
     ("a file of something else is refused for a reader as an older model", STORE,
-     '        older = "entities" in tables\n', "        older = bool(tables)\n", [VT(SV_OTHER)]),
-    ("the journal's column is added to a table of a file that is no model", STORE, SV_STEPS,
-     SV_STEPS.replace("older and ", ""), [VT(SV_OTHER)]),
-    ("the journal's column is added to a model that has no journal", STORE, SV_STEPS,
-     "        steps = JOURNAL_TO_1 + SCHEMA\n", [VT(SV_EARLY), VT(SV_OTHER)] + [VT(SV_NEW, c) for c in SV_CASES]),
-    ("a model at this version is brought up to date again", STORE, "        if version == SCHEMA_VERSION:\n",
-     "        if False:\n", [VT(SV_TWICE), VT(SV_NEW, "new-file")]),
+     SV_KIND, SV_KIND.replace('"entities" in tables', "bool(tables)"), [VT(SV_OTHER)]),
+    ("the journal's column is added to a table of a file that is no model", STORE, SV_JOURNAL,
+     SV_JOURNAL.replace("older and ", ""), [VT(SV_OTHER)]),
+    ("the journal's column is added to a model that has no journal", STORE, SV_JOURNAL,
+     SV_JOURNAL.replace('"snapshots" in tables and ', ""), [VT(SV_EARLY)]),
+    ("the journal's column is added to every file", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace("JOURNAL_TO_1 if journal else \"\"", "JOURNAL_TO_1"),
+     [VT(SV_EARLY), VT(SV_OTHER)] + [VT(SV_NEW, c) for c in SV_CASES]),
+    ("a model at this version is brought up to date again", STORE, SV_CURRENT,
+     "        if False:\n", [VT(SV_TWICE)]),
+    # Review of 8f: a file at this version that lacks a table of the model is given the layout.
+    ("a file at this version is taken for a whole model", STORE, SV_CURRENT,
+     "        if version == SCHEMA_VERSION:\n", [VT(SV_LACKS, c) for c in SV_LACKS_CASES]),
+    ("the model's index counts as one of its tables", STORE,
+     'MODEL_TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\\w+)", SCHEMA))',
+     'MODEL_TABLES = frozenset(re.findall(r"CREATE (?:TABLE|INDEX) IF NOT EXISTS (\\w+)", SCHEMA))',
+     [VT(SV_TWICE), VT(SV_LACKS, "model-without-a-table")]),
+    ("a model at this version that lacks a table is refused to a reader as an older one", STORE,
+     SV_KIND, SV_KIND.replace("version < SCHEMA_VERSION and ", ""), [VT(SV_LACKS, "model-without-a-table")]),
+    # Review of 8f: a journal that has the column (a dump does not keep user_version) keeps it.
+    ("the column is added to a journal that has it", STORE, SV_HAS, "\n",
+     [VT(SV_DUMP, c) for c in SV_DUMP_CASES]),
+    # Review of 8f: what the transaction does is read again under the write lock.
+    ("what the migration does is not read again under the lock", STORE, SV_AGAIN,
+     "        steps = self._steps(write)\n        if steps is None:\n            return\n        try:\n" + SV_BEGIN,
+     [VT(SV_RACE)]),
+    ("the migration does not take the write lock first", STORE, SV_BEGIN, SV_BEGIN.replace(" IMMEDIATE", ""),
+     [VT(SV_RACE)]),
+    ("a store does not wait while another writer holds the lock", STORE, "        self.db = sqlite3.connect(path)\n",
+     "        self.db = sqlite3.connect(path, timeout=0)\n", [VT(SV_RACE)]),
     # All of it or none, and no traceback.
-    ("the migration is not one transaction", STORE, SV_SCRIPT,
-     SV_SCRIPT.replace("BEGIN IMMEDIATE;\\n", "").replace("COMMIT;\\n", ""), [VT(SV_FAILS)]),
-    ("the migration commits after its first step", STORE, SV_SCRIPT,
-     SV_SCRIPT.replace("{steps}", "{steps.replace(JOURNAL_TO_1, JOURNAL_TO_1 + 'COMMIT; BEGIN;')}"), [VT(SV_FAILS)]),
+    ("the migration is not one transaction", STORE, SV_BEGIN, "", [VT(SV_FAILS)]),
+    ("the migration commits after its first step", STORE, SV_RUN,
+     SV_RUN + "                if statement.startswith(\"ALTER\"):\n                    self.db.commit()\n",
+     [VT(SV_FAILS)]),
     ("a refused file is left open, with what was done to it not yet undone", STORE,
      "        except StoreError:\n            self.db.close()\n            raise\n",
      "        except StoreError:\n            raise\n", [VT(SV_FAILS)]),
@@ -6284,6 +6322,8 @@ MUTANTS += [
      "received_at, content, TOOL_VERSION_NOT_KNOWN))", [VT(SV_ROW)]),
     ("the tool's version is the words for not known", SCHEMA, 'TOOL_VERSION = "0.1.0"\n',
      'TOOL_VERSION = "not known"\n', [VT(SV_ROW)]),
+    ("the tool's version is not the package's", SCHEMA, 'TOOL_VERSION = "0.1.0"\n', 'TOOL_VERSION = "0.1.1"\n',
+     [VT(SV_PACKAGE)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
