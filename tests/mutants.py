@@ -6188,9 +6188,13 @@ MUTANTS += [
      '    return {"annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n', [XT(EG_HELD)]),
     # The two other kinds whose labels the collector keeps.
     ("a Service keeps the last-applied annotation", K8S, EG_SVC, EG_SVC.replace("_labels(md))", EG_FULL),
-     [XT(EG_ANNOTATION, "service")]),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[service]"]),
     ("a NetworkPolicy keeps the last-applied annotation", K8S, EG_NP, EG_NP.replace("_labels(md))", EG_FULL),
-     [XT(EG_ANNOTATION, "network-policy")]),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[network-policy]"]),
 ]
 
 # Slice 8f: the store records the version of its layout, and each journal row the tool's version.
@@ -6669,6 +6673,60 @@ MUTANTS += [
     ("no user changes", SYNTH, '"accountEnabled": _epoch(u, day, 200) % 2 == 0', '"accountEnabled": True', [JT(J_SYNTH)]),
     ("the seed is not used", SYNTH, '    rng = random.Random(f"{rng_seed}:role:{i}:{version}")\n',
      '    rng = random.Random(f"role:{i}:{version}")\n', [JT(J_SYNTH)]),
+]
+
+# The merges before the review of slice 8g: prune refuses a --db path it cannot open in one line,
+# as the review of slice 8d made every other verb do (its test names every verb).
+J_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as err:"
+J_NOT_OPENED_LINE = '        raise SystemExit(f"--db cannot be opened as a model ({term(why)}): {term(a.db)}") from None\n'
+# XT names the egress file by now (slice 8e), so the nodes of the exit-code file are written out.
+J_NOT_OPENED = [f"{XC}::{X_NOT_OPENED}[{c}]" for c in ("directory", "not-a-database")]
+MUTANTS += [
+    ("prune leaves a --db path it cannot open as a traceback", CLI, J_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as err:", J_NOT_OPENED),
+    ("prune prints a --db path it cannot open raw", CLI, J_NOT_OPENED_LINE,
+     J_NOT_OPENED_LINE.replace("{term(a.db)}", "{a.db}"), J_NOT_OPENED),
+    ("prune's reason for a --db path it cannot open is the system's whole message", CLI,
+     "        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)\n", "        why = str(err)\n",
+     J_NOT_OPENED[:1]),
+]
+
+# The review of slice 8g: an object of a kind the collector does not read (a Secret, a ConfigMap, a
+# workload's pod template) was journaled whole, so a raw file put its values in the database file.
+J_KINDS = "test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled"
+J_SHAPES = "test_the_scrub_keeps_a_part_of_another_shape_as_it_is"
+J_CONFLICT_BASE = "test_prune_starts_the_history_from_an_applied_snapshot_never_from_a_conflict"
+J_KIND_SKIP = '        if item.get("kind") not in READ_KINDS:\n            removed += 1\n            continue\n'
+MUTANTS += [
+    ("an object of a kind the collector does not read is journaled", K8S, J_KIND_SKIP, "", [JT(J_KINDS)]),
+    ("an object left out of the journal is not counted, so prune leaves it in a row written before", K8S,
+     "            removed += 1\n            continue\n", "            continue\n", [JT(J_KINDS)]),
+    ("a namespace is left out of the journal", K8S, "READ_KINDS = KINDS + (NAMESPACE,)", "READ_KINDS = KINDS",
+     [JT(J_KINDS)]),
+    # Two controls of the slice that no test held.
+    ("a change at the start of a pruned history is shown as open at it, without its cause", HIST_PY,
+     "        if start is not None and at < start:\n", "        if start is not None and at <= start:\n",
+     [JT(J_START)]),
+    ("a snapshot refused as a conflict can be the one the history starts from", PRUNE,
+     '            if r["at"] < before and r["status"] in REPLAYED:\n', '            if r["at"] < before:\n',
+     [JT(J_CONFLICT_BASE)]),
+    ("an ephemeral container's env value is journaled", K8S,
+     'CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")',
+     'CONTAINER_GROUPS = ("containers", "initContainers")', [JT(J_EXPORT)]),
+    ("an object's spec that is not an object stops the scrub", K8S,
+     '        spec = item.get("spec")\n        if isinstance(spec, dict):\n',
+     '        spec = item.get("spec")\n        if spec is not None:\n', [JT(J_SHAPES)]),
+    ("the scrub makes a list of a container's env that is a string", K8S,
+     '                    if isinstance(c, dict) and isinstance(c.get("env"), list):\n',
+     '                    if isinstance(c, dict) and c.get("env"):\n', [JT(J_SHAPES)]),
+    # prune's --now that is not a time ended in a traceback, where its --before is refused in one line.
+    ("prune's --now that is not a time ends in a traceback", CLI,
+     "    except (TypeError, ValueError):  # as --before: one line, and nothing changed\n",
+     "    except ZeroDivisionError:\n", [JT(J_REFUSE, "now-not-a-time")]),
+    ("prune's --now that is not a time is printed raw", CLI,
+     '        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None\n',
+     '        raise SystemExit(f"--now {a.now} is not an RFC 3339 time; nothing was changed") from None\n',
+     [JT(J_REFUSE, "now-not-a-time")]),
 ]
 
 # Slice 8i: the package installs and runs on its own. The test that builds and installs the wheel

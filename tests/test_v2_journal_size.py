@@ -4,8 +4,8 @@ Only `findings --history` reads a snapshot's content; every other read verb read
 other columns, so its work does not grow with the size of the snapshots. `prune --before T`
 removes the content that only the history before T needs, keeps the last snapshot of each
 source before T, and the history from T on is the one the whole journal gives. A Kubernetes
-input is scrubbed of the values the collector never reads before it is journaled, so the
-database file never holds them; prune scrubs the rows written before. The synthetic estate of
+input is scrubbed of the objects and values the collector never reads before it is journaled, so
+the database file never holds them; prune scrubs the rows written before. The synthetic estate of
 synth.py is deterministic and changes a little each day. Each claim has a control. Every test
 here must have a mutant in tests/mutants.py.
 """
@@ -232,8 +232,8 @@ a snapshot sent later and dated before 2026-11-14T09:55:00.000000Z is ordered by
 kept for every snapshot: its source, time, digest, status, time received and tool version, so the same file sent again\
  is still known, and other content at a time already taken is still refused as a conflict; the IAM change records are\
  kept whole
-no kept snapshot of k8s.state holds a value the collector never writes to the model (the\
- kubectl.kubernetes.io/last-applied-configuration annotation or a container env value)
+no kept snapshot of k8s.state holds a value the collector never writes to the model (an object of a kind it does\
+ not read, the kubectl.kubernetes.io/last-applied-configuration annotation or a container env value)
 """
 
 
@@ -276,6 +276,28 @@ def test_prune_removes_the_content_before_a_time_but_the_last_of_each_source(tmp
 T = ["2026-11-14T09:32:00Z", "2026-11-14T09:38:00Z", "2026-11-14T09:44:00Z", "2026-11-14T09:50:00Z",
      "2026-11-14T10:00:00Z"]
 START = "2026-11-14T09:47:00Z"
+
+
+def test_prune_starts_the_history_from_an_applied_snapshot_never_from_a_conflict(tmp_path, capsys):
+    # At the last time before --before, a collector has its applied snapshot and others refused
+    # as conflicts, which no replay reads. The applied one is kept, whatever the digests' order.
+    db = tmp_path / "conflict.db"
+    at = "2026-11-14T09:50:00Z"
+    assert _ingest(db, at, "--k8s", FX / "k8s/state.json", *AI) == 0
+    for n in range(4):
+        other = _write(tmp_path, f"other-{n}.json", _k8s_with("kept", f"a conflict {n}"))
+        assert _ingest(db, at, "--k8s", other) == 3
+    rows = _sql(db, "SELECT status, digest FROM snapshots WHERE source = 'k8s.state'")
+    applied = next(d for s, d in rows if s == "applied")
+    # Control: a conflict's digest sorts after the applied one's, so the order alone does not decide.
+    assert any(s == "conflict" and d > applied for s, d in rows)
+    assert _run("prune", "--db", db, "--now", NOW, "--before", "2026-11-14T10:00:00Z") == 0
+    kept = _sql(db, "SELECT status, content != '' FROM snapshots WHERE source = 'k8s.state'")
+    assert sorted(kept) == [("applied", 1)] + [("conflict", 0)] * 4
+    capsys.readouterr()
+    # The history starts from the applied snapshot: the privileged container it holds is open at the start.
+    assert _run("findings", "--db", db, "--now", NOW, "--history") == 0
+    assert "privileged container\n  2026-11-14T10:00:00.000000Z open at the start of the history" in capsys.readouterr().out
 
 
 def _timeline(tmp_path, name):
@@ -412,12 +434,13 @@ def test_a_pruned_history_shows_the_status_at_its_start_not_the_changes_before(m
     start, cause, later = ts(START), ("snapshot", "aws.state", T[0]), ("snapshot", "k8s.state", T[4])
     store, scratch = Store(), Store()
     store.set_setting(JOURNAL_START, start)
-    for fid in ("gone", "kept", "late"):
+    at_start = ("snapshot", "k8s.state", START)
+    for fid in ("gone", "kept", "late", "at-start"):
         scratch.put_finding(_finding(fid))
     log = [("gone", ts(T[0]), "opened", cause), ("gone", ts(T[1]), "resolved", cause),
            ("kept", ts(T[0]), "opened", cause), ("kept", ts(T[1]), "resolved", cause),
            ("kept", ts(T[2]), "reopened", cause), ("kept", ts(T[4]), "resolved", later),
-           ("late", ts(T[4]), "opened", later)]
+           ("late", ts(T[4]), "opened", later), ("at-start", start, "opened", at_start)]
     monkeypatch.setattr(history_module, "replay", lambda *args: (scratch, log))
     out = {e["finding"]["finding_id"]: e["changes"] for e in history_module.history(store, RULES, ts(NOW))}
     # Opened and resolved before the start: not in the pruned history.
@@ -426,6 +449,8 @@ def test_a_pruned_history_shows_the_status_at_its_start_not_the_changes_before(m
     assert out["kept"] == [{"time": start, "change": "open", "cause": ("start", None, start)},
                            {"time": ts(T[4]), "change": "resolved", "cause": later}]
     assert out["late"] == [{"time": ts(T[4]), "change": "opened", "cause": later}]
+    # A change at the start itself is one of the history's own, shown with its cause.
+    assert out["at-start"] == [{"time": start, "change": "opened", "cause": at_start}]
     # And with no start, every change is shown.
     store.db.execute("DELETE FROM settings")
     out = {e["finding"]["finding_id"]: e["changes"] for e in history_module.history(store, RULES, ts(NOW))}
@@ -477,6 +502,8 @@ PRUNE_REFUSED = {
     "later-than-now": ("--before 2026-11-14T11:00:00.000000Z is later than now (2026-11-14T10:30:00.000000Z); nothing"
                        " was changed", ["--before", "2026-11-14T11:00:00Z"]),
     "not-a-time": ("--before yesterday is not an RFC 3339 time; nothing was changed", ["--before", "yesterday"]),
+    "now-not-a-time": ("--now \\x1b[2Jtomorrow is not an RFC 3339 time; nothing was changed",
+                       ["--now", "\x1b[2Jtomorrow"]),
     "locked": ("--db could not be pruned (database is locked); nothing was changed: {db}", ["--before", NOW]),
     "dry-run-older": ("--db was written by an older version of the tool (its schema version is 0, and this tool reads"
                       " version 1), and a verb that only reads does not change it; run ingest or watch on it once to"
@@ -541,7 +568,8 @@ def test_a_raw_kubectl_file_leaves_no_value_the_collector_drops_in_the_database_
 
 def _raw_everywhere():
     """The fixture as kubectl gives it to someone who applied it: every object with its
-    last-applied annotation, and env values in a container and an init container."""
+    last-applied annotation, and env values in a container, an init container and an ephemeral
+    container."""
     data = fixture("k8s/state.json")
     for item in data["items"]:
         md = item["metadata"]
@@ -550,6 +578,7 @@ def _raw_everywhere():
             item["spec"]["containers"][0]["env"] = [{"name": "TOKEN", "value": SECRET}, {"name": "EMPTY", "value": ""},
                                                     {"name": "REF", "valueFrom": {"secretKeyRef": {"name": "s"}}}]
             item["spec"]["initContainers"] = [{"name": "init", "env": [{"name": "TOKEN", "value": SECRET}]}]
+            item["spec"]["ephemeralContainers"] = [{"name": "debug", "env": [{"name": "TOKEN", "value": SECRET}]}]
     return data
 
 
@@ -558,7 +587,7 @@ def test_the_journal_keeps_what_the_export_keeps_and_the_model_is_the_same(tmp_p
     pods = sum(1 for i in raw["items"] if i["kind"] == "Pod")
     scrubbed, removed = k8s_collector.scrub(copy.deepcopy(raw))
     exported = {**raw, "items": [export_strip(i) for i in copy.deepcopy(raw)["items"]]}
-    assert scrubbed == exported and removed == len(raw["items"]) + 3 * pods
+    assert scrubbed == exported and removed == len(raw["items"]) + 4 * pods
     assert k8s_collector.scrub(exported) == (exported, 0)
     assert SECRET not in json.dumps(scrubbed)
     # The raw file and the export's give one model and one journal row.
@@ -581,6 +610,74 @@ def test_the_journal_keeps_what_the_export_keeps_and_the_model_is_the_same(tmp_p
     sa = store.entity("k8s:service_account:lab/agents/sentinel-agent")
     assert sa["labels"]["annotations"] == {"eks.amazonaws.com/role-arn": "arn:aws:iam::111122223333:role/sentinel-agent"}
     store.close()
+
+
+def _raw_with_other_kinds():
+    """The fixture as a wider `kubectl get` gives it: with objects of kinds the collector does not
+    read (and the export does not ask for), each holding the value: a Secret, a ConfigMap, and a
+    Deployment and a CronJob whose pod templates hold it in an env value."""
+    data = fixture("k8s/state.json")
+    template = {"spec": {"containers": [{"name": "app", "image": "registry.example.com/app:1",
+                                         "env": [{"name": "TOKEN", "value": SECRET}]}]}}
+    data["items"] += [
+        {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "db-credentials", "namespace": "agents"},
+         "type": "Opaque", "data": {"password": SECRET}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "settings", "namespace": "agents"},
+         "data": {"api_token": SECRET}},
+        {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "sentinel-agent", "namespace": "agents"},
+         "spec": {"template": copy.deepcopy(template)}},
+        {"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "nightly", "namespace": "agents"},
+         "spec": {"jobTemplate": {"spec": {"template": copy.deepcopy(template)}}}},
+    ]
+    return data
+
+
+def test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled(tmp_path, capsys, monkeypatch):
+    # The collector reads pods, Services, service accounts, NetworkPolicies and namespaces, the
+    # kinds the export asks for. An object of another kind gives the model nothing, so the journal
+    # keeps none: the file holds no value of it, and the model and the journal's row are those of
+    # the file without it.
+    raw = _write(tmp_path, "raw.json", _raw_with_other_kinds())
+    db, plain = tmp_path / "raw.db", tmp_path / "plain.db"
+    assert _ingest(db, "2026-11-14T10:00:00Z", "--k8s", raw) == 0
+    assert _ingest(plain, "2026-11-14T10:00:00Z", "--k8s", FX / "k8s/state.json") == 0
+    assert SECRET.encode() not in _settled(db)
+    assert dump(Store(str(db), create=False)) == dump(Store(str(plain), create=False))
+    assert [m[:4] for m in _meta(db)] == [m[:4] for m in _meta(plain)]
+    assert _sql(db, "SELECT content FROM snapshots") == _sql(plain, "SELECT content FROM snapshots")
+    # Control: the namespaces, which the collector reads, are kept, and the model holds what they say.
+    assert '"kind": "Namespace"' in _sql(db, "SELECT content FROM snapshots")[0][0]
+    # A row journaled before slice 8g holds them; prune takes them out, and counts each one, and
+    # the same file sent again is still known by the row's digest.
+    old = tmp_path / "old.db"
+    assert _old_ingest(monkeypatch, old, "2026-11-14T10:00:00Z", raw) == 0
+    assert SECRET.encode() in _settled(old)
+    capsys.readouterr()
+    assert _run("prune", "--db", old, "--now", NOW) == 0
+    assert "scrub 1 kept snapshots of k8s.state of 4 objects and values" in capsys.readouterr().out
+    assert SECRET.encode() not in _settled(old)
+    assert _sql(old, "SELECT content FROM snapshots") == _sql(plain, "SELECT content FROM snapshots")
+    assert _ingest(old, "2026-11-14T10:00:00Z", "--k8s", raw) == 0
+    assert "already in the model" in capsys.readouterr().out
+
+
+def test_the_scrub_keeps_a_part_of_another_shape_as_it_is(tmp_path):
+    # The collector does not read a namespace's spec nor a container's env, so their shapes are
+    # not checked: the scrub must not stop on one, nor make a list of a string.
+    data = fixture("k8s/state.json")
+    next(i for i in data["items"] if i["kind"] == "Namespace")["spec"] = ["finalizers"]
+    pod = next(i for i in data["items"] if i["kind"] == "Pod")
+    pod["spec"]["containers"][0]["env"] = "TOKEN=plain"
+    pod["spec"]["initContainers"] = [{"name": "init", "env": ["TOKEN=plain", {"name": "A", "value": SECRET}]}]
+    db = tmp_path / "shapes.db"
+    assert _ingest(db, "2026-11-14T10:00:00Z", "--k8s", _write(tmp_path, "shapes.json", data)) == 0
+    kept = json.loads(_sql(db, "SELECT content FROM snapshots")[0][0])["data"]["items"]
+    spec = next(i for i in kept if i["kind"] == "Pod")["spec"]
+    assert next(i for i in kept if i["kind"] == "Namespace")["spec"] == ["finalizers"]
+    assert spec["containers"][0]["env"] == "TOKEN=plain"
+    # Control: an env entry that is an object still loses its value.
+    assert spec["initContainers"][0]["env"] == ["TOKEN=plain", {"name": "A", "value": k8s_collector.REMOVED}]
+    assert SECRET.encode() not in _settled(db)
 
 
 def _old_ingest(monkeypatch, db, at, path):
@@ -625,6 +722,37 @@ def test_a_file_journaled_before_the_scrub_puts_no_dropped_value_in_the_model(tm
     assert dump(Store(str(db), create=False))["entities"] == dump(Store(str(plain), create=False))["entities"]
 
 
+# A NetworkPolicy that selects no pod, so no answer changes (as in the tests of slice 8e).
+NETPOL = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+          "metadata": {"name": "agents-none-8g", "namespace": "agents"},
+          "spec": {"podSelector": {"matchLabels": {"app": "no-such-pod-8g"}}, "policyTypes": ["Ingress"]}}
+ROW_KINDS = {"service": ("Service", "k8s:service:lab/agents/sentinel-agent"),
+             "network-policy": ("NetworkPolicy", "k8s:network_policy:lab/agents/agents-none-8g")}
+
+
+@pytest.mark.parametrize("case", sorted(ROW_KINDS))
+def test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a_service_or_policy_in_the_model(
+        tmp_path, monkeypatch, case):
+    """The review of slice 8e made the collector drop the annotation from a Service and from a
+    NetworkPolicy too. Since the scrub, ingest gives the collector no file that holds it, so only
+    a row journaled before slice 8g shows that the collector drops it itself."""
+    kind, eid = ROW_KINDS[case]
+    data = fixture("k8s/state.json")
+    if kind == "NetworkPolicy":
+        data["items"].append(copy.deepcopy(NETPOL))
+    item = next(i for i in data["items"] if i["kind"] == kind)
+    item["metadata"].setdefault("annotations", {})[LAST_APPLIED] = json.dumps({"data": {"password": SECRET}})
+    db = tmp_path / "old.db"
+    assert _old_ingest(monkeypatch, db, "2026-11-14T10:00:00Z", _write(tmp_path, "raw.json", data)) == 0
+    # Control: the journal row holds the annotation, so the collector was given it.
+    assert SECRET in _sql(db, "SELECT content FROM snapshots WHERE source = 'k8s.state'")[0][0]
+    store = Store(str(db), create=False)
+    entity = store.entity(eid)
+    store.close()
+    assert entity is not None and LAST_APPLIED not in entity["labels"]["annotations"]
+    assert SECRET not in json.dumps(entity)
+
+
 DIGEST_KEPT = ("each keeps its digest, which was taken of the file as sent, values and all, so that the same file sent"
                " again is still known: a value short enough to guess, in a file whose other content is known, could be"
                " tested against it\n")
@@ -636,10 +764,10 @@ def test_prune_scrubs_the_rows_written_before_and_the_file_no_longer_holds_the_v
     assert _old_ingest(monkeypatch, db, "2026-11-14T10:00:00Z", raw) == 0
     journal, model = _meta(db), dump(Store(str(db), create=False))
     raw_items = _raw_everywhere()["items"]
-    values = len(raw_items) + 3 * sum(1 for i in raw_items if i["kind"] == "Pod")
-    line = (f"scrub 1 kept snapshots of k8s.state of {values} values the collector never writes to the model (the"
-            f" {LAST_APPLIED} annotation and container env values), as a new snapshot is scrubbed before it is"
-            " journaled\n")
+    values = len(raw_items) + 4 * sum(1 for i in raw_items if i["kind"] == "Pod")
+    line = (f"scrub 1 kept snapshots of k8s.state of {values} objects and values the collector never writes to the"
+            f" model (objects of a kind it does not read, the {LAST_APPLIED} annotation and container env values), as a"
+            " new snapshot is scrubbed before it is journaled\n")
     capsys.readouterr()
     # Control: a dry run says so and leaves the value in the file.
     before = _settled(db)
