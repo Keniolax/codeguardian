@@ -3300,11 +3300,12 @@ closed, and that an export which could not read a part ended as one that read ev
   after which a source is stale, and the model keeps it. A duration is a number and one of
   `s`, `m`, `h`, `d`; it must lie between one hour and 30 days. A source the tool does not
   know, or a duration outside those bounds, exits 2 and changes nothing.
-- **An export that read less than all exits 4.** `python -m codeguardian.export` for `aws`,
-  `github` and `entra` exits 4 when the export was written but some part could not be read;
+- **An export that read less than all exits 5.** `python -m codeguardian.export` for `aws`,
+  `github` and `entra` exits 5 when the export was written but some part could not be read;
   stderr names each part, and the manifest is as before. It exits 0 only when every part was
-  read. The exports for `k8s` and `falco` have no such parts, and their help does not name
-  the code.
+  read. No verb of version 2 gives 5, so a script that runs the export and then `ingest`
+  cannot take one status for the other. The exports for `k8s` and `falco` have no such
+  parts, and their help does not name the code.
 - **Hostile text.** The JSON holds the model's values whole, not cut as the text's are. Each
   `<`, `>` and `&`, and each character outside ASCII, is written as an escape, so a name
   from the environment cannot break the document, a web page that shows it, or a terminal.
@@ -3320,15 +3321,58 @@ On those files the first command's document lists 4 findings opened, none resolv
 sources applied and `aws.state` set to 43200 seconds. The same command run again lists none
 opened. The second prints the 4 findings, and each source with its state and its period.
 
-- 1682 tests pass and 1 is skipped, the one that builds the wheel (107 for v1, 1575 for v2; 27
-  tests in 86 cases are new, in `tests/test_v2_machine_output.py`, and one in
-  `tests/test_v2_github.py`). `tests/mutants.py` holds 2003 mutants in 3720 mutant-test pairs;
-  94 mutants are new, in 232 pairs. Before: 1596 tests, 1909 mutants, 3488 pairs. CI runs the
-  whole mutation run on Linux.
+- At commit `4f4f5af`, the build's last, 1682 tests pass and 1 is skipped, the one that builds
+  the wheel (107 for v1, 1575 for v2; 27 tests in 86 cases are new, in
+  `tests/test_v2_machine_output.py`, and one in `tests/test_v2_github.py`). `tests/mutants.py`
+  holds 2003 mutants in 3720 mutant-test pairs; 94 mutants are new, in 232 pairs. Before, on
+  slice 8i's commit `574e86a`: 1596 tests, 1909 mutants, 3488 pairs. CI runs the whole
+  mutation run on Linux.
 - One test failed only in the whole suite. An `ingest` refused after it had written a refresh
   period left that write open until the process ended; in one process the next command found
   the database locked. A refused `ingest` now takes the write back at once, and the test holds
   the refused command's store open to prove it.
+- The reviewed heads of slices 8b, 8c, 8d, 8e, 8f, 8k, 8m, 8g and 8i were merged into this
+  branch on 2026-12-12 before its review, at commits `f85bb2e`, `cf32e59`, `04b61dc`,
+  `a4c726f`, `6bc71ff`, `0c63f02`, `3f4c3da`, `a3c67b6` and `55e56c7`. The third of them
+  brought `main` at `35c0723`. The review of slice 8b added a test that expects `ingest` to
+  print its count line alone. It now expects the line this slice prints for each finding
+  opened (`a9a8117`). With the merges, 1761 tests pass and 1 is skipped (107 for v1, 1654 for
+  v2), and `tests/mutants.py` holds 2124 mutants in 3917 mutant-test pairs. Before, on the
+  reviewed head of slice 8i: 1675 tests, 2030 mutants, 3685 pairs.
+
+A review on 2026-12-12 found three faults, one test that read the text as it was before an
+earlier review, and two controls with no test. It fixed all of them. Two of the faults came
+from the merges: the reviews of earlier slices changed what this slice took as given.
+
+- The review of slice 8c refuses an export of another estate for its estate even when its
+  files do not match its manifest. No job runs for such an export, and the document of
+  `ingest --format json` called it failed, with no reason, while `ingest` exited 4 and the
+  source stayed ok. The document now says that it was refused, for its estate, with the
+  reason. The same broken export of the estate the model holds still reads as failed.
+- The review of slice 8c also gave `ingest` the status 4, for a snapshot of another estate.
+  This slice had given 4 to an export that could not read some parts, as a status that no
+  verb gave. The export now exits 5. A test reads the statuses that the help of each verb
+  names, and fails if the export's status is one of them.
+- A refresh period that the model keeps and that `--stale-after` could not have set was read
+  as given. Only a hand edit of the database writes one. A very long one kept a source
+  current a year after its last snapshot, and nothing showed the period. A kept period
+  outside one hour to 30 days now reads as 0, as a value that is no number does, so the
+  source reads as stale.
+- The test that rebuilds the text of `findings` from the JSON joined a source's line as the
+  text did before the review of slice 8c. No model held an estate whose name ends in a full
+  stop, so the difference did not show. The test now joins the line as the text does, and a
+  new case holds such a name.
+- The review made fifteen small changes to the slice's code, each of which a test should
+  catch. Eleven made a test fail. Four left every test green. Two of them need no test: the
+  message for a duration outside the bounds escapes a value that can only be digits and a
+  unit, and a source that never ran shows no unread list in the text either, while nothing
+  writes such a list for it. The other two were controls with no test, and the tests now
+  catch them: a duration that is not one was printed without escaping it, and in JSON a run
+  that was interrupted after it printed a line lost that line instead of writing it to stderr.
+- At commit `c698615` (x86_64, Linux, Python 3.13), 1767 tests pass and 1 is skipped (107
+  for v1, 1660 for v2). Five tests and one case are new. `tests/mutants.py` holds 2135 mutants
+  in 3928 mutant-test pairs; 11 mutants are new, and two follow a line that moved. The two
+  commands above print what they printed before the review.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
