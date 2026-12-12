@@ -46,6 +46,7 @@ MARKED = (
     "arn:*:sqs:::q/*",             # no S3 ARN field by field; past the colon, keys holding ":sqs:::q/"
     "arn:aws:s3:*:x*:*",           # the account field "x*" fails field by field; past the colon it does not
     "arn:*:s3:::other/a:b:c",      # more ":" after the name are the name's own
+    "arn:*:S3:::*",                # "S3" is not "s3" field by field, so the name's "*" does not reach every key
 )
 # Each differs from one above in one fact, and no object is reached past the colon that the fields
 # read one by one do not reach.
@@ -57,6 +58,8 @@ UNMARKED = (
     "arn:aw?:s3:::other/*",        # a "?" does not expand past the colon
     "arn:aws??*:s3:::other/*",     # "?" before the "*" would have to take the ":"
     "arn:x*:s3:::other/*",         # the field cannot start an S3 ARN
+    "ARN:*:s3:::other/*",          # a field before the "*" is held to the ARN in its letter case
+    "arn:AW*:s3:::other/*",        # and so is the start of the field that ends in "*"
     "arn:aws:iam::*:role/other",   # a field before the "*" names another service
     "arn:aws:logs:*:*:*",
     "arn:aws:s3:::other*",         # the "*" is the name's own, read whole by slice 8k
@@ -182,6 +185,11 @@ def test_one_line_for_each_marked_resource_of_each_policy_in_a_fixed_order():
     # A Resource twice in a policy gives one line; the same Resource in two policies gives two.
     assert markers == sorted([line(a), line(b), line(a, "inline:q")])
     assert markers == policy.resolve([("inline:q", doc(a)), ("inline:p", one)], ["other", "app"])[1]
+    # Each statement adds its Resources: a first statement with the form and a second without it
+    # give the line, in either order.
+    first, second = doc(a)["Statement"][0], doc("arn:aws:s3:::app/*")["Statement"][0]
+    for statements in ([first, second], [second, first]):
+        assert policy.resolve([("inline:p", {"Statement": statements})], ["app"])[1] == [line(a)], statements
     # Control: the same policies with the written-out forms give none.
     written = {"Statement": [doc(["arn:aws:s3:::app/*", "arn:aws:s3:::other/*"])["Statement"][0]]}
     assert policy.resolve([("inline:p", written), ("inline:q", doc("arn:aws:s3:::app/*"))], ["app", "other"])[1] == []
@@ -198,6 +206,12 @@ def test_hostile_resource_and_policy_name_are_quoted_and_cut_so_the_words_after_
     # The words after them are inside the note that findings shows.
     shown = render.safe(text, render.NOTE_LIMIT)
     assert shown.endswith("in any bucket by a ':' in their key were not read") and " in policy 'inline:" in shown
+    # A value of 200 characters is shown whole in its quotes; a longer one is cut to 200 and keeps
+    # the quote that closes it.
+    whole = "arn:*:s3:::" + "a" * 189
+    shown, = policy.resolve([("inline:p", doc(whole))], ["app"])[1]
+    assert len(whole) == 200 and shown.startswith(f"S3 Resource '{whole}' in policy 'inline:p': ")
+    assert policy.resolve([("inline:p", doc(whole + "b" * 50))], ["app"])[1] == [shown]
     # Control: a short value is shown whole, in the same quotes.
     assert policy.resolve([("inline:p", doc("arn:*:s3:::a\nb"))], ["app"])[1] == [line("arn:*:s3:::a\nb")]
     assert "'arn:*:s3:::a\\nb'" in line("arn:*:s3:::a\nb")
@@ -287,9 +301,11 @@ def test_marked_resource_marks_each_role_and_user_that_holds_it_and_opens_the_fi
     assert line(resource, "inline:web-read") in found[ROLE]["notes"]
     # The edges are those of the written-out form: the grant to the bucket named is still read.
     assert all(scopes(store, u) == {WEB: ["objects"]} for u in USERS + ("plain",))
-    # A role's marks go on each path finding that passes it, as every other mark of a role does.
+    # A role's marks go on each path finding that passes it, as every other mark of a role does,
+    # each named by the role first (slice 6h, merged before this slice's review).
     path, = store.findings(status="open", rule_id="PATH-AI-001")
-    assert ROLE in path["path"] and line(resource, "inline:web-read") in path["notes"]
+    named = '"sentinel-agent" (arn:aws:iam::111122223333:role/sentinel-agent): '
+    assert ROLE in path["path"] and named + line(resource, "inline:web-read") in path["notes"]
     # ask holds admin_wildcard not known for a principal with any mark (UNREAD_POLICIES in
     # schema.py), so a filter on it lists the marked users as not evaluated.
     admins = {"find": "iam_user", "where": [{"attr": "admin_wildcard", "op": "eq", "value": True}], "related": [], "limit": 100}
