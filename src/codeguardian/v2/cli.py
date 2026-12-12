@@ -15,6 +15,13 @@ FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
 # read a failure or "not evaluated" as an answer.
 REACH_EXIT = {"allowed": 0, "denied": 1, "not evaluated": 2}
 NO_ANSWER = 3
+# ingest's exit code when a snapshot of another estate than the database holds was refused: a
+# job sent to the wrong database, which a script must not pass over as it may an older snapshot.
+ESTATE_EXIT = 4
+# How much of a refusal's reason ingest prints. The pipeline cuts each estate's name in a reason
+# to ESTATE_LIMIT characters, and term() shows a character that is not printable in up to 8, so
+# a reason that names two estates is at most about 1,800 characters.
+REFUSAL_LIMIT = 2000
 # The verbs that only read the model. They open the file --db names and never create it.
 READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")
 SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
@@ -55,8 +62,10 @@ def add_subcommands(sub):
     p.epilog = ("exit status: 0 every snapshot applied or already in the model, 1 the options were refused"
                 " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
-                " snapshot was refused; a snapshot dated later than now is refused with exit status 2 and"
-                " changes nothing")
+                " snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"
+                " cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"
+                " and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"
+                " nothing")
 
     p = common(sub.add_parser("watch", help="process events one by one as they arrive"))
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
@@ -340,6 +349,13 @@ def _group_name(u):
     return f"{_shown(u['name'])} ({u['group'].split(':', 2)[2]})"
 
 
+def _estate_named(m, kind):
+    """The estate an export's manifest names (m is the manifest), or None. An AWS export of an
+    account with no role, user, group or policy of its own names none."""
+    named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
+    return named if isinstance(named, str) else None
+
+
 def _ingest(a, store, pipe, clock):
     import ipaddress
 
@@ -366,7 +382,7 @@ def _ingest(a, store, pipe, clock):
         raise SystemExit("use --github-export or --github, not both")
     if a.entra_export and a.entra:
         raise SystemExit("use --entra-export or --entra, not both")
-    jobs, errors = [], []
+    jobs, errors, refused = [], [], []
     for kind, directory, source in (("k8s", a.k8s_export, "k8s.state"), ("aws", a.aws_export, "aws.state"),
                                     ("github", a.github_export, "github.state"),
                                     ("entra", a.entra_export, "entra.state")):
@@ -375,6 +391,12 @@ def _ingest(a, store, pipe, clock):
         try:
             paths, m = manifest.read(directory, kind)
         except CollectorError as exc:
+            # A manifest that names another estate than the one the model holds refuses its
+            # export though a file of it is missing or changed: it is not this estate's failure.
+            reason = pipe._other_estate(source, _estate_named(getattr(exc, "manifest", None) or {}, kind))
+            if reason is not None:
+                refused.append((source, "estate", reason))
+                continue
             store.record_source(source, False, clock.now(), str(exc))
             errors.append(str(exc))
             continue
@@ -402,14 +424,12 @@ def _ingest(a, store, pipe, clock):
             for bucket, code in sorted((m.get("not_evaluated") or {}).items()):
                 print(f"bucket {term(bucket)}: tags not read ({term(code)}); shown as not evaluated")
         # The estate the manifest names, which the pipeline checks against the one the model holds.
-        # An AWS export of an account with no role, user, group or policy of its own names none.
-        named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
-        jobs[-1]["identities"] = {source: named if isinstance(named, str) else None}
+        jobs[-1]["identities"] = {source: _estate_named(m, kind)}
     typed = {"aws": aws if all(aws) else None, "k8s": a.k8s, "ai": a.ai, "github": a.github, "entra": a.entra}
     if any(typed.values()):
         jobs.append({**typed, "at": a.at and _ts(a.at)})
     opened = resolved = 0
-    refused, stale, noted = [], bool(errors), []
+    stale, noted = bool(errors), []
     for job in jobs:
         try:
             changes = pipe.snapshot(**job)
@@ -438,7 +458,7 @@ def _ingest(a, store, pipe, clock):
                 noted.append(name)
     store.commit()
     for name, verdict, reason in refused:
-        print(f"snapshot refused: {name}: {term(reason)}; nothing changed", file=sys.stderr)
+        print(f"snapshot refused: {name}: {term(reason, REFUSAL_LIMIT)}; nothing changed", file=sys.stderr)
     if errors:
         for e in errors:
             print(f"collector failed: {term(e, 1000)}", file=sys.stderr)
@@ -446,6 +466,8 @@ def _ingest(a, store, pipe, clock):
             print("its facts are now marked stale; nothing it wrote before was deleted", file=sys.stderr)
         return 2
     print(f"opened {opened}, resolved {resolved} findings")
+    if not noted and any(verdict == "estate" for _, verdict, _ in refused):
+        return ESTATE_EXIT
     return 2 if noted else 3 if refused else 0
 
 
