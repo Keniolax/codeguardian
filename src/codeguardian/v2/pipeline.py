@@ -52,6 +52,9 @@ from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, 
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
+# A collector's own words can quote a name from its file. Where a reason follows them, they are
+# cut first, so that the reason still shows in the one line ingest prints for a run (cut at 1000).
+ERROR_LIMIT = 300
 # The collectors whose facts a deploys_to edge joins.
 DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
 
@@ -169,14 +172,15 @@ class Pipeline:
                     # Its time is not one to keep: a failure recorded at it would outlast
                     # every honest snapshot after it.
                     self.store.bump("snapshot_future_failed")
-                    errors.append(f"{exc} ({self._future(name, at)}; nothing changed)")
+                    errors.append(f"{str(exc)[:ERROR_LIMIT]} ({self._future(name, at)}; nothing changed)")
                     continue
                 last = (self.store.source(name) or {}).get("last_success")
                 if last is not None and at < last:
                     # Older than the last good snapshot: it could not change the model, so
                     # its failure does not make the newer facts stale either.
                     self.store.bump("snapshot_older_failed")
-                    errors.append(f"{exc} (older than the last applied snapshot of {name}; nothing changed)")
+                    errors.append(f"{str(exc)[:ERROR_LIMIT]} (older than the last applied snapshot of {name};"
+                                  " nothing changed)")
                 else:
                     self.store.record_source(name, False, at, str(exc))
                     errors.append(str(exc))
@@ -202,7 +206,7 @@ class Pipeline:
         """The words for a snapshot dated later than now. Both times are normalised ones."""
         return f"the snapshot of {source} is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"
 
-    def _admit(self, source, at, content, earlier=()):
+    def _admit(self, source, at, content, earlier=(), journaled=False):
         """Whether a snapshot may change the model: apply, unchanged, older, conflict or future.
 
         A repeat is the last snapshot applied, sent again. A snapshot applied before a newer
@@ -221,10 +225,11 @@ class Pipeline:
 
         A last applied snapshot that is itself dated later than now (the clock reads early, or
         the model was written before this check) still orders the others: an honest snapshot
-        older than it is refused as older, and nothing is rewritten."""
+        older than it is refused as older, and nothing is rewritten. The history replays such
+        a snapshot as the model holds it (journaled)."""
         d = digest(content)
         now = self.clock.now()
-        if later_than_now(at, now):
+        if not journaled and later_than_now(at, now):
             self.store.bump("snapshot_future")
             return "future", self._future(source, at) + "; refused"
         same = {d, *earlier}
@@ -257,15 +262,18 @@ class Pipeline:
             self.store.bump(f"snapshot_{verdict}")
         return verdict, reason
 
-    def apply_snapshot(self, contents, at, reevaluate=False, earlier=None):
+    def apply_snapshot(self, contents, at, reevaluate=False, earlier=None, journaled=False):
         """Apply snapshot contents (source -> snapshot_content) taken at one time. earlier:
-        source -> the other digests its input is known by (earlier_digests)."""
+        source -> the other digests its input is known by (earlier_digests). journaled
+        means they come from the journal (history.py): each was admitted when it arrived, so
+        the clock does not refuse one again, whatever the clock reads now."""
         changes = {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": []}
         admitted = changes["applied"]
         for name in SNAPSHOT_ORDER:
             if name not in contents:
                 continue
-            verdict, reason = self._admit(name, at, contents[name], (earlier or {}).get(name, ()))
+            verdict, reason = self._admit(name, at, contents[name], (earlier or {}).get(name, ()),
+                                          journaled)
             if verdict == "applied":
                 admitted.append(name)
             elif verdict == "unchanged":
