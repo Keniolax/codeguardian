@@ -738,6 +738,9 @@ REACH = (
     ("arn:aws:sqs:::app", "app", ()), ("arn:aws:sqs:::app*", "app", ()), ("arn:aws:sqs:::*", "app", ()),
     ("arn:aws:s3-object-lambda:::app/*", "app", ()), ("arn:aws:s3-object-lambda:us-east-1:111122223333:accesspoint/app", "app", ()),
     ("arn:aws:s3:us-east-1::app", "app", ()), ("arn:aws:s3::111122223333:app", "app", ()), ("arn:aws:s3::app", "app", ()),
+    # A first field other than "arn", where every other field is the bucket's. A wildcard there may stand for "arn".
+    ("xrn:aws:s3:::app", "app", ()), ("xrn:aws:s3:::app/*", "app", ()), ("arn :aws:s3:::app/*", "app", ()),
+    ("*rn:aws:s3:::app/*", "app", (O,)), ("?rn:aws:s3:::app", "app", (B,)),
     # A wildcard in a field before the name stays in its field: it reaches the bucket named, and no key.
     ("arn:*:s3:::app/*", "app", (O,)), ("arn:aws:s3:*:*:app*", "app", (BO,)), ("arn:*:s3:::app", "app", (B,)),
     ("arn:*:s3:::other/*", "app", ()), ("arn:*:sqs:::app/*", "app", ()), ("arn:*:*:*:*:*", "app", (BO,)),
