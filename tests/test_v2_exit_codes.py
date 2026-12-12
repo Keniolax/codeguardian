@@ -270,7 +270,11 @@ STRICT = {
     "failed": (NOW, "source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z: "),
     "stale": ("2026-11-14T11:00:00Z", "source k8s.state: STALE, last good run 2026-11-14T09:55:00.000000Z,"),
     "conflict": (NOW, "k8s.state taken at 2026-11-14T09:55:00.000000Z: refused, another snapshot of k8s.state"),
+    # The review of 2026-12-11: the reason slice 8b gives, which the help did not name.
+    "later-than-now": (NOW, "source ai.inventory: NOT CURRENT, its last applied snapshot is dated"
+                            " 2026-11-14T10:45:00.000000Z, more than 10 minutes later than now"),
 }
+LATER = "2026-11-14T10:45:00Z"
 
 
 def _findings(db, now, *more):
@@ -289,6 +293,9 @@ def test_findings_strict_exits_2_when_a_source_is_not_current(tmp_path, capsys, 
         data["items"].pop()
         (tmp_path / "other.json").write_text(json.dumps(data))
         assert _ingest(db, "--k8s", str(tmp_path / "other.json")) == 3
+    elif case == "later-than-now":
+        # Taken under a clock that read a quarter of an hour later than the one findings reads.
+        assert _ingest(db, *AI, at=LATER, now=LATER) == 0
     capsys.readouterr()
     # Without the flag the status is 0, as it always was.
     assert _findings(db, now) == 0
@@ -317,6 +324,26 @@ def test_findings_strict_exits_0_when_every_source_is_current(tmp_path, capsys):
     assert "- [open] " in plain.out
     # Control: the same model an hour later, when the Kubernetes snapshot is past its period.
     assert _findings(db, "2026-11-14T11:00:00Z", "--strict") == 2
+
+
+# The review of 2026-12-11: each collector, alone not current, makes --strict exit 2.
+EACH = {"aws.state": AWS, "k8s.state": K8S, "ai.inventory": AI, "github.state": ["--github", str(GITHUB)],
+        "entra.state": ["--entra", str(ENTRA)]}
+
+
+@pytest.mark.parametrize("name", sorted(EACH))
+def test_findings_strict_reads_every_collector(tmp_path, capsys, name):
+    db = tmp_path / "m.db"
+    assert _ingest(db, *[arg for other, args in EACH.items() if other != name for arg in args]) == 0
+    capsys.readouterr()
+    assert _findings(db, NOW, "--strict") == 2
+    out = capsys.readouterr().out
+    assert f"source {name}: NEVER RUN." in out and out.count(": ok, last good run ") == 4
+    # Control: once that one has run too, every source is current, and the status is 0.
+    assert _ingest(db, *EACH[name]) == 0
+    capsys.readouterr()
+    assert _findings(db, NOW, "--strict") == 0
+    assert capsys.readouterr().out.count(": ok, last good run ") == 5
 
 
 # --- 4. explain: a failed model call ---------------------------------------------------------
@@ -387,6 +414,19 @@ def test_ingest_with_no_source_is_refused_and_creates_no_db(tmp_path, capsys):
     assert _files(empty)[0] == "new.db"
 
 
+def test_ingest_with_only_empty_source_options_is_refused_as_having_none(tmp_path, capsys):
+    # The review of 2026-12-11: an option given an empty value names no file, so it is no source.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for option in ("--k8s", "--ai", "--aws-export", "--github"):
+        with pytest.raises(SystemExit) as stop:
+            cli(["ingest", "--db", str(empty / "new.db"), "--now", NOW, "--at", SNAPSHOT_AT, option, ""])
+        assert stop.value.code == NO_SOURCE and _files(empty) == [], option
+    # Control: the same option with a file is a source, and ingest applies it.
+    assert _ingest(empty / "new.db", *AI) == 0
+    assert capsys.readouterr().out == "opened 0, resolved 0 findings\n"
+
+
 # option -> its value, and how ingest ends when it is the only source given
 ONE_SOURCE = {
     "aws_export": (str(FX), 2), "k8s_export": (str(FX), 2), "github_export": (str(FX), 2),
@@ -433,5 +473,101 @@ def test_every_v2_verb_help_states_its_exit_status(capsys, verb):
         assert ", 1 the " in epilog and "refused" in epilog
     if verb == "findings":
         assert "2 with --strict a source is not current" in epilog and "--strict " in text[:text.index("exit status")]
+        assert "or its last snapshot is dated later than now)" in epilog
     if verb == "explain":
         assert "2 no explanation (the model call failed" in epilog
+
+
+# --- 7. the review of 2026-12-11: a --db path the store cannot open as a model -----------------
+
+NOT_A_MODEL = "--db cannot be opened as a model ({}): "
+NOT_OPENED = {
+    # case -> the reason the line gives, for a verb that writes and for one that only reads
+    "directory": ("Is a directory", "Is a directory"),
+    "not-a-database": ("file is not a database", "file is not a database"),
+    "no-such-directory": ("No such file or directory", None),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_OPENED))
+def test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line(tmp_path, capsys, case):
+    # A traceback exits 1, which ask's help does not name and its refusals do not use. Each
+    # verb refuses such a path as it refuses a link: one line, its status for a refused --db
+    # path, and nothing written. A name in the path is escaped.
+    for verb in VERBS:
+        where = tmp_path / verb
+        where.mkdir()
+        if case == "directory":
+            db = where / "model\x1b[2J.db"
+            db.mkdir()
+        elif case == "not-a-database":
+            db = where / "model\x1b[2J.db"
+            db.write_text("not a database\n")
+        else:
+            db = where / "gone" / "model\x1b[2J.db"
+        before = _files(where)
+        written = tmp_path / f"{verb}.ndjson"
+        more = ["--write-events", str(written)] if verb == "bench" else []
+        code = _run(verb, db, *more)
+        writer, reader = NOT_OPENED[case]
+        why = writer if verb not in READERS else reader
+        words = MISSING if why is None else NOT_A_MODEL.format(why)
+        shown = str(db).replace("\x1b", "\\x1b")
+        expected, said = _refusal(verb, words, shown, capsys)
+        assert code == expected and said, (verb, code)
+        assert _files(where) == before and not written.exists(), verb
+        if case == "not-a-database":
+            assert db.read_text() == "not a database\n"
+    # Control: a model that the store can open is read as before, and is not refused.
+    db = tmp_path / "model.db"
+    assert _run("ingest", db) == 0
+    capsys.readouterr()
+    for verb in ("findings", "incidents", "ask"):
+        assert _run(verb, db) in (0, 2)
+        assert "cannot be opened" not in capsys.readouterr().err
+
+
+def test_ask_help_names_each_refusal_it_exits_2_with(tmp_path, capsys):
+    # ask has no status 1: a refused --db path, --provider recorded with no --answer and a
+    # command line not understood each exit 2, and its help says so, as the other verbs' do.
+    with pytest.raises(SystemExit):
+        cli(["ask", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    epilog = text[text.index("exit status: 0 "):]
+    assert ("or the options were refused (the --db path, or --provider recorded with no --answer) or not"
+            " understood") in epilog
+    # Control: the status of the refusals is the one the help names, and ask never exits 1.
+    assert ", 1 " not in epilog
+    db = tmp_path / "empty.db"
+    db.write_bytes(b"")
+    with pytest.raises(SystemExit) as stop:
+        cli(["ask", "--db", str(db), "--question", "q", "--no-such-option"])
+    assert stop.value.code == 2
+    capsys.readouterr()
+    assert cli(["ask", "--db", str(db), "--question", "q", "--provider", "recorded"]) == 2
+    assert capsys.readouterr().err == "codeguardian ask: error: --provider recorded needs --answer\n"
+
+
+@pytest.mark.parametrize("case", ["directory", "missing"])
+def test_watch_refuses_an_input_it_cannot_read_in_one_line(tmp_path, capsys, case):
+    # The help named 1 for a refused --db path only, and an input that could not be opened
+    # ended in a traceback. It is one line now, with the system's reason and the name escaped.
+    db = _chain_db(tmp_path, capsys)
+    model = _model(db)
+    source = tmp_path / f"{case}\x1b[2J.ndjson"
+    if case == "directory":
+        source.mkdir()
+    why = {"directory": "Is a directory", "missing": "No such file or directory"}[case]
+    assert cli(["watch", "--db", str(db), "--now", NOW, "--input", str(source)]) == 1
+    out = capsys.readouterr()
+    shown = str(source).replace("\x1b", "\\x1b")
+    assert out.out == "" and out.err == (f"--input cannot be read ({why}): {shown}\n"
+                                         "records read 0, duplicates 0, skipped 0\n")
+    assert _model(db) == model
+    with pytest.raises(SystemExit):
+        cli(["watch", "--help"])
+    assert "1 the --db path was refused or the --input file could not be read," in " ".join(
+        capsys.readouterr().out.split())
+    # Control: an input that can be read is read to its end, with status 0.
+    assert cli(["watch", "--db", str(db), "--now", NOW, "--input", EVENTS]) == 0
+    assert "cannot be read" not in capsys.readouterr().err

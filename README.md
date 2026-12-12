@@ -2091,10 +2091,9 @@ mark, and only the tenant's `POST-ENTRA-005` named the assignment.
   a kept membership.
 - A path finding that passes the principal carries the line in its notes: a path that starts
   at it, and a path that ends at it, such as a path to a service principal with such an
-  assignment. The line does not name the principal. No line that a path finding takes from
-  one of its entities names that entity, so a line of the end can read as one about the
-  start. A posture finding on the principal, such as `POST-ENTRA-001` on a service
-  principal, carries the line too. The tenant names the line under the principal's name, so
+  assignment. Since slice 6h the path finding names the principal before the line. A posture
+  finding on the principal, such as `POST-ENTRA-001` on a service principal, carries the line
+  too. The tenant names the line under the principal's name, so
   `POST-ENTRA-005` and the other findings on the tenant carry it too. The tenant's own line
   on the assignment stays.
 - A group whose members could not be read can have such an assignment too. Each member that
@@ -2145,9 +2144,9 @@ test, and one sentence above that said less than the code does.
   a group's line can name the group itself, as the line for a kept membership can.
 - The text above said that a path finding that starts at the principal carries the line. A
   path finding that ends at the principal carries it too. On a path from `bob`, who holds no
-  role, to a service principal with such an assignment, the line reads as if it were about
-  `bob`. The line for a membership deeper than five levels did the same before this slice.
-  The review corrected the sentence.
+  role, to a service principal with such an assignment, the line read as if it were about
+  `bob`, until slice 6h. The line for a membership deeper than five levels did the same before
+  this slice. The review corrected the sentence.
 - After the review, at commit `52713d6`, 1333 tests pass (107 for v1, 1226 for v2).
   `tests/mutants.py` holds 1507 mutants in 2593 mutant-test pairs, all caught. Every command
   in this README prints what it printed before the review, except the benchmark's timings.
@@ -2483,6 +2482,135 @@ It found no fault in the code and seven controls with no test.
 - At commit `85125d5`, 1404 tests pass (107 for v1, 1297 for v2; 2 are new). `tests/mutants.py`
   holds 1620 mutants in 2785 mutant-test pairs, all caught; 7 mutants are new. Every command in
   this README prints what it printed before the review, except the benchmark's timings.
+Slice 8l corrects a wrong reason that the review of slice 6e found in an older check. A trust
+subject can name a repository by name and ID (`repo:OWNER@ID/NAME@ID`). The check that lists
+what a trust admits outside the model read the leading `repo:` of that form in lower case
+only, while the rest of the tool reads it in any letter case.
+
+- A subject written `REPO:` or `Repo:` in that form, for a repository the model holds in the
+  name form or whose form it did not read, was listed as "a repository the GitHub model does
+  not hold". `POST-ENTRA-006` opened on the application, or `POST-DEPLOY-001` on the IAM role,
+  with that reason. No finding was hidden. A subject with the very IDs of a repository the
+  model holds in this form was not listed, before the slice or after it.
+- The leading `repo:` is now read in any letter case there too. Such a subject is no longer
+  listed. Slice 6e's `POST-ENTRA-007` reads it as before.
+- A subject for a repository the model does not hold is still listed, in either spelling. One
+  whose IDs differ from the held repository's now gets the same words as its lower-case
+  spelling: the name may have been used again.
+- No fixture holds such a subject, so every command in this README prints what it printed.
+
+Measured at commit `fe07d00` on the `v2/repo-case-outside` branch, on an Apple M-series
+laptop (macOS, Python 3.12.14). The "before" figures are from commit `9580e11` on `main`.
+
+- 1366 tests pass (107 for v1, 1259 for v2; 4 are new: two tests of two cases each).
+  `tests/mutants.py` holds 1550 mutants in 2705 mutant-test pairs; 4 mutants are new, in 14
+  pairs. Before: 1362 tests, 1546 mutants, 2691 pairs. One older mutant is caught on Linux
+  only; CI runs the whole mutation run on Linux.
+
+A review on 2026-12-11 found no fault in slice 8l's code, one control with no test, and one
+sentence above that said more than the code had done.
+
+- The review wrote ten mutations of its own, in the line the slice changed and in the code
+  that line leads to. Nine made a test fail. One left every test green: the ID form found
+  anywhere in the subject, not only at its start. A subject for a repository the model does
+  not hold, with an environment whose name held the ID form of `web-frontend`, was then not
+  listed. A test now covers it in both spellings. It fails under the mutant that names it in
+  `tests/mutants.py`.
+- The text above said that every such subject for a repository the model holds was listed.
+  A subject with the very IDs of a repository the model holds in the ID form was not: that
+  part of the check already read `repo:` in any letter case. The review corrected the
+  sentence.
+- After the review, at commit `db3750a`, on Linux with Python 3.13: 1368 tests pass (107
+  for v1, 1261 for v2). `tests/mutants.py` holds 1551 mutants in 2707 mutant-test pairs, all
+  caught. Every command in this README prints what it printed before the review, except the
+  benchmark's timings.
+- Slice 8l was merged into `main` on 2026-12-11 at commit `0cec12a`, after slices 6g and 8a. With
+  them, 1410 tests pass (107 for v1, 1303 for v2), and `tests/mutants.py` holds 1625 mutants in
+  2801 mutant-test pairs.
+
+Slice 6h closes a gap that the review of slice 6f found. A path finding copies the
+`not_evaluated` lines of each IAM role and Entra ID entity that it passes, and no line said
+which entity it was about. So a line about the path's end read as one about its start. On the
+path from `bob`, who holds no role, to `ci-runner`, the line `group membership deeper than 5
+levels is not evaluated, so it may hold more roles` was about `ci-runner`, not `bob`.
+
+- Each such line now starts with the entity's name and ID, in the form that the tenant's lines
+  use: `"ci-runner" (00000000-0000-0000-0000-0000000000f4): group membership deeper than 5
+  levels is not evaluated, so it may hold more roles`. A line from the path's start names the
+  start too. An entity with no name is named `null`, as on the tenant. Where the tenant names
+  the same line under the entity, the two now read the same.
+- A path that takes one line from two entities shows it twice, once under each name. Before,
+  it showed the line once.
+- The function that writes the name on the tenant writes it here too: in quotes, and cut to
+  at most 120 characters. The ID of an Entra ID entity is its object ID. The ID of an IAM role
+  is its ARN, escaped as in JSON and cut to at most 718 characters. IAM's quotas page (read on
+  2026-12-11) allows a path of 512 characters and a role name of 64. IAM's CreateRole reference
+  (read the same day) lets a path hold `"` and `\`, and JSON writes each of these as two
+  characters. So an ARN that IAM accepts is cut when it is longer than 718 characters with each
+  `"` and `\` counted twice. Its end, with the role's name, is then missing, and the name shows
+  only in quotes before it. A name or an ARN cannot make a new line, and the code's own words
+  end each line.
+- Finding IDs do not change. A model written before this slice keeps the old text until it
+  applies a new snapshot. The same snapshot sent again changes nothing. No second finding opens
+  for the same path.
+- No posture finding changes, and no line on an entity or on the tenant changes.
+- A line that a path finding takes from an edge gets no name. The `has_permission` edge from an
+  IAM role carries the resolver's lines as its own. So a path through a role with, for example,
+  a permissions boundary shows `permissions boundary not evaluated` twice: once after the
+  role's name, and once with no name, from the edge.
+- The lines that slice 6g takes from an application's `roles_unread` get no name either. They
+  already say "the application's", and in every rule that reads them the application is the
+  end of the path, which the finding names.
+
+Every command in this README prints what it printed before this slice, except four notes in
+three `findings` commands:
+
+- `findings --db entra.db`, after the snapshot whose member list could not be read: the path
+  from `bob` to `ci-runner`. The line on the kept membership of `tier0-admins` now names
+  `ci-runner`.
+- `findings --db entra-not-listed.db`: the two paths from `bob`. The line `it holds a role
+  whose definition the snapshot does not list` now names `bob`.
+- `findings --db roles-unknown.db`: the path from `bob` to `ci-runner`. The line `appId null is
+  not a value the collector reads` now names `ci-runner`.
+
+Measured on 2026-12-11 at commit `4cf8851` on the `v2/path-line-names` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `f33c893` on `main`. Each command of this README's "Version 2" section was run in
+order on both commits, except `tests/mutants.py`, the exports, the two `ingest` commands that
+read an export directory, and `watch --follow`. The exit codes are the same on both.
+
+- 1422 tests pass (107 for v1, 1315 for v2). Six tests are new, with twelve cases. Seven
+  older tests, with nine cases, now expect the new text. `tests/mutants.py` holds 1639
+  mutants in 2829 mutant-test pairs, all caught. Fourteen mutants are new, in 28 pairs.
+  Before: 1410 tests, 1625 mutants, 2801 pairs.
+
+A review on 2026-12-11 found no fault in slice 6h's code, one control with no test, and one
+sentence above that said more than the code does.
+
+- The review wrote fifteen mutations of its own, in `named()` and the line that calls it.
+  Thirteen made a test fail. Two left every test green. One dropped the name before the lines
+  of an entity whose facts are stale. Such an entity is still on the path: a day with no Entra ID
+  snapshot, or a next snapshot that cannot be read, leaves the path from `bob` to `ci-runner`
+  open with its stale lines. A test now covers both cases. It fails under the mutant that names
+  it in `tests/mutants.py`. The other cut the ID at 699 characters, not 700. Nothing above
+  depends on the exact figure, so it needs no test.
+- The text above said that no ARN that IAM accepts is cut. IAM lets a role's path hold `"` and
+  `\`, and JSON writes each as two characters. An ARN that IAM accepts, of 552 characters, is
+  1062 characters as JSON, and it is cut. The review corrected the sentence and the comment in
+  the code. A test case now holds such an ARN, with a mutant of its own.
+- The review also sent inputs that the fixtures do not hold, through `ingest` and `findings`. It
+  gave `ci-runner` and then `bob` a hostile display name: a line break, ESC, CSI, HTML,
+  markdown, a forged `- [resolved]` line and text that reads as an instruction. It also sent a
+  display name that is an object, an older snapshot after a newer one, the same snapshot twice,
+  a truncated file, and an IAM role with a hostile name and ARN. No input forged a line or put a
+  control character on the terminal, and the code's own words ended each note. The ARN is not in
+  quotes, so an ARN that IAM would refuse, with a space in it, can put words such as `): ...`
+  inside the prefix. It makes no new line, and the finding's `path:` line already shows the
+  same ARN as it is.
+- After the review, at commit `136ea02`, on Linux with Python 3.13: 1425 tests pass (107
+  for v1, 1318 for v2). `tests/mutants.py` holds 1641 mutants in 2833 mutant-test pairs, all
+  caught. Every command in this README prints what it printed before the review, except the
+  benchmark's timings.
 
 Slice 8b closes a fault that a review of the tool's own security found on 2026-12-10: no time
 in the data was compared with the clock. A snapshot dated years ahead was applied, every later snapshot of its collector was then
@@ -2608,8 +2736,9 @@ Slice 8d makes the exit status of every verb an answer a scheduler can trust.
 - **No verb follows a symbolic link at `--db`.** The store opens the path without following a
   link and sets the mode on the file it opened, as the export does. A link is refused.
 - **`findings --strict` exits 2 when a source is not current**: it never ran, its last run
-  failed, it is past its refresh period, or a snapshot of it was refused as a conflict. That is
-  the test `ask` and `reach` use. The output is the same with and without the flag, and without
+  failed, it is past its refresh period, a snapshot of it was refused as a conflict, or its last
+  snapshot is dated more than ten minutes later than the clock. That is the test `ask` and
+  `reach` use. The output is the same with and without the flag, and without
   it the status is 0 as before, so a scheduled job should pass it. With the flag, `--s` and
   `--st` no longer stand for `--status`.
 - **`explain` handles a failed model call as `ask` does**: one line and exit status 2. It left a
@@ -2628,6 +2757,40 @@ No finding ID, rule or schema table changes. The branch is built on slice 8c's. 
   new. CI runs the whole mutation run on Linux.
 - Two existing tests changed: each relied on a read verb creating its database, and now writes
   an empty file first.
+- The reviewed heads of slices 8b and 8c, and `main` with slices 8l and 6h, were merged into
+  this branch on 2026-12-11 before its review, at commits `fa5111d`, `7378d17` and `89615c5`.
+  With them, 1534 tests pass (107 for v1, 1427 for v2), and `tests/mutants.py` holds 1777
+  mutants in 3203 mutant-test pairs. One test of slice 8b's review now reads exit 3 in the help
+  of `ingest` in the words that slice 8c's review gave it.
+
+A review on 2026-12-11 found three faults, one sentence that said less than the code, and four
+controls with no test. It fixed all of them. Two of the faults are older than this slice, but each
+gave an exit status that the help of its verb did not name.
+
+- A `--db` path that is a directory, a file that is not SQLite, or a path in a directory that
+  is not there ended every verb but `reach` in a traceback. That exits 1, and `ask` has no
+  status 1. Each verb now refuses such a path in one line, as it refuses a link, and creates
+  no file. The line gives the system's reason. The status is 1, but 2 for `ask` and 3 for
+  `reach`. This fault is older than the slice.
+- The help of `ask` did not name the refusals that exit 2: a refused `--db` path, `--provider
+  recorded` with no `--answer`, and a command line it does not understand. It now names them.
+- An `--input` that `watch` cannot open, such as a directory or a file that is not there, ended
+  in a traceback with status 1. The help of `watch` gave 1 to a refused `--db` path only. It is
+  now one line with the system's reason, then the count of records read, and status 1, and the
+  help names it. This fault is older than the slice.
+- This part and the help of `findings` gave four reasons for `--strict` to exit 2. The code
+  has a fifth, from slice 8b: a last snapshot dated later than the clock. Both now name it.
+- The review made eleven small changes to the slice's code, each of which a test should catch.
+  Six made a test fail. One opened the file read-only for a verb that only reads; no test can
+  see that, and the slice claims nothing about it. Four left every test green: `--strict` that
+  leaves out the Entra ID, the AI or the GitHub source, and `ingest` that counts a source option
+  with an empty value as a source. The one test case of a source that never ran had two such
+  sources. New tests now catch each of the four: each of the five sources, alone not current,
+  gives status 2, and `ingest` whose only source options are empty is refused.
+- At commit `737eaa6` (x86_64, Linux, Python 3.13), 1547 tests pass (107 for v1, 1440 for v2;
+  13 are new). `tests/mutants.py` holds 1796 mutants in 3235 mutant-test pairs, all caught; 19
+  mutants are new. Every command in this README prints what it printed before the review, except
+  the benchmark's timings.
 
 Slice 8e makes `explain` say what it sends, and to whom. `explain` put an incident's
 entities, their labels and annotations, and the fields of its events in the model's input, and
