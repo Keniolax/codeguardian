@@ -523,7 +523,10 @@ def test_a_clock_near_the_end_of_the_time_range_is_no_error(tmp_path, capsys):
     assert not later_than_now(end, now) and later_than_now(end, ts("9999-12-31T23:49:00Z"))
     db = str(tmp_path / "end.db")
     assert _ingest(db, *K8S, at="9999-12-31T23:59:00Z", now=now) == 0
-    assert capsys.readouterr() == ("opened 3, resolved 0 findings\n", "")
+    store = Store(db)
+    opened = sorted(f["finding_id"] for f in store.findings(status="open"))
+    store.close()
+    assert capsys.readouterr() == ("opened 3, resolved 0 findings\n" + "".join(f"opened: {i}\n" for i in opened), "")
     text = _findings(db, capsys, now=now)
     assert "- source k8s.state: ok, last good run 9999-12-31T23:59:00.000000Z\n" in text
     # Control: a snapshot more than ten minutes past such a now is still refused.
