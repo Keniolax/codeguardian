@@ -2872,7 +2872,8 @@ older or a newer version of the tool was opened as if it were current.
 - Each journal row now names the version of the tool that wrote it (`0.1.0`, one constant
   until the tool is packaged). A row written before this slice holds `not known`: no version
   is made up for it. The version is stored and not yet shown.
-- A file that is not a model is treated as before this slice.
+- A SQLite file that is not a model is treated as before this slice: the model's tables are
+  added beside its own. If its `user_version` is above 1, it is refused as a newer model.
 - `fixtures/v2/model-3170fd5.sqlite` is a model written by the code of `main` at `3170fd5`;
   the text file beside it gives the commands that made it. A test brings a copy up to date and
   compares every row and what `findings` prints with what that older code printed.
@@ -2886,6 +2887,38 @@ which this branch is built on.
   pairs; 25 mutants are new, in 87 pairs. Before: 1517 tests, 1761 mutants, 3186 pairs. One
   older mutant is caught on Linux only; CI runs the whole mutation run on Linux. Every command
   in this README prints what it printed before, except the benchmark's timings.
+- The reviewed heads of slices 8b, 8c, 8d and 8e were merged into this branch on 2026-12-12
+  before its review, at commits `e7c46de`, `d76770e`, `4e69bc6` and `900cdfa`. The third of
+  them brought `main` with slices 8l and 6h. With them, 1612 tests pass (107 for v1, 1505 for
+  v2), and `tests/mutants.py` holds 1874 mutants in 3435 mutant-test pairs.
+
+A review on 2026-12-12 found three faults and one control with no test. It fixed all of them.
+
+- Many programs set `user_version` to 1 in SQLite files of their own. The store took such a
+  file for a whole model of this version and added no table, so `findings` and `ingest`
+  stopped with a traceback. A model of this version that had lost a table failed the same
+  way. The store now checks that a file of this version holds every table of the model. If
+  one is missing, the file gets the layout, as every file did before this slice.
+- A dump made with Python's `iterdump` does not keep `user_version`. A model of version 1,
+  dumped and loaded again, read as version 0 with the journal's new column already there.
+  A verb that only reads said to run `ingest` or `watch`, and both then failed on every run,
+  because the store tried to add the column again. The store now adds the column only to a
+  journal that lacks it, and each row keeps the version it named.
+- Two writers that open one older model at once, such as a scheduled `ingest` and `watch`,
+  both read version 0. The second waited for the first, then made the same change again,
+  failed, and exited 1 with a message that said the file could not be brought up to date.
+  The store now decides what to change only after it holds the write lock. The second writer
+  finds nothing left to do and goes on.
+- The review made twelve small changes to the slice's code, each of which a test should catch.
+  Seven made a test fail. Two cannot change what a command does, as they only reorder
+  statements inside one transaction. Three left every test green: a tool version that differs
+  from the one in `pyproject.toml`, a change made without first taking the write lock, and a
+  store that does not wait while another writer holds the lock. New tests now catch each of
+  the three.
+- At commit `475fe4b` (x86_64, Linux, Python 3.13), 1618 tests pass (107 for v1, 1511 for
+  v2; 6 are new). `tests/mutants.py` holds 1883 mutants in 3446 mutant-test pairs, all caught;
+  9 mutants are new, and 10 of the slice's were moved with the code. Every command in this
+  README prints what it printed before the review, except the benchmark's timings.
 
 Slice 8k corrects how the resolver reads a wildcard in an S3 Resource. The fault is older than
 slice 8a, whose build found it. The resolver split a Resource at its first `/` and matched the

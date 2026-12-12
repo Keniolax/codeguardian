@@ -13,6 +13,8 @@ import gc
 import hashlib
 import shutil
 import sqlite3
+import threading
+import tomllib
 
 import pytest
 
@@ -406,3 +408,123 @@ def test_a_file_that_is_no_model_is_treated_as_before_and_never_as_an_older_one(
     # Control: an older model, which holds entities, is refused for a reader.
     old = _old(tmp_path)
     assert _refused("findings", OLDER, old, _run("findings", old), capsys)
+
+
+# --- found by the review of slice 8f ----------------------------------------------------------
+
+@pytest.mark.parametrize("case", ["no-model", "model-without-a-table"])
+def test_a_file_at_this_version_that_lacks_a_table_of_the_model_is_given_the_layout(tmp_path, capsys, case):
+    # Many programs set user_version to 1 in files of their own. Such a file, and a model at this
+    # version that has lost a table, are given the layout as every file was before the version
+    # was recorded: by a reader too, keeping what they hold. Neither is an older model.
+    if case == "no-model":
+        db = tmp_path / "other.db"
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE notes (text)")
+        con.execute("INSERT INTO notes VALUES ('kept')")
+        con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        con.commit()
+        con.close()
+        expected = None
+    else:
+        db = _new(tmp_path, capsys)
+        expected = _findings(db, capsys)
+        con = sqlite3.connect(str(db))
+        con.execute("DROP TABLE held")  # empty in this model
+        con.commit()
+        con.close()
+    assert _version(db) == SCHEMA_VERSION and "held" not in _tables(db)
+    out = _findings(db, capsys)
+    assert out == expected if expected else out.splitlines()[-1] == "- none"
+    assert set(_tables(db)) >= {"entities", "snapshots", "held", "settings"} and _version(db) == SCHEMA_VERSION
+    if case == "no-model":
+        assert _sql(db, "SELECT * FROM notes") == [("kept",)]
+        assert _run("ingest", db) == 0 and _written_by(db) == [TOOL_VERSION]
+    # Control: once whole, the file is opened as it is, by a reader and a writer.
+    whole = _settled(db)
+    assert _findings(db, capsys) and _run("watch", db, *_empty(tmp_path)) == 0
+    assert _settled(db) == whole
+
+
+@pytest.mark.parametrize("case", ["this-version", "migrated"])
+def test_a_dump_of_a_model_of_this_version_is_brought_up_to_date_and_keeps_what_its_rows_say(tmp_path, capsys, case):
+    # A dump (sqlite3's iterdump, or the shell's .dump) does not keep user_version: reloaded, a
+    # model of this version reads as version 0 with the journal's column already there.
+    if case == "this-version":
+        source = _new(tmp_path, capsys)
+    else:
+        source = _old(tmp_path)
+        assert _run("watch", source, *_empty(tmp_path)) == 0
+    said = _written_by(source)
+    assert said == ([TOOL_VERSION] * 3 if case == "this-version" else [TOOL_VERSION_NOT_KNOWN] * 3)
+    expected = _findings(source, capsys)
+    db = tmp_path / "reloaded.db"
+    gc.collect()
+    old = sqlite3.connect(str(source))
+    new = sqlite3.connect(str(db))
+    new.executescript("\n".join(old.iterdump()))
+    old.close()
+    new.close()
+    assert _version(db) == 0 and _columns(db, "snapshots") == JOURNAL + ["tool_version"]
+    assert _refused("findings", OLDER, db, _run("findings", db), capsys)
+    assert _run("watch", db, *_empty(tmp_path)) == 0
+    assert _version(db) == SCHEMA_VERSION and _columns(db, "snapshots") == JOURNAL + ["tool_version"]
+    assert _written_by(db) == said and _findings(db, capsys) == expected
+    # Control: a model whose journal lacks the column is given it, and its rows say not known.
+    plain = _old(tmp_path, "plain.db")
+    assert _run("watch", plain, *_empty(tmp_path)) == 0
+    assert _columns(plain, "snapshots") == JOURNAL + ["tool_version"]
+    assert _written_by(plain) == [TOOL_VERSION_NOT_KNOWN] * 3
+
+
+def test_a_writer_that_waited_while_another_brought_the_model_up_to_date_opens_it(tmp_path, monkeypatch):
+    # Two writers open one older model at once (a scheduled ingest and watch). The first holds the
+    # write lock while it brings the file up to date; the second read the file before that commit,
+    # waits for the lock, and must then read the file again, not repeat the change.
+    db = _old(tmp_path)
+    first = sqlite3.connect(str(db), isolation_level=None, check_same_thread=False)
+    first.execute("BEGIN IMMEDIATE")
+    first.execute(store_module.JOURNAL_TO_1)
+    first.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    reads = []
+    steps = Store._steps
+
+    def read(self, write):
+        out = steps(self, write)
+        reads.append(out is not None)
+        if len(reads) == 1:
+            # The first writer commits while the second is waiting for the lock (or before, on a
+            # slow machine: the outcome is the same).
+            timer = threading.Timer(0.2, first.execute, ("COMMIT",))
+            timer.start()
+            reads.append(timer)
+        return out
+
+    monkeypatch.setattr(Store, "_steps", read)
+    store = Store(str(db))
+    reads[1].join()
+    first.close()
+    assert [reads[0], reads[2]] == [True, False]  # the second read, under the lock, finds nothing to do
+    assert len(store.snapshots()) == 3
+    store.close()
+    assert _version(db) == SCHEMA_VERSION and _columns(db, "snapshots") == JOURNAL + ["tool_version"]
+    assert _written_by(db) == [TOOL_VERSION_NOT_KNOWN] * 3
+    # Control: with no other writer, the read under the lock finds the change still to make, and
+    # the writer makes it.
+    again = []
+    monkeypatch.setattr(Store, "_steps", lambda self, write: again.append(steps(self, write)) or again[-1])
+    other = _old(tmp_path, "other.db")
+    Store(str(other)).close()
+    assert [bool(s) for s in again] == [True, True]
+    assert _version(other) == SCHEMA_VERSION and _written_by(other) == [TOOL_VERSION_NOT_KNOWN] * 3
+
+
+def test_the_tool_version_a_journal_row_names_is_the_package_version(tmp_path, capsys):
+    # One constant until the packaging slice reads it from the package: it must say what
+    # pyproject.toml says, or every row would name a version that was never released.
+    project = tomllib.loads((FX.parents[1] / "pyproject.toml").read_text())["project"]
+    assert TOOL_VERSION == project["version"]
+    db = _new(tmp_path, capsys)
+    assert set(_written_by(db)) == {project["version"]}
+    # Control: the words a row written before this slice holds are no version.
+    assert TOOL_VERSION_NOT_KNOWN != project["version"] and not TOOL_VERSION_NOT_KNOWN[0].isdigit()
