@@ -3533,3 +3533,53 @@ What was learned:
 - A reader that serves four types needs a test on each. The reader of a list that may be short
   serves users, groups, service principals and applications. Its tests used users only, and a
   version that read the lists of the other three as whole passed every test.
+
+Slice 6i does for an owner what slice 6g did for a workflow. `PATH-ENTRA-001` opens when a
+principal that holds no privileged role owns an application or service principal that holds
+one. It read an application whose roles are not known as one that holds none. So the owner of
+such an application opened no path, and no finding named the owner with it.
+
+- A new rule, `PATH-ENTRA-004` (high), opens when a user or service principal whose
+  `privileged_roles` is empty owns an application or service principal whose
+  `privileged_roles` is empty or `null` and whose `roles_unread` names at least one mark. An
+  application can have the mark `unjoined service principal` (slices 5c and 6d). Either can have
+  `role definition not listed` (slice 6c), `kept membership` or `deeper than 5 levels`.
+- The rule does not say that the application or service principal holds a privileged role. It
+  says that the owner can add a credential to it and sign in as it, and that the model cannot
+  tell which roles it holds.
+- The finding's path is the owner and what it owns. Its notes give one line for each mark, in
+  the words of the type: `the application's privileged roles are not known; roles_unread names
+  unjoined service principal`, or `the service principal's privileged roles are not known;
+  roles_unread names ...`. A line that the finding takes from the owner, or from what it owns,
+  names that entity first, as since slice 6h.
+- What holds a privileged role opens `PATH-ENTRA-001` and never `PATH-ENTRA-004`, also when its
+  list may be short. What holds an empty list and no mark opens neither. An owner that holds a
+  privileged role opens neither.
+- The owner is read as `PATH-ENTRA-001` reads it. An owner whose own list is empty and has a
+  mark counts as one that holds no role, so the path opens, and the owner's line in the notes
+  says why its roles are not known. Whether that is right is a question for the user.
+- A model written before slice 6d can hold an application with `null` and an empty
+  `roles_unread`. It opens no `PATH-ENTRA-004` until a newer Entra ID snapshot writes the mark.
+
+The commands of slice 6g above show the new finding. `findings` on `roles-unknown.db` lists
+`PATH-ENTRA-004` from `bob` to `deploy-bot`. `bob` holds no role and owns `deploy-bot`, whose
+roles are not known.
+
+Measured on 2026-12-12 at commit `29dbf3e` on the `v2/owner-roles-unknown` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are
+from commit `3c27dad` on the `v2/operator-docs` branch, with the same fixtures.
+
+- The `ingest` of slice 6g's commands opens 16 findings. Before, it opened 15. The new one is
+  `PATH-ENTRA-004` from `bob` to `deploy-bot`, and its note is the mark `unjoined service
+  principal`. Every other line that the command blocks of this diary print is the same as
+  before, and so is every exit status. The blocks that need a real CLI, `watch --follow`,
+  `bench` and the mutation run were left out of this comparison.
+- 1794 tests pass and 1 is skipped (107 for v1, 1687 for v2). Ten test cases are new, in eight
+  tests. `tests/mutants.py` holds 2190 mutants in 4002 mutant-test pairs, all caught. Sixteen
+  mutants are new, and two follow a rule count that moved. Before: 1784 tests, 2174 mutants,
+  3967 pairs.
+- Three older tests changed with the rule. A test of slice 6d said that the mark `unjoined
+  service principal` changes no finding. The mark now opens `PATH-ENTRA-004` on `bob`'s path to
+  `unused-app`, so that test leaves the rule out, and shows the finding open with the mark and
+  resolved without it. The comparison of slice 6g leaves the rule out too. The test of slice
+  6g's note table now finds a service principal's line, in its own words.
