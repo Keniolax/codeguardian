@@ -6520,6 +6520,20 @@ MUTANTS += [
      "        users = []\n", [MT(M_KEPT)]),
 ]
 
+# The review of slice 8m: the letter case of the fields, a policy of several statements, and the cut
+# at 200 characters had no test.
+MUTANTS += [
+    ('a field before the "*" held to the ARN in any letter case', POL, M_BEFORE, M_BEFORE.replace("False)", "True)"),
+     [MT(M_TABLE)]),
+    ('the start of the field that ends in "*" held to the ARN in any letter case', POL, M_HEAD,
+     M_HEAD.replace("want, False)", "want, True)"), [MT(M_TABLE)]),
+    ("the fields of a name part that reaches every key held to the ARN in any letter case", POL, M_EVERY,
+     M_EVERY.replace("want, False)", "want, True)"), [MT(M_TABLE)]),
+    ("a statement's Resources put in place of those an earlier statement of the policy marked", POL, M_PAST,
+     "            past[ref] = {r for r in resources if _past_colon(r)}\n", [MT(M_ORDER)]),
+    ("values cut at 100 characters", POL, "VALUE_LIMIT = 200\n", "VALUE_LIMIT = 100\n", [MT(M_HOSTILE)]),
+    ("a value cut only after repr writes it", POL, M_QUOTE, "    return repr(value)[:VALUE_LIMIT + 2]\n", [MT(M_HOSTILE)]),
+]
 # Slice 8g: what the journal keeps, what reads it, and how prune bounds it.
 JS = "tests/test_v2_journal_size.py"
 PRUNE = V2 + "prune.py"
