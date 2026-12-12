@@ -481,6 +481,7 @@ def test_every_v2_verb_help_states_its_exit_status(capsys, verb):
 # --- 7. the review of 2026-12-11: a --db path the store cannot open as a model -----------------
 
 NOT_A_MODEL = "--db cannot be opened as a model ({}): "
+PRUNE_GONE = "--db does not exist, and prune creates none: "
 NOT_OPENED = {
     # case -> the reason the line gives, for a verb that writes and for one that only reads
     "directory": ("Is a directory", "Is a directory"),
@@ -512,6 +513,9 @@ def test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line(tmp_p
         writer, reader = NOT_OPENED[case]
         why = writer if verb not in READERS else reader
         words = MISSING if why is None else NOT_A_MODEL.format(why)
+        if verb == "prune" and case == "no-such-directory":
+            # prune writes but creates no model, so a path with no file is refused in its own words.
+            words = PRUNE_GONE
         shown = str(db).replace("\x1b", "\\x1b")
         expected, said = _refusal(verb, words, shown, capsys)
         assert code == expected and said, (verb, code)

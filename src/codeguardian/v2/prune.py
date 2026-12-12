@@ -18,8 +18,8 @@ A snapshot dated before T that arrives after the prune is ordered by ingest as b
 into the journal with its content: if it is the last of its collector before T, the history
 starts from it; if not, its effect before T is not shown and the next prune removes it.
 
-Every content kept of the Kubernetes collector is scrubbed (k8s.scrub) of values the collector
-never writes to the model and that can hold a secret; slice 8g scrubs a new snapshot before it
+Every content kept of the Kubernetes collector is scrubbed (k8s.scrub) of objects and values the
+collector never writes to the model and that can hold a secret; slice 8g scrubs a new snapshot before it
 is journaled, and this takes them out of the rows written before. The row keeps its digest, so
 the same file sent again is still known by it.
 
@@ -104,15 +104,16 @@ def lines(p):
                " conflict; the IAM change records are kept whole")
     if p["scrub"]:
         out.append(f"scrub {len(p['scrub'])} kept snapshots of {k8s_collector.SOURCE} of"
-                   f" {sum(n for _, n in p['scrub'])} values the collector never writes to the model (the"
-                   f" {k8s_collector.LAST_APPLIED} annotation and container env values), as a new snapshot is"
-                   " scrubbed before it is journaled")
+                   f" {sum(n for _, n in p['scrub'])} objects and values the collector never writes to the model"
+                   f" (objects of a kind it does not read, the {k8s_collector.LAST_APPLIED} annotation and container"
+                   " env values), as a new snapshot is scrubbed before it is journaled")
         out.append("each keeps its digest, which was taken of the file as sent, values and all, so that the same file"
                    " sent again is still known: a value short enough to guess, in a file whose other content is known,"
                    " could be tested against it")
     else:
         out.append(f"no kept snapshot of {k8s_collector.SOURCE} holds a value the collector never writes to the model"
-                   f" (the {k8s_collector.LAST_APPLIED} annotation or a container env value)")
+                   f" (an object of a kind it does not read, the {k8s_collector.LAST_APPLIED} annotation or a"
+                   " container env value)")
     return out
 
 

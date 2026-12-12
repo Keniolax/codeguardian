@@ -704,7 +704,10 @@ def _prune(a):
     from .schema import FixedClock, SystemClock, later_than_now, ts
     from .store import Store, StoreError
 
-    now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    try:
+        now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    except (TypeError, ValueError):  # as --before: one line, and nothing changed
+        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None
     before = None
     if a.before is not None:
         try:
@@ -720,6 +723,9 @@ def _prune(a):
         store = Store(a.db, create=False, write=not a.dry_run, missing=PRUNE_MISSING)
     except StoreError as exc:
         raise SystemExit(f"--db {exc}: {term(a.db)}") from None
+    except (OSError, sqlite3.DatabaseError) as err:  # a directory, or a file that is not SQLite: as _open says it
+        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+        raise SystemExit(f"--db cannot be opened as a model ({term(why)}): {term(a.db)}") from None
     try:
         if a.dry_run:
             for line in prune.lines(prune.plan(store, before)):
