@@ -3215,6 +3215,17 @@ is built on.
   are new, in `tests/test_v2_packaging.py`). `tests/mutants.py` holds 1909 mutants in 3488
   mutant-test pairs; 24 mutants are new, in 25 pairs. Before: 1588 tests, 1885 mutants, 3463
   pairs. CI runs the whole mutation run on Linux.
+- The reviewed heads of slices 8b, 8c, 8d, 8e, 8f, 8k, 8m and 8g were merged into this branch
+  on 2026-12-12 before its review, at commits `287a2a9`, `6385ca5`, `9d7654c`, `2da7a36`,
+  `f9e20b6`, `e7840b6`, `e049245` and `d5a66a1`. The third of them brought `main` at
+  `35c0723`. The review of slice 8f added a test that each journal row names the package's
+  version, and the test read that version from the `version` field of `pyproject.toml`, which
+  this slice removes. The test now reads the version a build takes: the field if
+  `pyproject.toml` has one, else the constant it names. Its mutant gave `TOOL_VERSION` a new
+  value, which now changes the package's version too, so the mutant now writes a version
+  into `pyproject.toml` instead. With the merges, 1675 tests pass and 1 is skipped (107 for
+  v1, 1568 for v2), and `tests/mutants.py` holds 2026 mutants in 3681 mutant-test pairs.
+  Before, on the reviewed head of slice 8g: 1667 tests, 2002 mutants, 3656 pairs.
 
 A Falco feed can now come from a cluster. `python -m codeguardian.export falco` runs one
 `kubectl logs` call on the Falco pods and adds the alerts it reads to `falco.ndjson`. `watch`
