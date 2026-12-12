@@ -2959,6 +2959,28 @@ branch, which this branch is built on.
   mutants in 3327 mutant-test pairs; 22 mutants are new. Before: 1545 tests, 1786 mutants,
   3273 pairs. One older mutant is caught on Linux only; CI runs the whole mutation run on
   Linux. A test checks 600 short patterns against a search over every short key.
+- The reviewed heads of slices 8b, 8c, 8d, 8e and 8f were merged into this branch on
+  2026-12-12 before its review, at commits `a60f6eb`, `418aa68`, `1a15ba9`, `871860f` and
+  `90013f5`. The third of them brought `main` with slices 8l and 6h. With them, 1622 tests
+  pass (107 for v1, 1515 for v2), and `tests/mutants.py` holds 1905 mutants in 3500
+  mutant-test pairs.
+
+A review on 2026-12-12 found no fault in the code and one control with no test. It added
+the test.
+
+- The resolver matches the first field of a Resource of six fields against `arn`, as it
+  matches the other four. No test held this check. With the check removed,
+  `xrn:aws:s3:::app/*` reached the objects of the bucket `app`, and every test passed. The
+  table of cases now holds three Resources whose first field is not `arn`, and two whose
+  first field is a wildcard that matches `arn`.
+- The review made thirteen small changes to the slice's code, each of which a test should
+  catch. Eleven made a test fail. One cannot change an answer: it leaves the end of the
+  pattern out of the places the scan returns, and no answer reads that place. One left every
+  test green: the removed check above.
+- At commit `8af436c` (x86_64, Linux, Python 3.13), 1622 tests pass (107 for v1, 1515 for
+  v2; none is new, and one test has five more cases). `tests/mutants.py` holds 1906 mutants
+  in 3501 mutant-test pairs, all caught; 1 mutant is new. Every command in this README
+  prints what it printed before this slice, except the benchmark's timings.
 
 Slice 8m marks the Resource that slice 8k left as a known limit. The user chose this on
 2026-12-11. AWS's reference says that a `*` at the end of a field of a Resource ARN "can expand
