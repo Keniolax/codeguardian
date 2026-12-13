@@ -3866,3 +3866,77 @@ It added a test for each control. It changed no code.
   for v1, 1761 for v2); 5 tests are new. `tests/mutants.py` holds 2265 mutants in 4268
   mutant-test pairs; 6 mutants are new. The review changed no code, so the README and the
   commands of this diary print what they printed before it.
+
+Slice 6l closes a gap that the review of slice 6g found. A group can hold a privileged role while
+its member list answers an error. When the model holds none of its members from an earlier read,
+it knows no one who holds the role through the group. Before this slice, a principal that held no
+other role then read as one that holds none. So a GitHub workflow that can sign in as an
+application whose service principal may be in the group opened no finding. The user chose on
+2026-12-11 to mark every principal in that case.
+
+- The Entra ID collector writes the mark `unread role-holding group` in the `roles_unread` of
+  every user, group and service principal but the group itself. Each application takes the mark
+  from its service principals, as it takes the other marks. The tenant names the group in one
+  line, and `POST-ENTRA-005` carries the line.
+- A group counts when three things hold: its member list answered an error in this snapshot,
+  the model holds none of its members from an earlier read, and it holds a privileged role or
+  has a mark of its own in `roles_unread`. The last test is the one slice 5c uses for a service
+  principal it cannot join. A group whose only role is assigned at a scope other than the tenant
+  does not count.
+- A member kept from an earlier read is marked `kept membership`, as before, and no one else is
+  marked. A kept member that the snapshot no longer holds does not count as one.
+- The mark says that a list may be short. A list that names a role keeps it: the roles were read
+  in this snapshot, and `nonempty` finds them. An empty list is not known. So `PATH-ENTRA-003`
+  opens on each deploy path to an application that holds no role, and `PATH-ENTRA-004` on each
+  owner's path to an application or service principal that holds none. `ask` marks each empty
+  list and exits 2. An open posture finding whose answer becomes not known stays open with the
+  note of slice 6j.
+- No principal gets a `not_evaluated` line for the mark. One line for each principal would fill
+  the tenant's notes on a large tenant. The path findings name the mark, and the tenant's line
+  names the group.
+- An application that no service principal joins holds no role and gets no mark.
+- A later snapshot that reads the group's members removes the mark, and the findings it opened
+  resolve.
+- The cost: on a tenant with one such group, each deploy path and each owner's path to an
+  application that holds no role opens a finding, until the members can be read.
+
+```
+E=fixtures/entra
+.venv/bin/python -m codeguardian ingest --db unread-group.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-unread-group.json --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db unread-group.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db unread-group.db --now 2026-11-14T10:30:00Z \
+  --question "Which applications hold no privileged role?" --provider recorded \
+  --answer $E/ask-answer-app-no-role.json; echo "exit $?"
+```
+
+`fixtures/entra/export-unread-group.json` is `export.json` with two changes. The members of
+`tier0-admins` answer `Authorization_RequestDenied`, and the service principal of `deploy-bot`
+loses its own role, Application Administrator. A test holds that.
+
+Measured on 2026-12-13 at commit `b987ff2` on the `v2/unread-role-group-mark` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are
+from commit `2a617b7` on the `v2/dead-trust-aws` branch, with the same fixture copied in.
+
+- `ingest` opens 15 findings. Before, it opened 12. The three more are `PATH-ENTRA-003` from
+  `web-frontend` to `deploy-bot`, and `PATH-ENTRA-004` from Bob to the application `deploy-bot`
+  and to the service principal `ci-runner`. The other 12 have the same IDs. `POST-ENTRA-003` and
+  `POST-ENTRA-005` each carry the tenant's new line.
+- `ask` lists `deploy-bot` marked `(not evaluated: privileged_roles)`, with a line that counts
+  it, and exits 2. Before, it listed `deploy-bot` unmarked and exited 2 for the note on the
+  group.
+- One older block prints something new: slice 5's block on `export-403.json`. Its `ingest` opens
+  8 findings, not 7; the new one is `PATH-ENTRA-004` from Bob to `ci-runner`. Its first `ask`
+  lists `ci-runner` and `helpdesk-tool` marked, with a line that counts them, and exits 2 as
+  before. That part of the diary is left as slice 5 wrote it. Every other command block prints
+  what it printed before and exits with the same status: 30 blocks, run in order in one copy of
+  the tree at each commit. The first block ran without its `bench` and mutation-run lines. The
+  three blocks that call a real export and the block that builds the wheel were left out.
+- 1888 tests pass and 1 is skipped (107 for v1, 1781 for v2). 20 test cases are new, in 13 tests
+  in `tests/test_v2_unread_group.py`. `tests/mutants.py` holds 2278 mutants in 4313 mutant-test
+  pairs; 13 mutants are new. Before: 1868 tests, 2265 mutants, 4268 pairs.
+- Eleven cases of six older tests of `ask` read the empty lists of this case as whole. They now
+  read them marked. One of them had a control that this slice changes: a first read with the
+  same errors named only `tier0-admins`, and it now names `nest-1` too, for the new mark. The test
+  checks which mark `nest-1` holds in each case. Two older mutants that remove a mark from the
+  marks that may leave a list short were anchored again on the changed line.

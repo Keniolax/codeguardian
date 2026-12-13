@@ -61,6 +61,10 @@ the model records it. It is on `main` since 2026-12-12.
   now refused.
 - A posture finding whose answer could no longer be read showed as resolved. It now stays open,
   with a note that names the value that is not known.
+- An Entra ID group that holds a privileged role, whose members could not be read and had never
+  been read, left every principal that held no other role reading as one that holds none, so no
+  deploy path to such an application opened. Every principal is now marked while such a group's
+  members are not known.
 - A verb that only reads created the database it was given, and a link at `--db` was followed.
   Neither happens now.
 - `explain` sent an incident's data to the Claude API by default, with no notice. Raw `kubectl`
