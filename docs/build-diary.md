@@ -3818,8 +3818,9 @@ Measured on 2026-12-13 at commit `df9063f` on the `v2/dead-trust-aws` branch, in
   `repo:example-org/*`, is not listed. Before, both refused the query, because a role had no such
   attr, and exited 2.
 - Every other command block of this diary prints what it printed before this slice and exits with
-  the same status: 26 blocks, run in order in one copy of the tree at each commit. The blocks that
-  call a real export, `watch --follow`, `bench`, the wheel or the mutation run were left out.
+  the same status: 29 blocks, run in order in one copy of the tree at each commit. The first block
+  ran without its `bench` and mutation-run lines. The three blocks that call a real export and the
+  block that builds the wheel were left out.
 - 1863 tests pass and 1 is skipped (107 for v1, 1756 for v2). 36 test cases are new: 34 in 17
   tests in `tests/test_v2_dead_trust.py`, and one case each in the tables of the unknown-attr and
   stays-open tests. `tests/mutants.py` holds 2259 mutants in 4254 mutant-test pairs; 29 mutants
