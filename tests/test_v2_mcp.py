@@ -182,7 +182,10 @@ ASKED = {"current": ROLES,
                      "limit": 5},
          "cannot-match": {"find": "iam_role", "where": [], "related": [{"edge": "uses_model", "dir": "out"}],
                           "limit": 5},
-         "never-ran": {"find": "repository", "where": [], "related": [], "limit": 5}}
+         "never-ran": {"find": "repository", "where": [], "related": [], "limit": 5},
+         # The allow-list takes it, and it fails as it runs: a prefix that is not text.
+         "fails-as-it-runs": {"find": "iam_role", "where": [{"attr": "name", "op": "prefix", "value": 1}],
+                              "related": [], "limit": 5}}
 
 
 @pytest.mark.parametrize("case", list(ASKED))
@@ -201,8 +204,9 @@ def test_ask_is_the_commands_answer_to_the_same_query(tmp_path, capsys, case):
     assert got["exit_status"] == code == (0 if case == "current" else 2)
     # Control: only an answer from current sources, with rows that could be evaluated, is not an error.
     assert result["isError"] is (case != "current")
-    if case == "refused":
+    if case in ("refused", "fails-as-it-runs"):
         assert got["query"] is None and got["rests_on"] == [] and out == ""
+        assert len(err.splitlines()) == 1 and text_of(result) == err  # the command's one line, once
     else:
         assert got["query"]["find"] == query["find"] and got["rests_on"]
         assert got["sources_current"] is (case != "never-ran")
@@ -594,3 +598,26 @@ def test_a_client_that_closes_its_end_ends_the_server_with_status_0(tmp_path, ca
         assert mcp.Server(store, now, None, str(db)).serve(io.BytesIO(b""), _Closed()) == 0
     finally:
         store.close()
+
+
+def test_a_client_that_closes_its_read_end_ends_the_process_with_status_0_and_nothing_on_stderr(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT / "src"), "HOME": str(tmp_path)}
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    data = "".join(json.dumps(m) + "\n" for m in (INIT, ping, ping)).encode()
+    for closed in (True, False):
+        p = subprocess.Popen([sys.executable, "-m", "codeguardian.v2.mcp", "--db", str(db), "--now", now],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                             cwd=tmp_path)
+        if closed:  # before the server writes anything, so its first reply meets a pipe with no reader
+            p.stdout.close()
+        p.stdin.write(data)
+        p.stdin.close()
+        out = b"" if closed else p.stdout.read()
+        err = p.stderr.read()
+        assert p.wait(timeout=120) == 0 and err == b"", (closed, err)
+        # Control: a client that reads gets every reply, and the process ends the same way.
+        assert len(out.splitlines()) == (0 if closed else 3)
+        if not closed:
+            p.stdout.close()
+        p.stderr.close()

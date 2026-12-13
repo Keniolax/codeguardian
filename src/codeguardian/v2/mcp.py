@@ -390,13 +390,13 @@ class Server:
 
     def _ask(self, args, now):
         from . import cli
-        from .ask import QueryError, run, sources
+        from .ask import run, sources
 
         code = cli.run(self._namespace("ask", question="", provider="query", answer=None,
                                        query=_Given(args["query"])))
         try:
             result = run(self.store, args["query"])
-        except QueryError:
+        except Exception:  # refused, or failed as it ran: the command has said why and exits 2, with no rows
             return code, {"query": None, "rests_on": [], "sources_current": None}
         rests = sources(result["query"])
         return code, {**result, "rests_on": rests,
@@ -418,7 +418,8 @@ def parser():
     ap = argparse.ArgumentParser(
         prog="python -m codeguardian.v2.mcp",
         description="an MCP server over stdio that answers from the model, read-only",
-        epilog="exit status: 0 the input ended or the server was interrupted, 1 the --db path was refused and"
+        epilog="exit status: 0 the input ended, the client closed its end of the pipe, or the server was"
+               " interrupted, 1 the --db path was refused and"
                " nothing was read, 2 the command line was not understood")
     ap.add_argument("--db", required=True, help="SQLite file holding the model; opened read-only, never created")
     ap.add_argument("--now", help="RFC 3339 time to treat as now (for recorded data); default: the system clock")
@@ -444,6 +445,22 @@ def main(argv=None):
         return Server(store, a.now, a.cluster, a.db).serve(sys.stdin.buffer, sys.stdout.buffer)
     finally:
         store.close()
+        let_go(sys.stdout)
+
+
+def let_go(stream):
+    """Flush stream now. When the client has closed its end of the pipe, a reply left in the
+    buffer can never be written, and the flush Python makes at exit would fail and turn the
+    status into 120. The descriptor then points at os.devnull, as the notes on SIGPIPE in
+    Python's signal module show."""
+    try:
+        stream.flush()
+    except BrokenPipeError:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
 
 
 if __name__ == "__main__":

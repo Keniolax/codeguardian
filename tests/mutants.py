@@ -7775,8 +7775,9 @@ MC_ONE_READ = "test_each_call_reads_one_state_of_the_model_and_rechecks_its_vers
 MC_FAILS = "test_a_tool_that_fails_is_no_answer_and_the_next_request_is_answered"
 MC_NAN = "test_a_result_that_json_cannot_write_is_an_internal_error"
 MC_CLOSED = "test_a_client_that_closes_its_end_ends_the_server_with_status_0"
+MC_CLOSED_PROCESS = "test_a_client_that_closes_its_read_end_ends_the_process_with_status_0_and_nothing_on_stderr"
 MC_REACH_CASES = ("allowed", "denied", "pod-not-in-model", "not-a-pod-reference")
-MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran")
+MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran", "fails-as-it-runs")
 MC_FLAGS = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK"
 MC_STRICT = "        return 2 if any(render.not_current(self.store, n, now) for n in render.COLLECTORS) else 0\n"
 MC_IS_ERROR = '"isError": code not in TOOLS[name]["answers"]}'
@@ -7907,8 +7908,11 @@ MUTANTS += [
      '        return {"query": None, "note": ""}', [MCT(MC_ASK, c) for c in ("current", "cannot-match", "never-ran")]),
     ("the server's ask says no one wrote the query", MCS, '{"served_by": "the MCP client"}', '{"served_by": None}',
      [MCT(MC_ASK, "current")]),
-    ("a refused query ends the call with no answer", MCS, "        except QueryError:\n            return code,",
-     "        except KeyError:\n            return code,", [MCT(MC_ASK, "refused")]),
+    ("a refused query ends the call with no answer", MCS, "        except Exception:  # refused, or failed as it ran",
+     "        except KeyError:  # refused, or failed as it ran", [MCT(MC_ASK, "refused")]),
+    ("a query that fails as it runs loses the command's status", MCS,
+     "        except Exception:  # refused, or failed as it ran", "        except ValueError:  # refused, or failed as it ran",
+     [MCT(MC_ASK, "fails-as-it-runs")]),
     ("ask says its sources are current whatever they are", MCS,
      '"sources_current": not any(render.not_current(self.store, n, now) for n in rests)}', '"sources_current": True}',
      [MCT(MC_ASK, "never-ran"), MCT(MC_STALE)]),
@@ -7933,6 +7937,10 @@ MUTANTS += [
      [MCT(MC_ONE_READ)]),
     ("a model refused at a call is named as a failure", MCS, "            if isinstance(exc, StoreError):\n",
      "            if False:\n", [MCT(MC_ONE_READ)]),
+    ("a client that closes its read end makes the process exit 120", MCS, "            os.dup2(devnull, stream.fileno())\n",
+     "            pass\n", [MCT(MC_CLOSED_PROCESS)]),
+    ("the server does not let go of its output when it ends", MCS, "        let_go(sys.stdout)\n", "",
+     [MCT(MC_CLOSED_PROCESS)]),
     ("a --now that is not a time starts the server", MCS, "            FixedClock(a.now)\n", "            pass\n",
      [MCT(MC_MODULE)]),
     ("the server's help gives another status", MCS, '" nothing was read, 2 the command line',

@@ -380,7 +380,7 @@ Run it as the account that owns the model, with the package installed or `src` o
 
 | Command | Status | Meaning |
 |---|---|---|
-| `python -m codeguardian.v2.mcp` | 0 | the input ended, or the server was interrupted |
+| `python -m codeguardian.v2.mcp` | 0 | the input ended, the client closed its end of the pipe, or the server was interrupted |
 | `python -m codeguardian.v2.mcp` | 1 | the `--db` path was refused, and nothing was read |
 | `python -m codeguardian.v2.mcp` | 2 | the command line was not understood |
 
