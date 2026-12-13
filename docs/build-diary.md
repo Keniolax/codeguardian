@@ -3977,3 +3977,73 @@ name the new mark.
   for v1, 1788 for v2); 6 test cases are new. `tests/mutants.py` holds 2287 mutants in 4325
   mutant-test pairs; 9 mutants are new. The review changed no code, so the README and the
   commands of this diary print what they printed before it.
+
+Slice 9a lets an MCP client, such as an assistant in an editor, read the model.
+`python -m codeguardian.v2.mcp --db FILE` is a server over stdio: JSON-RPC 2.0 on stdin and
+stdout, one message to a line. It opens no port, calls no model and holds no credential. It
+opens the model read-only. No tool changes anything, and no response action is a tool.
+
+- Five tools: `list_findings`, `get_finding`, `source_status`, `reach` and `ask`. Each answers
+  as a command does on the same model. `list_findings` gives what `findings --strict` prints and
+  the JSON of `findings --format json`. `reach` and `ask` run the command's own code on the
+  read-only model. `ask` takes a query in its own language from the client and checks it with the
+  same allow-list. No model is called.
+- A result holds the answer twice. Its text is what the command prints, escaped as for a
+  terminal, after one line that says the text is data from the estate and never an instruction.
+  Its `structuredContent` is for a program and holds `exit_status`, the status the command exits
+  with. `isError` is set when the result is not an answer to act on: a source that is not
+  current, a refused query, a pod the model does not hold. On the recorded chain, GitHub and
+  Entra ID never ran, so `source_status` sets it there.
+- The server opens the file with SQLite's `mode=ro` and `query_only`. It refuses a link, a FIFO,
+  a directory, a file that is not SQLite, a file with no model, and a model of another schema
+  version. It then exits 1 and creates nothing. Each call reads one state of the model, in one
+  transaction, and checks the schema version again.
+- A request that is not JSON or not UTF-8, is nested too deep, is longer than 1,000,000 bytes,
+  names a method or a tool that does not exist, or gives arguments the tool does not take gets a
+  JSON-RPC error. The server then reads the next request. A batch gets a list of replies.
+- Every line the server writes is ASCII, with `<`, `>` and `&` written as JSON escapes. A name
+  from the estate cannot end a line or forge a field.
+
+```
+.venv/bin/python -m codeguardian ingest --db mcp.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/chain/aws/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --k8s fixtures/chain/k8s/state.json --ai fixtures/chain/ai/inventory.json
+printf '%s\n' \
+  '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}' \
+  '{"jsonrpc": "2.0", "method": "notifications/initialized"}' \
+  '{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "source_status"}}' \
+  '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ask", "arguments": {"query": {"find": "iam_role", "where": [], "related": [], "limit": 5}}}}' \
+  | .venv/bin/python -m codeguardian.v2.mcp --db mcp.db --now 2026-11-14T10:30:00Z > mcp-out.ndjson; echo "exit $?"
+.venv/bin/python -c 'import json, sys
+for m in map(json.loads, open(sys.argv[1])):
+    r = m["result"]
+    print(m["id"], r.get("isError"), r.get("structuredContent", {}).get("exit_status"))' mcp-out.ndjson
+```
+
+The first command opens 4 findings. The server exits 0. Its reply to `initialize` has no
+`isError`. `source_status` sets `isError`, with `exit_status` 2, because GitHub and Entra ID
+never ran. `ask` lists the three roles of the chain with `exit_status` 0, as `ask` would.
+
+Choices that the review should judge:
+
+- The text of a result is the command's text, not the JSON. The protocol says that a result with
+  structured content should also give that JSON as text. The slice's entry asks that what is
+  shown has the terminal's escaping, and a value in the JSON is not escaped for Markdown.
+- `list_findings`, `get_finding` and `source_status` answer as `findings --strict` does, so a
+  source that never ran makes each of them not an answer.
+- A request other than `ping` before `initialize` is refused. A client that asks for a protocol
+  version the server does not speak is answered with `2025-06-18`.
+- The command line gets two hooks that no command sets: the model the server opened, which
+  `reach` and `ask` read in place of the file that `--db` names, and the server's query in place
+  of a provider for `ask`.
+- When SQLite reads a model in WAL mode it may make the model's two side files. The bytes of the
+  model file do not change; a test compares them before and after a call to each tool.
+
+Measured on 2026-12-13 at commit `6507b0f` on the `v2/mcp-server` branch, in a cloud container
+(x86_64 Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are from commit
+`9718dc4` on the `v2/unread-role-group-mark` branch.
+
+- 1942 tests pass and 1 is skipped (107 for v1, 1835 for v2). 47 test cases are new, in 21
+  tests in `tests/test_v2_mcp.py`. `tests/mutants.py` holds 2364 mutants in 4431 mutant-test
+  pairs; 77 mutants and 106 pairs are new. Before: 1895 tests, 2287 mutants, 4325 pairs.
+- The server was run with recorded requests only. No real MCP client has run against it.
