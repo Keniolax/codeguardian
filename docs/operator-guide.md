@@ -477,6 +477,11 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   twin rule reads that case (`PATH-AI-002`, `PATH-DEPLOY-002`, `PATH-ENTRA-003`,
   `PATH-ENTRA-004`), the twin opens. A grant whose policy document the export does not hold
   removes the edge, and only `POST-IAM-002` on the role names the cause.
+- `POST-IAM-001` and `POST-IAM-004` stay open, with a note, after the grant of every action
+  goes, while the role or user has a Deny statement, a permissions boundary or an S3 Resource
+  with a `*` at the end of an ARN field. None of these grants an action, but each is a line
+  that is not evaluated, and such a line makes the answer not known. `POST-IAM-003` or
+  `POST-IAM-006` names the line. `ask` marks the row in the same case.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
   `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
   answer), and `prune` refuses it in one line.

@@ -3695,3 +3695,40 @@ from commit `60909a5` on the `v2/owner-roles-unknown` branch, with the same fixt
   through their two findings being open. With this slice, an answer forgotten keeps them open
   too, with the note, so the mutant that forgets it was not caught in CI at `804d6a0`. The test
   now reads the kept values as well.
+
+A review on 2026-12-13 found three controls with no test and one case that a fix does not
+close. It added tests for the controls and named the case. It changed no code.
+
+- The review made eleven small changes of its own to what the slice added. Five made a test
+  fail: a resolved finding took the note and stayed resolved, only the rule's last condition
+  was read for a value not known, an entity that is gone was read as the model last held it, a
+  kept finding went into the journal as opened, and a kept finding took the snapshot's time as
+  its first-seen time.
+- Three changes left every test green and broke what the slice says it does. A kept finding
+  could drop each note of its last match that says "not evaluated", put the note after those
+  notes where it should be sorted among them, and name the values in the order of the alphabet
+  where `ask` names them in the order of its table. Two new tests hold the three, and six
+  mutants check the new tests.
+- Three changes can have no effect today: no test of the entity's type (the pipeline gives a
+  rule only entities of its type), a note pattern without digits (no value's name holds one),
+  and a resolve that drops every note that begins with "not evaluated" (no other note does).
+- A Deny statement, a permissions boundary and an S3 Resource with a `*` at the end of an ARN
+  field grant nothing. Each is still a line that is not evaluated on the role or user, and such
+  a line makes `admin_wildcard` not known. So when the grant of every action goes,
+  `POST-IAM-001` or `POST-IAM-004` stays open with the note while the line is there. Before
+  this slice it resolved. `POST-IAM-003` or `POST-IAM-006` names the line, and `ask` marks the
+  row. Measured on a role for all three lines and on a user for a Deny statement and a
+  boundary. A test holds the three cases on a role, and the operator guide names the limit.
+  Which lines should count is a question for the user.
+- A kept finding keeps the notes of its last match, so a note can name what was true then. A
+  role whose finding named a policy document not in the model keeps that line after the policy
+  is detached and another document goes missing. `POST-IAM-002` names the documents that are
+  missing now.
+- The review fed the slice inputs that the fixtures do not hold. An Entra ID export whose users
+  or applications are an error, a GitHub export whose repository list is an error, and an IAM
+  export without its role list or its policies are each a failed read: the model keeps what it
+  holds, and no finding resolves. An older snapshot sent after a newer one is refused and
+  leaves a kept finding as it was, and the same snapshot sent twice changes nothing. A
+  CloudTrail record that detaches the admin policy while another document is not in the model
+  keeps the finding open with the note. The same record twice and an older attach sent late
+  change nothing, and a record that detaches the other policy resolves it.

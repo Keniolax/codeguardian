@@ -7454,6 +7454,30 @@ MUTANTS += [
       for r, line in SO_RULES.items()),
 ]
 
+# The review of slice 6j: a kept finding keeps the lines of its last match that say "not evaluated",
+# in the order posture.evaluate sorts notes; the note names the attrs in the order ask names them;
+# and three lines that grant nothing (a Deny statement, a permissions boundary, an S3 Resource past
+# the colon) keep POST-IAM-001 open after the grant of every action goes, a limit the guide names.
+SO_GRANTS = "test_a_line_that_grants_nothing_keeps_post_iam_001_open_after_the_grant_of_every_action_goes"
+SO_ORDER = "test_the_note_names_the_attrs_in_the_order_ask_names_them"
+SO_KEPT_RETURN = '    return {**finding, "notes": sorted(notes | {kept_note(attrs)})}'
+
+MUTANTS += [
+    ("a kept finding drops each note of its last match that says not evaluated", POSTURE, SO_OLD_NOTES,
+     '    notes = {n for n in finding["notes"] if "not evaluated" not in n}\n', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("a kept finding's note goes after the notes of its last match", POSTURE, SO_KEPT_RETURN,
+     '    return {**finding, "notes": sorted(notes) + [kept_note(attrs)]}', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("the note names the attrs in the order of the alphabet", POSTURE, "{', '.join(attrs)} not known",
+     "{', '.join(sorted(attrs))} not known", [SOT(SO_ORDER)]),
+    ("a Deny statement leaves no line on the role", POL,
+     '        markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))\n', "        pass\n",
+     [SOT(SO_GRANTS, "a-deny-statement")]),
+    ("a permissions boundary leaves no line on the role", POL, '        markers.add("permissions boundary not evaluated")\n',
+     "        pass\n", [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("an S3 Resource past the colon leaves no line on the role", POL, M_LINES, "        pass\n",
+     [SOT(SO_GRANTS, "an-s3-resource-past-the-colon")]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
