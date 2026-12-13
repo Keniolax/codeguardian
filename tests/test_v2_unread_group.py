@@ -18,7 +18,7 @@ from codeguardian.cli import main as cli
 from codeguardian.v2 import render
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import load_rules
-from codeguardian.v2.schema import KEPT_MEMBERSHIP, UNREAD_GROUP, FixedClock
+from codeguardian.v2.schema import KEPT_MEMBERSHIP, UNJOINED, UNREAD_GROUP, FixedClock
 from codeguardian.v2.store import Store
 from v2_helpers import ENTRA, GITHUB, NOW, SNAPSHOT_AT
 
@@ -215,12 +215,19 @@ def _not_listed(data):
     _holds(G("9999"))(data)
 
 
+def _in_tier0(data):
+    """all-staff holds no role of its own; tier0-admins, whose members were read, lists it."""
+    group(data, "tier0-admins")["members"].append({"@odata.type": "#microsoft.graph.group", "id": G("c2")})
+
+
 # case -> (the edit to the slice 5 export, all of whose groups but all-staff have their members
 # read, whether the mark is written)
 CRITERIA = {
     "holds-a-privileged-role": (_holds(PAA), True),
     "own-list-past-five-levels": (_past_five_levels, True),
     "holds-a-role-whose-definition-is-not-listed": (_not_listed, True),
+    # The review of slice 6l: a role held through its own membership of a group counts too.
+    "holds-a-role-through-a-group": (_in_tier0, True),
     # Controls: all-staff holds no role, or only one at a scope that does not count, or holds a
     # role and its members were read, and are none.
     "holds-no-role": (lambda d: None, False),
@@ -396,3 +403,93 @@ def test_an_open_posture_finding_stays_open_while_the_mark_leaves_its_answer_not
     lose_role(later)
     snap(tmp_path, pipe, later, at=LATER, name="later.json")
     assert REPORTS_SP not in [f["primary_entity"] for f in store.findings(status="open", rule_id="POST-ENTRA-001")]
+
+
+# case -> whether all-staff, a second group whose members could not be read, holds a role
+SECOND = {
+    # all-staff holds no role and has no mark of its own, read before any mark is written: it does
+    # not count, so tier0-admins, whose own list was read whole, keeps it unmarked, and the tenant
+    # names tier0-admins only.
+    "holds-none": False,
+    # Control: all-staff holds a role too, so each marks the other, and the tenant names both.
+    "holds-a-role": True,
+}
+
+
+@pytest.mark.parametrize("case", list(SECOND))
+def test_a_second_group_whose_members_could_not_be_read_counts_by_what_was_read_and_each_is_named(tmp_path, case):
+    holds = SECOND[case]
+    data = unread()
+    group(data, "all-staff")["members"] = error()
+    if holds:
+        _holds(PAA)(data)
+    store, _ = built(tmp_path, data)
+    assert store.entity(TIER0)["attrs"]["roles_unread"] == ([UNREAD_GROUP] if holds else [])
+    assert store.entity(STAFF)["attrs"]["roles_unread"] == [UNREAD_GROUP]
+    assert marked(store) == everyone_but(store, *(() if holds else (TIER0,)))
+    staff = TIER0_LINE.replace("tier0-admins", "all-staff").replace(G("c1"), G("c2"))
+    lines = [n for n in store.entity(TENANT)["attrs"]["not_evaluated"] if "the model holds none" in n]
+    assert sorted(lines) == sorted([TIER0_LINE, staff] if holds else [TIER0_LINE])
+
+
+def _loose(data):
+    """helpdesk-tool's appId is not a GUID, so the collector cannot join it to an application."""
+    sp = next(e["service_principal"] for e in data["service_principals"] if e["service_principal"]["id"] == G("f5"))
+    sp["appId"] = "not-a-guid"
+    return data
+
+
+def test_a_service_principal_that_joins_no_application_takes_the_mark_to_every_application(tmp_path):
+    # helpdesk-tool holds no role, but it names the mark: it may be in tier0-admins. Any
+    # application may be its own, so by slice 5c's rule one that holds none is None and each
+    # names UNJOINED beside the mark it takes from its own service principal.
+    store, _ = built(tmp_path, _loose(unread()))
+    deploy, docs = (store.entity(a)["attrs"] for a in (DEPLOY_APP, DOCS_APP))
+    assert (deploy["privileged_roles"], deploy["roles_unread"]) == (None, [UNJOINED, UNREAD_GROUP])
+    assert (docs["privileged_roles"], docs["roles_unread"]) == (["Application Administrator"], [UNJOINED, UNREAD_GROUP])
+    # Control: the members read, helpdesk-tool holds no role and has no mark, so no application changes.
+    store, _ = built(tmp_path, _loose(full()))
+    deploy, docs = (store.entity(a)["attrs"] for a in (DEPLOY_APP, DOCS_APP))
+    assert (deploy["privileged_roles"], deploy["roles_unread"]) == ([], [])
+    assert (docs["privileged_roles"], docs["roles_unread"]) == (["Application Administrator"], [])
+
+
+def _nest_over_staff(staff_members):
+    """The earlier read: the slice 5 export with a group nest, which holds no role and lists
+    all-staff, and all-staff listing the given members."""
+    data = full()
+    data["groups"].append({"group": {"id": G("c30"), "displayName": "nest", "securityEnabled": True,
+                                     "isAssignableToRole": False},
+                           "members": [{"@odata.type": "#microsoft.graph.group", "id": G("c2")}]})
+    group(data, "all-staff")["members"] = staff_members
+    return data
+
+
+# case -> (all-staff's members in the earlier read, whether the mark is written on the later 403s)
+KEPT_OWN = {
+    # all-staff's earlier read listed no member, so the model holds none. Its own list is empty
+    # and rests on its membership of nest, kept from the earlier read: a mark of its own, so it
+    # counts. tier0-admins and nest keep members the snapshot holds, so neither counts.
+    "own-list-rests-on-a-kept-membership": ([], True),
+    # Control: all-staff's earlier read listed Dave, whom the snapshot holds, so no group counts.
+    "a-member-kept": ([{"@odata.type": "#microsoft.graph.user", "id": G("b4")}], False),
+}
+
+
+@pytest.mark.parametrize("case", list(KEPT_OWN))
+def test_a_kept_membership_counts_as_a_mark_of_the_group_and_a_principal_keeps_every_mark_it_had(tmp_path, case):
+    staff_members, written = KEPT_OWN[case]
+    later = unread()
+    later["groups"].append({"group": {"id": G("c30"), "displayName": "nest", "securityEnabled": True,
+                                      "isAssignableToRole": False}, "members": error()})
+    group(later, "all-staff")["members"] = error()
+    store, pipe = model()
+    snap(tmp_path, pipe, _nest_over_staff(staff_members), name="earlier.json")
+    snap(tmp_path, pipe, later, at=LATER, name="later.json")
+    assert store.entity(STAFF)["attrs"]["privileged_roles"] == []
+    assert store.entity(STAFF)["attrs"]["roles_unread"] == [KEPT_MEMBERSHIP]
+    assert marked(store) == (everyone_but(store, STAFF) if written else [])
+    # alice and ci-runner, kept as members of tier0-admins, keep that mark beside the new one.
+    for eid in (f"entra:entra_user:{G('b1')}", CI_SP):
+        assert store.entity(eid)["attrs"]["roles_unread"] == ([KEPT_MEMBERSHIP, UNREAD_GROUP] if written
+                                                              else [KEPT_MEMBERSHIP])

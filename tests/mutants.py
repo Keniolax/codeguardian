@@ -7661,7 +7661,8 @@ UG_TENANT = "test_the_tenant_names_the_group_and_post_entra_005_carries_the_line
 UG_HOSTILE = "test_a_hostile_group_name_cannot_forge_a_line_or_cut_the_words_of_the_tenant_line"
 UG_GOES = "test_the_mark_goes_when_a_later_snapshot_reads_the_members_and_an_older_one_changes_nothing"
 UG_KEPT_OPEN = "test_an_open_posture_finding_stays_open_while_the_mark_leaves_its_answer_not_known"
-UG_MARKING = ("holds-a-privileged-role", "own-list-past-five-levels", "holds-a-role-whose-definition-is-not-listed")
+UG_MARKING = ("holds-a-privileged-role", "own-list-past-five-levels", "holds-a-role-whose-definition-is-not-listed",
+              "holds-a-role-through-a-group")
 UG_WRITE = '            attrs[eid]["roles_unread"] = sorted({*attrs[eid]["roles_unread"], UNREAD_GROUP})\n'
 UG_WHO = '        if kinds[eid.split(":", 2)[2]] != "entra_application" and any(g != eid for g in unread_groups):\n'
 UG_WHICH = ('    unread_groups = [gid for gid, _ in groups if gid in kept and gid not in with_member\n'
@@ -7711,6 +7712,42 @@ MUTANTS += [
      [UGT(UG_TENANT), UGT(UG_HOSTILE)]),
     ("the fixture's members answer another error", UG_FX, '"Code": "Authorization_RequestDenied"',
      '"Code": "Request_ResourceNotFound"', [UGT(UG_FIXTURE)]),
+]
+
+# The review of slice 6l: a second such group counts by what was read before any mark is
+# written, the tenant names each group, a service principal that joins no application passes
+# the mark to every application by slice 5c's rule, a kept membership is a mark of the group's
+# own, the mark is added to the marks a principal had, and a role held through a group counts.
+UG_SECOND = "test_a_second_group_whose_members_could_not_be_read_counts_by_what_was_read_and_each_is_named"
+UG_LOOSE = "test_a_service_principal_that_joins_no_application_takes_the_mark_to_every_application"
+UG_KEPT_OWN = "test_a_kept_membership_counts_as_a_mark_of_the_group_and_a_principal_keeps_every_mark_it_had"
+UG_EACH = "    for gid in unread_groups:\n"
+
+MUTANTS += [
+    ("a group that holds no role counts once another such group counts", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])',
+                      '(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"] or any(k != gid and k in kept'
+                      ' and k not in with_member and (attrs[k]["privileged_roles"] or attrs[k]["roles_unread"])'
+                      ' for k, _ in groups))'), [UGT(UG_SECOND, "holds-none")]),
+    ("the tenant names only the first such group", ENC, UG_EACH, "    for gid in unread_groups[:1]:\n",
+     [UGT(UG_SECOND, "holds-a-role")]),
+    ("a service principal that joins no application does not pass on the unread-group mark", ENC, C_ANY,
+     C_ANY.replace('attrs[s]["roles_unread"]', 'set(attrs[s]["roles_unread"]) - {UNREAD_GROUP}'), [UGT(UG_LOOSE)]),
+    ("a service principal that joins no application leaves every application not known whatever it holds", ENC,
+     C_ANY, "if loose:", [UGT(UG_LOOSE)]),
+    ("the unread-group mark takes the place of a principal's other marks", ENC, UG_WRITE,
+     '            attrs[eid]["roles_unread"] = [UNREAD_GROUP]\n', [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("a principal with a kept membership does not take the unread-group mark", ENC, UG_WHO,
+     UG_WHO.replace("any(g != eid", 'KEPT_MEMBERSHIP not in attrs[eid]["roles_unread"] and any(g != eid'),
+     [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("a group whose only mark is a kept membership does not count", ENC, UG_WHICH,
+     UG_WHICH.replace('attrs[gid]["roles_unread"])', 'set(attrs[gid]["roles_unread"]) - {KEPT_MEMBERSHIP})'),
+     [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("no member kept from an earlier read stops the mark", ENC, UG_WITH, "    with_member = set()\n",
+     [UGT(UG_KEPT_OWN, "a-member-kept")]),
+    ("only a role assigned to the group itself makes it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or', '(direct.get(gid) or'),
+     [UGT(UG_CRIT, "holds-a-role-through-a-group")]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
