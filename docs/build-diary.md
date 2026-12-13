@@ -4050,3 +4050,37 @@ Measured on 2026-12-13 at commit `6507b0f` on the `v2/mcp-server` branch, in a c
   the pipe ends the server with status 0, not a traceback, and in a batch a reply that JSON
   cannot write becomes an error for its own ID while the other replies stand.
 - The server was run with recorded requests only. No real MCP client has run against it.
+
+A review on 2026-12-13 found two faults in slice 9a and eleven controls with no test. It fixed
+both faults and added a test for each control.
+
+- A query that the allow-list takes can still fail as it runs: a `prefix` whose value is a
+  number. `ask` then exits 2 with one line on stderr. The server's `ask` gave `exit_status` null
+  and the same line twice, because it ran the query a second time and caught only a refusal. It
+  now gives 2 and the command's one line.
+- When a client closed its read end, the server's process ended with status 120 and
+  `BrokenPipeError` on stderr. The build's test of this case used a writer in the same process,
+  so it did not see the flush that Python makes at exit. The server now points its output at
+  `os.devnull` when the pipe is gone, and exits 0 with nothing on stderr. A test runs the server
+  as a process to show this.
+- The review made fourteen small changes of its own to the server. Three made a test fail.
+  Eleven left every test green: a blank line answered as a request; a long line that the end of
+  the input cuts off read for ever; only one more chunk of a line far over the limit skipped; a
+  reply kept in the buffer until the input ends, so a client that waits for it waits for ever;
+  `tools/list` giving `ask`'s query no schema; the server's `--cluster` not given to `reach`; no
+  `instructions` in the reply to `initialize`; an interrupt that ends in a traceback; a finding
+  ID with a newline at its end taken; a message with a result and no ID ignored, not refused;
+  and a tool's annotations that say it may destroy. Seven new tests, two new cases of
+  older tests and one more argument in a third hold them. Fifteen mutants check the review's
+  tests.
+- The review fed the server inputs that the fixtures do not hold. Hostile text in a query's
+  value, and in every name of the hostile model through `get_finding`, `ask` and
+  `source_status`, gave printable ASCII with no forged line. A model whose WAL holds frames a
+  writer has not checkpointed was read, and neither the model nor the WAL changed. A call made
+  while another connection holds an open write reads the last commit and does not wait. A
+  model at a path with `?`, `#` or `%` in its name is opened as that file.
+
+- At commit `eb00557` (x86_64, Linux, Python 3.13.18), 1952 tests pass and 1 is skipped (107
+  for v1, 1845 for v2); 9 test cases are new. `tests/mutants.py` holds 2381 mutants in 4450
+  mutant-test pairs; 15 mutants are new. The review changed what the server does in two cases
+  only, so the commands above print what they printed before it.
