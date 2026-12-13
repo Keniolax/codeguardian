@@ -202,6 +202,17 @@ IN_SEGMENT = {
 }
 
 
+def test_a_stringequals_value_reads_a_star_as_a_character_so_it_may_be_dead(tmp_path):
+    # Review of slice 6k. StringEquals reads * as itself, as Entra ID reads a credential's subject.
+    # Such a value names one repository, so it may be dead, and with no GitHub snapshot that is not known.
+    value = f"repo:{ORG}/payments-*{MAIN}"
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value), github=False)
+    assert dead(store) is None
+    # Control: the same value in StringLike, where * is a wildcard in the name, cannot be dead.
+    store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, "StringLike"), github=False)
+    assert dead(store) == []
+
+
 @pytest.mark.parametrize("case", sorted(IN_SEGMENT))
 def test_a_wildcard_in_the_repository_segment_opens_none_with_github_or_without(tmp_path, case):
     edit = subject("payments-deploy", IN_SEGMENT[case], "StringLike")
@@ -240,6 +251,64 @@ def test_a_statement_lists_each_dead_value_also_beside_a_value_that_admits(tmp_p
     # Control: the values that admit alone list nothing, and the edge is the same.
     store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", [PAY + MAIN]))
     assert dead(store) == [] and deploys(store)[("payments-api", "payments-deploy")] == edge and opened(store) == []
+
+
+def test_each_condition_on_sub_of_a_statement_is_checked(tmp_path):
+    # Review of slice 6k. A statement with two conditions on sub, both of which must hold: a dead
+    # value in either is listed, and the statement admits nothing of the repository.
+    st = {"Condition": {"StringEquals": {SUB: [PAY + MAIN]}, "StringLike": {SUB: [f"{PAY_NAME}:*"]}}}
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", st))
+    assert dead(store) == [words(f"{PAY_NAME}:*", "payments-api", PAY_NAME, "name", PAY, "ID", op="StringLike")]
+    assert opened(store) == ["payments-deploy"] and edges_to(store, "payments-deploy") == []
+    st = {"Condition": {"StringEquals": {SUB: [PAY_NAME + MAIN]}, "StringLike": {SUB: [f"{PAY}:*"]}}}
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", st))
+    assert dead(store) == [words(PAY_NAME + MAIN, "payments-api", PAY_NAME, "name", PAY, "ID")]
+    # Control: both conditions in the repository's own form list nothing, and the statement admits main.
+    st = {"Condition": {"StringEquals": {SUB: [PAY + MAIN]}, "StringLike": {SUB: [f"{PAY}:*"]}}}
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", st))
+    assert dead(store) == [] and opened(store) == [] and edges_to(store, "payments-deploy") == ["payments-api"]
+
+
+def test_a_dead_value_beside_a_condition_that_is_not_evaluated_is_listed(tmp_path):
+    # Review of slice 6k. A condition that the trust reader does not evaluate can only narrow what
+    # the statement admits, so a value that admits nothing still admits nothing beside it.
+    owner = "token.actions.githubusercontent.com:repository_owner"
+    st = on_sub(PAY_NAME + MAIN)
+    st["Condition"]["StringEquals"][owner] = ORG
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", st))
+    assert dead(store) == [words(PAY_NAME + MAIN, "payments-api", PAY_NAME, "name", PAY, "ID")]
+    assert opened(store) == ["payments-deploy"] and edges_to(store, "payments-deploy") == []
+    # Control: the repository's own form beside the same condition makes the edge, which names the condition.
+    st = on_sub(PAY + MAIN)
+    st["Condition"]["StringEquals"][owner] = ORG
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", st))
+    assert dead(store) == [] and opened(store) == []
+    edge = deploys(store)[("payments-api", "payments-deploy")]
+    assert f"trust statement 0: condition StringEquals on {owner} not evaluated" in edge["not_evaluated"]
+
+
+def test_a_statement_is_named_by_its_place_in_the_trust_policy(tmp_path):
+    # Review of slice 6k. A statement for another principal before the GitHub one counts: the
+    # finding names the statement as the policy numbers it, as the edge's notes do.
+    ec2 = {"Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", ec2, on_sub(PAY_NAME + MAIN)))
+    assert dead(store) == [words(PAY_NAME + MAIN, "payments-api", PAY_NAME, "name", PAY, "ID", n=1)]
+    # Control: the GitHub statement alone is statement 0.
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", on_sub(PAY_NAME + MAIN)))
+    assert dead(store) == [words(PAY_NAME + MAIN, "payments-api", PAY_NAME, "name", PAY, "ID")]
+
+
+def test_a_value_and_a_sid_are_cut_at_200_characters_then_quoted(tmp_path):
+    # Review of slice 6k. A value of 200 characters is quoted whole; a longer one, and a longer
+    # Sid, show their first 200 characters, in quotes.
+    head = f"{PAY_NAME}:ref:refs/heads/"
+    whole, longer = head + "a" * (200 - len(head)), head + "b" * (250 - len(head))
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", on_sub([whole, longer], Sid="S" * 250)))
+    assert dead(store) == sorted(words(v, "payments-api", PAY_NAME, "name", PAY, "ID", sid="S" * 200)
+                                 for v in (whole, longer[:200]))
+    # Control: a value and a Sid one character shorter are not cut.
+    store, _ = oidc_model(tmp_path, edit_iam=statements("payments-deploy", on_sub(whole[:-1], Sid="S" * 199)))
+    assert dead(store) == [words(whole[:-1], "payments-api", PAY_NAME, "name", PAY, "ID", sid="S" * 199)]
 
 
 # case -> a trust that holds a dead-looking value the check does not read, as slice 4 reads it.

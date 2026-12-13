@@ -7510,6 +7510,12 @@ DK_KEPT = "test_an_open_finding_stays_open_with_a_note_while_its_answer_is_not_k
 DK_HOSTILE = "test_hostile_text_in_a_statement_id_or_a_value_forges_no_line"
 DK_ONE = "test_the_check_is_slice_6es_and_the_entra_side_calls_it"
 DK_DIARY = "test_the_diary_export_holds_one_dead_value_and_its_commands_answer_as_the_diary_says"
+# The review of slice 6k.
+DK_GROUPS = "test_each_condition_on_sub_of_a_statement_is_checked"
+DK_NOTED = "test_a_dead_value_beside_a_condition_that_is_not_evaluated_is_listed"
+DK_PLACE = "test_a_statement_is_named_by_its_place_in_the_trust_policy"
+DK_CUT = "test_a_value_and_a_sid_are_cut_at_200_characters_then_quoted"
+DK_STAR = "test_a_stringequals_value_reads_a_star_as_a_character_so_it_may_be_dead"
 DK_RETURN = '    return dead(entries, repos, accounts, "take the role")\n'
 DK_SKIP = '        if st["groups"] is None:\n            continue\n'
 DK_SID = "        sid = f\" ({quoted(st['sid'])})\" if \"sid\" in st else \"\"\n"
@@ -7532,7 +7538,8 @@ def DKT(name, case=None):
 DK_LISTED = [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), *(DKT(DK_WILD, c) for c in DK_WILD_CASES), DKT(DK_SEVERAL),
              *(DKT(DK_NOT_THIS, c) for c in DK_NOT_CASES), *(DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES), DKT(DK_OWN_CASE),
              DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD), DKT(DK_OLD), DKT(DK_RESOLVE), DKT(DK_KEPT), DKT(DK_HOSTILE),
-             DKT(DK_DIARY), OT(OD_ID_FORM), OT(OD_NAME_FORM)]
+             DKT(DK_DIARY), OT(OD_ID_FORM), OT(OD_NAME_FORM), DKT(DK_GROUPS), DKT(DK_NOTED), DKT(DK_PLACE),
+             DKT(DK_CUT)]
 
 MUTANTS += [
     # oidc.py: what the role side hands the check.
@@ -7617,6 +7624,26 @@ DK_SHARED = {
 }
 assert all(sum(m[0] == n for m in MUTANTS) == 1 for n in DK_SHARED)
 MUTANTS[:] = [(n, f, o, w, t + DK_SHARED.get(n, [])) for n, f, o, w, t in MUTANTS]
+
+# The review of slice 6k: five controls that no test held.
+DK_LOOP = "        for op, values in st[\"groups\"]:\n            entries += [(f\"trust statement {st['statement']}{sid}"
+DK_STATEMENTS = "    for st in trust:\n        if st[\"groups\"] is None:\n            continue\n        # read_trust keeps a Sid only when it is text.\n"
+DK_HEAD = "    k = None if subject.literal else _first_wildcard(subject.value)\n    return subject.value if k is None"
+MUTANTS += [
+    ("only the first condition on sub of a statement is checked", ODM, DK_LOOP,
+     DK_LOOP.replace('in st["groups"]:', 'in st["groups"][:1]:'), [DKT(DK_GROUPS)]),
+    ("a statement with a condition that is not evaluated is not checked", ODM, DK_STATEMENTS,
+     DK_STATEMENTS.replace('if st["groups"] is None:', 'if st["groups"] is None or st["not_evaluated"]:'), [DKT(DK_NOTED)]),
+    ("a statement is numbered among the GitHub statements, not in the policy", ODM, DK_STATEMENTS,
+     DK_STATEMENTS.replace("for st in trust:", "for i, st in enumerate(trust):") + '        st = {**st, "statement": i}\n',
+     [DKT(DK_PLACE)]),
+    ("a role's value is cut at 100 characters", ODM, DK_ENTRY, DK_ENTRY.replace("{quoted(v)}", "{quoted(v, 100)}"),
+     [DKT(DK_CUT)]),
+    ("a statement's Sid is cut at 100 characters", ODM, DK_SID, DK_SID.replace("{quoted(st['sid'])}", "{quoted(st['sid'], 100)}"),
+     [DKT(DK_CUT)]),
+    ("a StringEquals value's * is read as a wildcard", ODM, DK_HEAD,
+     DK_HEAD.replace("k = None if subject.literal else _first_wildcard", "k = _first_wildcard"), [DKT(DK_STAR)]),
+]
 
 MUTANTS += REVIEWER_MUTANTS
 
