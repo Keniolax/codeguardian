@@ -4164,3 +4164,50 @@ Measured on 2026-12-13 at commit `65e4e48` on the `v2/findings-out` branch, in a
   refused only after the file had been made, which left an empty file; the record is now read
   first. With these, `tests/mutants.py` holds 2422 mutants in 4495 pairs (41 mutants and 45
   pairs new), and 1967 tests pass.
+
+A review on 2026-12-13 found five faults in slice 9c and nine controls with no test. It fixed
+the faults and added a test for each control.
+
+- An empty `--push`, as a schedule gives it when the variable that holds the URL is not set,
+  was read as no push: `forward` wrote the lines, sent nothing, said nothing of a push and exited
+  0. It is now refused with status 1 before anything is written.
+- The `not_evaluated` part of `findings --format json` (records held for a detection rule, IAM
+  change records not applied, events whose actor was not resolved) and its list of refused
+  snapshots reached no line. A SIEM that reads only the lines could not see them. A line of type
+  `model` now carries them, and is written when one of them changes. While nothing is held,
+  unapplied or refused, there is no such line, so the commands above print the same counts as
+  before. On a model where AWS and Entra ID never ran and GitHub failed, the first run writes one
+  model line: 7 events with no actor, 4 records held for two rules, and 2 IAM change records
+  waiting for their role.
+- urllib's timeout bounds each read, not the whole answer. A collector that answered one byte
+  each half second kept the push running past `--push-timeout 1`. After 8 seconds it still ran,
+  and a second `forward` on the same file was refused, because the first still held the lock.
+  Each POST now ends within the timeout, its answer included, and the file is let go.
+- A line of the file whose `type` is a list or an object, a line nested too deep for Python's
+  JSON reader, and a push record nested too deep stopped `forward` with a traceback. They are now
+  refused as any line `forward` does not write is.
+- A `--push` host with a label longer than 63 characters, or an empty label, stopped `forward`
+  with a traceback after it had written the lines and printed the notice. Such a URL is now
+  refused before anything is written.
+- The review made twelve small changes of its own to `forward.py`. One made a test fail. Eleven
+  left every test green. Nine of these were controls with no test: a `--push-timeout` with no
+  upper bound; a URL with a space; a line with the schema but no ID; a push record that cannot be
+  written read as success; each batch recorded as the end of the file, so a push that fails after
+  the first batch would lose the rest; a failed source left out of a finding's
+  `sources_not_current`; a negative offset in the push record; the proxy left out of the notice;
+  a finding already resolved on the first run written as `opened`. Ten new tests and new cases
+  in four older tests hold them. Of the other two, one changes only the words of a connect
+  timeout, and one (the file opened without `O_APPEND`) changes nothing while the code writes
+  only after it has read to the end.
+- Inputs the fixtures do not hold: a file that is deleted and made again can get the old file's
+  inode number. On this container's ext4 it did, and `forward --push` then refused the record
+  until it was removed; the guide now says to remove `FILE.pushed` with the file. A `--now`
+  earlier than the last line writes lines dated before it (a source `current` at 10:30 after
+  `stale` at 12:00); the next run at the right time writes the right state again. A hostile
+  `--out` name is escaped in the line on stdout.
+
+- At commit `82c7338` (x86_64, Linux, Python 3.13.18), 1977 tests pass and 1 is skipped (107
+  for v1, 1870 for v2); 10 tests are new. `tests/mutants.py` holds 2443 mutants in 4519
+  mutant-test pairs; 21 mutants and 24 pairs are new, and two mutants were re-anchored.
+- Not measured: a run with a real SIEM agent or collector, a TLS handshake with a live server,
+  and Splunk HEC's limits on a batch and on a line.
