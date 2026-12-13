@@ -19,7 +19,9 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
    own part, which is its source: `aws.state`, `k8s.state`, `ai.inventory`, `github.state`
    and `entra.state`.
 3. Posture, path and detection rules run on the model. A rule opens a finding, and a
-   later snapshot resolves it when the rule no longer matches.
+   later snapshot resolves it when the rule runs and no longer matches. When a posture rule
+   cannot run because a value it tests is not known, its open finding stays open, with a note
+   that names the value.
 4. `findings` prints the findings and the state of each source, as text or as JSON.
 5. `watch` reads events (CloudTrail, Kubernetes audit, Falco) one record at a time and
    joins each one to the model. `incidents`, `plan` and `explain` work on the incidents that
@@ -471,6 +473,10 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.
+- A path finding resolves when a value or an edge on its path can no longer be read. Where a
+  twin rule reads that case (`PATH-AI-002`, `PATH-DEPLOY-002`, `PATH-ENTRA-003`,
+  `PATH-ENTRA-004`), the twin opens. A grant whose policy document the export does not hold
+  removes the edge, and only `POST-IAM-002` on the role names the cause.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
   `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
   answer), and `prune` refuses it in one line.

@@ -1187,7 +1187,8 @@ container (x86_64 Linux, Python 3.12.3), on these recorded fixtures:
   3 `represents`.
 - The export with the two 403s opens no finding, resolves 1, and exits 0. `POST-ENTRA-003`
   resolves, because with the Conditional Access answer not read, multi-factor sign-in is
-  "not evaluated". `POST-ENTRA-005` names both answers that could not be read. The
+  "not evaluated". (The rework below keeps the earlier answer in this case, and since slice 6j
+  a posture finding whose answer is not known stays open.) `POST-ENTRA-005` names both answers that could not be read. The
   `POST-ENTRA-001` of `ci-runner` and `bob`'s path to it stay open, from the membership the
   model last read, each with a note that says so.
 - 924 tests pass (107 for v1, 817 for v2, of which 176 are for this slice). The mutation run
@@ -2025,12 +2026,12 @@ credential starts to work with no change in Entra ID.
   the whole list not known, even beside a credential that is dead, because the list may be
   short. A filter on the attr then marks the row, and `ask` exits 2. An application with no
   credential that the check reads lists none, whatever the model holds.
-- An open finding leaves the open list when the list becomes not known, and `findings` shows
-  it as resolved. Every posture finding does the same when its answer is not read, so
-  "resolved" here does not mean that the credential was fixed. Another finding names the
-  cause: `POST-GH-005` on the repository whose subject form was not read, or `POST-ENTRA-005`
-  for credentials that were not read. The finding opens again when the answer is read and
-  the credential is still dead.
+- When the list becomes not known, an open finding stays open, with a note that
+  `github_trust_dead` is not known (slice 6j, at the end of this diary). Before slice 6j it left
+  the open list, and `findings` showed it as resolved, though the credential was not fixed.
+  Another finding names the cause: `POST-GH-005` on the repository whose subject form was not
+  read, or `POST-ENTRA-005` for credentials that were not read. The note goes when the answer
+  is read and the credential is still dead.
 - A model written before this slice has no such list. It reads as not known until the next
   snapshot writes it.
 
@@ -2247,7 +2248,7 @@ controls with no test, and a figure above that no test checked.
 - With no group list in the IAM export, a user is read against the groups that the model kept.
   Take a user whose group holds a policy that allows every action. If the new export narrows
   that policy, the user's finding resolves, and no finding is open on the user, though the
-  group's own policies were not read. Before this slice, the same export opened `POST-IAM-005`
+  group's own policies were not read. (Since slice 6j that finding stays open, with a note.) Before this slice, the same export opened `POST-IAM-005`
   on the user. A user that the export's user list left out is not read again, so a policy that
   the new export widens opens no finding on that user. The user chose to mark both; the
   part after this one says how.
@@ -2285,6 +2286,9 @@ The user answered that choice on 2026-12-10: mark both.
   its `not_evaluated` holds "IAM groups (GroupDetailList) not in the export: the groups of this
   user were last read at" and the earliest time among its groups. A user in no group that the
   model holds takes no line.
+- Since slice 6j, an open `POST-IAM-004` stays open on a user while either line is there, with a
+  note that `admin_wildcard` is not known, also when the policy as read no longer allows every
+  action.
 - `POST-IAM-006` is open on each such user until the list is read again. Its title speaks of
   policy statements that were not evaluated; here the cause is the list, and the line on the
   user says so.
@@ -3613,3 +3617,77 @@ fixed the control.
   test checks more than before. `tests/mutants.py` holds 2193 mutants in 4005 mutant-test
   pairs; 3 mutants are new. The README and the commands of this diary print what they printed
   before the review.
+
+Slice 6j keeps a posture finding open while its answer is not known. When a value that a posture
+rule tests went from known to not known, the rule gave no finding, and the open finding showed as
+resolved, though nothing was fixed: the check could not run. The user chose on 2026-12-10 that
+such a finding stays open, with a note.
+
+- A posture rule runs on an entity as before. When it gives no finding and one of its findings is
+  open on the entity, the pipeline asks which values the rule tests are not known there. It uses
+  the test `ask` uses to mark a row: the value is not known, or it is a list that may be short
+  and the rule's operator cannot decide it. A value that is known and fails decides the rule, so
+  a guest user who is now disabled resolves `POST-ENTRA-002` though the user's roles are not
+  known.
+- If a value is not known, the finding stays open and takes one note, for example
+  `not evaluated: github_trust_dead not known in the model; the finding is kept open from the
+  last time the rule could be evaluated`. The note holds fixed words and the names of the values,
+  and no text from the estate. The finding keeps the notes of its last match, and its last-seen
+  time stays the time the rule last matched. `ingest` counts it neither opened nor resolved.
+- When the value is read again and the rule matches, the note goes and the last-seen time moves.
+  When the rule runs and does not match, or the entity is gone, the finding resolves and the note
+  goes. A second snapshot with the value still not known adds no second note. A value that is
+  not known never opens a finding that was not open.
+- Twelve posture rules test a value that can be not known: `POST-IAM-001`, `POST-IAM-004`,
+  `POST-DEPLOY-001`, `POST-GH-001`, `POST-GH-003`, `POST-GH-004`, and `POST-ENTRA-001` to
+  `POST-ENTRA-004`, `POST-ENTRA-006` and `POST-ENTRA-007`. A test runs each of them through
+  open, not known and resolved, and a second test fails if a new rule of this kind has no row.
+- A value that a collector keeps from its last read, marked, still matches its rule. That finding
+  stays open as before, and the mark on the entity, not this note, says what was not read.
+- `findings` shows the note as it shows any note. In `findings --format json` it goes under
+  `not_evaluated`.
+- A model written before this slice can hold a finding that resolved this way. It stays resolved
+  until its rule matches again. `findings --history` rebuilds the history from the journal with
+  this slice's code, so for that finding it shows one change, opened, and no resolve.
+- Path findings are not in this slice. A path finding still resolves when a value or an edge on
+  its path can no longer be read. Where a twin rule reads that case, the twin opens. A grant whose
+  policy document the export does not hold removes the edge, and only `POST-IAM-002` on the role
+  names the cause. This is a question for the user.
+
+To see it, ingest slice 6e's export with a dead credential, then a GitHub export that could not
+read the subject settings of `payments-api`, then the GitHub export again:
+
+```
+E=fixtures/entra
+G=fixtures/github
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-dead.json --github $G/export.json
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --github $G/export-oidc-403.json
+.venv/bin/python -m codeguardian findings --db kept.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ingest --db kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:05:00Z \
+  --github $G/export.json
+```
+
+`fixtures/github/export-oidc-403.json` is `export.json` with one change: the OIDC subject
+settings of `payments-api` answer 403. A test holds that.
+
+Measured on 2026-12-13 at commit `d9d3459` on the `v2/unread-stays-open` branch, in a cloud
+container (x86_64 Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are
+from commit `60909a5` on the `v2/owner-roles-unknown` branch, with the same fixtures.
+
+- The first `ingest` opens 17 findings, as before. The second opens 1, `POST-GH-005` on
+  `payments-api`, and resolves none. Before, it resolved `POST-ENTRA-007` on `deploy-bot`.
+  `findings` lists 18 open findings, where it listed 17. `POST-ENTRA-007` keeps its first-seen
+  and last-seen time, 09:55, and has the note above. The third `ingest` opens none and resolves
+  `POST-GH-005`, and the note goes. Before, it reopened `POST-ENTRA-007`.
+- Every other command block of this diary prints what it printed before this slice, and exits
+  with the same status. The blocks that need a real CLI, `watch --follow`, `bench`, the wheel and
+  the mutation run were left out of this comparison.
+- 1823 tests pass and 1 is skipped (107 for v1, 1716 for v2). 29 test cases are new, in 17 tests.
+  `tests/mutants.py` holds 2224 mutants in 4086 mutant-test pairs; 31 mutants are new. Before:
+  1794 tests, 2193 mutants, 4005 pairs.
+- Five older tests showed the finding resolved, and now show it kept: slice 6e's test of a
+  credential whose answer goes not known, three cases of slice 5's test of an answer that could
+  not be read, and three tests of slice 8a on an IAM export without its group list or without
+  both lists.

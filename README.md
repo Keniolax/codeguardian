@@ -27,7 +27,8 @@ which exports have also run on a real account.
   role the pod takes, to a sensitive bucket that the role can read.
 - `findings` prints the findings and the state of each source, as text or as JSON. A source that
   never ran, failed or is stale says so on its own line, and a fact that could not be read is
-  marked "not evaluated". Missing knowledge never reads as safe.
+  marked "not evaluated". A posture finding whose answer can no longer be read stays open, with
+  a note. Missing knowledge never reads as safe.
 - `watch` reads CloudTrail, Kubernetes audit and Falco records and joins each one to the model.
   Detections open incidents. `plan` prints a dry-run response for a person to review, and
   nothing runs it.

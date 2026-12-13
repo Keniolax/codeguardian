@@ -59,6 +59,8 @@ the model records it. It is on `main` since 2026-12-12.
   or skipped.
 - A snapshot of another estate replaced the model, and its findings showed as resolved. It is
   now refused.
+- A posture finding whose answer could no longer be read showed as resolved. It now stays open,
+  with a note that names the value that is not known.
 - A verb that only reads created the database it was given, and a link at `--db` was followed.
   Neither happens now.
 - `explain` sent an incident's data to the Claude API by default, with no notice. Raw `kubectl`
