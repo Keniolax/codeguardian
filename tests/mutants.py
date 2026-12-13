@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs or dead-trust files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust or unread-group files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs and dead-trust files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust and unread-group files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -4315,8 +4315,8 @@ MUTANTS += [
      "        return isinstance(marks, list) and DEEPER in marks\n", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("an empty list with the unjoined mark read as known", SCHEMA, C_SHORT,
      "        short = isinstance(why, list) and DEEPER in why\n", [ET(C_EMPTY)]),
-    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
-     "SHORT_MARKS = (DEEPER, NOT_LISTED)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
+    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)",
+     "SHORT_MARKS = (DEEPER, NOT_LISTED, UNREAD_GROUP)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
     ("the unjoined mark in other words", SCHEMA, 'UNJOINED = "unjoined service principal"', 'UNJOINED = "unjoined"',
      [ET(C_FIXTURE)]),
     ("a path rule reads the unjoined mark", V2 + "rules/paths.toml", C_PATH_HOP,
@@ -4511,8 +4511,8 @@ MUTANTS += [
      [ET(L_INSIDE)]),
     ("the not-listed mark given to every principal", ENC, L_OWN, "        why = {NOT_LISTED} if unlisted else set()\n",
      [ET(L_CARRIED), ET(L_NO_MARK, "another-scope")]),
-    ("the not-listed mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
-     "SHORT_MARKS = (DEEPER, UNJOINED)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
+    ("the not-listed mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)",
+     "SHORT_MARKS = (DEEPER, UNJOINED, UNREAD_GROUP)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
     ("the not-listed mark in other words", SCHEMA, 'NOT_LISTED = "role definition not listed"',
      'NOT_LISTED = "role definition not in the snapshot"', [ET(R_TABLES)]),
     ("an assignment not listed leaves a second note, in other words, on the principal", ENC, L_UNLISTED,
@@ -7645,6 +7645,73 @@ MUTANTS += [
      DK_HEAD.replace("k = None if subject.literal else _first_wildcard", "k = _first_wildcard"), [DKT(DK_STAR)]),
 ]
 
+# Slice 6l: while a role-holding group's members are not known and the model holds none of them,
+# every other principal names the mark, and each application through its service principals.
+UG = "tests/test_v2_unread_group.py"
+UG_FIXTURE = "test_the_fixture_is_the_slice_5_export_with_two_changes"
+UG_EVERY = "test_every_principal_but_the_group_names_the_mark_while_its_members_are_not_known"
+UG_KEPT = "test_a_member_kept_from_an_earlier_read_marks_no_one_else"
+UG_CRIT = "test_only_a_group_that_holds_a_role_or_whose_own_list_may_not_be_whole_marks"
+UG_SELF = "test_the_group_itself_is_not_marked_and_two_such_groups_mark_each_other"
+UG_APPS = "test_an_application_takes_the_mark_from_its_service_principals_only"
+UG_003 = "test_path_entra_003_opens_on_each_deploy_path_to_an_application_that_holds_no_role"
+UG_004 = "test_path_entra_004_opens_from_an_owner_to_what_it_owns_that_holds_no_role"
+UG_ASK = "test_ask_marks_each_empty_list_and_a_list_that_names_a_role_is_known_to_nonempty"
+UG_TENANT = "test_the_tenant_names_the_group_and_post_entra_005_carries_the_line"
+UG_HOSTILE = "test_a_hostile_group_name_cannot_forge_a_line_or_cut_the_words_of_the_tenant_line"
+UG_GOES = "test_the_mark_goes_when_a_later_snapshot_reads_the_members_and_an_older_one_changes_nothing"
+UG_KEPT_OPEN = "test_an_open_posture_finding_stays_open_while_the_mark_leaves_its_answer_not_known"
+UG_MARKING = ("holds-a-privileged-role", "own-list-past-five-levels", "holds-a-role-whose-definition-is-not-listed")
+UG_WRITE = '            attrs[eid]["roles_unread"] = sorted({*attrs[eid]["roles_unread"], UNREAD_GROUP})\n'
+UG_WHO = '        if kinds[eid.split(":", 2)[2]] != "entra_application" and any(g != eid for g in unread_groups):\n'
+UG_WHICH = ('    unread_groups = [gid for gid, _ in groups if gid in kept and gid not in with_member\n'
+            '                     and (attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])]\n')
+UG_WITH = '    with_member = {g for eid in attrs for g in parents.get(eid, ())}\n'
+UG_LINE = '        tenant_notes.append(f"group {names[gid]}: its members could not be read and the model holds none from an"\n'
+UG_SHORT = "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)\n"
+UG_FX = "fixtures/entra/export-unread-group.json"
+
+
+def UGT(name, case=None):
+    return f"{UG}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("no principal names the unread-group mark", ENC, UG_WRITE, "            pass\n",
+     [UGT(UG_EVERY), UGT(UG_KEPT, "the-only-member-kept-is-gone"), UGT(UG_KEPT, "a-first-read-before"),
+      *(UGT(UG_CRIT, c) for c in UG_MARKING), UGT(UG_SELF), UGT(UG_APPS), UGT(UG_003), UGT(UG_004), UGT(UG_ASK),
+      UGT(UG_GOES), UGT(UG_KEPT_OPEN), ET(R_GROUP_NOTE), ET(V_APPS_NOTE), ET(S_NEST, "own-roles-not-known"),
+      ET(S_KEPT_GROUP)]),
+    ("a member kept from an earlier read does not stop the mark", ENC, UG_WHICH,
+     UG_WHICH.replace(" and gid not in with_member", ""), [UGT(UG_KEPT, "a-member-kept"), UGT(UG_TENANT), UGT(UG_GOES)]),
+    ("a kept member the snapshot no longer holds stops the mark", ENC, UG_WITH,
+     "    with_member = {g for gs in parents.values() for g in gs}\n", [UGT(UG_KEPT, "the-only-member-kept-is-gone")]),
+    ("a group's own marks do not make it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'attrs[gid]["privileged_roles"]'),
+     [UGT(UG_CRIT, "own-list-past-five-levels"), UGT(UG_CRIT, "holds-a-role-whose-definition-is-not-listed")]),
+    ("a group's privileged roles do not make it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'attrs[gid]["roles_unread"]'),
+     [UGT(UG_EVERY), UGT(UG_CRIT, "holds-a-privileged-role"), UGT(UG_SELF), UGT(UG_003)]),
+    ("a group that holds no role and has no mark marks everyone", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'True'),
+     [UGT(UG_CRIT, "holds-no-role"), UGT(UG_CRIT, "holds-a-role-at-another-scope")]),
+    ("a group whose members were read marks everyone", ENC, UG_WHICH, UG_WHICH.replace("if gid in kept and ", "if "),
+     [UGT(UG_CRIT, "holds-a-role-and-its-members-were-read")]),
+    ("the group marks itself", ENC, UG_WHO, UG_WHO.replace("any(g != eid for g in unread_groups)", "unread_groups"),
+     [UGT(UG_EVERY), UGT(UG_SELF)]),
+    ("an application is marked whatever its service principals", ENC, UG_WHO,
+     UG_WHO.replace('kinds[eid.split(":", 2)[2]] != "entra_application" and ', ""), [UGT(UG_APPS)]),
+    ("the unread-group mark is not one that may leave a list short", SCHEMA, UG_SHORT,
+     "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)\n",
+     [UGT(UG_ASK), UGT(UG_KEPT_OPEN), ET(R_GROUP_NOTE), ET(S_NEST, "own-roles-not-known")]),
+    ("the tenant does not name the group", ENC, UG_LINE, "        (f\"group {names[gid]}: its members could not be read and the model holds none from an\"\n",
+     [UGT(UG_TENANT), UGT(UG_HOSTILE), *(UGT(UG_CRIT, c) for c in UG_MARKING)]),
+    ("the tenant names the group by its raw name", ENC, UG_LINE, UG_LINE.replace("{names[gid]}", "{attrs[gid]['name']}"),
+     [UGT(UG_TENANT), UGT(UG_HOSTILE)]),
+    ("the fixture's members answer another error", UG_FX, '"Code": "Authorization_RequestDenied"',
+     '"Code": "Request_ResourceNotFound"', [UGT(UG_FIXTURE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7662,7 +7729,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs and dead-trust test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust and unread-group test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -7672,7 +7739,7 @@ def chain_tests():
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
-                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True)):
+                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -7698,9 +7765,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -7733,7 +7800,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs and dead-trust tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust and unread-group tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

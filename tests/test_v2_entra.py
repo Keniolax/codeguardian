@@ -28,7 +28,8 @@ from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
 from codeguardian.v2.ask import sources as ask_sources
 from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, NOT_LISTED, ROLES_ATTRS,
-                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources, not_known)
+                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, UNREAD_GROUP, FixedClock, edge_sources,
+                                    not_known)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, GITHUB, NOW, SNAPSHOT_AT, decisions
@@ -1634,10 +1635,11 @@ def marked(store, query):
 def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_and_exits_2(tmp_path, capsys):
     # The first case of the entry of 2026-12-05: the 403 export alone. The members of tier0-admins,
     # which holds a privileged role, could not be read, so ci-runner, a member the model has never
-    # read, lists as holding none.
+    # read, holds none that was read. Since slice 6l every other principal names the group's mark,
+    # so each empty list is marked too.
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA_403, SNAPSHOT_AT)), SP_EMPTY)
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
-    assert rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert lines == [TIER0_NOTE, ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")] and code == 2
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     # Control: the same query on the full export alone gives no note and exits 0.
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), name="full"), SP_EMPTY)
     assert lines == [] and code == 0 and rows == [ask_row(HELPDESK_SP)]
@@ -1853,7 +1855,8 @@ def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_
     data = json.loads(ENTRA_403.read_text())
     group(data, "tier0-admins")["group"]["displayName"] = name
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
-    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert code == 2 and lines[1:] == [ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")]
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     head = "note: the members of the group "
     tail = (f" ({G('c1')}) could not be read in the last snapshot, and it holds {PAA}, so the answer may leave out who"
             " holds them through it")
@@ -1974,12 +1977,13 @@ def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_que
     # The 403 export alone, with an application for ci-runner. ci-runner may hold its role
     # through tier0-admins, whose members could not be read, so its application may too: a
     # query for applications that hold no privileged role names the group and exits 2, as the
-    # same query for service principals does.
+    # same query for service principals does. Since slice 6l the application takes the group's
+    # mark from its service principal, so its row is marked too.
     data = json.loads(ENTRA_403.read_text())
     _ci_runner_app(data)
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), APP_EMPTY)
-    assert rows == [ask_row(f"entra:entra_application:{G('d4')}")]
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    assert rows == [ask_row(f"entra:entra_application:{G('d4')}", "privileged_roles")]
+    assert lines == [TIER0_NOTE, ASK_COUNTS, held_line(1, "entra_application", "privileged_roles")] and code == 2
     # Control: the full export with the same application, read whole: no note, exit 0, and the
     # application holds ci-runner's role, so no application holds none.
     data = fx()
@@ -2449,14 +2453,18 @@ def _nest_holds(data):
 # case -> (the export, the note lines before ASK_COUNTS, the rows, the line on marked rows or None)
 NEST_CASES = {
     # A chain of seven groups: nest-1's own list is empty past five levels, so not known, and its
-    # members are a 403, so ci-runner, which the model has never read as its member, lists as
-    # holding none.
-    "own-roles-not-known": (_nest_unread(7), [NEST1_NOTE], [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+    # members are a 403, so ci-runner, which the model has never read as its member, holds none
+    # that was read. Since slice 6l every other principal names the group's mark, so each empty
+    # list is marked.
+    "own-roles-not-known": (_nest_unread(7), [NEST1_NOTE],
+                            [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")],
+                            held_line(2, "service_principal", "privileged_roles")),
     # nest-1 names a role past five levels: its list may be short, and the note names the role it
     # is known to hold, as the rework built it.
     "own-roles-may-be-short": (_nest_holds, [NEST1_NOTE.split(", and whether")[0] + f", and it holds {AA}, so the"
                                              " answer may leave out who holds them through it"],
-                               [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+                               [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")],
+                               held_line(2, "service_principal", "privileged_roles")),
     # Controls: nest-1's members read; and all-staff, whose members could not be read and whose
     # list was read whole and is empty.
     "members-read": (lambda d: _chain(d, 7), [], [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP)],
@@ -2492,10 +2500,14 @@ def test_a_group_whose_roles_rest_on_a_kept_membership_is_named_as_not_known(tmp
     db = entra_db(tmp_path, (data, SNAPSHOT_AT), (later, LATER))
     code, lines, _ = ask_entra(tmp_path, capsys, db, {"find": "entra_group"})
     assert lines == [TIER0_NOTE, NEST1_NOTE, ASK_COUNTS] and code == 2
-    # Control: a first read with the same 403s keeps nothing, so nest-1's own list (empty) is whole.
-    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (later, SNAPSHOT_AT), name="first"),
-                               {"find": "entra_group"})
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    assert Store(db).entity(NEST1)["attrs"]["roles_unread"] == [KEPT_MEMBERSHIP]
+    # Control: a first read with the same 403s keeps nothing, so nest-1's own list (empty) rests
+    # on no kept membership. Since slice 6l the model holding none of tier0-admins' members marks
+    # it as every other principal is marked, so ask names nest-1 for that mark.
+    first = entra_db(tmp_path, (later, SNAPSHOT_AT), name="first")
+    code, lines, _ = ask_entra(tmp_path, capsys, first, {"find": "entra_group"})
+    assert lines == [TIER0_NOTE, NEST1_NOTE, ASK_COUNTS] and code == 2
+    assert Store(first).entity(NEST1)["attrs"]["roles_unread"] == [UNREAD_GROUP]
 
 
 @pytest.mark.parametrize("name", [HOSTILE, "\x9b" * 2000, "x" * 2000], ids=["hostile", "escapes", "long"])
@@ -2505,7 +2517,8 @@ def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_
     _nest_unread(7)(data)
     group(data, "nest-1")["group"]["displayName"] = name
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
-    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert code == 2 and lines[1:] == [ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")]
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     head = "note: the members of the group "
     tail = (f" ({G('c10')}) could not be read in the last snapshot, and whether it holds a privileged role is not"
             " known, so the answer may leave out who holds a role through it")

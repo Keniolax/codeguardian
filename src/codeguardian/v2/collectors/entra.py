@@ -56,7 +56,11 @@ Since slice 6d one that holds none names it too, beside the None, so the mark sa
 A role assignment at the tenant scope that names a role definition the snapshot does not
 list is noted on the tenant, and since slice 6c the principal names "role definition not
 listed" in roles_unread, as does each principal that holds roles through it: it holds a role
-the list cannot name.
+the list cannot name. Since slice 6l, while a group that holds a privileged role, or whose own
+list may not be whole, could not have its members read and the model holds none of them from an
+earlier read, every other user, group and service principal names "unread role-holding group"
+in roles_unread, and so every application through its service principals: any of them may be a
+member. The tenant names the group.
 
 When multi-factor sign-in is "not evaluated" only because security defaults or the
 Conditional Access policies answered an error, and the tenant in the model holds "not
@@ -77,7 +81,7 @@ import json
 import re
 
 from .. import federation
-from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, entity_id, seconds_between, ts
+from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, UNREAD_GROUP, entity_id, seconds_between, ts
 from . import Delta, need, read_json
 from .github import _shown
 
@@ -593,6 +597,22 @@ def apply(store, data, at):
             why.add(DEEPER)
         attrs[eid]["privileged_roles"] = sorted(held)
         attrs[eid]["roles_unread"] = sorted(why)
+    # A group whose members could not be read in this snapshot, of whose members the model holds
+    # none from an earlier read, and that holds a privileged role or whose own list may not be
+    # whole (a mark, as slice 5c reads a service principal it cannot join): who is in it is not
+    # known, so any principal may hold what it holds (slice 6l). Each user, group and service
+    # principal but the group itself names UNREAD_GROUP, read before any such mark is written, and
+    # each application takes it from its service principals below. The tenant names the group.
+    with_member = {g for eid in attrs for g in parents.get(eid, ())}
+    unread_groups = [gid for gid, _ in groups if gid in kept and gid not in with_member
+                     and (attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])]
+    for gid in unread_groups:
+        tenant_notes.append(f"group {names[gid]}: its members could not be read and the model holds none from an"
+                            f" earlier read, so every other user, group and service principal names \"{UNREAD_GROUP}\""
+                            " in roles_unread: any of them may hold its roles")
+    for eid in attrs:
+        if kinds[eid.split(":", 2)[2]] != "entra_application" and any(g != eid for g in unread_groups):
+            attrs[eid]["roles_unread"] = sorted({*attrs[eid]["roles_unread"], UNREAD_GROUP})
     for aid, _ in apps:
         app = attrs[aid]["app_id"]
         attrs[aid]["privileged_roles"] = sorted({r for sid, _ in sps if app and attrs[sid]["app_id"] == app

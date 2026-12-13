@@ -343,20 +343,27 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # passed, names a role definition the snapshot does not list, so the principal holds a role the
 # list cannot name; the roles it does name were read in this snapshot. Since slice 6f such a
 # principal also says why in its not_evaluated, as for a kept membership; an application, which
-# takes the mark from its service principals, does not. SHORT_MARKS are
+# takes the mark from its service principals, does not. UNREAD_GROUP (slice 6l): a group that
+# holds a privileged role, or whose own list may not be whole, could not have its members read in
+# this snapshot, and the model holds none of them from an earlier read, so any principal may be
+# one; every user, group and service principal but that group names it, and each application
+# takes it from its service principals; the roles the list names were read in this snapshot, and
+# no principal gets a not_evaluated line for it (the tenant's names the group). SHORT_MARKS are
 # read alike. An entity with no roles_unread list (written before the rework) may hold kept
 # memberships, so its list is not known.
 KEPT_MEMBERSHIP = "kept membership"
 DEEPER = "deeper than 5 levels"
 UNJOINED = "unjoined service principal"
 NOT_LISTED = "role definition not listed"
-SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)
+UNREAD_GROUP = "unread role-holding group"
+SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)
 ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
 
 # A list read in this snapshot that may be short (slice 5b): it holds at least what it names,
 # and maybe more that was not read. A principal's privileged_roles that names a role and has a
-# mark of SHORT_MARKS (past five levels, since slice 5c an unjoined service principal, or since
-# slice 6c a role definition not listed) and no
+# mark of SHORT_MARKS (past five levels, since slice 5c an unjoined service principal, since
+# slice 6c a role definition not listed, or since slice 6l a role-holding group whose members
+# are not known) and no
 # KEPT_MEMBERSHIP, and an application's long_lived_secrets that names a secret while the end date
 # of another could not be read (secrets_unread; an application with no secrets_unread, written
 # before slice 5b, counts as True). An empty one is not known whatever the filter (not_known).
