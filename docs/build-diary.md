@@ -3732,3 +3732,7 @@ close. It added tests for the controls and named the case. It changed no code.
   CloudTrail record that detaches the admin policy while another document is not in the model
   keeps the finding open with the note. The same record twice and an older attach sent late
   change nothing, and a record that detaches the other policy resolves it.
+- At commit `2a91ec5` (x86_64, Linux, Python 3.13.18), 1827 tests pass and 1 is skipped (107
+  for v1, 1720 for v2); 4 test cases are new, in 2 tests. `tests/mutants.py` holds 2230 mutants
+  in 4092 mutant-test pairs; 6 mutants are new. The review changed no code, so the README and
+  the commands of this diary print what they printed before it.
