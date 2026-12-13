@@ -198,14 +198,20 @@ def _error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def encode(msg):
-    """One message as one line of ASCII: every character outside ASCII, and <, > and &, as a
-    JSON escape, as machine.dumps writes them; no NaN or Infinity, which JSON does not have."""
+def _json(msg):
+    """One reply as JSON, or an error for its ID when it holds NaN or Infinity, which JSON does not
+    have."""
     try:
-        text = json.dumps(msg, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        return json.dumps(msg, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     except ValueError:
-        text = json.dumps(_error(msg.get("id"), INTERNAL_ERROR, "the result holds a number JSON cannot write"),
-                          sort_keys=True, ensure_ascii=True)
+        return json.dumps(_error(msg.get("id"), INTERNAL_ERROR, "the result holds a number JSON cannot write"),
+                          sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+
+def encode(msg):
+    """One message, or the replies to a batch, as one line of ASCII: every character outside
+    ASCII, and <, > and &, as a JSON escape, as machine.dumps writes them."""
+    text = "[" + ",".join(_json(m) for m in msg) + "]" if isinstance(msg, list) else _json(msg)
     text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return text.encode("ascii") + b"\n"
 
@@ -222,8 +228,8 @@ class Server:
     # --- the protocol ------------------------------------------------------------------------
 
     def serve(self, reader, writer):
-        """Answer each line of reader on writer until the input ends. Nothing else is written to
-        writer: what the tools print is caught."""
+        """Answer each line of reader on writer until the input ends or the client closes its end.
+        Nothing else is written to writer: what the tools print is caught."""
         try:
             while True:
                 line = reader.readline(MAX_REQUEST + 2)
@@ -247,7 +253,7 @@ class Server:
                 if reply is not None:
                     writer.write(encode(reply))
                     writer.flush()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, BrokenPipeError):  # interrupted, or the client stopped reading
             return 0
 
     def receive(self, body):

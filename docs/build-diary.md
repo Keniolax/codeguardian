@@ -4043,7 +4043,10 @@ Measured on 2026-12-13 at commit `6507b0f` on the `v2/mcp-server` branch, in a c
 (x86_64 Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are from commit
 `9718dc4` on the `v2/unread-role-group-mark` branch.
 
-- 1942 tests pass and 1 is skipped (107 for v1, 1835 for v2). 47 test cases are new, in 21
-  tests in `tests/test_v2_mcp.py`. `tests/mutants.py` holds 2364 mutants in 4431 mutant-test
-  pairs; 77 mutants and 106 pairs are new. Before: 1895 tests, 2287 mutants, 4325 pairs.
+- 1943 tests pass and 1 is skipped (107 for v1, 1836 for v2). 48 test cases are new, in 22
+  tests in `tests/test_v2_mcp.py`. `tests/mutants.py` holds 2366 mutants in 4433 mutant-test
+  pairs; 79 mutants and 108 pairs are new. Before: 1895 tests, 2287 mutants, 4325 pairs. These
+  counts include one test and two mutants added after `6507b0f`: a client that closes its end of
+  the pipe ends the server with status 0, not a traceback, and in a batch a reply that JSON
+  cannot write becomes an error for its own ID while the other replies stand.
 - The server was run with recorded requests only. No real MCP client has run against it.

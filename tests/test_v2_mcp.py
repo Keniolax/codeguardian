@@ -568,3 +568,29 @@ def test_a_result_that_json_cannot_write_is_an_internal_error(tmp_path, capsys, 
                                                               "message": "the result holds a number JSON cannot write"}}
     # Control: the next request is answered.
     assert replies[2]["result"] == {}
+    # In a batch, the reply that JSON cannot write is the error, and the others stand.
+    replies, data = session(db, now, raw=(json.dumps([
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_findings"}},
+        {"jsonrpc": "2.0", "id": 4, "method": "ping"}]).encode(),))
+    _clean(data)
+    assert b"NaN" not in data
+    assert replies[1] == [{"jsonrpc": "2.0", "id": 3, "error": {"code": mcp.INTERNAL_ERROR, "message":
+                                                               "the result holds a number JSON cannot write"}},
+                          {"jsonrpc": "2.0", "id": 4, "result": {}}]
+
+
+class _Closed(io.BytesIO):
+    def write(self, data):
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+def test_a_client_that_closes_its_end_ends_the_server_with_status_0(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+    store = mcp.open_model(db)
+    try:
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode() + b"\n"
+        assert mcp.Server(store, now, None, str(db)).serve(io.BytesIO(request * 3), _Closed()) == 0
+        # Control: an input with no request writes nothing, and ends the same way.
+        assert mcp.Server(store, now, None, str(db)).serve(io.BytesIO(b""), _Closed()) == 0
+    finally:
+        store.close()

@@ -7774,6 +7774,7 @@ MC_SWAP = "test_a_file_swapped_for_another_while_it_is_opened_is_refused"
 MC_ONE_READ = "test_each_call_reads_one_state_of_the_model_and_rechecks_its_version"
 MC_FAILS = "test_a_tool_that_fails_is_no_answer_and_the_next_request_is_answered"
 MC_NAN = "test_a_result_that_json_cannot_write_is_an_internal_error"
+MC_CLOSED = "test_a_client_that_closes_its_end_ends_the_server_with_status_0"
 MC_REACH_CASES = ("allowed", "denied", "pod-not-in-model", "not-a-pod-reference")
 MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran")
 MC_FLAGS = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK"
@@ -7917,6 +7918,11 @@ MUTANTS += [
      "sort_keys=True, ensure_ascii=False, allow_nan=False", [MCT(MC_HOSTILE)]),
     ("a message holds <, > and &", MCS, MC_ESCAPE, "", [MCT(MC_HOSTILE)]),
     ("a value JSON cannot write is written", MCS, "allow_nan=False", "allow_nan=True", [MCT(MC_NAN)]),
+    ("a batch's reply that JSON cannot write stops the server", MCS,
+     '    text = "[" + ",".join(_json(m) for m in msg) + "]" if isinstance(msg, list) else _json(msg)\n',
+     "    text = _json(msg)\n", [MCT(MC_NAN)]),
+    ("a client that closes its end ends the server with a traceback", MCS,
+     "        except (KeyboardInterrupt, BrokenPipeError):", "        except KeyboardInterrupt:", [MCT(MC_CLOSED)]),
     ("a tool that fails stops the server", MCS, "        except (Exception, SystemExit) as exc:  # no answer",
      "        except SystemExit as exc:  # no answer", [MCT(MC_FAILS)]),
     ("a failed tool's error is not escaped", MCS, 'err.write(f"no answer: {term(type(exc).__name__)}: {term(exc)}\\n")',
