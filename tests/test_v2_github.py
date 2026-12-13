@@ -257,7 +257,10 @@ def _gone(data, part):
 
 KEPT = {  # part -> what the model holds from the first snapshot and keeps while the part is not read
     "deploy_keys": lambda store: WRITE_KEY in opened(store, "POST-GH-002"),
-    "workflow_permissions": lambda store: WEB in opened(store, "POST-GH-004") and WEB in opened(store, "POST-GH-003"),
+    # The values themselves: since slice 6j a value not known also keeps the two findings open, with a note.
+    "workflow_permissions": lambda store: WEB in opened(store, "POST-GH-004") and WEB in opened(store, "POST-GH-003")
+    and (store.entity(WEB)["attrs"]["default_workflow_permissions"],
+         store.entity(WEB)["attrs"]["actions_can_approve_pull_requests"]) == ("write", True),
     "rulesets": lambda store: store.entity(f"github:ruleset:{ORG}/web-frontend/102") is not None,
     "secrets": lambda store: store.entity(f"github:actions_secret:{ORG}/web-frontend/NPM_TOKEN") is not None,
     "workflows": lambda store: store.entity(f"github:workflow:{ORG}/web-frontend/.github/workflows/build.yml") is not None,

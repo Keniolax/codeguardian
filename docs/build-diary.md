@@ -3691,3 +3691,7 @@ from commit `60909a5` on the `v2/owner-roles-unknown` branch, with the same fixt
   credential whose answer goes not known, three cases of slice 5's test of an answer that could
   not be read, and three tests of slice 8a on an IAM export without its group list or without
   both lists.
+- One test of slice 3b checked that the model keeps the workflow permissions it last read only
+  through their two findings being open. With this slice, an answer forgotten keeps them open
+  too, with the note, so the mutant that forgets it was not caught in CI at `804d6a0`. The test
+  now reads the kept values as well.
