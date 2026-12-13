@@ -197,9 +197,14 @@ def test_the_guide_lists_every_rule_with_its_kind_severity_and_title():
     # The README and the changelog count the rules of each kind.
     kinds = {k: sum(r[1] == k for r in loaded) for k in ("posture", "path", "detection")}
     counted = f"{kinds['posture']} posture, {kinds['path']} path and {kinds['detection']} detection"
+    # Each count is read whole, so "140 rules" does not hold "40 rules" (the review of slice 6i).
+    total, each = (re.compile(rf"(?<![0-9]){re.escape(s)}") for s in (f"{len(loaded)} rules", counted))
     for name in ("README.md", "CHANGELOG.md"):
         text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
-        assert f"{len(loaded)} rules" in text and counted in text, name
+        assert total.search(text) and each.search(text), name
+    # Control: a digit before either count is a different count.
+    assert not total.search(f"1{len(loaded)} rules") and not each.search(f"1{counted}")
+    assert total.search(f"- {len(loaded)} rules") and each.search(f": {counted}")
 
 
 def test_the_guide_gives_each_source_its_estate_and_default_refresh_period():

@@ -7337,6 +7337,12 @@ MUTANTS += [
     ("the service principal's words keyed on privileged_roles, which PATH-ENTRA-001's hop tests", SCHEMA, I_SP_NOTE,
      I_SP_NOTE.replace('"roles_unread"):', '"privileged_roles"):'), [ET(I_SAME), ET(I_SP, "role-definition-not-listed")]),
     ("the guide leaves out PATH-ENTRA-004", GUIDE, I_ROW, "", [DT(DOC_RULES)]),
+    # The review of slice 6i: a count with a digit before it held the right count as a substring.
+    ("the README counts 140 rules", "README.md", "- 40 rules in TOML", "- 140 rules in TOML", [DT(DOC_RULES)]),
+    ("the changelog counts 140 rules", "CHANGELOG.md", "- 40 rules: 22 posture", "- 140 rules: 22 posture",
+     [DT(DOC_RULES)]),
+    ("the README counts 122 posture rules", "README.md", "22 posture, 12 path and 6 detection rules",
+     "122 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
