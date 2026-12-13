@@ -4084,3 +4084,76 @@ both faults and added a test for each control.
   for v1, 1845 for v2); 9 test cases are new. `tests/mutants.py` holds 2381 mutants in 4450
   mutant-test pairs; 15 mutants are new. The review changed what the server does in two cases
   only, so the commands above print what they printed before it.
+
+Slice 9c sends what the tool finds to a SIEM. `codeguardian forward --db FILE --out FILE`
+appends lines to an NDJSON file, one JSON object to a line, that a SIEM's agent can read as it
+grows. With `--push URL` it also sends the same lines to an HTTP collector, such as Splunk's
+HTTP Event Collector. It opens the model read-only, as the MCP server does.
+
+- A finding gets a line when it opens, when it resolves, and when a field other than
+  `last_seen` changes. A source gets a line when its state, its error or the list of what it
+  could not read changes, so a SIEM can alert when the tool stops looking at a source. The first
+  run writes a line for every finding and every source. A run with no change writes none.
+- Each line holds a finding or a source as `findings --format json` gives it, with `type`,
+  `change` (`opened`, `changed`, `resolved`, or `state` for a source), `time`, `previous`,
+  `fields_changed`, and on a finding whether every source was current. The operator guide names
+  every field.
+- `forward` reads from the file what it last wrote for each finding and source. A run that
+  stopped between two lines is finished by the next one. Each line is written with one call at
+  the end of the file, so it is whole or absent, and a call that wrote only part of a line is
+  taken back. The file is mode 0600 and locked while `forward` writes it. A link, a path that is
+  not a file, a file whose last line has no newline, and a file that holds a line `forward` does
+  not write are refused and left as they are.
+- Every character outside ASCII, and `<`, `>` and `&`, is written as a JSON escape, so a name
+  from the estate cannot end a line or add a field.
+- The push reads its token from `CODEGUARDIAN_PUSH_TOKEN` only. The URL must be `https`, or
+  `http` to this machine, with no user name or password in it. TLS is checked, and no redirect is
+  followed, so the token cannot go on to another host. Before the first POST, `forward` says on
+  stderr how many lines and bytes leave the machine and to which host and port. It writes the
+  lines to the file first, then sends the ones the collector has not taken, in POSTs of up to
+  500,000 bytes of whole lines, and records in `FILE.pushed` where the collector's copy ends. A
+  push that fails exits 3; the next run sends those lines again.
+
+```
+.venv/bin/python -m codeguardian ingest --db siem.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/chain/aws/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --k8s fixtures/chain/k8s/state.json --ai fixtures/chain/ai/inventory.json
+.venv/bin/python -m codeguardian forward --db siem.db --now 2026-11-14T10:30:00Z --out siem.ndjson
+.venv/bin/python -m codeguardian forward --db siem.db --now 2026-11-14T10:30:00Z --out siem.ndjson
+.venv/bin/python -m codeguardian forward --db siem.db --now 2026-11-14T12:00:00Z --out siem.ndjson
+```
+
+The first `forward` writes 9 lines: the 5 sources (GitHub and Entra ID `never_run`) and the 4
+findings `ingest` opened. The second writes none. The third writes 1: at 12:00 the Kubernetes
+snapshot of 09:55 is past its refresh period of one hour, so `k8s.state` is `stale`. Each
+command exits 0. The file is mode 0600 and holds 5,864 bytes; its longest line is 916 bytes.
+
+Choices that the review should judge:
+
+- `forward` is a verb of `codeguardian`, not a module of its own as the MCP server is, because
+  a schedule runs it after `ingest`. It is not in the list of verbs that open the model through
+  the store: it opens it as the MCP server does.
+- What the file last says is the state: there is no state in the model. A finding that is no
+  longer in the model, as when `forward` is pointed at a new database, gets no line.
+- A line of a finding holds the finding of `findings --format json` with its `marks` object of
+  four lists; nothing else is nested. A source's `conflicts` is a list of objects, as in that
+  document.
+- `--push` sends the lines the collector has not taken, not only the lines of this run, so a
+  push that failed loses no line at the collector either. A batch the collector took but whose
+  answer was lost is sent again.
+- The token goes after `Bearer`, or after `Splunk` with `--push-auth splunk`. A missing token,
+  or one with a space or a character that is not printable ASCII, is refused before anything is
+  written.
+- A proxy that the environment sets is used, and named in the notice, as `explain` does.
+
+Measured on 2026-12-13 at commit `65e4e48` on the `v2/findings-out` branch, in a cloud container
+(x86_64 Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are from commit
+`02b6497` on the `v2/mcp-server` branch.
+
+- 1967 tests pass and 1 is skipped (107 for v1, 1860 for v2). 15 test cases are new, in 13
+  tests in `tests/test_v2_forward.py`. `tests/mutants.py` holds 2420 mutants in 4493
+  mutant-test pairs; 39 mutants and 43 pairs are new. Before: 1952 tests, 2381 mutants, 4450
+  pairs.
+- The push was tested against a local HTTP collector, with no TLS: a test server on
+  127.0.0.1 that records what reaches it. A test checks the TLS context and the URL rules
+  without a connection. No SIEM agent and no real collector has read the lines.
