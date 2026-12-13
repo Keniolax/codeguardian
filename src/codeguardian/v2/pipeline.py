@@ -498,14 +498,26 @@ class Pipeline:
         return changes
 
     def _posture(self, rule, eid, at, changes):
+        """A posture finding opens when its rule matches the entity, and resolves when the rule
+        is evaluated and does not match, or the entity is gone. While an attr the rule tests is
+        not known (slice 6j), an open one stays open, with a note, and its last_seen stays the
+        last time the rule matched: neither opened nor resolved. Nothing opens on an attr not known."""
         self.evals[rule["id"]] += 1
-        f = posture.evaluate(self.store, rule, self.store.entity(eid), self.clock.now())
+        ent = self.store.entity(eid)
+        f = posture.evaluate(self.store, rule, ent, self.clock.now())
         if f:
             self._open(f, at, changes)
-        else:
-            old = self.store.finding(finding_id(rule["id"], eid, []))
-            if old and old["status"] == "open":
-                self._resolve(old, at, changes)
+            return
+        old = self.store.finding(finding_id(rule["id"], eid, []))
+        if not old or old["status"] != "open":
+            return
+        unread = posture.unread(rule, ent)
+        if not unread:
+            self._resolve(old, at, changes)
+            return
+        kept = posture.kept(old, unread)
+        if kept["notes"] != old["notes"]:
+            self.store.put_finding(kept)
 
     def _path(self, rule, at, changes):
         self.evals[rule["id"]] += 1
@@ -550,7 +562,9 @@ class Pipeline:
         return f, was_open
 
     def _resolve(self, f, at, changes):
-        self.store.put_finding({**f, "status": "resolved", "last_seen": max(at, f["last_seen"])})
+        # A resolved finding is not kept open: the note of slice 6j that says so goes.
+        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]
+        self.store.put_finding({**f, "status": "resolved", "notes": notes, "last_seen": max(at, f["last_seen"])})
         changes["resolved"].append(f["finding_id"])
         if self.recorder is not None:
             self.recorder.append((f["finding_id"], at, "resolved", self.cause))

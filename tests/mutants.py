@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output or docs files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open or docs files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output and docs files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open and docs files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -5057,7 +5057,7 @@ DC_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_n
 DC_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
 DC_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
 DC_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot"
-DC_GOES = "test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
+DC_GOES = "test_an_open_finding_stays_open_with_a_note_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
 DC_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
 DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
 DC_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
@@ -7345,6 +7345,113 @@ MUTANTS += [
      "122 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
 ]
 
+# Slice 6j: a posture finding whose rule cannot be evaluated, because an attr its "where" tests is
+# not known on the entity (ask.unknown), stays open with one note of fixed words and attr names;
+# its last_seen stays, ingest counts it neither opened nor resolved, and nothing opens on it.
+SO = "tests/test_v2_stays_open.py"
+POSTURE = V2 + "posture.py"
+SO_007 = "test_post_entra_007_stays_open_with_a_note_while_whether_the_credential_is_dead_is_not_known"
+SO_007_CASES = ("the-repositorys-subject-form-not-read", "the-credentials-not-read")
+SO_006 = "test_post_entra_006_stays_open_with_a_note_while_the_credentials_are_not_read"
+SO_IAM = "test_post_iam_001_stays_open_with_a_note_while_a_policy_document_is_not_in_the_model"
+SO_DEPLOY = "test_post_deploy_001_stays_open_with_a_note_while_the_trust_policy_is_not_read"
+SO_GH = "test_post_gh_001_stays_open_with_a_note_while_the_default_branchs_checks_are_not_evaluated"
+SO_KEPT_VALUE = "test_a_value_the_github_collector_keeps_from_its_last_read_keeps_the_finding_open_as_it_matches"
+SO_TABLE = "test_the_table_holds_every_posture_rule_on_an_attr_in_unknown_attrs"
+SO_EACH = "test_each_posture_rule_on_an_attr_not_known_keeps_its_open_finding_with_a_note"
+SO_DECIDES = "test_a_known_attr_that_fails_decides_the_rule_beside_one_not_known"
+SO_GONE = "test_an_entity_that_is_gone_resolves_a_kept_finding"
+SO_NEVER = "test_a_finding_never_open_does_not_open_while_its_attr_is_not_known"
+SO_SECOND = "test_a_second_snapshot_with_the_attr_still_not_known_adds_no_second_note"
+SO_BEFORE = "test_a_model_written_before_the_slice_keeps_a_finding_resolved_this_way_until_the_rule_matches"
+SO_COUNTS = "test_ingest_counts_a_kept_finding_as_neither_opened_nor_resolved"
+SO_SHOWN = "test_findings_history_and_json_show_the_note_as_any_note"
+SO_WORDS = "test_the_note_is_fixed_words_and_attr_names_whatever_the_names_hold"
+# rule -> the line of UNKNOWN_ATTRS that makes the attr its case tests not known
+SO_RULES = {
+    "POST-IAM-001": '    ("iam_role", "admin_wildcard"): UNREAD_POLICIES,\n',
+    "POST-IAM-004": '    ("iam_user", "admin_wildcard"): UNREAD_POLICIES,\n',
+    "POST-DEPLOY-001": '    ("iam_role", "github_trust_outside"): None,\n',
+    "POST-GH-001": '    ("repository", "default_branch_checks"): NOT_EVALUATED,\n',
+    "POST-GH-003": '    ("repository", "actions_can_approve_pull_requests"): None,\n',
+    "POST-GH-004": '    ("repository", "default_workflow_permissions"): None,\n',
+    "POST-ENTRA-001": '    ("service_principal", "privileged_roles"): None,\n',
+    "POST-ENTRA-002": '    ("entra_user", "privileged_roles"): None,\n',
+    "POST-ENTRA-003": '    ("entra_tenant", "mfa_tenant_wide"): NOT_EVALUATED,\n',
+    "POST-ENTRA-004": '    ("entra_application", "long_lived_secrets"): None,\n',
+    "POST-ENTRA-006": '    ("entra_application", "github_trust_outside"): None,\n',
+    "POST-ENTRA-007": '    ("entra_application", "github_trust_dead"): None,\n',
+}
+SO_UNREAD = '    return unknown({"find": rule["entity"], "where": rule["where"]}, ent["attrs"]) or []\n'
+SO_KEEP = '        kept = posture.kept(old, unread)\n        if kept["notes"] != old["notes"]:\n            self.store.put_finding(kept)\n'
+SO_NOT_OPEN = '        if not old or old["status"] != "open":\n            return\n'
+SO_RESOLVE = '        if not unread:\n            self._resolve(old, at, changes)\n            return\n'
+SO_MATCH = '        if f:\n            self._open(f, at, changes)\n            return\n'
+SO_STRIP = '        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]\n'
+SO_OLD_NOTES = '    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}\n'
+SO_REGEX = ('KEPT_NOTE = re.compile(r"not evaluated: [a-z0-9_]+(?:, [a-z0-9_]+)* not known in the model" + re.escape(KEPT_OPEN)'
+            ' + r"\\Z")')
+# The older tests that showed the finding resolved, and show it kept now.
+SO_OLDER = [ET(DC_GOES), *(ET(R_MFA_WHAT, c) for c in ("a-policy-of-a-form-not-read",
+                                                      "security-defaults-of-a-form-not-read-and-conditional-access-not-read",
+                                                      "security-defaults-not-read-and-a-policy-of-a-form-not-read")),
+            HT(H_GROUPS), HT(H_GROUP_LINE), HT(H_BOTH)]
+
+
+def SOT(name, case=None):
+    return f"{SO}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("a posture finding resolves while its attr is not known, as before slice 6j", POSTURE, SO_UNREAD, "    return []\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH),
+      *(SOT(SO_EACH, r) for r in SO_RULES), SOT(SO_DECIDES), SOT(SO_SECOND), SOT(SO_SHOWN), SOT(SO_WORDS), *SO_OLDER]),
+    ("a known condition that fails does not decide a rule beside one not known", ASKS,
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     '    if held or all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     [SOT(SO_DECIDES), SOT(SO_EACH, "POST-ENTRA-002")]),
+    ("an entity that is gone is read as the model last held it", PL,
+     '        ent = self.store.entity(eid)\n        f = posture.evaluate(',
+     '        ent = self.store.entity(eid, include_deleted=True)\n        f = posture.evaluate(', [SOT(SO_GONE)]),
+    ("a finding that is not open is kept open while its attr is not known", PL, SO_NOT_OPEN,
+     '        if not old:\n            return\n        old = {**old, "status": "open"}\n', [SOT(SO_NEVER), SOT(SO_BEFORE)]),
+    ("a kept finding is never written", PL, SO_KEEP, "", [SOT(SO_007, c) for c in SO_007_CASES] + [SOT(SO_SHOWN)]),
+    ("a kept finding's last_seen moves", PL, SO_KEEP,
+     SO_KEEP.replace("posture.kept(old, unread)", '{**posture.kept(old, unread), "last_seen": at}'),
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH)]),
+    ("a kept finding counts as opened", PL, SO_KEEP, SO_KEEP + '            changes["opened"].append(kept["finding_id"])\n',
+     [SOT(SO_COUNTS), SOT(SO_EACH, "POST-GH-001")]),
+    ("a kept finding counts as resolved", PL, SO_KEEP, SO_KEEP + '            changes["resolved"].append(kept["finding_id"])\n',
+     [SOT(SO_COUNTS), SOT(SO_007, "the-credentials-not-read")]),
+    ("a finding whose rule is evaluated and does not match stays open", PL, SO_RESOLVE, "        if not unread:\n            return\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH), SOT(SO_DECIDES),
+      SOT(SO_EACH, "POST-IAM-004")]),
+    ("a rule that matches a kept value reads as not evaluated", PL, SO_MATCH,
+     SO_MATCH.replace("        if f:\n", "        if f and not posture.unread(rule, ent):\n"), [SOT(SO_KEPT_VALUE)]),
+    ("a resolved finding keeps the note that says it is kept open", PL, SO_STRIP, '        notes = f["notes"]\n',
+     [SOT(SO_EACH, "POST-ENTRA-007")]),
+    ("a kept finding loses the notes of its last match", POSTURE, SO_OLD_NOTES, "    notes = set()\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_DEPLOY)]),
+    ("a second note is added when what is not known changes", POSTURE, SO_OLD_NOTES,
+     '    notes = set(finding["notes"])\n', [SOT(SO_SECOND)]),
+    ("the note joins the attrs with and", POSTURE, "{', '.join(attrs)}", "{' and '.join(attrs)}", [SOT(SO_SECOND)]),
+    ("the note's pattern takes any text for an attr", POSTURE, SO_REGEX, SO_REGEX.replace("[a-z0-9_]+(?:, [a-z0-9_]+)*", ".+"),
+     [SOT(SO_WORDS)]),
+    ("the note's pattern takes text after the note", POSTURE, SO_REGEX, SO_REGEX.replace(' + r"\\Z"', ""),
+     [SOT(SO_WORDS)]),
+    ("a posture rule on an attr that can be not known has no row in the table", V2 + "rules/posture.toml",
+     'where = [{ attr = "tags_error", op = "nonempty" }]', 'where = [{ attr = "sensitive", op = "ne", value = false }]',
+     [SOT(SO_TABLE)]),
+    ("the subject form not read reads as a form that admits the credential, so the finding resolves", FED,
+     "            if not oidc.form_known(a):\n                return None\n", "",
+     [SOT(SO_007, "the-repositorys-subject-form-not-read")]),
+    ("credentials not read list no dead one, so the finding resolves", FED,
+     "    if credentials is None:\n        return None\n    out = set()", "    if credentials is None:\n        return []\n    out = set()",
+     [SOT(SO_007, "the-credentials-not-read")]),
+    *((f"{r}'s attr read as known when it is not, so its finding resolves", SCHEMA, line, "", [SOT(SO_EACH, r)])
+      for r, line in SO_RULES.items()),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7362,7 +7469,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output and docs test,
+    (but the test that builds the wheel), machine-output, stays-open and docs test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -7372,7 +7479,7 @@ def chain_tests():
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
-                       (DOCS, lambda n: True)):
+                       (SO, lambda n: True), (DOCS, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -7398,9 +7505,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, DOCS], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, DOCS)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -7433,7 +7540,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output and docs tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open and docs tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

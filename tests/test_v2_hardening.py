@@ -479,12 +479,25 @@ def test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members
     assert store.entity(gid("admins"))["last_seen"] < store.entity(uid("alice"))["last_seen"]
     assert aws_line(store).endswith("; not evaluated: IAM groups \\(not in the export\\), access keys of 1 IAM user"
                                     " \\(not in this export\\)."), aws_line(store)
+    assert KEPT_ADMIN not in kept_notes(store, "alice")
     # Control: an export that holds the list, empty, says there are no groups, so the group is
-    # gone and what its member holds through it is no longer known.
+    # gone and what its member holds through it is no longer known. Since slice 6j POST-IAM-004
+    # stays open with a note while it is not known (before, it resolved).
     store, pipe = build(tmp_path, edit_iam=first)
     again(tmp_path, pipe, lambda data: (first(data), data.update(GroupDetailList=[])))
     assert store.entity(gid("admins")) is None and store.entity(uid("alice")) is not None
-    assert flagged(store, "POST-IAM-004") == [] and flagged(store, "POST-IAM-005") == [uid("alice")]
+    assert flagged(store, "POST-IAM-004") == [uid("alice")] and flagged(store, "POST-IAM-005") == [uid("alice")]
+    assert KEPT_ADMIN in kept_notes(store, "alice")
+
+
+# Slice 6j: a user's admin_wildcard that is not True beside a document or statement not read is not
+# known (UNKNOWN_ATTRS), so an open POST-IAM-004 stays open with this note.
+KEPT_ADMIN = ("not evaluated: admin_wildcard not known in the model; the finding is kept open from the last time the"
+              " rule could be evaluated")
+
+
+def kept_notes(store, name):
+    return [n for f in store.findings(rule_id="POST-IAM-004") if f["primary_entity"] == uid(name) for n in f["notes"]]
 
 
 # The review of this slice: a user that rests on a list the export does not hold says so, and a
@@ -522,8 +535,11 @@ def test_user_read_against_a_group_list_the_export_lacks_says_so_until_the_list_
         assert flagged(store, "POST-IAM-004") == ([] if open_after else [uid("alice")])
         assert statuses(store, "POST-IAM-006") == []
         again(tmp_path, pipe, account(after, *who, lacking="GroupDetailList"))
-        # The kept group's documents count: the finding follows the policy as it is now.
-        assert flagged(store, "POST-IAM-004") == open_after
+        # The kept group's documents count: admin_wildcard follows the policy as it is now. Where
+        # it is no longer True, the group's own attachments were not read, so whether alice holds
+        # every action is not known: since slice 6j the open finding stays open with a note.
+        assert flagged(store, "POST-IAM-004") == [uid("alice")]
+        assert (KEPT_ADMIN in kept_notes(store, "alice")) is not bool(open_after)
         assert store.entity(uid("alice"))["attrs"]["admin_wildcard"] is bool(open_after)
         assert (KB in scopes(store, "alice"), FINANCE in scopes(store, "alice")) == (True, bool(open_after))
         # The group's own attachments were not read, and alice says so.
@@ -533,7 +549,7 @@ def test_user_read_against_a_group_list_the_export_lacks_says_so_until_the_list_
         # The list is read again: the line goes and the finding resolves.
         again(tmp_path, pipe, account(after, *who), at=THIRD)
         assert marks(store, "alice") == [] and statuses(store, "POST-IAM-006") == ["resolved"]
-        assert flagged(store, "POST-IAM-004") == open_after
+        assert flagged(store, "POST-IAM-004") == open_after and KEPT_ADMIN not in kept_notes(store, "alice")
         # Control: the same change in an export that holds the list marks no one.
         store, pipe = build(tmp_path, edit_iam=account(before, *who))
         again(tmp_path, pipe, account(after, *who))
@@ -586,8 +602,11 @@ def test_user_with_both_lists_left_out_says_each_with_its_last_read_and_each_lin
         again(tmp_path, pipe, account(EVERYTHING, *who))
         assert flagged(store, "POST-IAM-004") == [uid("alice")]
         again(tmp_path, pipe, both if lacking else account(ONE_BUCKET, *who), at=THIRD)
-        # The kept group's policy is this export's, narrowed: POST-IAM-004 resolves either way.
-        assert flagged(store, "POST-IAM-004") == [] and statuses(store, "POST-IAM-004") == ["resolved"]
+        # The kept group's policy is this export's, narrowed. With the lists read, POST-IAM-004
+        # resolves. With them left out, whether alice holds every action is not known: since
+        # slice 6j it stays open with a note (before, it resolved either way).
+        assert flagged(store, "POST-IAM-004") == ([uid("alice")] if lacking else [])
+        assert (KEPT_ADMIN in kept_notes(store, "alice")) is lacking
         if not lacking:
             # Control: an export that holds both lists marks no one.
             assert marks(store, "alice") == [] and marks(store, "bob") == []
@@ -602,9 +621,11 @@ def test_user_with_both_lists_left_out_says_each_with_its_last_read_and_each_lin
         again(tmp_path, pipe, account(ONE_BUCKET, *who, lacking="GroupDetailList"), at=FOURTH)
         assert marks(store, "alice") == [groups] and marks(store, "bob") == []
         assert flagged(store, "POST-IAM-006") == [uid("alice")]
-        # Both lists are read again: no line, and POST-IAM-006 resolves on both.
+        assert flagged(store, "POST-IAM-004") == [uid("alice")] and KEPT_ADMIN in kept_notes(store, "alice")
+        # Both lists are read again: no line, and POST-IAM-006 resolves on both, and POST-IAM-004.
         again(tmp_path, pipe, account(ONE_BUCKET, *who), at=FIFTH)
         assert marks(store, "alice") == [] and statuses(store, "POST-IAM-006") == ["resolved", "resolved"]
+        assert statuses(store, "POST-IAM-004") == ["resolved"] and KEPT_ADMIN not in kept_notes(store, "alice")
 
 
 def test_user_in_a_kept_group_and_in_a_group_never_read_says_both(tmp_path):

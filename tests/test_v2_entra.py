@@ -1810,7 +1810,12 @@ def test_only_an_answer_that_could_not_be_read_keeps_not_required(tmp_path, case
         assert KEPT_LINE.format(what) in notes(store, "POST-ENTRA-003", TENANT)
     else:
         assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not evaluated", False)
-        assert kept == [] and opened(store, "POST-ENTRA-003") == []
+        # The answer is not known, so the open finding stays open with slice 6j's note (before
+        # slice 6j it resolved); nothing is kept from an earlier read.
+        assert kept == [] and opened(store, "POST-ENTRA-003") == [TENANT]
+        assert notes(store, "POST-ENTRA-003", TENANT) == [
+            "not evaluated: mfa_tenant_wide not known in the model; the finding is kept open from the last time the"
+            " rule could be evaluated"]
 
 
 def _other_tenant(data):
@@ -4837,29 +4842,38 @@ def test_the_finding_resolves_when_the_credential_changes_and_when_the_repositor
     assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
 
 
-def test_an_open_finding_resolves_when_its_answer_goes_not_known_and_another_finding_names_the_cause(tmp_path):
+# Slice 6j: the finding stays open with a note while its answer is not known; before, it resolved.
+KEPT_DEAD = ("not evaluated: github_trust_dead not known in the model; the finding is kept open from the last time the"
+             " rule could be evaluated")
+
+
+def test_an_open_finding_stays_open_with_a_note_when_its_answer_goes_not_known_and_another_finding_names_the_cause(
+        tmp_path):
     name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
     words = dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")
     # A later GitHub snapshot does not read the subject form of payments-api. Whether the
-    # credential is dead is then not known. The finding goes from the open list, as each posture
-    # finding does when its answer is not read, and POST-GH-005 on the repository names the cause.
+    # credential is dead is then not known. The finding stays open with a note, as each posture
+    # finding does when its answer is not read (slice 6j), and POST-GH-005 on the repository names the cause.
     store, pipe = linked(tmp_path, name_form)
     assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and opened(store, "POST-GH-005") == [GH_DOCS]
     linked(tmp_path, name_form, github=gh_unread("payments-api"), at=LATER, into=(store, pipe))
-    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words, KEPT_DEAD]
     assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
     assert notes(store, "POST-GH-005", GH_PAY) == [
         "OIDC subject settings: not read (HTTP 403); the model keeps what it last read, if anything"]
-    # The form is read again and is the same: the finding opens again.
+    # The form is read again and is the same: the note goes.
     linked(tmp_path, name_form, at=AFTER_LATER, into=(store, pipe))
     assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words]
     assert opened(store, "POST-GH-005") == [GH_DOCS]
     # A later Entra ID snapshot does not read the credentials: the same, and POST-ENTRA-005 names them.
     store, pipe = linked(tmp_path, name_form)
     data = fx()
     app(data, "deploy-bot").update(federated_credentials=error())
     snap(tmp_path, pipe, data, at=LATER, name="credentials-not-read.json")
-    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words, KEPT_DEAD]
     (note,) = [n for f in store.findings(status="open", rule_id="POST-ENTRA-005") for n in f["notes"]]
     assert "\"deploy-bot\"" in note and "its federated credentials: not read" in note
     # Control: a later snapshot of each source with everything read leaves the finding open.
