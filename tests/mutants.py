@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group or MCP files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP or forward files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group and MCP files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -7979,6 +7979,115 @@ MUTANTS += [
     ("the guide leaves out a tool", "docs/operator-guide.md", "| `source_status` |", "| `sources` |", [MCT(MC_GUIDE)]),
 ]
 
+# Slice 9c: forward appends each change of a finding or a source to an NDJSON file a SIEM tails,
+# and can push the same lines to an HTTP collector.
+FW = "tests/test_v2_forward.py"
+FWS = V2 + "forward.py"
+FW_LINES = "test_opened_changed_and_resolved_each_give_one_line_and_a_second_run_with_no_change_gives_none"
+FW_SOURCE = "test_a_source_that_fails_goes_stale_or_never_ran_gives_its_line"
+FW_HOSTILE = "test_a_hostile_name_cannot_break_a_line_or_forge_a_field"
+FW_CRASH = "test_a_crash_between_two_lines_leaves_whole_lines_and_the_next_run_writes_the_rest"
+FW_PART = "test_a_line_written_in_part_is_taken_back_and_the_next_run_writes_it"
+FW_MODE = "test_the_file_is_mode_0600_and_only_appended"
+FW_REFUSED = "test_a_file_that_is_not_one_forward_writes_is_refused_and_left_as_it_is"
+FW_PUSH = "test_the_push_sends_exactly_the_lines_of_the_file"
+FW_FAILS = "test_a_refused_push_a_timeout_and_a_redirect_exit_3_and_change_nothing_in_the_model"
+FW_TLS = "test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machine_or_over_https"
+FW_TOKEN = "test_the_token_comes_from_the_environment_and_is_never_shown"
+FW_RECORD = "test_the_push_record_follows_the_file_and_a_record_that_cannot_be_read_is_refused"
+FW_GUIDE = "test_the_guide_names_each_field_of_a_line"
+
+
+def FWT(name, case=None):
+    return f"{FW}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("forward reads nothing of what the file holds", FWS, "            last[(kind, line[KEYS[kind]])] = line\n",
+     "            pass\n", [FWT(FW_LINES), FWT(FW_CRASH)]),
+    ("a finding that changed gives no line", FWS,
+     "_differs(previous, f, FINDING_COMPARED)\n        if changed == []:",
+     "_differs(previous, f, FINDING_COMPARED)\n        if previous is not None:", [FWT(FW_LINES)]),
+    ("last_seen alone is a change", FWS, 'if f != "last_seen")', 'if f != "last_seen_")', [FWT(FW_LINES)]),
+    ("opened and resolved are swapped", FWS, 'change = "opened" if f["status"] == "open" else "resolved"',
+     'change = "resolved" if f["status"] == "open" else "opened"', [FWT(FW_LINES)]),
+    ("a finding that resolved reads as changed", FWS,
+     'if previous is not None and previous.get("status") == f["status"]:', "if previous is not None:",
+     [FWT(FW_LINES)]),
+    ("a source whose state changed gives no line", FWS,
+     "_differs(previous, s, SOURCE_COMPARED)\n        if changed == []:",
+     "_differs(previous, s, SOURCE_COMPARED)\n        if previous is not None:", [FWT(FW_SOURCE)]),
+    ("a source's state is not compared", FWS, 'SOURCE_COMPARED = ("state", "error", "not_evaluated")',
+     'SOURCE_COMPARED = ("error", "not_evaluated")', [FWT(FW_SOURCE)]),
+    ("a finding's line says every source is current", FWS, '"sources_current": not not_current,',
+     '"sources_current": True,', [FWT(FW_SOURCE)]),
+    ("a line is written in UTF-8", FWS,
+     'ensure_ascii=True, separators=(",", ":"), allow_nan=False)\n    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("ascii")',
+     'ensure_ascii=False, separators=(",", ":"), allow_nan=False)\n    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("utf-8", "surrogatepass")',
+     [FWT(FW_HOSTILE)]),
+    ("markup is written raw", FWS,
+     '    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("ascii")',
+     '    return (text + "\\n").encode("ascii")', [FWT(FW_HOSTILE)]),
+    ("a line is written in two calls", FWS, "        written = os.write(fd, data)\n",
+     "        written = os.write(fd, data[:1]) + os.write(fd, data[1:])\n", [FWT(FW_CRASH)]),
+    ("a line written in part is kept", FWS, "    if written != len(data):\n        os.ftruncate(fd, size)\n",
+     "    if written != len(data):\n", [FWT(FW_PART)]),
+    ("a file whose last line has no newline is appended to", FWS, '            if not raw.endswith(b"\\n"):',
+     "            if False:", [FWT(FW_REFUSED)]),
+    ("a line forward does not write is taken", FWS, 'line.get("schema") != FORWARD_SCHEMA', "False",
+     [FWT(FW_REFUSED)]),
+    ("a link at --out is followed", FWS, "os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_CREAT | os.O_NONBLOCK",
+     [FWT(FW_REFUSED)]),
+    ("a FIFO at --out is written", FWS, "        if not stat.S_ISREG(os.fstat(fd).st_mode):\n            raise Refused(\"is not a file\")",
+     "        if False:\n            raise Refused(\"is not a file\")", [FWT(FW_REFUSED)]),
+    ("a file another forward holds is written", FWS, "            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+     "            pass\n", [FWT(FW_REFUSED)]),
+    ("the model is opened to write", FWS, "        store = open_model(a.db)\n",
+     '        store = __import__("codeguardian.v2.store", fromlist=["Store"]).Store(a.db)\n', [FWT(FW_REFUSED)]),
+    ("an older file keeps its mode", FWS, "        os.fchmod(fd, 0o600)\n", "        pass\n", [FWT(FW_MODE)]),
+    ("a refused file is made 0600", FWS, "            last = read_out(fd)\n",
+     "            narrow(fd)\n            last = read_out(fd)\n", [FWT(FW_REFUSED)]),
+    ("the push sends the whole file each time", FWS, "            start = read_pushed(a.out, fd) if a.push else None",
+     "            start = 0 if a.push else None", [FWT(FW_PUSH), FWT(FW_RECORD)]),
+    ("where the collector's copy ends is not recorded", FWS, "            write_pushed(a.out, fd, upto)\n",
+     "            pass\n", [FWT(FW_PUSH), FWT(FW_RECORD)]),
+    ("a status the collector refused with is taken", FWS,
+     '        return f"the collector answered {exc.code} {term(exc.reason, 200)}"', "        return None",
+     [FWT(FW_FAILS, "refused")]),
+    ("a redirect is followed", FWS, "build_opener(_NoRedirect(), urllib.request.HTTPSHandler(",
+     "build_opener(urllib.request.HTTPSHandler(", [FWT(FW_FAILS, "redirect"), FWT(FW_TLS)]),
+    ("the push waits for ever", FWS, "(request, timeout=timeout) as response:", "(request, timeout=None) as response:",
+     [FWT(FW_FAILS, "timeout")]),
+    ("TLS is not checked", FWS, "    context = ssl.create_default_context()\n",
+     "    context = ssl._create_unverified_context()\n", [FWT(FW_TLS)]),
+    ("the token goes over http to any host", FWS, 'if parts.scheme == "http" and not _loopback(url):',
+     'if parts.scheme == "http" and False:', [FWT(FW_TLS)]),
+    ("a user name or password in the URL is taken", FWS,
+     "    if parts.username is not None or parts.password is not None:", "    if False:", [FWT(FW_TLS)]),
+    ("the push goes without a token", FWS, "    if not value:\n", "    if False:\n", [FWT(FW_TOKEN)]),
+    ("a token with a space or a newline is taken", FWS,
+     '    if not (value.isascii() and value.isprintable()) or " " in value:', "    if False:", [FWT(FW_TOKEN)]),
+    ("the notice names the URL whole", FWS, "    to = _where(url)\n", "    to = url\n", [FWT(FW_PUSH)]),
+    ("nothing is said before the push", FWS, "    notice(a.push, n, end - start)\n", "", [FWT(FW_PUSH)]),
+    ("one POST carries every line", FWS, "            if batch and sum(map(len, batch)) + len(line) > BATCH_BYTES:",
+     "            if False:", [FWT(FW_PUSH)]),
+    ("a push record of another file is taken", FWS,
+     '    if (rec["device"], rec["inode"]) != (st.st_dev, st.st_ino):\n        return 0\n',
+     '    if False:\n        return 0\n', [FWT(FW_RECORD)]),
+    ("a push record inside a line or past the end is taken", FWS,
+     '    if offset > st.st_size or (offset and os.pread(fd, 1, offset - 1) != b"\\n"):', "    if False:",
+     [FWT(FW_RECORD)]),
+    ("a push record that cannot be read sends the whole file", FWS,
+     "    if not ok:\n        raise Refused(", "    if not ok:\n        return 0\n        raise Refused(",
+     [FWT(FW_RECORD)]),
+    ("a --now that is not a time reaches forward", FWS, '    p.add_argument("--now", type=_time, help=',
+     '    p.add_argument("--now", help=', [f"{DOCS}::{DOC_NOW}"]),
+    ("forward's help gives another status for a failed push", FWS, "2 the command line was not understood, 3 the push",
+     "2 the command line was not understood, 4 the push", [f"{DOCS}::{DOC_STATUSES}"]),
+    ("the guide puts a field on the other line", "docs/operator-guide.md", "| `estate_kind` | source |",
+     "| `estate_kind` | finding |", [FWT(FW_GUIDE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7996,7 +8105,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group and MCP test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -8007,7 +8116,7 @@ def chain_tests():
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
-                       (MC, lambda n: True)):
+                       (MC, lambda n: True), (FW, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -8033,9 +8142,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -8068,7 +8177,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group and MCP tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

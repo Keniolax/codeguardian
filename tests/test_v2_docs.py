@@ -94,7 +94,7 @@ def test_the_guide_gives_each_command_exactly_the_exit_statuses_its_help_names(c
     # Control: the reading finds each command's statuses, and a table that leaves one out, or
     # gives the export's 5 to another command, differs.
     assert expected["codeguardian ingest"] == {0, 1, 2, 3, 4} and expected["codeguardian-export aws"] == {0, 2, 5}
-    assert expected["codeguardian-export k8s"] == {0, 2} and len(expected) == 15
+    assert expected["codeguardian-export k8s"] == {0, 2} and len(expected) == 16
     short = guide().replace("| `codeguardian ingest` | 4 |", "| `codeguardian ingest` | 3 |")
     assert table_statuses(short) != expected
 
@@ -363,7 +363,8 @@ NOW_ARGS = {"ingest": ["--ai", "fixtures/chain/ai/inventory.json"], "watch": ["-
             "findings": [], "incidents": [], "plan": ["--incident", "0"],
             "explain": ["--provider", "recorded", "--answer", os.devnull, "--incident", "0"],
             "ask": ["--question", "x", "--provider", "recorded", "--answer", os.devnull],
-            "reach": ["--from", "a/b", "--to", "c/d", "--port", "80"], "prune": []}
+            "reach": ["--from", "a/b", "--to", "c/d", "--port", "80"], "prune": [],
+            "forward": ["--out", os.devnull]}
 
 
 def test_the_guide_names_each_verb_that_a_now_not_a_time_stops_with_a_traceback(tmp_path):
@@ -386,7 +387,7 @@ def test_the_guide_names_each_verb_that_a_now_not_a_time_stops_with_a_traceback(
     assert set(re.findall(r"`([a-z]+)`", limit)) == {verb for verb, (code, trace) in ended.items() if trace}
     assert {code for code, trace in ended.values() if trace} == {1}
     # Control: reach answers 3 and prune refuses in one line, as the guide says; bench takes no --now.
-    assert ended["reach"] == (3, False) and ended["prune"] == (1, False)
+    assert ended["reach"] == (3, False) and ended["prune"] == (1, False) and ended["forward"] == (2, False)
     assert set(NOW_ARGS) == set(COMMANDS) - {"bench"}
 
 

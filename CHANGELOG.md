@@ -19,10 +19,13 @@ the model records it. It is on `main` since 2026-12-12.
   reaches and that can read sensitive data, a GitHub workflow that can take an AWS role or sign
   in as an Entra ID application, and an Entra ID owner of a privileged application.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
-  `bench` and `prune`.
+  `bench`, `prune` and `forward`.
 - An MCP server over stdio, `python -m codeguardian.v2.mcp`, gives an MCP client the findings,
   one finding, the sources, `reach`, and `ask` for a query the client writes. It opens the model
   read-only, and each result says whether it is an answer to act on.
+- `forward` appends each change of a finding or a source to an NDJSON file that a SIEM's agent
+  reads, and with `--push` sends the same lines to an HTTP collector, such as Splunk's HTTP
+  Event Collector. It opens the model read-only.
 
 ### Changed to run unattended
 

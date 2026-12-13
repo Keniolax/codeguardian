@@ -28,6 +28,9 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
    detections open.
 6. An MCP client, such as an assistant in an editor, can read the model through the
    [MCP server](#mcp-server). The server only reads.
+7. `forward` writes each change of a finding or a source as one line of a file that a SIEM's
+   agent reads, and can send the same lines to an HTTP collector. See
+   [Forward to a SIEM](#forward-to-a-siem).
 
 The tool holds no credential. The core reads files and writes the model. Only the export
 package starts a process, and only for a command on its list. No command changes anything in
@@ -342,6 +345,10 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 | `codeguardian prune` | 0 | the journal was pruned, or with `--dry-run` the plan was printed |
 | `codeguardian prune` | 1 | the options were refused, or another command holds the model; nothing was changed |
 | `codeguardian prune` | 2 | the command line was not understood |
+| `codeguardian forward` | 0 | the file holds a line for every change, and with `--push` the collector took every line |
+| `codeguardian forward` | 1 | the options or the file were refused, and nothing was written or sent; or a line could not be written, and the lines before it are whole |
+| `codeguardian forward` | 2 | the command line was not understood |
+| `codeguardian forward` | 3 | the push failed; the file holds every line, and the next run sends again the lines the collector did not take |
 | `codeguardian-export aws` | 0 | every part was read |
 | `codeguardian-export aws` | 2 | the export failed and wrote nothing new, or the command line was not understood |
 | `codeguardian-export aws` | 5 | the export was written, but some parts could not be read |
@@ -407,6 +414,106 @@ names a tool that does not exist, or gives arguments the tool does not take. The
 read as usual. Each call reads one state of the model, and checks its schema version again. When
 SQLite reads a model in WAL mode it may make the model's two side files, `-wal` and `-shm`; the
 bytes of the model file do not change.
+
+## Forward to a SIEM
+
+```
+codeguardian forward --db model.db --out /var/log/codeguardian/findings.ndjson
+CODEGUARDIAN_PUSH_TOKEN=... codeguardian forward --db model.db --out /var/log/codeguardian/findings.ndjson \
+  --push https://collector.example.com:8088/services/collector/raw --push-auth splunk
+```
+
+`forward` appends lines to the file `--out` names, in NDJSON: one JSON object to a line. A
+SIEM's agent can read the file as it grows, as the Splunk universal forwarder, the Azure Monitor
+agent and the Wazuh agent read a log file. None of them has been run against it. Run `forward`
+after each `ingest` or `watch`, from the same schedule.
+
+- A finding gets a line when it opens, when it resolves, and when a field of it other than
+  `last_seen` changes (a note, a mark, the severity). A source gets a line when its state, its
+  error or the list of what it could not read changes. The first run writes a line for every
+  finding and every source. A run with no change writes nothing, and says `wrote 0 lines`.
+- `forward` reads from the file itself what it last wrote for each finding and source. So a run
+  that stopped between two lines is finished by the next run, and the file is the record. A file
+  moved away is started again whole by the next run.
+- Each line is written with one call at the end of the file, so it is whole or absent. The file
+  is created with mode 0600, and an older file is made mode 0600. While `forward` writes it, it
+  holds a lock on it, and a second `forward` on the same file is refused. `forward` refuses a
+  link, a path that is not a file, a file whose last line has no newline at its end, and a file
+  that holds a line it does not write; it changes none of them.
+- `forward` opens the model read-only, as the MCP server does, and changes nothing in it.
+- Every value is the model's own, as in `findings --format json`. Each character outside ASCII,
+  and `<`, `>` and `&`, is written as a JSON escape, so a name from the estate cannot end a line
+  or add a field. Lines have no length limit: a long note gives a long line. Check the line
+  limit of your SIEM's agent.
+
+`--push URL` also sends to an HTTP collector, such as Splunk's HTTP Event Collector, each line of
+the file that it has not taken yet: one POST of up to 500,000 bytes of whole lines for each
+batch, with the type `application/x-ndjson`. For Splunk, use the collector's `raw` endpoint and
+`--push-auth splunk`. The token is read from the environment variable `CODEGUARDIAN_PUSH_TOKEN`
+only, and goes in the `Authorization` header after the word `Bearer` (or `Splunk`). It is never
+printed, and never read from the model or from data.
+
+- The URL must be `https`, or `http` to this machine (`localhost` or a loopback address). It must
+  not hold a user name or a password. TLS is checked against the system's trust store, with the
+  host name. A redirect is not followed, so the token cannot be sent on to another host. A proxy
+  that the environment sets (`https_proxy`) is used.
+- Before the first POST, `forward` prints on stderr how many lines and bytes leave the machine,
+  and the collector's host and port, and the proxy's if there is one. It never prints the URL's
+  path or query.
+- `forward` writes the lines to the file before it sends them. When the collector takes a batch
+  (a 2xx status), `forward` records where its copy ends in `FILE.pushed`, mode 0600. A push that
+  fails (another status, a redirect, no answer within `--push-timeout` seconds, default 30, a
+  certificate that cannot be checked, or a host that cannot be reached) exits 3. Nothing is
+  lost: the next run sends the lines the collector did not take. A batch that the collector took
+  but whose answer did not arrive is sent again, so a line can reach the collector twice.
+- `FILE.pushed` follows one file and one collector. When you change the collector, remove it to
+  send the whole file to the new one.
+
+Each line holds these fields. `type` is `finding` or `source`; a field is on lines of the type
+the second column names.
+
+| Field | Line | Meaning |
+|---|---|---|
+| `schema` | both | `codeguardian.forward/1`; the number changes when a field is removed or changes its meaning |
+| `tool_version` | both | the version that wrote the line |
+| `type` | both | `finding` or `source` |
+| `change` | both | for a finding `opened`, `changed` or `resolved`; for a source `state` |
+| `time` | both | when `forward` wrote the line: `--now`, or the system clock |
+| `previous` | both | the finding's status, or the source's state, on its last line; null on its first |
+| `fields_changed` | both | the fields that differ from its last line; null on its first |
+| `status` | both | a finding's `open` or `resolved`; a source's `ok` or `failed`, null if it never ran |
+| `sources_current` | finding | whether every source was current when the line was written |
+| `sources_not_current` | finding | the sources that were not |
+| `finding_id` | finding | the finding's ID |
+| `kind` | finding | `posture`, `path` or `detection` |
+| `rule_id` | finding | the rule that opened it |
+| `rule_version` | finding | the version of that rule |
+| `severity` | finding | `critical`, `high`, `medium` or `low` |
+| `title` | finding | the rule's title |
+| `primary_entity` | finding | the entity the finding is about |
+| `entities` | finding | every entity it names |
+| `path` | finding | for a path finding, the entities of the path in order |
+| `events` | finding | for a detection, the records it rests on |
+| `first_seen` | finding | when it first opened, in the time of the data |
+| `last_seen` | finding | when a rule last found it, in the time of the data |
+| `frameworks` | finding | the ATT&CK techniques the rule names |
+| `notes` | finding | every note on it |
+| `marks` | finding | the notes under the four marks of `findings --format json`: `stale`, `kept`, `not_evaluated`, `other` |
+| `name` | source | the source, such as `aws.state` |
+| `state` | source | `current`, `never_run`, `failed`, `stale`, `later_than_now` or `conflict` |
+| `current` | source | whether results that rest on it hold now |
+| `last_success` | source | its last good run, in the time of the data |
+| `last_attempt` | source | its last run |
+| `error` | source | why its last run failed |
+| `refresh_seconds` | source | its refresh period |
+| `estate_kind` | source | the kind of estate it pins |
+| `estate` | source | the estate the model holds for it |
+| `not_evaluated` | source | the lists of its last snapshot that could not be read |
+| `conflicts` | source | the snapshots of it refused as a conflict since its last good run |
+
+An alert on `type=source` and `current=false` tells you when the tool stopped looking at a
+source. A run that does not happen writes nothing, so alert also when no line has come for longer
+than your schedule's period.
 
 ## Schedule
 
@@ -544,7 +651,10 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   findings resolve.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
   `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
-  answer), and `prune` refuses it in one line.
+  answer), `prune` refuses it in one line, and `forward` exits 2.
+- `forward` has been tested against a local HTTP collector only, with no TLS. No SIEM agent and
+  no real collector has read its lines. A finding that is no longer in the model, as when you
+  point `forward` at a new database, gets no line.
 - `ask` sends the question and the model's schema, but no data of the estate, to its provider.
   Its default provider is the Claude API. `explain` has no default: name its provider with
   `--provider`, and it says on stderr what it sends and to which host before it sends it.

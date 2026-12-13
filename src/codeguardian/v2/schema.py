@@ -620,6 +620,8 @@ TOOL_VERSION_NOT_KNOWN = "not known"
 # after the "/" changes when a field is removed or changes its meaning; a field added keeps it.
 FINDINGS_SCHEMA = "codeguardian.findings/1"
 INGEST_SCHEMA = "codeguardian.ingest/1"
+# The lines `forward` writes (slice 9c), one finding or source to a line.
+FORWARD_SCHEMA = "codeguardian.forward/1"
 
 # The refresh period `ingest --stale-after` may set for a collector. The shortest is the shortest
 # default (k8s.state's hour): FUTURE_MARGIN_SECONDS must stay well under every period, or a
