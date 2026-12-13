@@ -12,6 +12,7 @@ file beside it gives the commands. Each test works on a copy.
 import gc
 import hashlib
 import importlib
+import json
 import shutil
 import sqlite3
 import threading
@@ -147,6 +148,20 @@ def _rows(db, layout):
     return {t: sorted(_sql(db, f"SELECT {', '.join(cols)} FROM {t}"), key=repr) for t, cols in layout.items()}
 
 
+def _without_dead(rows):
+    """Rows of the entities table, each role's attrs less the github_trust_dead that slice 6k
+    writes: the empty list, or None for deployer, whose trust names a repository while the
+    model holds no GitHub account, as its github_trust_outside is."""
+    out = []
+    for r in rows:
+        if r[1] == "iam_role":
+            attrs = json.loads(r[3])
+            assert attrs.pop("github_trust_dead") == ([] if attrs["github_trust_outside"] == [] else None)
+            r = (*r[:3], json.dumps(attrs, sort_keys=True), *r[4:])
+        out.append(r)
+    return sorted(out, key=repr)
+
+
 def _written_by(db):
     return [r[0] for r in _sql(db, "SELECT tool_version FROM snapshots ORDER BY at, source, digest")]
 
@@ -183,7 +198,12 @@ def test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row(tmp_path,
     new = _new(tmp_path, capsys)
     assert _version(new) == SCHEMA_VERSION
     timeless = {t: [c for c in cols if c not in ("ingested_at", "received_at")] for t, cols in layout.items()}
-    assert _rows(new, timeless) == _rows(db, timeless)
+    rows = _rows(new, timeless)
+    # Slice 6k writes github_trust_dead on every role. A model of 3170fd5 holds none until its next
+    # snapshot, and reads as not known till then.
+    assert timeless["entities"][1:4] == ["type", "domain", "attrs"]
+    rows["entities"] = _without_dead(rows["entities"])
+    assert rows == _rows(db, timeless)
     assert _findings(new, capsys) == OLD_FINDINGS.read_text()
 
 

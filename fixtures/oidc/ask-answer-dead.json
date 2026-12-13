@@ -1,0 +1,1 @@
+{"query": {"find": "iam_role", "where": [{"attr": "github_trust_dead", "op": "nonempty"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: roles whose GitHub trust holds a subject no token of the repository it names can match."}

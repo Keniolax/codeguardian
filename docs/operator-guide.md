@@ -289,6 +289,7 @@ Run each export more often than its period, or set a longer period with `--stale
 | `POST-GH-004` | posture | medium | Workflows in a repository get a GITHUB_TOKEN that can write by default |
 | `POST-GH-005` | posture | medium | Parts of a repository's GitHub settings could not be read, so its findings may be incomplete |
 | `POST-DEPLOY-001` | posture | medium | An IAM role trusts GitHub Actions workflows that the GitHub model does not hold, so who can take it is not known |
+| `POST-DEPLOY-002` | posture | low | An IAM role's trust holds a GitHub subject that no token of the repository it names can match, so it admits no workflow today and a change of that repository's subject form would open it |
 | `POST-ENTRA-001` | posture | high | A service principal holds a privileged Entra ID role, directly or through a role-assignable group |
 | `POST-ENTRA-002` | posture | high | An enabled guest user holds a privileged Entra ID role |
 | `POST-ENTRA-003` | posture | high | Multi-factor sign-in is not required tenant-wide: security defaults are off and no enabled Conditional Access policy requires it for all users |

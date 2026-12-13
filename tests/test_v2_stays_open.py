@@ -307,6 +307,9 @@ RULES = {
                      {"admin_wildcard": False}, ["admin_wildcard"]),
     "POST-DEPLOY-001": ({"github_trust_outside": ["x"]}, {"github_trust_outside": None}, {"github_trust_outside": []},
                         ["github_trust_outside"]),
+    # Slice 6k.
+    "POST-DEPLOY-002": ({"github_trust_dead": ["x"]}, {"github_trust_dead": None}, {"github_trust_dead": []},
+                        ["github_trust_dead"]),
     "POST-GH-001": ({"default_branch_checks": "none", "unread_parts": []},
                     {"default_branch_checks": "not evaluated", "unread_parts": []},
                     {"default_branch_checks": "required", "unread_parts": []}, ["default_branch_checks"]),

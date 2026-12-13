@@ -402,7 +402,8 @@ def test_e_event_reruns_only_the_rules_its_change_can_affect(tmp_path):
     # One role changed: the role rules run once, on that role; the path rules that walk a role
     # or its permissions, and their -NP twins, run once; the pod rule does not run at all.
     assert dict(pipe.evals) == {"POST-IAM-001": 1, "POST-IAM-002": 1, "POST-IAM-003": 1, "POST-IAM-007": 1,
-                                "POST-DEPLOY-001": 1, "PATH-AI-001": 1, "PATH-AI-002": 1, "PATH-AI-001-NP": 1,
+                                "POST-DEPLOY-001": 1, "POST-DEPLOY-002": 1, "PATH-AI-001": 1, "PATH-AI-002": 1,
+                                "PATH-AI-001-NP": 1,
                                 "PATH-AI-002-NP": 1, "PATH-DEPLOY-001": 1, "PATH-DEPLOY-002": 1, "DET-AI-002": 1}
 
 

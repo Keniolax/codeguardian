@@ -529,6 +529,7 @@ EGRESS = "k8s:network_policy:course/shop/default-deny-ingress"
 CI = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
 RULESET = f"github:ruleset:{ORG}/payments-api/101"
 INFRA = f"aws:iam_role:arn:aws:iam::{ACCT}:role/infra-deploy"
+WEB_DEPLOY = f"aws:iam_role:arn:aws:iam::{ACCT}:role/web-deploy"
 
 
 def _docs_protection_unread(data):
@@ -606,6 +607,8 @@ CASES = {
                                      cond("admin_wildcard", "eq", False)),
     # Not known while the model holds no GitHub account: which repositories are outside it.
     ("iam_role", "github_trust_outside"): (_oidc(True), _oidc(False), INFRA, cond("github_trust_outside", "nonempty")),
+    # Slice 6k: which values of web-deploy's trust no token can match is not known while GitHub never ran.
+    ("iam_role", "github_trust_dead"): (_oidc(True), _oidc(False), WEB_DEPLOY, cond("github_trust_dead", "empty")),
     ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
                                      cond("trust_subjects", "nonempty")),
     # The GitHub part of the same trust policy (review of slice 6): None when it could not be read.

@@ -17,7 +17,7 @@ ENTITY_TYPES = {
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
                                      "trust_subjects", "trust_error", "permissions_boundary", "policy_changes",
-                                     "change_markers", "github_trust", "github_trust_outside")),
+                                     "change_markers", "github_trust", "github_trust_outside", "github_trust_dead")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
@@ -215,12 +215,14 @@ TYPE_SOURCES = {
 # from. irsa_status says whether the IAM role a service account names exists and trusts
 # it, so a filter on it rests on the AWS collector as well as on the k8s one. A role's
 # github_trust_outside lists what its GitHub trust admits that the GitHub model does not
-# hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
+# hold, so a filter on it rests on the GitHub collector as well as on the AWS one, and so
+# does its github_trust_dead (slice 6k).
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
     ("entra_application", "github_trust_dead"): ("github.state",),
     ("entra_application", "github_trust_outside"): ("github.state",),
     ("iam_role", "github_trust_outside"): ("github.state",),
+    ("iam_role", "github_trust_dead"): ("github.state",),
 }
 
 # (entity type, attr) -> when the value its collector wrote means "not read", so a filter
@@ -250,6 +252,12 @@ UNKNOWN_ATTRS = {
     ("iam_role", "trust_subjects"): None,
     ("iam_role", "github_trust"): None,
     ("iam_role", "github_trust_outside"): None,
+    # Slice 6k. Which subject values of a role's GitHub trust no token of the repository they
+    # name can match is None while the trust policy could not be read, while the model holds no
+    # GitHub account and a value could be dead, and while a repository a value names has a
+    # subject form the last snapshot did not read. A role written before the slice has no such
+    # attr, which reads as None too.
+    ("iam_role", "github_trust_dead"): None,
     ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,
@@ -422,6 +430,7 @@ CHILD_PARTS = {
 # names when its rule tests that attr.
 NOTE_ATTRS = {
     ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
+    ("iam_role", "github_trust_dead"): "its ",
     ("entra_application", "github_trust_outside"): "its federated credentials admit GitHub Actions of ",
     ("entra_application", "github_trust_dead"): "its ",
     ("service_principal", "privileged_roles"): "holds the privileged role ",

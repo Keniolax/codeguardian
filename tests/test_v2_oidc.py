@@ -413,7 +413,8 @@ def test_subject_in_the_id_form_admits_a_repository_whose_form_is_immutable_with
     # it no claim in the ID form, so the trust admits nothing of it, and the model holds it.
     store, _ = oidc_model(tmp_path, edit_iam=edit_iam)
     assert [k for k in deploys(store) if k[1] == "web-deploy"] == []
-    assert deploy_findings(store, "web-deploy") == []
+    # Slice 6k: the value is dead, a low finding of its own; no path and no POST-DEPLOY-001.
+    assert deploy_findings(store, "web-deploy") == [("POST-DEPLOY-002", "")]
 
 
 def test_subject_in_the_name_form_admits_nothing_of_a_repository_in_the_immutable_form(tmp_path):
@@ -421,7 +422,8 @@ def test_subject_in_the_name_form_admits_nothing_of_a_repository_in_the_immutabl
         store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", value, "StringLike"))
         assert [k for k in deploys(store) if k[1] == "payments-deploy"] == [], value
         # The model holds payments-api: no finding names it as a repository it does not hold.
-        assert deploy_findings(store, "payments-deploy") == [], value
+        # Slice 6k: the value is dead, a low finding of its own, and no path opens.
+        assert deploy_findings(store, "payments-deploy") == [("POST-DEPLOY-002", "")], value
     # Control: the same subject in the ID form admits the branch release, not evaluated.
     store, _ = oidc_model(tmp_path, edit_iam=subject("payments-deploy", f"{PAY}:ref:refs/heads/release"))
     assert deploys(store)[("payments-api", "payments-deploy")]["triggers"] == [

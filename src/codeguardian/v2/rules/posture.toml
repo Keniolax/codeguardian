@@ -159,6 +159,21 @@ frameworks = []
 entity = "iam_role"
 where = [{ attr = "github_trust_outside", op = "nonempty" }]
 
+# Slice 6k. A subject value of a role's GitHub trust names a repository the model holds in a
+# form that repository's tokens do not carry: it admits nothing today, and the role's owner most
+# likely thinks it works. A change of the repository's subject form would open it with no change
+# in AWS. The check is slice 6e's (POST-ENTRA-007).
+
+[[rule]]
+id = "POST-DEPLOY-002"
+version = 1
+kind = "posture"
+severity = "low"
+title = "An IAM role's trust holds a GitHub subject that no token of the repository it names can match, so it admits no workflow today and a change of that repository's subject form would open it"
+frameworks = []
+entity = "iam_role"
+where = [{ attr = "github_trust_dead", op = "nonempty" }]
+
 # Microsoft Entra ID (slice 5). privileged_roles lists the roles of the privileged list a
 # principal holds tenant-wide, directly or through a group; an assignment at a narrower scope
 # does not count and is noted on the principal.

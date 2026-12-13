@@ -50,6 +50,13 @@ What it does not read, and how each shows instead of a silent deny:
 - A trust policy that cannot be read (slice 2i's rule): read_trust gives None, so what the
   trust admits is not known. The edges its last readable trust gave stay, not evaluated and
   marked; with none, no edge is written, and the role's trust_error opens POST-IAM-007.
+
+A subject value that names a repository the model holds, in a form that repository's tokens
+do not carry, admits nothing of it (slice 6k): it makes no edge, and dead_trust() lists it.
+The check is slice 6e's for an Entra ID application's federated credentials (federation.py),
+which calls dead() here too. A value of StringLike is the check's only when the text before
+its first wildcard holds the whole repository segment and the colon after it, so it names one
+repository.
 """
 
 import re
@@ -159,7 +166,10 @@ def read_trust(doc):
                     return None
                 else:
                     notes.append(f"{where}: condition {str(op)[:60]} on {str(key)[:120]} not evaluated")
-        out.append({"statement": n, "effect": "Allow", "groups": groups or None, "not_evaluated": sorted(notes)})
+        # Slice 6k's finding names the statement's Sid; a statement without one keeps the form it had.
+        sid = {"sid": st["Sid"]} if isinstance(st.get("Sid"), str) else {}
+        out.append({"statement": n, "effect": "Allow", "groups": groups or None,
+                    "not_evaluated": sorted(notes), **sid})
     # Only a trust that names the GitHub provider is a GitHub trust.
     return sorted(out + anyone, key=lambda s: s["statement"]) if out else []
 
@@ -606,3 +616,112 @@ def outside(trust, repos, accounts):
                             f" differs from that of {login[:100]} in the subject forms read, so the name may have"
                             f" been used again ({subject.text})")
     return sorted(out)
+
+
+# --- a subject that no token of the repository it names can match (slices 6e and 6k) ----------------
+
+VALUE_LIMIT = 200  # how much of a value a dead subject's words quote
+
+
+def cut(value, limit=VALUE_LIMIT):
+    return value[:limit] if isinstance(value, str) else repr(value)[:limit]
+
+
+def quoted(value, limit=VALUE_LIMIT):
+    """cut in quotes, as repr writes it, cut again to the limit and the two quotes. repr writes
+    a character that is not printable as an escape of up to ten characters, so a value cut only
+    before repr can still push the words after it out of the note that findings shows
+    (render.NOTE_LIMIT; the review of slice 6e)."""
+    return repr(cut(value, limit))[:limit + 2]
+
+
+def segment(subject, name):
+    """The repository segment of a subject in GitHub's default form that names this repository
+    by its name, in any letter case, and the form it is in; or None. In both forms the leading
+    repo: is read in any letter case too, as the edge reads it (the review of slice 6e). The
+    name form is matched as _held matches it: a name the model holds may hold a colon."""
+    m = ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None
+    if m:
+        return (subject[:m.end() - 1], "ID") if f"{m.group(1)}/{m.group(3)}".lower() == name.lower() else None
+    head = f"repo:{name}"
+    return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None
+
+
+def named_head(subject):
+    """The text of a subject before its first wildcard: all of it when it holds none."""
+    k = None if subject.literal else _first_wildcard(subject.value)
+    return subject.value if k is None else subject.value[:k]
+
+
+def may_be_dead(subject):
+    """Whether a subject in GitHub's default form names one repository: the text before its
+    first wildcard holds a repository segment, in the name form or the ID form, and the colon
+    after it. Only such a subject can be dead; repo:OWNER/NAME:* can, repo:OWNER/* cannot. A
+    subject that is not in the custom form reads repo: first, so the text after it is the
+    segment (in the ID form, OWNER@ID/NAME@ID)."""
+    if custom_form(subject):
+        return False
+    owner, slash, rest = named_head(subject)[len("repo:"):].partition("/")
+    name, colon, _ = rest.partition(":")
+    return bool(owner and slash and name and colon)
+
+
+def dead(entries, repos, accounts, verb):
+    """The subjects that no token of the repository they name can match, as the words a finding
+    shows; None when that is not known. entries are (label, Subject) pairs, each label the words
+    before "names"; verb is what a workflow cannot do with the subject. repos are the attrs of
+    the repositories the model holds; accounts are lowercase logins.
+
+    A subject is listed when it may be dead (may_be_dead), names a repository the model holds by
+    its name (in the text before its first wildcard, as may_be_dead holds), and cannot read the
+    repository segment of that repository's sub claim, in its own letter case or in another
+    (after_repository, which the edge reads too): so a listed subject makes no edge to that
+    repository. One that names a repository the model does not hold is not this check's:
+    outside() names it.
+
+    Not known (None): a subject could be dead and the model holds no GitHub account, so GitHub
+    never ran; or a subject names a repository whose subject form the last snapshot did not
+    read. One such subject makes the whole list not known, a dead one beside it included: a
+    list that may be short is not written as a list."""
+    out = set()
+    for label, subject in entries:
+        if not may_be_dead(subject):
+            continue
+        if not accounts:
+            return None
+        for a in repos:
+            found = segment(subject.value, a["name"])
+            if found is None:
+                continue
+            if not form_known(a):
+                return None
+            if after_repository(subject, a) or after_repository(subject, a, fold=True):
+                continue
+            uses = "ID" if a["oidc_immutable_subject"] is True else "name"
+            out.add(f"{label} names {cut(a['name'])} as {quoted(found[0])}, in the {found[1]} form; the tokens of"
+                    f" that repository carry {quoted(a['oidc_subject_prefix'])}, in the {uses} form, so no workflow"
+                    f" can {verb} with it today")
+    return sorted(out)
+
+
+def dead_trust(trust, repos, accounts):
+    """The subject values of a role's GitHub trust that no token of the repository they name
+    can match (slice 6k), as the words a finding shows; None when that is not known: the trust
+    policy could not be read, or dead() says so. Only the values of an Allow statement's
+    conditions on the sub key that read_trust reads (StringEquals and StringLike) are this
+    check's: read_trust keeps no condition of a Deny statement, and gives a statement with no
+    condition on sub, or only with an operator it does not read, groups None. Each is read as
+    the edge reads it, and is not listed here. Each value is checked on its own, so a statement
+    lists every dead value, beside one that admits."""
+    if trust is None:
+        return None
+    entries = []
+    for st in trust:
+        if st["groups"] is None:
+            continue
+        # read_trust keeps a Sid only when it is text.
+        sid = f" ({quoted(st['sid'])})" if "sid" in st else ""
+        for op, values in st["groups"]:
+            entries += [(f"trust statement {st['statement']}{sid} holds the {op} value {quoted(v)}, which",
+                         Subject(op, v)) for v in values]
+    return dead(entries, repos, accounts, "take the role")

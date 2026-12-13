@@ -189,7 +189,7 @@ def test_the_guide_lists_every_call_each_export_may_make_and_only_those():
 def test_the_guide_lists_every_rule_with_its_kind_severity_and_title():
     listed = [tuple(r) for r in rows(section(guide(), "## Rules"))]
     loaded = [(r["id"], r["kind"], r["severity"], r["title"]) for r in load_rules()]
-    assert sorted(listed) == sorted(loaded) and len(listed) == len(set(listed)) == 40
+    assert sorted(listed) == sorted(loaded) and len(listed) == len(set(listed)) == 41
     # Control: one severity changed in the table is a difference.
     wrong = [("POST-K8S-001", "posture", "medium", t) if i == "POST-K8S-001" else (i, k, s, t)
              for i, k, s, t in listed]

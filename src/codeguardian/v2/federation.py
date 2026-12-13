@@ -40,7 +40,8 @@ What a credential says beyond that, and how each shows instead of a silent deny:
   repository's sub claim is in the name form (repo:OWNER/NAME) or in the ID form
   (repo:OWNER@ID/NAME@ID), never both (slice 3b). A credential written for the other form, or
   for other IDs, signs no workflow in today; a change of the repository's form would open it
-  with no change in Entra ID.
+  with no change in Entra ID. The check is in oidc.py, where slice 6k reads an IAM role's
+  trust with it too.
 """
 
 import re
@@ -58,15 +59,12 @@ OTHER = {"trigger": "other", "ref": None, "gate": NOT_EVALUATED}
 
 
 def _text(value, limit=VALUE_LIMIT):
-    return value[:limit] if isinstance(value, str) else repr(value)[:limit]
+    return oidc.cut(value, limit)
 
 
 def _quoted(value, limit=VALUE_LIMIT):
-    """_text in quotes, as repr writes it, cut again to the limit and the two quotes. repr writes
-    a character that is not printable as an escape of up to ten characters, so a value cut only
-    before repr can still push the words after it out of the note that findings shows
-    (render.NOTE_LIMIT; the review of slice 6e)."""
-    return repr(_text(value, limit))[:limit + 2]
+    """oidc.quoted, with this module's limit (the review of slice 6e)."""
+    return oidc.quoted(value, limit)
 
 
 def read(credentials):
@@ -132,62 +130,26 @@ def unread(attrs, name):
             "not_evaluated": sorted({*(attrs.get("not_evaluated") or []), note})}
 
 
-def _segment(subject, name):
-    """The repository segment of a subject in GitHub's default form that names this repository
-    by its name, in any letter case, and the form it is in; or None. In both forms the leading
-    repo: is read in any letter case too, as the edge reads it (the review of slice 6e). The
-    name form is matched as oidc._held matches it: a name the model holds may hold a colon."""
-    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None
-    if m:
-        return (subject[:m.end() - 1], "ID") if f"{m.group(1)}/{m.group(3)}".lower() == name.lower() else None
-    head = f"repo:{name}"
-    return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None
-
-
 def dead(credentials, repos, accounts):
     """The federated credentials that no token of the repository they name can match (slice
     6e), as the words a finding shows; None when that is not known. repos are the attrs of the
     repositories the model holds; accounts are lowercase logins.
 
-    A credential is listed when its issuer is GitHub.com's, its subject is in GitHub's default
-    form and names a repository the model holds by its name, and the subject cannot read the
-    repository segment of that repository's sub claim, in its own letter case or in another
-    (oidc.after_repository, which the edge reads too): so the credential is listed only when
-    it makes no edge to that repository. A credential of another issuer or of an enterprise's
-    issuer, one with no subject, and one that names a repository the model does not hold are
-    not this check's: the first three are noted by read(), the last by outside().
+    The check is oidc.dead(), which slice 6k reads an IAM role's trust with too. Only a
+    credential of GitHub.com's issuer whose subject is text is given to it, as a StringEquals
+    value: Entra ID reads no wildcard. A credential of another issuer or of an enterprise's
+    issuer, and one with no subject, are not this check's: read() notes them. One that names a
+    repository the model does not hold is outside()'s.
 
-    Not known (None): the credentials were not read; or a credential could be dead and the
-    model holds no GitHub account, so GitHub never ran; or a credential names a repository
-    whose subject form the last snapshot did not read. One such credential makes the whole
-    list not known, a dead one beside it included: a list that may be short is not written as
-    a list."""
+    Not known (None): the credentials were not read; or oidc.dead() says so: a credential could
+    be dead and the model holds no GitHub account, or a credential names a repository whose
+    subject form the last snapshot did not read."""
     if credentials is None:
         return None
-    out = set()
-    for c in credentials:
-        value = c.get("subject")
-        if c["issuer"] not in ISSUERS or not isinstance(value, str):
-            continue
-        subject = oidc.Subject("StringEquals", value)
-        if oidc.custom_form(subject):
-            continue
-        if not accounts:
-            return None
-        for a in repos:
-            segment = _segment(value, a["name"])
-            if segment is None:
-                continue
-            if not oidc.form_known(a):
-                return None
-            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):
-                continue
-            uses = "ID" if a["oidc_immutable_subject"] is True else "name"
-            out.add(f"federated credential {_quoted(c['name'], NAME_LIMIT)} names {_text(a['name'])} as"
-                    f" {_quoted(segment[0])}, in the {segment[1]} form; the tokens of that repository carry"
-                    f" {_quoted(a['oidc_subject_prefix'])}, in the {uses} form, so no workflow can sign in with it"
-                    " today")
-    return sorted(out)
+    read = [c for c in credentials if c["issuer"] in ISSUERS and isinstance(c.get("subject"), str)]
+    entries = [(f"federated credential {_quoted(c['name'], NAME_LIMIT)}", oidc.Subject("StringEquals", c["subject"]))
+               for c in read]
+    return oidc.dead(entries, repos, accounts, "sign in")
 
 
 def outside(trust, repos, accounts):

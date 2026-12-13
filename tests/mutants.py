@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open or docs files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs or dead-trust files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open and docs files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs and dead-trust files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -300,6 +300,8 @@ UNK_ENTRIES = (
     ('("entra_application", "github_trust_outside"): None,', "entra_application.github_trust_outside"),
     # Slice 6e.
     ('("entra_application", "github_trust_dead"): None,', "entra_application.github_trust_dead"),
+    # Slice 6k.
+    ('("iam_role", "github_trust_dead"): None,', "iam_role.github_trust_dead"),
 )
 
 
@@ -2179,7 +2181,7 @@ MUTANTS = [
      '            notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]', "            pass",
      [OT(OD_OUTSIDE)]),
     ("a filter on what a trust admits outside the model does not rest on GitHub", SCHEMA,
-     '    ("iam_role", "github_trust_outside"): ("github.state",),\n}', "}", [OT(OD_ASK)]),
+     '    ("iam_role", "github_trust_outside"): ("github.state",),\n', "", [OT(OD_ASK)]),
     ("deploys_to rests on the AWS collector only", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
      '    "deploys_to": ("aws.state",),', [OT(OD_ASK), OT(OD_PAIR)]),
     ("deploys_to declared the other way round", SCHEMA,
@@ -2365,8 +2367,8 @@ MUTANTS = [
     ("an edge kept to a repository the model no longer holds", PL,
      '                    if self.store.entity(e["src"]) is None:\n                        continue\n', "", [OT(OD_KEEP)]),
     ("what an unreadable trust admits outside the model read as nothing", PL,
-     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):',
-     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": []}):',
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None,\n',
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": [],\n',
      [OT(OD_KEEP), OT(OD_UNREAD, "not-json")]),
     ("a kept edge's gate left as it was", ODM, '    return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],',
      '    return {**attrs, "reasons": [], "closed_by": [],', [OT(OD_KEEP)]),
@@ -5060,10 +5062,11 @@ DC_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next
 DC_GOES = "test_an_open_finding_stays_open_with_a_note_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
 DC_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
 DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
-DC_ISSUER_TEST = '        if c["issuer"] not in ISSUERS or not isinstance(value, str):\n'
-DC_READS = "            if oidc.after_repository(subject, a) or oidc.after_repository(subject, a, fold=True):\n"
+# Since slice 6k the check is oidc.dead, which federation.dead calls (ODM).
+DC_ISSUER_TEST = 'c["issuer"] in ISSUERS and isinstance(c.get("subject"), str)]'
+DC_READS = "            if after_repository(subject, a) or after_repository(subject, a, fold=True):\n"
 DC_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
-DC_ID_MATCH = '    m = oidc.ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None\n'
+DC_ID_MATCH = '    m = ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None\n'
 # The review of slice 6e.
 DC_CAPS = "test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does"
 DC_ESCAPE = "test_a_dead_credential_keeps_the_words_after_names_that_escape_long"
@@ -5074,61 +5077,60 @@ DC_TWO = "test_an_application_with_two_dead_credentials_lists_both_and_its_findi
 
 MUTANTS += [
     # federation.py: which credentials are listed.
-    ("no dead credential is listed", FED, "    return sorted(out)\n\n\ndef outside(", "    return []\n\n\ndef outside(",
+    ("no dead credential is listed", ODM, "    return sorted(out)\n\n\ndef dead_trust(", "    return []\n\n\ndef dead_trust(",
      [*(ET(DC_DEAD, c) for c in DC_DEADS), *(ET(DC_NOT, c) for c in DC_NOTS), ET(DC_UNREAD), ET(DC_NEVER), ET(DC_RESOLVE),
       ET(DC_OLD), ET(DC_HOSTILE), ET(DC_README), ET(DC_GOES)]),
-    ("a credential is listed for a repository it does not name", FED,
-     "            if segment is None:\n                continue\n",
-     '            if segment is None:\n                segment = (value, "name")\n',
+    ("a credential is listed for a repository it does not name", ODM,
+     "            if found is None:\n                continue\n",
+     '            if found is None:\n                found = (subject.value, "name")\n',
      [ET(DC_NOT, "a-repository-the-model-does-not-hold"), ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys"),
       ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name"), ET(DC_FIXTURE)]),
-    ("a name that only starts with a repository's is read as its name", FED,
+    ("a name that only starts with a repository's is read as its name", ODM,
      'subject.lower().startswith(head.lower() + ":")', "subject.lower().startswith(head.lower())",
      [ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys")]),
-    ("a credential with no subject is checked", FED, DC_ISSUER_TEST, '        if c["issuer"] not in ISSUERS:\n',
+    ("a credential with no subject is checked", FED, DC_ISSUER_TEST, 'c["issuer"] in ISSUERS]',
      [ET(DC_NOT, "no-subject")]),
-    ("a credential of another issuer is checked", FED, DC_ISSUER_TEST, "        if not isinstance(value, str):\n",
+    ("a credential of another issuer is checked", FED, DC_ISSUER_TEST, 'isinstance(c.get("subject"), str)]',
      [ET(DC_NOT, "another-issuer"), ET(DC_NOT, "an-enterprises-issuer")]),
     ("a credential of an enterprise's issuer is checked", FED, DC_ISSUER_TEST,
-     '        if (c["issuer"] not in ISSUERS and not ENTERPRISE.fullmatch(c["issuer"])) or not isinstance(value, str):\n',
+     '(c["issuer"] in ISSUERS or ENTERPRISE.fullmatch(c["issuer"])) and isinstance(c.get("subject"), str)]',
      [ET(DC_NOT, "an-enterprises-issuer")]),
-    ("a subject that is not in the default form is checked", FED,
-     "        subject = oidc.Subject(\"StringEquals\", value)\n        if oidc.custom_form(subject):\n            continue\n",
-     "        subject = oidc.Subject(\"StringEquals\", value)\n",
+    ("a subject that is not in the default form is checked", ODM,
+     "    if custom_form(subject):\n        return False\n    owner, slash, rest = named_head(", "    owner, slash, rest = named_head(",
      [ET(DC_NOT, "a-subject-that-is-not-in-the-default-form")]),
-    ("a subject in the repository's form in another letter case is listed", FED, DC_READS,
-     "            if oidc.after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
-    ("a subject that admits nothing for another reason is listed", FED, DC_READS,
-     '            if oidc.admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
-    ("a subject in the ID form names no repository", FED, DC_ID_MATCH + "    if m:\n", DC_ID_MATCH + "    if m and False:\n",
+    ("a subject in the repository's form in another letter case is listed", ODM, DC_READS,
+     "            if after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
+    ("a subject that admits nothing for another reason is listed", ODM, DC_READS,
+     '            if admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
+    ("a subject in the ID form names no repository", ODM, DC_ID_MATCH + "    if m:\n", DC_ID_MATCH + "    if m and False:\n",
      [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
-    ("a subject in the ID form is said to be in the name form", FED, 'return (subject[:m.end() - 1], "ID") if',
+    ("a subject in the ID form is said to be in the name form", ODM, 'return (subject[:m.end() - 1], "ID") if',
      'return (subject[:m.end() - 1], "name") if',
      [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
-    ("a repository's name is matched in its own letter case only", FED,
+    ("a repository's name is matched in its own letter case only", ODM,
      'return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None',
      'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(DC_DEAD, DC_CASE)]),
-    ("the form a repository uses is named as the other one", FED,
+    ("the form a repository uses is named as the other one", ODM,
      'uses = "ID" if a["oidc_immutable_subject"] is True else "name"',
      'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(DC_DEAD, c) for c in DC_DEADS]),
     ("the name of a dead credential is not cut", FED,
-     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
-     "out.add(f\"federated credential {c['name']!r} names", [ET(DC_HOSTILE)]),
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {c['name']!r}\"", [ET(DC_HOSTILE)]),
     # federation.py: when the list is not known.
     ("credentials that were not read list no dead one", FED,
-     "    if credentials is None:\n        return None\n    out = set()", "    if credentials is None:\n        return []\n    out = set()",
+     "    if credentials is None:\n        return None\n    read = [", "    if credentials is None:\n        return []\n    read = [",
      [ET(DC_NEVER), ET(DC_GOES)]),
-    ("dead credentials read with no GitHub state", FED, "        if not accounts:\n            return None\n", "",
+    ("dead credentials read with no GitHub state", ODM, "        if not accounts:\n            return None\n", "",
      [ET(DC_NEVER), ET(DC_README), T(f"{UNK_CASE}[entra_application.github_trust_dead]", UNK)]),
-    ("an application with no credential that could be dead reads as not known with no GitHub state", FED,
-     "    out = set()\n    for c in credentials:\n        value = c.get(\"subject\")",
-     "    out = set()\n    if not accounts:\n        return None\n    for c in credentials:\n        value = c.get(\"subject\")",
+    ("an application with no credential that could be dead reads as not known with no GitHub state", ODM,
+     "    out = set()\n    for label, subject in entries:\n",
+     "    out = set()\n    if not accounts:\n        return None\n    for label, subject in entries:\n",
      [ET(DC_NEVER)]),
-    ("a repository whose subject form was not read reads as one that admits the credential", FED,
-     "            if not oidc.form_known(a):\n                return None\n", "", [ET(DC_UNREAD), ET(DC_GOES)]),
-    ("a dead credential beside one whose repository's form was not read is listed", FED,
-     "            if not oidc.form_known(a):\n                return None\n",
-     "            if not oidc.form_known(a):\n                continue\n", [ET(DC_UNREAD)]),
+    ("a repository whose subject form was not read reads as one that admits the credential", ODM,
+     "            if not form_known(a):\n                return None\n", "", [ET(DC_UNREAD), ET(DC_GOES)]),
+    ("a dead credential beside one whose repository's form was not read is listed", ODM,
+     "            if not form_known(a):\n                return None\n",
+     "            if not form_known(a):\n                continue\n", [ET(DC_UNREAD)]),
     # The pipeline, the schema and the rule.
     ("which credentials are dead is not written", PL, '            linked["github_trust_dead"] = dead\n', "",
      [ET(DC_OLD), ET(DC_FIXTURE)]),
@@ -5145,30 +5147,30 @@ MUTANTS += [
     ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", DC_RULE,
      'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(DC_DEAD, c) for c in DC_DEADS]),
     # The review of slice 6e.
-    ("the leading repo: of the ID form read in lower case only", FED, DC_ID_MATCH,
-     "    m = oidc.ID_SEGMENT.match(subject)\n", [ET(DC_CAPS)]),
-    ("the owner and the name of the ID form read in their own letter case only", FED,
+    ("the leading repo: of the ID form read in lower case only", ODM, DC_ID_MATCH,
+     "    m = ID_SEGMENT.match(subject)\n", [ET(DC_CAPS)]),
+    ("the owner and the name of the ID form read in their own letter case only", ODM,
      'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'f"{m.group(1)}/{m.group(3)}" == name',
      [ET(DC_DEAD, DC_ID_CASE)]),
-    ("the ID form read by the repository's name alone, not its owner", FED,
+    ("the ID form read by the repository's name alone, not its owner", ODM,
      'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'm.group(3).lower() == name.lower().partition("/")[2]',
      [ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name")]),
     ("the issuer with a slash at its end not read by the check", FED, DC_ISSUER_TEST,
-     '        if c["issuer"] != ISSUER or not isinstance(value, str):\n', [ET(DC_SLASH)]),
-    ("only the first dead credential of an application listed", FED, '            out.add(f"federated credential',
-     '            if out:\n                continue\n            out.add(f"federated credential', [ET(DC_TWO)]),
-    ("a quoted value cut before repr only", FED, "    return repr(_text(value, limit))[:limit + 2]\n",
-     "    return repr(_text(value, limit))\n", [ET(DC_ESCAPE), *(ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES)]),
+     'c["issuer"] == ISSUER and isinstance(c.get("subject"), str)]', [ET(DC_SLASH)]),
+    ("only the first dead credential of an application listed", ODM, '            out.add(f"{label} names',
+     '            if out:\n                continue\n            out.add(f"{label} names', [ET(DC_TWO)]),
+    ("a quoted value cut before repr only", ODM, "    return repr(cut(value, limit))[:limit + 2]\n",
+     "    return repr(cut(value, limit))\n", [ET(DC_ESCAPE), *(ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES)]),
     ("a dead credential's name cut before repr only", FED,
-     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
-     "out.add(f\"federated credential {_text(c['name'], NAME_LIMIT)!r} names", [ET(DC_ESCAPE)]),
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"", [ET(DC_ESCAPE)]),
     ("a dead credential's name cut at 200 characters, not Entra ID's 120", FED,
-     "out.add(f\"federated credential {_quoted(c['name'], NAME_LIMIT)} names",
-     "out.add(f\"federated credential {_quoted(c['name'])} names", [ET(DC_ESCAPE)]),
-    ("a dead credential's subject cut before repr only", FED, 'f" {_quoted(segment[0])}, in the',
-     'f" {_text(segment[0])!r}, in the', [ET(DC_ESCAPE)]),
-    ("the subject form a dead credential's repository uses cut before repr only", FED,
-     "f\" {_quoted(a['oidc_subject_prefix'])}, in the", "f\" {_text(a['oidc_subject_prefix'])!r}, in the", [ET(DC_ESCAPE)]),
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {_quoted(c['name'])}\"", [ET(DC_ESCAPE)]),
+    ("a dead credential's subject cut before repr only", ODM, "as {quoted(found[0])}, in the",
+     "as {cut(found[0])!r}, in the", [ET(DC_ESCAPE)]),
+    ("the subject form a dead credential's repository uses cut before repr only", ODM,
+     "carry {quoted(a['oidc_subject_prefix'])}, in the", "carry {cut(a['oidc_subject_prefix'])!r}, in the", [ET(DC_ESCAPE)]),
     ("a federated credential's name cut before repr only, in a note", FED,
      "        label = f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"\n",
      "        label = f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"\n",
@@ -7199,9 +7201,9 @@ MUTANTS += [
     ("the guide leaves out a rule", GUIDE, DOC_RT_ROW, "", [DT(DOC_RULES)]),
     ("a rule's severity changes and the guide does not", V2 + "rules/posture.toml", DOC_GH_RULE,
      DOC_GH_RULE.replace('"high"', '"medium"'), [DT(DOC_RULES)]),
-    ("the README counts the path rules wrong", "README.md", "22 posture, 12 path and 6 detection rules",
-     "22 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
-    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 40 rules: 22 posture", "- 39 rules: 22 posture",
+    ("the README counts the path rules wrong", "README.md", "23 posture, 12 path and 6 detection rules",
+     "23 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 41 rules: 23 posture", "- 40 rules: 23 posture",
      [DT(DOC_RULES)]),
     ("the Kubernetes source's period changes and the guide does not", SCHEMA, '    "k8s.state": 3600,\n',
      '    "k8s.state": 7200,\n', [DT(DOC_SOURCES)]),
@@ -7338,11 +7340,11 @@ MUTANTS += [
      I_SP_NOTE.replace('"roles_unread"):', '"privileged_roles"):'), [ET(I_SAME), ET(I_SP, "role-definition-not-listed")]),
     ("the guide leaves out PATH-ENTRA-004", GUIDE, I_ROW, "", [DT(DOC_RULES)]),
     # The review of slice 6i: a count with a digit before it held the right count as a substring.
-    ("the README counts 140 rules", "README.md", "- 40 rules in TOML", "- 140 rules in TOML", [DT(DOC_RULES)]),
-    ("the changelog counts 140 rules", "CHANGELOG.md", "- 40 rules: 22 posture", "- 140 rules: 22 posture",
+    ("the README counts 141 rules", "README.md", "- 41 rules in TOML", "- 141 rules in TOML", [DT(DOC_RULES)]),
+    ("the changelog counts 141 rules", "CHANGELOG.md", "- 41 rules: 23 posture", "- 141 rules: 23 posture",
      [DT(DOC_RULES)]),
-    ("the README counts 122 posture rules", "README.md", "22 posture, 12 path and 6 detection rules",
-     "122 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the README counts 123 posture rules", "README.md", "23 posture, 12 path and 6 detection rules",
+     "123 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
 ]
 
 # Slice 6j: a posture finding whose rule cannot be evaluated, because an attr its "where" tests is
@@ -7373,6 +7375,7 @@ SO_RULES = {
     "POST-IAM-001": '    ("iam_role", "admin_wildcard"): UNREAD_POLICIES,\n',
     "POST-IAM-004": '    ("iam_user", "admin_wildcard"): UNREAD_POLICIES,\n',
     "POST-DEPLOY-001": '    ("iam_role", "github_trust_outside"): None,\n',
+    "POST-DEPLOY-002": '    ("iam_role", "github_trust_dead"): None,\n',
     "POST-GH-001": '    ("repository", "default_branch_checks"): NOT_EVALUATED,\n',
     "POST-GH-003": '    ("repository", "actions_can_approve_pull_requests"): None,\n',
     "POST-GH-004": '    ("repository", "default_workflow_permissions"): None,\n',
@@ -7444,11 +7447,11 @@ MUTANTS += [
     ("a posture rule on an attr that can be not known has no row in the table", V2 + "rules/posture.toml",
      'where = [{ attr = "tags_error", op = "nonempty" }]', 'where = [{ attr = "sensitive", op = "ne", value = false }]',
      [SOT(SO_TABLE)]),
-    ("the subject form not read reads as a form that admits the credential, so the finding resolves", FED,
-     "            if not oidc.form_known(a):\n                return None\n", "",
+    ("the subject form not read reads as a form that admits the credential, so the finding resolves", ODM,
+     "            if not form_known(a):\n                return None\n", "",
      [SOT(SO_007, "the-repositorys-subject-form-not-read")]),
     ("credentials not read list no dead one, so the finding resolves", FED,
-     "    if credentials is None:\n        return None\n    out = set()", "    if credentials is None:\n        return []\n    out = set()",
+     "    if credentials is None:\n        return None\n    read = [", "    if credentials is None:\n        return []\n    read = [",
      [SOT(SO_007, "the-credentials-not-read")]),
     *((f"{r}'s attr read as known when it is not, so its finding resolves", SCHEMA, line, "", [SOT(SO_EACH, r)])
       for r, line in SO_RULES.items()),
@@ -7478,6 +7481,143 @@ MUTANTS += [
      [SOT(SO_GRANTS, "an-s3-resource-past-the-colon")]),
 ]
 
+# Slice 6k: an IAM role's trust that no token of its repository can match. The check is slice 6e's,
+# moved to oidc.py (the DC_ mutants above now mutate it there); dead_trust hands it the values of a
+# role's GitHub trust; the link step writes the list on the role, and POST-DEPLOY-002 reads it.
+DK = "tests/test_v2_dead_trust.py"
+DK_FORMS = "test_a_value_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_deploy_002_and_makes_no_edge"
+DK_FORM_CASES = ("the-id-form-for-a-repository-that-uses-the-name-form", "the-id-form-in-another-letter-case-for-the-name-form",
+                 "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-for-a-repository-that-uses-the-id-form",
+                 "the-name-form-in-another-letter-case-for-the-id-form")
+DK_FIXTURE = "test_the_fixture_holds_no_dead_value"
+DK_OWN_CASE = "test_a_value_in_the_repositorys_own_form_in_another_letter_case_is_not_listed"
+DK_WILD = "test_a_stringlike_value_with_a_wildcard_after_the_repository_segment_is_listed"
+DK_WILD_CASES = ("a-question-mark-in-the-branch", "any-branch", "any-workflow", "other-ids-and-any-workflow")
+DK_IN_SEG = "test_a_wildcard_in_the_repository_segment_opens_none_with_github_or_without"
+DK_SEVERAL = "test_a_statement_lists_each_dead_value_also_beside_a_value_that_admits"
+DK_NOT_THIS = "test_a_deny_no_condition_on_sub_and_an_operator_not_read_are_not_this_checks"
+DK_NOT_CASES = ("a-deny-statement", "a-for-any-value-operator", "a-statement-with-no-condition-on-sub",
+                "an-operator-slice-4-does-not-read")
+DK_OUTSIDE = "test_a_value_for_a_repository_the_model_does_not_hold_opens_post_deploy_001_and_not_this_finding"
+DK_OUT_CASES = ("a-name-that-only-starts-with-the-repositorys", "a-repository-the-model-does-not-hold",
+                "the-id-form-of-another-owner-with-the-same-name")
+DK_TRUST_UNREAD = "test_a_trust_policy_not_read_gives_not_known_and_ask_marks_the_row_and_exits_2"
+DK_NO_GITHUB = "test_with_no_github_snapshot_a_value_that_could_be_dead_is_not_known_and_ask_exits_2"
+DK_FORM_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_list_not_known"
+DK_OLD = "test_a_model_written_before_slice_6k_reads_as_not_known_until_the_next_snapshot"
+DK_RESOLVE = "test_the_finding_resolves_when_the_trust_changes_and_when_the_repositorys_form_does"
+DK_KEPT = "test_an_open_finding_stays_open_with_a_note_while_its_answer_is_not_known"
+DK_HOSTILE = "test_hostile_text_in_a_statement_id_or_a_value_forges_no_line"
+DK_ONE = "test_the_check_is_slice_6es_and_the_entra_side_calls_it"
+DK_DIARY = "test_the_diary_export_holds_one_dead_value_and_its_commands_answer_as_the_diary_says"
+DK_RETURN = '    return dead(entries, repos, accounts, "take the role")\n'
+DK_SKIP = '        if st["groups"] is None:\n            continue\n'
+DK_SID = "        sid = f\" ({quoted(st['sid'])})\" if \"sid\" in st else \"\"\n"
+DK_ENTRY = ("            entries += [(f\"trust statement {st['statement']}{sid} holds the {op} value {quoted(v)}, which\",\n"
+            "                         Subject(op, v)) for v in values]\n")
+DK_WRITE = '"github_trust_outside": outside,\n                                                 "github_trust_dead": dead}):\n'
+DK_WRITE_UNREAD = '"github_trust_outside": None,\n                                                     "github_trust_dead": dead}):\n'
+DK_RULE = 'id = "POST-DEPLOY-002"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DK_WHERE = 'entity = "iam_role"\nwhere = [{ attr = "github_trust_dead", op = "nonempty" }]'
+DK_KEEP_SID = '        sid = {"sid": st["Sid"]} if isinstance(st.get("Sid"), str) else {}\n'
+DK_ROW = ("| `POST-DEPLOY-002` | posture | low | An IAM role's trust holds a GitHub subject that no token of the repository it"
+          " names can match, so it admits no workflow today and a change of that repository's subject form would open it |\n")
+
+
+def DKT(name, case=None):
+    return f"{DK}::{name}" + (f"[{case}]" if case else "")
+
+
+# Every test of the file that a role with no dead value listed fails, and slice 4's two that read it.
+DK_LISTED = [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), *(DKT(DK_WILD, c) for c in DK_WILD_CASES), DKT(DK_SEVERAL),
+             *(DKT(DK_NOT_THIS, c) for c in DK_NOT_CASES), *(DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES), DKT(DK_OWN_CASE),
+             DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD), DKT(DK_OLD), DKT(DK_RESOLVE), DKT(DK_KEPT), DKT(DK_HOSTILE),
+             DKT(DK_DIARY), OT(OD_ID_FORM), OT(OD_NAME_FORM)]
+
+MUTANTS += [
+    # oidc.py: what the role side hands the check.
+    ("a role's trust is not checked", ODM, DK_RETURN, "    return []\n", DK_LISTED + [DKT(DK_ONE)]),
+    ("a dead value's words say sign in", ODM, DK_RETURN, DK_RETURN.replace("take the role", "sign in"),
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_HOSTILE), DKT(DK_ONE)]),
+    ("a trust policy not read lists no dead value", ODM, "    if trust is None:\n        return None\n    entries = []\n",
+     "    if trust is None:\n        return []\n    entries = []\n", [DKT(DK_TRUST_UNREAD), DKT(DK_KEPT)]),
+    ("a statement with no condition on sub is checked", ODM, DK_SKIP, "",
+     [DKT(DK_NOT_THIS, c) for c in DK_NOT_CASES if c != "a-deny-statement"]),
+    ("only the first value of a condition is checked", ODM, DK_ENTRY, DK_ENTRY.replace("for v in values]", "for v in values[:1]]"),
+     [DKT(DK_SEVERAL), *(DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES if c != "the-id-form-of-another-owner-with-the-same-name")]),
+    ("only the first statement is checked", ODM, '    for st in trust:\n        if st["groups"] is None:\n            continue\n        # read_trust',
+     '    for st in trust[:1]:\n        if st["groups"] is None:\n            continue\n        # read_trust', [DKT(DK_SEVERAL)]),
+    ("a StringLike value read as StringEquals", ODM, DK_ENTRY, DK_ENTRY.replace("Subject(op, v)", 'Subject("StringEquals", v)'),
+     [DKT(DK_IN_SEG, "a-question-mark-in-the-name")]),
+    ("the Sid is not named", ODM, DK_SID, '        sid = ""\n',
+     [DKT(DK_SEVERAL), DKT(DK_NO_GITHUB), DKT(DK_HOSTILE), DKT(DK_DIARY)]),
+    ("the Sid is not cut", ODM, DK_SID, DK_SID.replace("{quoted(st['sid'])}", "{st['sid']!r}"), [DKT(DK_HOSTILE)]),
+    ("the value is not cut", ODM, DK_ENTRY, DK_ENTRY.replace("{quoted(v)}", "{v!r}"), [DKT(DK_HOSTILE)]),
+    ("a statement's Sid is not kept", ODM, DK_KEEP_SID, "        sid = {}\n",
+     [DKT(DK_SEVERAL), DKT(DK_NO_GITHUB), DKT(DK_HOSTILE), DKT(DK_DIARY)]),
+    ("a Sid that is not text is kept", ODM, DK_KEEP_SID, '        sid = {"sid": st["Sid"]} if "Sid" in st else {}\n',
+     [DKT(DK_SEVERAL)]),
+    # oidc.py: which values may be dead, before the model is read.
+    ("a value with a wildcard in its repository segment is read past the wildcard", ODM,
+     "    owner, slash, rest = named_head(subject)[len(", "    owner, slash, rest = subject.value[len(",
+     [DKT(DK_IN_SEG, c) for c in ("a-question-mark-in-the-name", "a-wildcard-in-the-ids", "a-wildcard-in-the-owner")]),
+    ("a value with no colon after the name may be dead", ODM, "    return bool(owner and slash and name and colon)\n",
+     "    return bool(owner and slash and name)\n",
+     [DKT(DK_IN_SEG, c) for c in ("a-name-a-wildcard-ends", "a-wildcard-before-the-colon")]),
+    ("a value with no name may be dead", ODM, "    return bool(owner and slash and name and colon)\n",
+     "    return bool(owner and slash)\n", [DKT(DK_IN_SEG, "the-owners-repositories")]),
+    ("the text before the first wildcard is read as the whole value", ODM,
+     "    return subject.value if k is None else subject.value[:k]\n", "    return subject.value\n",
+     [DKT(DK_IN_SEG, c) for c in ("a-question-mark-in-the-name", "a-wildcard-in-the-ids", "a-wildcard-in-the-owner")]),
+    # The pipeline, the schema, the rule and the guide.
+    ("which values are dead is not written", PL, DK_WRITE, '"github_trust_outside": outside}):\n',
+     [DKT(DK_FIXTURE), DKT(DK_OLD)]),
+    ("which values are dead is written as none", PL, DK_WRITE, DK_WRITE.replace(": dead}", ": []}"),
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_RESOLVE), DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD)]),
+    ("a role whose trust policy was not read keeps no word of its dead values", PL, DK_WRITE_UNREAD,
+     '"github_trust_outside": None}):\n', [DKT(DK_TRUST_UNREAD), DKT(DK_KEPT)]),
+    ("a filter on dead values does not rest on GitHub", SCHEMA, '    ("iam_role", "github_trust_dead"): ("github.state",),\n',
+     "", [DKT(DK_NO_GITHUB)]),
+    ("a role's dead values read as known when they are not", SCHEMA, '    ("iam_role", "github_trust_dead"): None,\n', "",
+     [DKT(DK_TRUST_UNREAD), DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD), DKT(DK_OLD), DKT(DK_KEPT)]),
+    ("a finding does not say which value is dead", SCHEMA, '    ("iam_role", "github_trust_dead"): "its ",\n', "",
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_SEVERAL), DKT(DK_KEPT)]),
+    ("the role's list is not an attr a rule may name", SCHEMA, '"github_trust_outside", "github_trust_dead")),',
+     '"github_trust_outside")),', [DKT(DK_FIXTURE)]),
+    ("POST-DEPLOY-002 fires on a role with no dead value", V2 + "rules/posture.toml", DK_WHERE,
+     DK_WHERE.replace('"nonempty"', '"empty"'), [DKT(DK_FIXTURE), *(DKT(DK_FORMS, c) for c in DK_FORM_CASES)]),
+    ("POST-DEPLOY-002 above low", V2 + "rules/posture.toml", DK_RULE, DK_RULE.replace('"low"', '"medium"'),
+     [DKT(DK_FORMS, c) for c in DK_FORM_CASES]),
+    ("the Entra side hands its subjects as StringLike", FED, 'oidc.Subject("StringEquals", c["subject"]))\n',
+     'oidc.Subject("StringLike", c["subject"]))\n', [DKT(DK_ONE)]),
+    ("the guide leaves out POST-DEPLOY-002", GUIDE, DK_ROW, "", [DT(DOC_RULES)]),
+]
+
+# Slice 6e's mutants of the check, which is in oidc.py now, fail the role's tests too.
+DK_SHARED = {
+    "no dead credential is listed": DK_LISTED,
+    "a credential is listed for a repository it does not name": [DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES] + [DKT(DK_FIXTURE)],
+    "a name that only starts with a repository's is read as its name": [
+        DKT(DK_OUTSIDE, "a-name-that-only-starts-with-the-repositorys")],
+    "the ID form read by the repository's name alone, not its owner": [
+        DKT(DK_OUTSIDE, "the-id-form-of-another-owner-with-the-same-name")],
+    "a subject in the repository's form in another letter case is listed": [DKT(DK_OWN_CASE)],
+    "dead credentials read with no GitHub state": [DKT(DK_NO_GITHUB)],
+    "an application with no credential that could be dead reads as not known with no GitHub state": [
+        DKT(DK_IN_SEG, c) for c in ("a-name-a-wildcard-ends", "a-question-mark-in-the-name", "a-wildcard-before-the-colon",
+                                    "a-wildcard-in-the-ids", "a-wildcard-in-the-owner", "the-owners-repositories")],
+    "a repository whose subject form was not read reads as one that admits the credential": [
+        DKT(DK_FORM_UNREAD), DKT(DK_KEPT)],
+    "a dead credential beside one whose repository's form was not read is listed": [DKT(DK_FORM_UNREAD)],
+    "the form a repository uses is named as the other one": [DKT(DK_FORMS, c) for c in DK_FORM_CASES],
+    "a subject in the ID form names no repository": [
+        *(DKT(DK_FORMS, c) for c in DK_FORM_CASES if c.startswith("the-id-form")), DKT(DK_WILD, "other-ids-and-any-workflow")],
+    "only the first dead credential of an application listed": [DKT(DK_SEVERAL)],
+    "a quoted value cut before repr only": [DKT(DK_HOSTILE)],
+}
+assert all(sum(m[0] == n for m in MUTANTS) == 1 for n in DK_SHARED)
+MUTANTS[:] = [(n, f, o, w, t + DK_SHARED.get(n, [])) for n, f, o, w, t in MUTANTS]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7495,7 +7635,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open and docs test,
+    (but the test that builds the wheel), machine-output, stays-open, docs and dead-trust test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -7505,7 +7645,7 @@ def chain_tests():
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
-                       (SO, lambda n: True), (DOCS, lambda n: True)):
+                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -7531,9 +7671,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -7566,7 +7706,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open and docs tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs and dead-trust tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

@@ -952,8 +952,12 @@ def test_every_scope_the_fixtures_produce_is_what_it_was_before_slice_8k():
                 grants = policy.resolve(pols, buckets)[0]
                 now[f"{files[-1]}:{kind}/{entry[name]}"] = {b: g["scopes"] for b, g in grants.items()}
     assert files == ["chain/aws/iam-trust-unread.json", "chain/aws/iam-wide.json", "chain/aws/iam.json",
-                     "oidc/iam-trust-unread.json", "oidc/iam.json"]
-    assert now == SCOPES_BEFORE
+                     "oidc/iam-dead.json", "oidc/iam-trust-unread.json", "oidc/iam.json"]
+    # Slice 6k's fixture is oidc/iam.json with one trust policy changed: the same scopes.
+    dead = {k: v for k, v in now.items() if k.startswith("oidc/iam-dead.json:")}
+    assert {k.replace("iam-dead.json", "iam.json", 1): v for k, v in dead.items()} == {
+        k: v for k, v in now.items() if k.startswith("oidc/iam.json:")}
+    assert {k: v for k, v in now.items() if k not in dead} == SCOPES_BEFORE
     written, in_feed = set(), set()
     for path in sorted(p for p in root.rglob("*") if p.suffix in (".json", ".ndjson")):
         for text in (path.read_text().splitlines() if path.suffix == ".ndjson" else [path.read_text()]):
@@ -964,6 +968,7 @@ def test_every_scope_the_fixtures_produce_is_what_it_was_before_slice_8k():
     for resource, before in RESOURCES_BEFORE.items():
         assert tuple(policy._bucket_scope(resource, b) for b in buckets) == tuple((b,) if b else () for b in before), resource
     # Control: the comparison is of real answers, and a wider reading of one Resource would show in it.
-    assert sum(map(len, now.values())) == 31 and {s for g in now.values() for v in g.values() for s in v} == {B, BO, O, OP}
+    assert sum(len(v) for k, v in now.items() if k not in dead) == 31
+    assert {s for g in now.values() for v in g.values() for s in v} == {B, BO, O, OP}
     wide = policy.resolve(grant("arn:aws:s3:::example-finance-records*"), buckets)[0]
     assert {b: g["scopes"] for b, g in wide.items()} == {"example-finance-records": [BO]} != now["chain/aws/iam.json:role/finance-reports"]

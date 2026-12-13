@@ -399,7 +399,9 @@ class Pipeline:
         Each role also lists what its GitHub trust admits that the model does not hold; while
         the model holds no GitHub account, that list is not known (None). A role whose trust
         policy could not be read (github_trust None) keeps the edges its last readable trust
-        gave, marked, and what it admits outside the model is not known.
+        gave, marked, and what it admits outside the model is not known. Its github_trust_dead
+        lists the subject values that no token of the repository they name can match (slice 6k),
+        and is None while that is not known.
 
         An Entra ID application is linked the same way from its federated credentials
         (federation.py, slice 6): its github_trust is None while the credentials are not read.
@@ -415,6 +417,8 @@ class Pipeline:
         accounts = {a["attrs"]["name"].lower() for a in self.store.entities("github_account")}
         for role in self.store.entities("iam_role"):
             trust = role["attrs"].get("github_trust")
+            # Which of its trust's subject values no token of the repository they name can match (slice 6k).
+            dead = oidc.dead_trust(trust, [r["attrs"] for r in repos], accounts)
             if trust is None:
                 for e in self.store.edges(role["id"], "deploys_to", "in"):
                     if self.store.entity(e["src"]) is None:
@@ -424,7 +428,8 @@ class Pipeline:
                     keep.add(xid)
                     if changed:
                         delta.edge("deploys_to")
-                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):
+                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None,
+                                                     "github_trust_dead": dead}):
                     delta.entity(role["id"], "iam_role")
                 continue
             for repo in repos:
@@ -436,7 +441,8 @@ class Pipeline:
                 if changed:
                     delta.edge("deploys_to")
             outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts) if accounts or not trust else None
-            if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside}):
+            if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside,
+                                                 "github_trust_dead": dead}):
                 delta.entity(role["id"], "iam_role")
         entra_at = self._link_time(at, (entra_collector.SOURCE,))
         for app in self.store.entities("entra_application"):
