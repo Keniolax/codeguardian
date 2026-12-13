@@ -170,6 +170,8 @@ KEPT_CASES = {
     "the-only-member-kept-is-gone": ("gone", True),
     # The earlier read is the 403 itself: it kept nothing.
     "a-first-read-before": (unread(), True),
+    # The earlier read listed no member: the model holds none, so the mark is written.
+    "an-earlier-read-of-no-member": ("empty", True),
 }
 
 
@@ -181,6 +183,9 @@ def test_a_member_kept_from_an_earlier_read_marks_no_one_else(tmp_path, case):
         earlier = full()
         group(earlier, "tier0-admins")["members"] = [{"@odata.type": "#microsoft.graph.servicePrincipal", "id": G("f4")}]
         later["service_principals"] = [e for e in later["service_principals"] if e["service_principal"]["id"] != G("f4")]
+    elif earlier == "empty":
+        earlier = full()
+        group(earlier, "tier0-admins")["members"] = []
     store, pipe = model()
     snap(tmp_path, pipe, earlier, name="earlier.json")
     snap(tmp_path, pipe, later, at=LATER, name="later.json")

@@ -7679,6 +7679,7 @@ def UGT(name, case=None):
 MUTANTS += [
     ("no principal names the unread-group mark", ENC, UG_WRITE, "            pass\n",
      [UGT(UG_EVERY), UGT(UG_KEPT, "the-only-member-kept-is-gone"), UGT(UG_KEPT, "a-first-read-before"),
+      UGT(UG_KEPT, "an-earlier-read-of-no-member"),
       *(UGT(UG_CRIT, c) for c in UG_MARKING), UGT(UG_SELF), UGT(UG_APPS), UGT(UG_003), UGT(UG_004), UGT(UG_ASK),
       UGT(UG_GOES), UGT(UG_KEPT_OPEN), ET(R_GROUP_NOTE), ET(V_APPS_NOTE), ET(S_NEST, "own-roles-not-known"),
       ET(S_KEPT_GROUP)]),

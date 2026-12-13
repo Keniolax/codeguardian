@@ -3932,9 +3932,11 @@ from commit `2a617b7` on the `v2/dead-trust-aws` branch, with the same fixture c
   what it printed before and exits with the same status: 30 blocks, run in order in one copy of
   the tree at each commit. The first block ran without its `bench` and mutation-run lines. The
   three blocks that call a real export and the block that builds the wheel were left out.
-- 1888 tests pass and 1 is skipped (107 for v1, 1781 for v2). 20 test cases are new, in 13 tests
-  in `tests/test_v2_unread_group.py`. `tests/mutants.py` holds 2278 mutants in 4313 mutant-test
-  pairs; 13 mutants are new. Before: 1868 tests, 2265 mutants, 4268 pairs.
+- 1889 tests pass and 1 is skipped (107 for v1, 1782 for v2). 21 test cases are new, in 13 tests
+  in `tests/test_v2_unread_group.py`. `tests/mutants.py` holds 2278 mutants in 4314 mutant-test
+  pairs; 13 mutants are new. Before: 1868 tests, 2265 mutants, 4268 pairs. These counts include
+  one case added after `b987ff2`: an earlier read that listed no member also leaves the model
+  holding none, so the mark is written.
 - Eleven cases of six older tests of `ask` read the empty lists of this case as whole. They now
   read them marked. One of them had a control that this slice changes: a first read with the
   same errors named only `tier0-admins`, and it now names `nest-1` too, for the new mark. The test
