@@ -4107,7 +4107,7 @@ HTTP Event Collector. It opens the model read-only, as the MCP server does.
 - Every character outside ASCII, and `<`, `>` and `&`, is written as a JSON escape, so a name
   from the estate cannot end a line or add a field.
 - The push reads its token from `CODEGUARDIAN_PUSH_TOKEN` only. The URL must be `https`, or
-  `http` to this machine, with no user name or password in it. TLS is checked, and no redirect is
+  `http` to this machine with no proxy set for it, with no user name or password in it. TLS is checked, and no redirect is
   followed, so the token cannot go on to another host. Before the first POST, `forward` says on
   stderr how many lines and bytes leave the machine and to which host and port. It writes the
   lines to the file first, then sends the ones the collector has not taken, in POSTs of up to
@@ -4157,3 +4157,10 @@ Measured on 2026-12-13 at commit `65e4e48` on the `v2/findings-out` branch, in a
 - The push was tested against a local HTTP collector, with no TLS: a test server on
   127.0.0.1 that records what reaches it. A test checks the TLS context and the URL rules
   without a connection. No SIEM agent and no real collector has read the lines.
+- After `65e4e48`, two gaps were found in the slice's own code and fixed on the branch, each with
+  a check that fails without the fix and a mutant. An `http` URL to this machine was taken while
+  `http_proxy` named a proxy for it, so the token would have gone to the proxy in clear; such a
+  URL is now refused unless `no_proxy` names the host. A push record that could not be read was
+  refused only after the file had been made, which left an empty file; the record is now read
+  first. With these, `tests/mutants.py` holds 2422 mutants in 4495 pairs (41 mutants and 45
+  pairs new), and 1967 tests pass.

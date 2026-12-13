@@ -453,8 +453,9 @@ batch, with the type `application/x-ndjson`. For Splunk, use the collector's `ra
 only, and goes in the `Authorization` header after the word `Bearer` (or `Splunk`). It is never
 printed, and never read from the model or from data.
 
-- The URL must be `https`, or `http` to this machine (`localhost` or a loopback address). It must
-  not hold a user name or a password. TLS is checked against the system's trust store, with the
+- The URL must be `https`, or `http` to this machine (`localhost` or a loopback address) with no
+  proxy set for it, since the token would go to the proxy in clear. It must not hold a user name
+  or a password. TLS is checked against the system's trust store, with the
   host name. A redirect is not followed, so the token cannot be sent on to another host. A proxy
   that the environment sets (`https_proxy`) is used.
 - Before the first POST, `forward` prints on stderr how many lines and bytes leave the machine,
@@ -468,6 +469,8 @@ printed, and never read from the model or from data.
   but whose answer did not arrive is sent again, so a line can reach the collector twice.
 - `FILE.pushed` follows one file and one collector. When you change the collector, remove it to
   send the whole file to the new one.
+- `forward` reads `FILE.pushed` before it opens the file, so a record that cannot be read is
+  refused and no file is made.
 
 Each line holds these fields. `type` is `finding` or `source`; a field is on lines of the type
 the second column names.

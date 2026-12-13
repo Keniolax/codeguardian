@@ -429,7 +429,7 @@ def test_a_refused_push_a_timeout_and_a_redirect_exit_3_and_change_nothing_in_th
     assert good.bodies() == out.read_bytes() and _settled(db) == model
 
 
-def test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machine_or_over_https():
+def test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machine_or_over_https(monkeypatch):
     o = forward.opener()
     https = next(h for h in o.handlers if isinstance(h, urllib.request.HTTPSHandler))
     assert https._context.verify_mode == ssl.CERT_REQUIRED and https._context.check_hostname
@@ -444,6 +444,15 @@ def test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machi
     for url in ("https://collector.example.com:8088/services/collector/raw", "http://127.0.0.1:8088/x",
                 "http://localhost/x", "http://[::1]:8088/x", "https://198.51.100.7/x"):
         assert forward.check_url(url) == url
+    # http to this machine through a proxy would carry the token off it in clear; https through it
+    # is taken, and so is a host the proxy is not used for.
+    monkeypatch.setenv("http_proxy", "http://192.0.2.1:3128")
+    monkeypatch.setenv("https_proxy", "http://192.0.2.1:3128")
+    with pytest.raises(forward.Refused, match="192.0.2.1:3128"):
+        forward.check_url("http://127.0.0.1:8088/x")
+    assert forward.check_url("https://collector.example.com/x") == "https://collector.example.com/x"
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    assert forward.check_url("http://127.0.0.1:8088/x") == "http://127.0.0.1:8088/x"
 
 
 def test_the_token_comes_from_the_environment_and_is_never_shown(tmp_path, capsys, monkeypatch, collector):
@@ -489,6 +498,12 @@ def test_the_push_record_follows_the_file_and_a_record_that_cannot_be_read_is_re
         assert _forward(db, out, "2026-11-16T10:30:00Z", "--push", c.url) == 1, data
         assert "push record" in capsys.readouterr().err
         assert out.stat().st_size == size and len(c.requests) == 2
+    # A record that cannot be read is refused before the file is opened, so none is made.
+    out.rename(tmp_path / "older.ndjson")
+    record.write_bytes(b"{")
+    assert _forward(db, out, NOW, "--push", c.url) == 1
+    assert not out.exists() and len(c.requests) == 2
+    (tmp_path / "older.ndjson").rename(out)
     # Control: the record as forward wrote it is taken.
     record.write_bytes(kept)
     assert _forward(db, out, "2026-11-16T10:30:00Z", "--push", c.url) == 0

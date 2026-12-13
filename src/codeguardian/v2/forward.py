@@ -185,7 +185,7 @@ def _append(fd, data):
 def check_url(url):
     """The collector's URL, or Refused: https, or http to this machine only, with no user name or
     password in it (the token would go in clear, or into a log)."""
-    from .cli import _loopback
+    from .cli import _loopback, _proxy, _where
 
     if len(url) > MAX_URL or any(not c.isprintable() or c.isspace() for c in url):
         raise Refused("--push is not a URL forward sends to")
@@ -200,6 +200,9 @@ def check_url(url):
         raise Refused(f"--push holds a user name or password; give the token in {TOKEN_VARIABLE}")
     if parts.scheme == "http" and not _loopback(url):
         raise Refused("--push is http to a host that is not this machine, so the token would go in clear: use https")
+    if parts.scheme == "http" and _proxy(url):
+        raise Refused(f"--push is http, and a proxy is set for it ({_where(_proxy(url))}), so the token would leave"
+                      " this machine in clear: use https, or name the host in no_proxy")
     return url
 
 
@@ -231,14 +234,14 @@ def pushed_path(out):
     return out + PUSHED_SUFFIX
 
 
-def read_pushed(out, fd):
-    """Where the collector's copy ends: the byte of the file after the last line it took. 0 when
-    no push has been taken yet or the file is a new one (another inode)."""
+def load_pushed(out):
+    """The push record of the file, None when there is none, or Refused when it cannot be read.
+    It is read before the file is opened, so a refusal creates no file."""
     path = pushed_path(out)
     try:
         cfd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
-        return 0
+        return None
     except OSError as exc:
         raise Refused(f"its push record {term(path)} cannot be opened ({term(exc.strerror or exc)})") from None
     try:
@@ -256,6 +259,15 @@ def read_pushed(out, fd):
         ok = False
     if not ok:
         raise Refused(f"its push record {term(path)} cannot be read; remove it to send the whole file again")
+    return {**rec, "path": path}
+
+
+def read_pushed(rec, fd):
+    """Where the collector's copy ends: the byte of the file after the last line it took. 0 when
+    no push has been taken yet or the file is a new one (another inode)."""
+    if rec is None:
+        return 0
+    path = rec["path"]
     st = os.fstat(fd)
     if (rec["device"], rec["inode"]) != (st.st_dev, st.st_ino):
         return 0
@@ -401,9 +413,10 @@ def run(a):
     fd = None
     try:
         try:
+            rec = load_pushed(a.out) if a.push else None
             fd = open_out(a.out)
             last = read_out(fd)
-            start = read_pushed(a.out, fd) if a.push else None
+            start = read_pushed(rec, fd) if a.push else None
             narrow(fd)
         except Refused as exc:
             return refused(f"--out {exc}: {term(a.out)}")
