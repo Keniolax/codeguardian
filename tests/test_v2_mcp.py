@@ -292,6 +292,7 @@ MALFORMED = {
     "method-not-a-string": (b'{"jsonrpc": "2.0", "id": 5, "method": 7}', mcp.INVALID_REQUEST, 5),
     "params-not-an-object": (b'{"jsonrpc": "2.0", "id": 5, "method": "ping", "params": [1]}', mcp.INVALID_PARAMS, 5),
     "no-such-method": (b'{"jsonrpc": "2.0", "id": 5, "method": "resources/list"}', mcp.METHOD_NOT_FOUND, 5),
+    "result-without-an-id": (b'{"jsonrpc": "2.0", "result": {}}', mcp.INVALID_REQUEST, None),
 }
 
 
@@ -336,6 +337,7 @@ def test_a_tool_that_does_not_exist_or_arguments_it_does_not_take_are_refused(tm
            ({"name": "get_finding", "arguments": {}}, "get_finding needs the argument finding_id"),
            ({"name": "get_finding", "arguments": {"finding_id": "XYZ"}}, "finding_id must be a finding ID"),
            ({"name": "get_finding", "arguments": {"finding_id": "a" * 65}}, "finding_id must be a finding ID"),
+           ({"name": "get_finding", "arguments": {"finding_id": "ab\n"}}, "finding_id must be a finding ID"),
            ({"name": "get_finding", "arguments": {"finding_id": 7}}, "finding_id must be a string"),
            ({"name": "reach", "arguments": {"from": "a/b", "to": "a/c", "port": 0}}, "port must be from 1 to 65535"),
            ({"name": "reach", "arguments": {"from": "a/b", "to": "a/c", "port": 65536}}, "port must be from 1 to"),
