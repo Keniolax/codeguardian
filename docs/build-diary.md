@@ -3834,3 +3834,35 @@ Measured on 2026-12-13 at commit `df9063f` on the `v2/dead-trust-aws` branch, in
   roles, where it must be `[]`, or `null` for `deployer`, whose trust names a repository while
   the model holds no GitHub account. The docs test counts 41 rules, and the README and the
   changelog say 41 rules, 23 of them posture.
+
+A review on 2026-12-13 found no fault in the code of slice 6k and five controls with no test.
+It added a test for each control. It changed no code.
+
+- The review made ten small changes of its own to what the slice added. Five made a test fail:
+  a repository whose form was not read made the list not known before its name was matched,
+  the list was known only while the role's list of repositories outside the model was known, a
+  quoted value lost its closing quote at 200 characters, slice 6e's check of the custom form
+  took the place of the check for a wildcard, and a `?` was not read as a wildcard.
+- Five changes left every test green and broke what the slice says it does. The check could
+  read only the first condition on `sub` of a statement, skip a statement that has a condition
+  that is not evaluated, number a statement among the GitHub statements and not in the policy,
+  cut a value at 100 characters, and read a `*` in a `StringEquals` value as a wildcard. Five
+  new tests hold them, and six mutants check the new tests.
+- The review fed the slice inputs that the fixtures do not hold. A dead value is listed beside a
+  condition on another key, in a statement with `NotAction`, in either of two conditions on
+  `sub`, and in a statement for an enterprise's issuer. A `Sid` that is not text is not named.
+  A truncated IAM export and an older snapshot change nothing, and the same snapshot sent twice
+  opens nothing. A later GitHub snapshot that leaves the repository out keeps the finding open
+  with the note, and `ask` exits 2. Hostile text in a `Sid` and in a value (a forged finding
+  line, an escape, a bidi control, HTML, Markdown, a mention, an instruction) prints no forged
+  line and no control character, as text or as JSON.
+- Two values of one statement whose first 200 characters are the same show as one line, since
+  each is cut before the lines are compared. The finding still opens.
+- A statement for an enterprise's issuer stays checked. A value in the form that a repository's
+  tokens do not carry admits nothing, whichever issuer signs the tokens, so the words of the
+  finding hold either way. Slice 6e gives such a credential an edge with a note, and leaves it
+  out of its check.
+- At commit `2c070c8` (x86_64, Linux, Python 3.13.18), 1868 tests pass and 1 is skipped (107
+  for v1, 1761 for v2); 5 tests are new. `tests/mutants.py` holds 2265 mutants in 4268
+  mutant-test pairs; 6 mutants are new. The review changed no code, so the README and the
+  commands of this diary print what they printed before it.
