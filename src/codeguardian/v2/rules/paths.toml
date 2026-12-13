@@ -202,7 +202,8 @@ where = [{ attr = "privileged_roles", op = "nonempty" }]
 # Slice 6g. The same hop to an application whose privileged roles are not known: none is
 # read, and its roles_unread names why (a service principal the collector could not join to
 # it, a role definition the snapshot does not list, a membership kept from an earlier read,
-# or groups past five levels). Not known must not read as "holds none", so this rule reports
+# groups past five levels, or since slice 6l a role-holding group whose members are not
+# known). Not known must not read as "holds none", so this rule reports
 # what PATH-ENTRA-002 cannot decide, as PATH-DEPLOY-002 does beside PATH-DEPLOY-001. It does
 # not say the application holds a role. Each mark goes in the finding's notes
 # (PATH_NOTE_ATTRS in schema.py). The gate reads as in PATH-ENTRA-002.
@@ -225,8 +226,9 @@ where = [{ attr = "privileged_roles", op = "empty" }, { attr = "roles_unread", o
 # Slice 6i. The owner's hop of PATH-ENTRA-001 to an application or service principal whose
 # privileged roles are not known: none is read, and its roles_unread names why (for an
 # application, a service principal the collector could not join to it; for either, a role
-# definition the snapshot does not list, a membership kept from an earlier read, or groups past
-# five levels). Not known must not read as "holds none", so this rule reports what
+# definition the snapshot does not list, a membership kept from an earlier read, groups past
+# five levels, or since slice 6l a role-holding group whose members are not known). Not known
+# must not read as "holds none", so this rule reports what
 # PATH-ENTRA-001 cannot decide, as PATH-ENTRA-003 does beside PATH-ENTRA-002. It does not say
 # that what is owned holds a role. Each mark goes in the finding's notes (PATH_NOTE_ATTRS in
 # schema.py). The owner is read as in PATH-ENTRA-001.

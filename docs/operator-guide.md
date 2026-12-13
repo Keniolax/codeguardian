@@ -483,11 +483,13 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   with a `*` at the end of an ARN field. None of these grants an action, but each is a line
   that is not evaluated, and such a line makes the answer not known. `POST-IAM-003` or
   `POST-IAM-006` names the line. `ask` marks the row in the same case.
-- When an Entra ID group that holds a privileged role cannot have its members read, and the
-  model holds none of them from an earlier read, every user, group, service principal and
-  application is marked: any of them may be a member. `PATH-ENTRA-003` and `PATH-ENTRA-004` then
-  open on each path to an application or service principal that holds no role, and `ask` marks
-  each empty list. One such group can open many findings. When a later export reads the group's
+- When an Entra ID group that holds a privileged role, or whose own roles are not known, cannot
+  have its members read, and the model holds none of them from an earlier read, every other
+  user, group and service principal is marked: any of them may be a member. Each application
+  takes the mark from its service principals, so an application that no service principal
+  joins is not marked. `PATH-ENTRA-003` then opens on each deploy path to an application that holds
+  no role, `PATH-ENTRA-004` on each owner's path to an application or service principal that
+  holds none, and `ask` marks each empty list. One such group can open many findings. When a later export reads the group's
   members (the call needs `GroupMember.ReadBasic.All`), its `ingest` removes the marks, and those
   findings resolve.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,

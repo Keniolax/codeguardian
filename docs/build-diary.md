@@ -3942,3 +3942,38 @@ from commit `2a617b7` on the `v2/dead-trust-aws` branch, with the same fixture c
   same errors named only `tier0-admins`, and it now names `nest-1` too, for the new mark. The test
   checks which mark `nest-1` holds in each case. Two older mutants that remove a mark from the
   marks that may leave a list short were anchored again on the changed line.
+
+A review on 2026-12-13 found no fault in the code of slice 6l, six controls with no test, and
+three places in the documents that said more or less than the code. It added a test for each
+control and mended the three places. It changed no code; two comments in the rules file now
+name the new mark.
+
+- The review made fourteen small changes of its own to the slice's code. Seven made a test fail:
+  a member kept from an earlier read counted only when it was a user; only an empty list took
+  the mark; an application did not take the mark from its service principals; the tenant named
+  every group whose members could not be read, or only one that holds a role; groups, or users,
+  were left unmarked.
+- Seven changes left every test green and broke what the slice says it does. A second group
+  whose members could not be read, and that holds no role and has no mark, could count once
+  another such group counted, and so mark the first. The tenant could name only the first group
+  that counts. A service principal that joins no application could keep its new mark from the
+  applications. The new mark could take the place of a kept membership, or be left off a
+  principal that has one. A group whose own list rests only on a kept membership could fail to
+  count, and so could a group that holds a role only through another group. Three new tests and
+  one new case of an older test hold them, and nine mutants check the new tests.
+- The review fed the slice inputs that the fixtures do not hold. Two groups whose members could
+  not be read, one of which holds no role: only the other counts. A kept member that is only a
+  service principal, or only a group, stops the mark. A file of the first format marks as the
+  newest does. A truncated export exits 2 and changes nothing; the same snapshot sent twice and
+  an older one change nothing; a later snapshot without the group removes the marks. Hostile
+  text in the group's name (a forged finding line, an escape, a bidi control, NUL, HTML,
+  Markdown, a mention, an instruction) prints no forged line and no control character, as text
+  or as JSON, and a name of 1200 characters does not cut the words of the tenant's line.
+- The operator guide said that every user, group, service principal and application is marked.
+  The group itself is not, and an application that no service principal joins is not. It also
+  named only a group that holds a role; a group whose own roles are not known counts too. The
+  changelog said every principal. Both now say what the code does.
+- At commit `ee59e8f` (x86_64, Linux, Python 3.13.18), 1895 tests pass and 1 is skipped (107
+  for v1, 1788 for v2); 6 test cases are new. `tests/mutants.py` holds 2287 mutants in 4325
+  mutant-test pairs; 9 mutants are new. The review changed no code, so the README and the
+  commands of this diary print what they printed before it.
