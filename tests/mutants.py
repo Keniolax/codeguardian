@@ -7996,6 +7996,16 @@ FW_TLS = "test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this
 FW_TOKEN = "test_the_token_comes_from_the_environment_and_is_never_shown"
 FW_RECORD = "test_the_push_record_follows_the_file_and_a_record_that_cannot_be_read_is_refused"
 FW_GUIDE = "test_the_guide_names_each_field_of_a_line"
+FW_EMPTY = "test_an_empty_push_url_is_refused_and_not_read_as_no_push"
+FW_MODEL = "test_what_the_model_could_not_evaluate_gives_a_line_when_it_changes"
+FW_REFUSED_SNAPSHOT = "test_a_refused_snapshot_gives_a_model_line"
+FW_SLOW = "test_a_collector_that_answers_a_byte_at_a_time_is_cut_off_at_the_timeout_and_the_file_is_let_go"
+FW_SECONDS = "test_the_push_timeout_is_a_whole_number_of_seconds_from_1_to_300"
+FW_UNRECORDED = "test_a_push_whose_place_cannot_be_recorded_exits_3_and_the_next_run_sends_again"
+FW_BATCH = "test_a_push_that_fails_after_some_batches_records_the_end_of_the_last_batch_taken"
+FW_PROXY = "test_the_notice_names_the_proxy_the_push_goes_through"
+FW_FIRST = "test_a_finding_resolved_before_the_first_run_gets_a_resolved_line"
+FW_BROKEN = "test_an_error_inside_the_push_is_a_failed_push_and_never_one_taken"
 
 
 def FWT(name, case=None):
@@ -8047,8 +8057,8 @@ MUTANTS += [
     ("an older file keeps its mode", FWS, "        os.fchmod(fd, 0o600)\n", "        pass\n", [FWT(FW_MODE)]),
     ("a refused file is made 0600", FWS, "            last = read_out(fd)\n",
      "            narrow(fd)\n            last = read_out(fd)\n", [FWT(FW_REFUSED)]),
-    ("the push sends the whole file each time", FWS, "            start = read_pushed(rec, fd) if a.push else None",
-     "            start = 0 if a.push else None", [FWT(FW_PUSH), FWT(FW_RECORD)]),
+    ("the push sends the whole file each time", FWS, "            start = read_pushed(rec, fd) if a.push is not None else None",
+     "            start = 0 if a.push is not None else None", [FWT(FW_PUSH), FWT(FW_RECORD)]),
     ("where the collector's copy ends is not recorded", FWS, "            write_pushed(a.out, fd, upto)\n",
      "            pass\n", [FWT(FW_PUSH), FWT(FW_RECORD)]),
     ("a status the collector refused with is taken", FWS,
@@ -8056,8 +8066,10 @@ MUTANTS += [
      [FWT(FW_FAILS, "refused")]),
     ("a redirect is followed", FWS, "build_opener(_NoRedirect(), urllib.request.HTTPSHandler(",
      "build_opener(urllib.request.HTTPSHandler(", [FWT(FW_FAILS, "redirect"), FWT(FW_TLS)]),
-    ("the push waits for ever", FWS, "(request, timeout=timeout) as response:", "(request, timeout=None) as response:",
-     [FWT(FW_FAILS, "timeout")]),
+    ("the push waits for ever", FWS, "    worker.join(timeout)\n", "    worker.join()\n", [FWT(FW_SLOW)]),
+    ("a push that did not end in time reads as taken", FWS,
+     '    if worker.is_alive() or not answer:\n        return f"the collector did not answer within {timeout} s"',
+     "    if worker.is_alive() or not answer:\n        return None", [FWT(FW_FAILS, "timeout"), FWT(FW_SLOW)]),
     ("TLS is not checked", FWS, "    context = ssl.create_default_context()\n",
      "    context = ssl._create_unverified_context()\n", [FWT(FW_TLS)]),
     ("the token goes over http to any host", FWS, 'if parts.scheme == "http" and not _loopback(url):',
@@ -8083,14 +8095,62 @@ MUTANTS += [
     ("http through a proxy is taken", FWS, '    if parts.scheme == "http" and _proxy(url):',
      "    if False:", [FWT(FW_TLS)]),
     ("a push record is read after the file is made", FWS,
-     "            rec = load_pushed(a.out) if a.push else None\n            fd = open_out(a.out)\n",
-     "            fd = open_out(a.out)\n            rec = load_pushed(a.out) if a.push else None\n", [FWT(FW_RECORD)]),
+     "            rec = load_pushed(a.out) if a.push is not None else None\n            fd = open_out(a.out)\n",
+     "            fd = open_out(a.out)\n            rec = load_pushed(a.out) if a.push is not None else None\n", [FWT(FW_RECORD)]),
     ("a --now that is not a time reaches forward", FWS, '    p.add_argument("--now", type=_time, help=',
      '    p.add_argument("--now", help=', [f"{DOCS}::{DOC_NOW}"]),
     ("forward's help gives another status for a failed push", FWS, "2 the command line was not understood, 3 the push",
      "2 the command line was not understood, 4 the push", [f"{DOCS}::{DOC_STATUSES}"]),
     ("the guide puts a field on the other line", "docs/operator-guide.md", "| `estate_kind` | source |",
      "| `estate_kind` | finding |", [FWT(FW_GUIDE)]),
+    # The review of 2026-12-13: faults.
+    ("an empty --push reads as no push", FWS, "        value = (check_url(a.push) and token()) if a.push is not None else None",
+     "        value = (check_url(a.push) and token()) if a.push else None", [FWT(FW_EMPTY)]),
+    ("a line whose type is a list stops forward", FWS, "            if (not isinstance(kind, str) or kind not in KEYS",
+     "            if (kind not in KEYS", [FWT(FW_REFUSED)]),
+    ("a line nested too deep stops forward", FWS, "            except (ValueError, RecursionError):\n                line = None",
+     "            except ValueError:\n                line = None", [FWT(FW_REFUSED)]),
+    ("a push record nested too deep stops forward", FWS, "    except (ValueError, TypeError, KeyError, RecursionError):",
+     "    except (ValueError, TypeError, KeyError):", [FWT(FW_RECORD)]),
+    ("what the model could not evaluate gives no line", FWS, "    if changed != []:\n        out.append({**model,",
+     "    if False:\n        out.append({**model,", [FWT(FW_MODEL), FWT(FW_REFUSED_SNAPSHOT)]),
+    ("the model's line is written on every run", FWS, "        changed = _differs(previous, model, MODEL_COMPARED)",
+     "        changed = list(MODEL_COMPARED)", [FWT(FW_MODEL), FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a model with nothing held gives a line", FWS, "        changed = None if not _empty(model) else []",
+     "        changed = None", [FWT(FW_MODEL)]),
+    ("a refused snapshot is not compared", FWS,
+     'MODEL_COMPARED = ("events_actor_null", "held", "model_changes", "snapshots_refused")',
+     'MODEL_COMPARED = ("events_actor_null", "held", "model_changes")', [FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a refused snapshot reads as nothing not evaluated", FWS,
+     '            and not model["snapshots_refused"])', "            )", [FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a host that cannot be looked up is taken", FWS, '        host.encode("idna")\n    except UnicodeError:',
+     "        pass\n    except UnicodeError:", [FWT(FW_TLS)]),
+    ("an error inside the push reads as taken", FWS,
+     '            answer.append(f"the collector could not be reached ({term(type(exc).__name__)})")',
+     "            answer.append(None)", [FWT(FW_BROKEN)]),
+    # The review of 2026-12-13: controls with no test.
+    ("--push-timeout has no upper bound", FWS, "    if value is None or not TIMEOUT_MIN <= value <= TIMEOUT_MAX:",
+     "    if value is None or not TIMEOUT_MIN <= value:", [FWT(FW_SECONDS)]),
+    ("a URL with a space is taken", FWS, "any(not c.isprintable() or c.isspace() for c in url)",
+     "any(not c.isprintable() for c in url)", [FWT(FW_TLS)]),
+    ("a line with the schema and no key is read", FWS,
+     "                    or not isinstance(line.get(KEYS[kind]), str)):", "                    ):", [FWT(FW_REFUSED)]),
+    ("a push whose place cannot be recorded exits 0", FWS,
+     '            print(f"push failed: the collector took {sent} lines, but where its copy ends could not be recorded"',
+     '            return 0\n            print(f"push failed: the collector took {sent} lines, but where its copy ends could'
+     ' not be recorded"', [FWT(FW_UNRECORDED)]),
+    ("each batch records the end of the file", FWS, '                yield b"".join(batch), at\n                batch = []',
+     '                yield b"".join(batch), end\n                batch = []', [FWT(FW_BATCH)]),
+    ("a finding's line names only the sources that never ran", FWS,
+     'not_current = [s["name"] for s in doc["sources"] if not s["current"]]',
+     'not_current = [s["name"] for s in doc["sources"] if s["state"] == "never_run"]', [FWT(FW_SOURCE)]),
+    ("a negative offset in the push record is taken", FWS, 'all(type(rec[k]) is int and rec[k] >= 0',
+     "all(type(rec[k]) is int", [FWT(FW_RECORD)]),
+    ("the notice leaves out the proxy", FWS, '    if proxy:\n        to += f", through the proxy {_where(proxy)}"',
+     '    if False:\n        to += f", through the proxy {_where(proxy)}"', [FWT(FW_PROXY)]),
+    ("a finding resolved before the first line reads as opened", FWS,
+     '            change = "opened" if f["status"] == "open" else "resolved"',
+     '            change = "opened" if f["status"] == "open" or previous is None else "resolved"', [FWT(FW_FIRST)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

@@ -23,9 +23,9 @@ the model records it. It is on `main` since 2026-12-12.
 - An MCP server over stdio, `python -m codeguardian.v2.mcp`, gives an MCP client the findings,
   one finding, the sources, `reach`, and `ask` for a query the client writes. It opens the model
   read-only, and each result says whether it is an answer to act on.
-- `forward` appends each change of a finding or a source to an NDJSON file that a SIEM's agent
-  reads, and with `--push` sends the same lines to an HTTP collector, such as Splunk's HTTP
-  Event Collector. It opens the model read-only.
+- `forward` appends each change of a finding, of a source, or of what the model could not
+  evaluate to an NDJSON file that a SIEM's agent reads, and with `--push` sends the same lines to
+  an HTTP collector, such as Splunk's HTTP Event Collector. It opens the model read-only.
 
 ### Changed to run unattended
 

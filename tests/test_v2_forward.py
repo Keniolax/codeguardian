@@ -7,6 +7,8 @@ collector: a local test server here, which records what reaches it on the wire. 
 recorded data from the fixtures.
 """
 
+import argparse
+import errno
 import gc
 import json
 import os
@@ -29,7 +31,7 @@ from codeguardian.v2 import forward, machine
 from codeguardian.v2.schema import FORWARD_SCHEMA, TOOL_VERSION
 from codeguardian.v2.store import Store
 from test_v2_machine_output import (AI, AWS, ENTRA, FAILED_AT, GITHUB, HOSTILE, K8S, LATER, NOW, SNAPSHOT_AT, WIDE,
-                                    _ingest, hostile)
+                                    _ingest, degraded, hostile)
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "test-token-0123456789"
@@ -38,6 +40,8 @@ SOURCE_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "
                "estate", "not_evaluated", "conflicts"}
 FINDING_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "fields_changed", "sources_current",
                 "sources_not_current", *machine.FINDING_FIELDS, "marks"}
+MODEL_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "fields_changed", "events_actor_null",
+              "held", "model_changes", "snapshots_refused"}
 
 
 def _forward(db, out, now=NOW, *more):
@@ -76,8 +80,10 @@ class Collector:
     """A local HTTP collector that records each request that reaches it, and answers with the
     status it is given, after a delay, with a Location when it is given one."""
 
-    def __init__(self, status=200, delay=0, location=None):
+    def __init__(self, status=200, delay=0, location=None, fail_from=None):
+        # fail_from: how many requests it takes before it answers 503 to each.
         self.requests, self.status, self.delay, self.location = [], status, delay, location
+        self.fail_from = fail_from
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -86,7 +92,8 @@ class Collector:
                 outer.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers),
                                        "body": self.rfile.read(n)})
                 time.sleep(outer.delay)
-                self.send_response(outer.status)
+                failing = outer.fail_from is not None and len(outer.requests) > outer.fail_from
+                self.send_response(503 if failing else outer.status)
                 if outer.location:
                     self.send_header("Location", outer.location)
                 self.send_header("Content-Length", "0")
@@ -194,6 +201,9 @@ def test_a_source_that_fails_goes_stale_or_never_ran_gives_its_line(tmp_path, ca
     # Its three findings are marked stale, which changes their notes.
     assert [(x["change"], x["fields_changed"], bool(x["marks"]["stale"])) for x in failed[1:]] == [
         ("changed", ["notes"], True)] * 3
+    # A failed source is not current, as one that never ran is not.
+    assert all(x["sources_not_current"] == ["aws.state", "k8s.state", "github.state", "entra.state"]
+               and x["sources_current"] is False for x in failed[1:])
     n += len(failed)
     # Two days on, the AI inventory is past its period.
     assert _forward(db, out, "2026-11-16T10:30:00Z") == 0
@@ -329,6 +339,10 @@ def test_a_file_that_is_not_one_forward_writes_is_refused_and_left_as_it_is(tmp_
         "not ours": whole + b'{"type": "finding", "finding_id": "x"}\n',
         "not json": b"root:x:0:0:root:/root:/bin/sh\n",
         "no newline": whole[:-1],
+        "type a list": whole + b'{"schema": "codeguardian.forward/1", "type": [], "finding_id": "x"}\n',
+        "type an object": whole + b'{"schema": "codeguardian.forward/1", "type": {}, "finding_id": "x"}\n',
+        "nested too deep": whole + b"[" * 100_000 + b"\n",
+        "no key": whole + b'{"schema": "codeguardian.forward/1", "type": "finding"}\n',
     }
     for name, data in cases.items():
         path = tmp_path / f"{name}.ndjson"
@@ -437,7 +451,9 @@ def test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machi
     assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in o.handlers)
     for url in ("http://collector.example.com/x", "https://user:pw@collector.example.com/x", "ftp://192.0.2.10/x",
                 "https:///x", "https://collector.example.com/x\n", "https://collector.example.com:99999/x",
-                "http://192.0.2.10:8088/x", "https://" + "a" * 2000 + ".example.com/"):
+                "http://192.0.2.10:8088/x", "https://" + "a" * 2000 + ".example.com/",
+                "https://" + "a" * 64 + ".example.com/x", "https://collector..example.com/x",
+                "https://collector.example.com/a b"):
         with pytest.raises(forward.Refused):
             forward.check_url(url)
     # Control: https anywhere, and http to this machine, are taken.
@@ -489,7 +505,8 @@ def test_the_push_record_follows_the_file_and_a_record_that_cannot_be_read_is_re
     assert _forward(db, out, NOW, "--push", c.url) == 0
     assert len(c.requests) == 2 and c.requests[1]["body"] == out.read_bytes()
     kept = record.read_bytes()
-    for data in (b"{", b'{"schema": "codeguardian.forward-pushed/1"}',
+    for data in (b"{", b'{"schema": "codeguardian.forward-pushed/1"}', b"[" * 10_000,
+                 json.dumps({**json.loads(kept), "offset": -1}).encode(),
                  json.dumps({**json.loads(kept), "offset": 7}).encode(),
                  json.dumps({**json.loads(kept), "offset": out.stat().st_size + 1}).encode()):
         record.write_bytes(data)
@@ -517,12 +534,257 @@ def test_the_guide_names_each_field_of_a_line():
 
     text = section(guide(), "## Forward to a SIEM")
     named = {r[0] for r in rows(text) if r[0] != "Field"}
-    assert named == SOURCE_KEYS | FINDING_KEYS
+    assert named == SOURCE_KEYS | FINDING_KEYS | MODEL_KEYS
     for row in rows(text):
         if row[0] != "Field":
-            assert row[1] in ("both", "finding", "source"), row
-            assert (row[1] in ("both", "finding")) == (row[0] in FINDING_KEYS), row
-            assert (row[1] in ("both", "source")) == (row[0] in SOURCE_KEYS), row
+            assert row[1] in ("every", "finding and source", "finding", "source", "model"), row
+            assert (row[1] in ("every", "finding and source", "finding")) == (row[0] in FINDING_KEYS), row
+            assert (row[1] in ("every", "finding and source", "source")) == (row[0] in SOURCE_KEYS), row
+            assert (row[1] in ("every", "model")) == (row[0] in MODEL_KEYS), row
     assert f"`{forward.TOKEN_VARIABLE}`" in text and f"`{FORWARD_SCHEMA}`" in text
-    # Control: the two sets differ, so the column is read.
-    assert SOURCE_KEYS - FINDING_KEYS and FINDING_KEYS - SOURCE_KEYS
+    # Control: the three sets differ, so the column is read.
+    assert SOURCE_KEYS - FINDING_KEYS and FINDING_KEYS - SOURCE_KEYS and MODEL_KEYS - SOURCE_KEYS - FINDING_KEYS
+
+
+# --- 9. what the review of 2026-12-13 found ---------------------------------------------------
+
+def test_an_empty_push_url_is_refused_and_not_read_as_no_push(tmp_path, capsys, monkeypatch, collector):
+    # A schedule that gives --push "$URL" with the variable unset must not go on as if no push was
+    # asked: it would exit 0 and the collector would get nothing, with nothing said.
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    capsys.readouterr()
+    assert _forward(db, out, NOW, "--push", "") == 1
+    assert "--push must be an https URL with a host" in capsys.readouterr().err and not out.exists()
+    # Control: with no --push at all, the lines are written and nothing is said of a push.
+    assert _forward(db, out) == 0
+    said = capsys.readouterr()
+    assert out.read_bytes().count(b"\n") == 8 and "push:" not in said.out and said.err == ""
+
+
+def test_what_the_model_could_not_evaluate_gives_a_line_when_it_changes(tmp_path, capsys):
+    # Records held, IAM changes not applied and events whose actor was not resolved are the
+    # findings document's not_evaluated block; a SIEM that reads only the lines must see them too.
+    db, now = degraded(tmp_path)
+    out = tmp_path / "findings.ndjson"
+    capsys.readouterr()
+    assert _forward(db, out, now) == 0
+    assert "1 model states" in capsys.readouterr().out
+    doc = json.loads(json.dumps(_document(db, now)))
+    models = [x for x in _lines(out) if x["type"] == "model"]
+    assert len(models) == 1 and set(models[0]) == MODEL_KEYS
+    line = models[0]
+    assert {k: line[k] for k in ("events_actor_null", "held", "model_changes")} == doc["not_evaluated"]
+    assert line["held"] and line["events_actor_null"] and line["model_changes"]["model_change_role_not_in_model"]
+    assert line["snapshots_refused"] == doc["snapshots_refused"] and line["fields_changed"] is None
+    assert line["change"] == "state" and line["previous"] is None and line["time"] == "2026-11-14T10:30:00.000000Z"
+    # The same model again: no line.
+    n = len(_lines(out))
+    assert _forward(db, out, now) == 0 and len(_lines(out)) == n
+    # AWS's snapshot gives the roles the changes and records wait for: the model line changes.
+    assert _ingest(db, now, SNAPSHOT_AT, *AWS) == 0
+    assert _forward(db, out, now) == 0
+    after = [x for x in _lines(out)[n:] if x["type"] == "model"]
+    doc = json.loads(json.dumps(_document(db, now)))
+    assert len(after) == 1 and {k: after[0][k] for k in ("events_actor_null", "held", "model_changes")} == \
+        doc["not_evaluated"]
+    assert after[0]["fields_changed"] and set(after[0]["fields_changed"]) <= {"held", "model_changes"}
+    # Control: a model with nothing held, nothing unapplied and nothing refused gives no model line.
+    (tmp_path / "small").mkdir()
+    small = _small(tmp_path / "small")
+    clean = tmp_path / "clean.ndjson"
+    assert _forward(small, clean) == 0
+    assert [x for x in _lines(clean) if x["type"] == "model"] == []
+
+
+def test_a_refused_snapshot_gives_a_model_line(tmp_path, capsys):
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    assert _forward(db, out) == 0
+    n = len(_lines(out))
+    # A Kubernetes snapshot older than the one the model holds is refused.
+    assert _ingest(db, NOW, "2026-11-14T09:00:00Z", *K8S) == 3
+    assert _forward(db, out) == 0
+    models = [x for x in _lines(out)[n:] if x["type"] == "model"]
+    assert len(models) == 1 and models[0]["fields_changed"] is None
+    assert [(r["source"], r["status"]) for r in models[0]["snapshots_refused"]] == [("k8s.state", "older")]
+    # Control: the same run again writes nothing.
+    n = len(_lines(out))
+    assert _forward(db, out) == 0 and len(_lines(out)) == n
+    # A second refused snapshot, of the AI inventory, changes the model line.
+    assert _ingest(db, NOW, "2026-11-14T09:00:00Z", *AI) == 3
+    assert _forward(db, out) == 0
+    models = [x for x in _lines(out)[n:] if x["type"] == "model"]
+    assert len(models) == 1 and models[0]["fields_changed"] == ["snapshots_refused"]
+    assert sorted(r["source"] for r in models[0]["snapshots_refused"]) == ["ai.inventory", "k8s.state"]
+
+
+class Trickle:
+    """A collector that reads the request whole, then answers 200 one byte at a time: it answers,
+    but slowly."""
+
+    def __init__(self, pause):
+        self.pause, self.requests = pause, 0
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}/services/collector/raw"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn):
+        with conn:
+            try:
+                conn.settimeout(30)
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += conn.recv(65536)
+                head, body = data.split(b"\r\n\r\n", 1)
+                length = next(int(h.split(b":")[1]) for h in head.split(b"\r\n")
+                              if h.lower().startswith(b"content-length"))
+                while len(body) < length:
+                    body += conn.recv(65536)
+                self.requests += 1
+                for byte in b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n" + b"x" * 10:
+                    conn.sendall(bytes([byte]))
+                    time.sleep(self.pause)
+            except OSError:
+                pass
+
+    def close(self):
+        self.sock.close()
+
+
+def test_a_collector_that_answers_a_byte_at_a_time_is_cut_off_at_the_timeout_and_the_file_is_let_go(tmp_path, capsys,
+                                                                                                  monkeypatch):
+    # urllib's timeout bounds each read only: a collector that sends a byte each 0.1 s would hold
+    # the push, and the lock on the file, for as long as it likes, and every later forward would
+    # be refused.
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    slow = Trickle(0.1)
+    try:
+        capsys.readouterr()
+        started = time.monotonic()
+        assert _forward(db, out, NOW, "--push", slow.url, "--push-timeout", "2") == 3
+        assert time.monotonic() - started < 4.5
+        assert "push failed: the collector did not answer within 2 s" in capsys.readouterr().err
+        assert slow.requests == 1 and not Path(forward.pushed_path(str(out))).exists()
+        # The file is let go: the next forward is not refused.
+        assert _forward(db, out, "2026-11-16T10:30:00Z") == 0
+    finally:
+        slow.close()
+    # Control: the same answer, fast enough to end within the timeout, is taken.
+    fast = Trickle(0.002)
+    try:
+        assert _forward(db, out, "2026-11-16T10:30:00Z", "--push", fast.url, "--push-timeout", "2") == 0
+        assert json.loads(Path(forward.pushed_path(str(out))).read_text())["offset"] == out.stat().st_size
+    finally:
+        fast.close()
+
+
+def test_the_push_timeout_is_a_whole_number_of_seconds_from_1_to_300(tmp_path, capsys):
+    for text in ("0", "301", "-1", "1.5", "x", "", "100000"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            forward._seconds(text)
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    with pytest.raises(SystemExit) as stop:
+        _forward(db, out, NOW, "--push-timeout", "301")
+    assert stop.value.code == 2 and not out.exists()
+    # Control: the two ends are taken.
+    assert forward._seconds("1") == 1 and forward._seconds("300") == 300
+
+
+def test_a_push_whose_place_cannot_be_recorded_exits_3_and_the_next_run_sends_again(tmp_path, capsys, monkeypatch,
+                                                                                   collector):
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    c = collector()
+    real = forward.write_pushed
+
+    def full(*args):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(forward, "write_pushed", full)
+    capsys.readouterr()
+    assert _forward(db, out, NOW, "--push", c.url) == 3
+    err = capsys.readouterr().err
+    assert "push failed: the collector took 8 lines, but where its copy ends could not be recorded" in err
+    assert c.bodies() == out.read_bytes() and not Path(forward.pushed_path(str(out))).exists()
+    # Control: with the record written, the next run sends the lines again, and then records them.
+    monkeypatch.setattr(forward, "write_pushed", real)
+    assert _forward(db, out, NOW, "--push", c.url) == 0
+    assert len(c.requests) == 2 and c.requests[1]["body"] == out.read_bytes()
+    assert json.loads(Path(forward.pushed_path(str(out))).read_text())["offset"] == out.stat().st_size
+
+
+def test_a_push_that_fails_after_some_batches_records_the_end_of_the_last_batch_taken(tmp_path, capsys, monkeypatch,
+                                                                                     collector):
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    monkeypatch.setattr(forward, "BATCH_BYTES", 1000)
+    c = collector(fail_from=2)
+    capsys.readouterr()
+    assert _forward(db, out, NOW, "--push", c.url) == 3
+    assert len(c.requests) == 3 and "push failed: the collector answered 503" in capsys.readouterr().err
+    taken = len(c.requests[0]["body"]) + len(c.requests[1]["body"])
+    assert json.loads(Path(forward.pushed_path(str(out))).read_text())["offset"] == taken < out.stat().st_size
+    # Control: the next run sends the rest, and no line twice.
+    d = collector()
+    assert _forward(db, out, NOW, "--push", d.url) == 0
+    assert c.requests[0]["body"] + c.requests[1]["body"] + d.bodies() == out.read_bytes()
+
+
+def test_the_notice_names_the_proxy_the_push_goes_through(tmp_path, capsys, monkeypatch, collector):
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    proxy = collector()  # it does not open tunnels: the push fails after the notice
+    where = proxy.url.split("/")[2]
+    for name in ("no_proxy", "NO_PROXY", "HTTPS_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", f"http://{where}")
+    capsys.readouterr()
+    assert _forward(db, out, NOW, "--push", "https://collector.example.com:8088/services/collector/raw") == 3
+    err = capsys.readouterr().err
+    assert f"to the collector collector.example.com:8088, through the proxy {where}\n" in err
+    assert TOKEN not in err and proxy.requests == []
+    # Control: with no proxy, the notice names the collector alone.
+    monkeypatch.delenv("https_proxy")
+    c = collector()
+    assert _forward(db, tmp_path / "other.ndjson", NOW, "--push", c.url) == 0
+    assert "through the proxy" not in capsys.readouterr().err
+
+
+def test_a_finding_resolved_before_the_first_run_gets_a_resolved_line(tmp_path, capsys):
+    db, out = tmp_path / "model.db", tmp_path / "findings.ndjson"
+    assert _ingest(db, NOW, SNAPSHOT_AT, *WIDE, *K8S, *AI) == 0
+    assert _ingest(db, LATER, LATER, *AWS) == 0
+    assert _forward(db, out, LATER) == 0
+    findings = {x["rule_id"]: x for x in _lines(out) if x["type"] == "finding"}
+    assert (findings["PATH-AI-001"]["change"], findings["PATH-AI-001"]["previous"],
+            findings["PATH-AI-001"]["fields_changed"]) == ("resolved", None, None)
+    # Control: the findings still open get an opened line.
+    assert {x["change"] for r, x in findings.items() if r != "PATH-AI-001"} == {"opened"}
+
+
+def test_an_error_inside_the_push_is_a_failed_push_and_never_one_taken(tmp_path, capsys, monkeypatch, collector):
+    db, out = _small(tmp_path), tmp_path / "findings.ndjson"
+    monkeypatch.setenv(forward.TOKEN_VARIABLE, TOKEN)
+    c = collector()
+    real = forward._exchange
+
+    def broken(*args):
+        raise ValueError("an error the push does not expect")
+    monkeypatch.setattr(forward, "_exchange", broken)
+    capsys.readouterr()
+    assert _forward(db, out, NOW, "--push", c.url) == 3
+    assert "push failed: the collector could not be reached (ValueError)" in capsys.readouterr().err
+    assert not Path(forward.pushed_path(str(out))).exists()
+    # Control: the push as it is sends every line.
+    monkeypatch.setattr(forward, "_exchange", real)
+    assert _forward(db, out, NOW, "--push", c.url) == 0 and c.bodies() == out.read_bytes()

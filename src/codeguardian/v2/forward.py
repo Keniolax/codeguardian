@@ -2,10 +2,11 @@
 
 forward appends to an NDJSON file that a SIEM's agent can tail (the Splunk universal
 forwarder, the Azure Monitor agent, Wazuh) one line for each finding that opened, changed or
-resolved since the last line the file holds for it, and one line for each source whose state
-changed: a SIEM can then alert on "the tool stopped looking" (a source failed, stale or never
-run), not only on findings. Each line holds a finding or a source as `findings --format json`
-gives it (slice 8h), with the time and the sources' state.
+resolved since the last line the file holds for it, one line for each source whose state
+changed, and a line when what the model as a whole could not evaluate changes (records held, IAM
+changes not applied, snapshots refused): a SIEM can then alert on "the tool stopped looking" (a
+source failed, stale or never run), not only on findings. Each line holds a finding or a source
+as `findings --format json` gives it (slice 8h), with the time and the sources' state.
 
 The file is the record. forward reads what it last wrote from the file itself, so a second run
 with no change writes nothing, and a run that stopped between two lines is finished by the
@@ -30,6 +31,7 @@ import ssl
 import stat
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -54,7 +56,11 @@ PUSHED_SCHEMA = "codeguardian.forward-pushed/1"
 # finds the finding again, which is no change; marks follow from the notes.
 FINDING_COMPARED = tuple(f for f in machine.FINDING_FIELDS if f != "last_seen")
 SOURCE_COMPARED = ("state", "error", "not_evaluated")
-KEYS = {"finding": "finding_id", "source": "name"}
+# What the model as a whole could not evaluate: the document's not_evaluated block, its three
+# keys put at the top of the line, and the snapshots refused. Each name is one that no finding or
+# source line uses, so a SIEM that maps a field's type from its first value maps each one once.
+MODEL_COMPARED = ("events_actor_null", "held", "model_changes", "snapshots_refused")
+KEYS = {"finding": "finding_id", "source": "name", "model": "type"}
 
 
 class Refused(Exception):
@@ -79,10 +85,23 @@ def _differs(previous, current, fields):
     return sorted(f for f in fields if previous.get(f) != current.get(f))
 
 
+def _model(doc):
+    """The model line's own fields, from a findings document."""
+    return _plain({**doc["not_evaluated"], "snapshots_refused": doc["snapshots_refused"]})
+
+
+def _empty(model):
+    """Whether the model holds nothing that was not evaluated: no record held, no IAM change left
+    unapplied, no event without its actor and no snapshot refused."""
+    return (not model["events_actor_null"] and not model["held"] and not any(model["model_changes"].values())
+            and not model["snapshots_refused"])
+
+
 def lines(doc, last):
     """The lines a run writes, from a findings document (machine.findings_document) and the last
-    line the file holds for each finding and source: every source whose state changed, then every
-    finding that opened, changed or resolved, in the order the document lists them."""
+    line the file holds for each finding and source: every source whose state changed, the model's
+    line when what it could not evaluate changed, then every finding that opened, changed or
+    resolved, in the order the document lists them."""
     now = doc["generated_at"]
     not_current = [s["name"] for s in doc["sources"] if not s["current"]]
     out = []
@@ -94,6 +113,15 @@ def lines(doc, last):
             continue
         out.append({**s, "schema": FORWARD_SCHEMA, "tool_version": TOOL_VERSION, "type": "source", "change": "state",
                     "time": now, "previous": previous and previous.get("state"), "fields_changed": changed})
+    model = _model(doc)
+    previous = last.get(("model", "model"))
+    if previous is None:
+        changed = None if not _empty(model) else []
+    else:
+        changed = _differs(previous, model, MODEL_COMPARED)
+    if changed != []:
+        out.append({**model, "schema": FORWARD_SCHEMA, "tool_version": TOOL_VERSION, "type": "model", "change": "state",
+                    "time": now, "previous": None, "fields_changed": changed})
     for f in doc["findings"]:
         f = _plain(f)
         previous = last.get(("finding", f["finding_id"]))
@@ -148,10 +176,10 @@ def read_out(fd):
                               " a write was cut; forward appends to no such file")
             try:
                 line = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 line = None
             kind = line.get("type") if isinstance(line, dict) else None
-            if (kind not in KEYS or line.get("schema") != FORWARD_SCHEMA
+            if (not isinstance(kind, str) or kind not in KEYS or line.get("schema") != FORWARD_SCHEMA
                     or not isinstance(line.get(KEYS[kind]), str)):
                 raise Refused(f"holds a line that forward does not write (line {number})")
             last[(kind, line[KEYS[kind]])] = line
@@ -196,6 +224,10 @@ def check_url(url):
         raise Refused("--push is not a URL forward sends to") from None
     if parts.scheme not in ("https", "http") or not host:
         raise Refused("--push must be an https URL with a host")
+    try:  # what the resolver is asked for: a label that is empty or longer than 63 is not a host
+        host.encode("idna")
+    except UnicodeError:
+        raise Refused("--push names a host that cannot be looked up") from None
     if parts.username is not None or parts.password is not None:
         raise Refused(f"--push holds a user name or password; give the token in {TOKEN_VARIABLE}")
     if parts.scheme == "http" and not _loopback(url):
@@ -255,7 +287,7 @@ def load_pushed(out):
         rec = json.loads(raw)
         ok = (rec["schema"] == PUSHED_SCHEMA and all(type(rec[k]) is int and rec[k] >= 0
                                                      for k in ("device", "inode", "offset")))
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, RecursionError):
         ok = False
     if not ok:
         raise Refused(f"its push record {term(path)} cannot be read; remove it to send the whole file again")
@@ -312,10 +344,30 @@ def batches(fd, start, end):
 
 
 def send(url, body, auth, value, timeout, open_=None):
-    """POST one batch. None when the collector took it (a 2xx status), else why not, in words."""
+    """POST one batch. None when the collector took it (a 2xx status), else why not, in words.
+    The whole exchange ends within the timeout: urllib's own timeout bounds each read and write
+    only, so a collector that answers a byte at a time would hold the push, and the file's lock,
+    for as long as it likes."""
     request = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/x-ndjson", "Authorization": f"{AUTH_WORDS[auth]} {value}",
         "User-Agent": f"codeguardian/{TOOL_VERSION}"})
+    answer = []
+
+    def exchange():
+        try:
+            answer.append(_exchange(request, timeout, open_))
+        except BaseException as exc:  # never read as taken
+            answer.append(f"the collector could not be reached ({term(type(exc).__name__)})")
+
+    worker = threading.Thread(target=exchange, name="forward-push", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive() or not answer:
+        return f"the collector did not answer within {timeout} s"
+    return answer[0]
+
+
+def _exchange(request, timeout, open_):
     try:
         with (open_ or opener().open)(request, timeout=timeout) as response:
             response.read(65_536)
@@ -364,7 +416,8 @@ def add_parser(sub):
     p.add_argument("--push-auth", choices=sorted(AUTH_WORDS), default="bearer",
                    help="the word before the token: splunk for Splunk's HTTP Event Collector; default: bearer")
     p.add_argument("--push-timeout", type=_seconds, default=30, metavar="SECONDS",
-                   help=f"how long to wait for the collector, {TIMEOUT_MIN} to {TIMEOUT_MAX}; default: 30")
+                   help=f"how long each POST may take, its answer included, {TIMEOUT_MIN} to {TIMEOUT_MAX};"
+                        " default: 30")
     p.epilog = ("exit status: 0 the file holds a line for every change, and with --push the collector took every"
                 " line, 1 the options or the file were refused (the --db path, the --out path, a file whose last"
                 " line is not whole or that holds a line forward does not write, the --push URL or its token) and"
@@ -403,7 +456,7 @@ def run(a):
         return 1
 
     try:
-        value = (check_url(a.push) and token()) if a.push else None
+        value = (check_url(a.push) and token()) if a.push is not None else None
     except Refused as exc:
         return refused(exc)
     try:
@@ -413,10 +466,10 @@ def run(a):
     fd = None
     try:
         try:
-            rec = load_pushed(a.out) if a.push else None
+            rec = load_pushed(a.out) if a.push is not None else None
             fd = open_out(a.out)
             last = read_out(fd)
-            start = read_pushed(rec, fd) if a.push else None
+            start = read_pushed(rec, fd) if a.push is not None else None
             narrow(fd)
         except Refused as exc:
             return refused(f"--out {exc}: {term(a.out)}")
@@ -441,10 +494,11 @@ def run(a):
         counts = {k: sum(1 for x in new if x["type"] == "finding" and x["change"] == k)
                   for k in ("opened", "changed", "resolved")}
         sources = sum(1 for x in new if x["type"] == "source")
+        model = sum(1 for x in new if x["type"] == "model")
         print(f"wrote {len(new)} {'line' if len(new) == 1 else 'lines'} to {term(a.out)}: {counts['opened']} opened,"
               f" {counts['changed']} changed,"
-              f" {counts['resolved']} resolved, {sources} source states")
-        if not a.push:
+              f" {counts['resolved']} resolved, {sources} source states, {model} model states")
+        if a.push is None:
             return 0
         return push(a, fd, start, value)
     finally:

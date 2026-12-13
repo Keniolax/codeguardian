@@ -432,6 +432,11 @@ after each `ingest` or `watch`, from the same schedule.
   `last_seen` changes (a note, a mark, the severity). A source gets a line when its state, its
   error or the list of what it could not read changes. The first run writes a line for every
   finding and every source. A run with no change writes nothing, and says `wrote 0 lines`.
+- A line of type `model` says what the model as a whole could not evaluate: the records held for
+  a detection rule, the IAM change records not applied, the events whose actor was not resolved,
+  and the snapshots refused. These are the parts "Not evaluated" and "Snapshots refused" of
+  `findings`. It is written when one of them changes. While nothing is held, unapplied or
+  refused, there is no model line.
 - `forward` reads from the file itself what it last wrote for each finding and source. So a run
   that stopped between two lines is finished by the next run, and the file is the record. A file
   moved away is started again whole by the next run.
@@ -455,7 +460,8 @@ printed, and never read from the model or from data.
 
 - The URL must be `https`, or `http` to this machine (`localhost` or a loopback address) with no
   proxy set for it, since the token would go to the proxy in clear. It must not hold a user name
-  or a password. TLS is checked against the system's trust store, with the
+  or a password, and its host must be a name that can be looked up or an address. An empty
+  `--push` is refused, not read as no push. TLS is checked against the system's trust store, with the
   host name. A redirect is not followed, so the token cannot be sent on to another host. A proxy
   that the environment sets (`https_proxy`) is used.
 - Before the first POST, `forward` prints on stderr how many lines and bytes leave the machine,
@@ -463,28 +469,32 @@ printed, and never read from the model or from data.
   path or query.
 - `forward` writes the lines to the file before it sends them. When the collector takes a batch
   (a 2xx status), `forward` records where its copy ends in `FILE.pushed`, mode 0600. A push that
-  fails (another status, a redirect, no answer within `--push-timeout` seconds, default 30, a
-  certificate that cannot be checked, or a host that cannot be reached) exits 3. Nothing is
+  fails (another status, a redirect, a POST that has not ended, its answer read whole, within
+  `--push-timeout` seconds, default 30, a certificate that cannot be checked, or a host that
+  cannot be reached) exits 3. A collector that answers a byte at a time is cut off at the
+  timeout too, and the file is let go. Nothing is
   lost: the next run sends the lines the collector did not take. A batch that the collector took
   but whose answer did not arrive is sent again, so a line can reach the collector twice.
 - `FILE.pushed` follows one file and one collector. When you change the collector, remove it to
-  send the whole file to the new one.
+  send the whole file to the new one. When you delete the file, remove `FILE.pushed` too: the
+  file system can give the new file the old one's inode number, and `forward --push` then refuses
+  the record until you remove it.
 - `forward` reads `FILE.pushed` before it opens the file, so a record that cannot be read is
   refused and no file is made.
 
-Each line holds these fields. `type` is `finding` or `source`; a field is on lines of the type
+Each line holds these fields. `type` is `finding`, `source` or `model`; a field is on the lines
 the second column names.
 
 | Field | Line | Meaning |
 |---|---|---|
-| `schema` | both | `codeguardian.forward/1`; the number changes when a field is removed or changes its meaning |
-| `tool_version` | both | the version that wrote the line |
-| `type` | both | `finding` or `source` |
-| `change` | both | for a finding `opened`, `changed` or `resolved`; for a source `state` |
-| `time` | both | when `forward` wrote the line: `--now`, or the system clock |
-| `previous` | both | the finding's status, or the source's state, on its last line; null on its first |
-| `fields_changed` | both | the fields that differ from its last line; null on its first |
-| `status` | both | a finding's `open` or `resolved`; a source's `ok` or `failed`, null if it never ran |
+| `schema` | every | `codeguardian.forward/1`; the number changes when a field is removed or changes its meaning |
+| `tool_version` | every | the version that wrote the line |
+| `type` | every | `finding`, `source` or `model` |
+| `change` | every | for a finding `opened`, `changed` or `resolved`; for a source and the model `state` |
+| `time` | every | when `forward` wrote the line: `--now`, or the system clock |
+| `previous` | every | the finding's status, or the source's state, on its last line; null on its first, and on a model line |
+| `fields_changed` | every | the fields that differ from its last line; null on its first |
+| `status` | finding and source | a finding's `open` or `resolved`; a source's `ok` or `failed`, null if it never ran |
 | `sources_current` | finding | whether every source was current when the line was written |
 | `sources_not_current` | finding | the sources that were not |
 | `finding_id` | finding | the finding's ID |
@@ -513,6 +523,10 @@ the second column names.
 | `estate` | source | the estate the model holds for it |
 | `not_evaluated` | source | the lists of its last snapshot that could not be read |
 | `conflicts` | source | the snapshots of it refused as a conflict since its last good run |
+| `events_actor_null` | model | how many events had an actor that was not resolved |
+| `held` | model | for each detection rule, how many records are held, not decided yet |
+| `model_changes` | model | the IAM change records not applied, counted by why |
+| `snapshots_refused` | model | each snapshot refused as older than the model or as a conflict |
 
 An alert on `type=source` and `current=false` tells you when the tool stopped looking at a
 source. A run that does not happen writes nothing, so alert also when no line has come for longer
