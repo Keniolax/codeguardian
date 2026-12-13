@@ -3583,3 +3583,33 @@ from commit `3c27dad` on the `v2/operator-docs` branch, with the same fixtures.
   `unused-app`, so that test leaves the rule out, and shows the finding open with the mark and
   resolved without it. The comparison of slice 6g leaves the rule out too. The test of slice
   6g's note table now finds a service principal's line, in its own words.
+
+A review on 2026-12-13 found no fault in the slice's code and one control with no test. It
+fixed the control.
+
+- The review made ten small changes of its own to what the slice added. Seven made a test
+  fail: the hop walked `owns` backwards, the hop walked `represents`, the hop took an empty
+  list but not `null`, the rule tested the owner's marks in place of its roles, the rule was
+  `medium`, the service principal's note lost the words "not known", and the rule took the
+  title of `PATH-ENTRA-001`.
+- One change reads an entity with no `roles_unread` list as one with a mark. No entity that
+  the collector writes now lacks the list. Only a model written before 2026-12-06 holds one,
+  as only a model written before slice 6d holds the case above.
+- Two changes left every test green. The README or the changelog could say "140 rules",
+  because the docs test looked for "40 rules" anywhere in the text. The test now reads each
+  count whole, and three mutants check it.
+- The review fed the rule inputs that the fixtures do not hold. An older snapshot sent after a
+  newer one is refused, and the finding stays as the newer one left it. The same snapshot sent
+  twice keeps one finding. A later snapshot that cannot read `deploy-bot`'s owners keeps the
+  path open, with `deploy-bot`'s line that its owners were not read. A first snapshot that
+  cannot read them, or that names an owner it does not hold, opens `POST-ENTRA-005` and no
+  path. A newline, an escape character, HTML and markdown in the names on the path forge no
+  line in `findings`, as text or as JSON.
+- A service principal that owns its own application opens `PATH-ENTRA-004` from the one to
+  the other when neither holds a role that was read and both have a mark. The owner gains no
+  role that way. This is the case of an owner whose own roles are not known, above, and it is
+  a question for the user with that case.
+- At commit `d5e11f5` (x86_64, Linux, Python 3.13.18), 1794 tests pass and 1 is skipped. One
+  test checks more than before. `tests/mutants.py` holds 2193 mutants in 4005 mutant-test
+  pairs; 3 mutants are new. The README and the commands of this diary print what they printed
+  before the review.
