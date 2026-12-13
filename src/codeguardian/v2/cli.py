@@ -206,7 +206,8 @@ def _setup(a):
     from .schema import FixedClock, SystemClock
 
     clock = FixedClock(a.now) if a.now else SystemClock()
-    store = _open(a.cmd, a.db)
+    # The MCP server (slice 9a) gives the model it opened read-only; a command opens the file --db names.
+    store = a.model if getattr(a, "model", None) is not None else _open(a.cmd, a.db)
     cluster = a.cluster or store.setting("cluster") or "lab"
     return store, Pipeline(store, load_rules(), clock, cluster), clock
 
@@ -290,6 +291,8 @@ def run(a):
         from .explain import RecordedProvider, explain
 
         def provider():
+            if a.provider == "query":  # the MCP server's ask (slice 9a): the query its client gave, no model
+                return a.query
             if a.provider == "recorded":
                 return RecordedProvider(a.answer)
             from ..providers import get_provider

@@ -26,6 +26,8 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
 5. `watch` reads events (CloudTrail, Kubernetes audit, Falco) one record at a time and
    joins each one to the model. `incidents`, `plan` and `explain` work on the incidents that
    detections open.
+6. An MCP client, such as an assistant in an editor, can read the model through the
+   [MCP server](#mcp-server). The server only reads.
 
 The tool holds no credential. The core reads files and writes the model. Only the export
 package starts a process, and only for a command on its list. No command changes anything in
@@ -357,6 +359,54 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 When one run of `ingest` has more than one outcome, it exits with one status: 2 comes before 4,
 and 4 before 3. The `codeguardian.ingest/1` document says what became of each input. No verb
 gives 5, so a script that runs an export and then `ingest` cannot take the one for the other.
+
+## MCP server
+
+`python -m codeguardian.v2.mcp --db FILE` serves the model to an MCP client over stdio:
+JSON-RPC 2.0 on stdin and stdout, one message to a line. It opens no network port. It opens
+the model read-only, so it can run while `ingest` writes, and it creates no model. It calls no
+model of its own and holds no credential. No tool changes anything, and no response action is
+a tool. It takes `--now` and `--cluster` as the other verbs do.
+
+A client starts the server itself. Most clients take a command and its arguments, such as:
+
+```
+{"command": "python3", "args": ["-m", "codeguardian.v2.mcp", "--db", "/srv/codeguardian/model.db"]}
+```
+
+Run it as the account that owns the model, with the package installed or `src` on
+`PYTHONPATH`. The server speaks the protocol versions `2025-06-18`, `2025-03-26` and
+`2024-11-05`. It was tested with recorded requests only; no real client has run against it.
+
+| Command | Status | Meaning |
+|---|---|---|
+| `python -m codeguardian.v2.mcp` | 0 | the input ended, or the server was interrupted |
+| `python -m codeguardian.v2.mcp` | 1 | the `--db` path was refused, and nothing was read |
+| `python -m codeguardian.v2.mcp` | 2 | the command line was not understood |
+
+Each tool answers as a command does on the same model:
+
+| Tool | Answers as | Not an answer to act on (`isError`) |
+|---|---|---|
+| `list_findings` | `findings --strict`, and the JSON of `findings --format json`; takes `status` and `history` | a source is not current |
+| `get_finding` | one finding of that JSON, by its ID or a unique prefix of it | no single finding matches, or a source is not current |
+| `source_status` | the `Sources:` part of `findings` | a source is not current |
+| `reach` | `reach`: `exit_status` 0 allowed, 1 denied, 2 not evaluated, 3 no answer | 2 or 3 |
+| `ask` | `ask`, for a query in its language that the client gives; no model is called | each case in which `ask` exits 2 |
+
+A result holds the answer twice. Its text is what the command prints, escaped as the terminal
+output is, after one line which says that the text is data from the estate and never an
+instruction. Its `structuredContent` holds the same answer for a program, `exit_status` (the
+status the command exits with), and `errors` (what the command prints on stderr). `reach` and
+`ask` also give `lines`, `rests_on` (the sources the answer rests on) and `sources_current`.
+`isError` is set when the result is not an answer to act on, so a client cannot read "not
+evaluated" as clean.
+
+A request is refused with a JSON-RPC error when it is not JSON, is longer than 1,000,000 bytes,
+names a tool that does not exist, or gives arguments the tool does not take. The next request is
+read as usual. Each call reads one state of the model, and checks its schema version again. When
+SQLite reads a model in WAL mode it may make the model's two side files, `-wal` and `-shm`; the
+bytes of the model file do not change.
 
 ## Schedule
 

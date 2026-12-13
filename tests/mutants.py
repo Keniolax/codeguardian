@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust or unread-group files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group or MCP files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust and unread-group files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group and MCP files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -7750,6 +7750,190 @@ MUTANTS += [
      [UGT(UG_CRIT, "holds-a-role-through-a-group")]),
 ]
 
+# Slice 9a: an MCP server over stdio answers from the model read-only, as the command line does.
+MC = "tests/test_v2_mcp.py"
+MCS = V2 + "mcp.py"
+MC_LIST = "test_list_findings_is_findings_strict_on_every_model"
+MC_LIST_ARGS = "test_list_findings_takes_the_status_and_the_history_as_findings_does"
+MC_GET = "test_get_finding_is_the_entry_findings_gives_by_id_or_a_unique_prefix"
+MC_SOURCES = "test_source_status_is_the_sources_findings_gives"
+MC_REACH = "test_reach_is_the_commands_answer"
+MC_ASK = "test_ask_is_the_commands_answer_to_the_same_query"
+MC_STALE = "test_a_stale_and_a_never_run_source_make_every_result_not_an_answer"
+MC_HOSTILE = "test_a_hostile_name_cannot_forge_a_line_or_a_field_or_read_as_an_instruction"
+MC_MALFORMED = "test_a_malformed_request_is_an_error_and_the_next_is_answered"
+MC_OVERSIZED = "test_an_oversized_request_is_refused_whole_and_one_at_the_limit_is_read"
+MC_UNKNOWN = "test_a_tool_that_does_not_exist_or_arguments_it_does_not_take_are_refused"
+MC_NO_WRITE = "test_no_tool_writes_to_the_model_file"
+MC_REFUSED = "test_a_db_path_that_is_not_a_model_is_refused_and_nothing_is_created"
+MC_INIT = "test_initialize_negotiates_a_version_and_comes_before_every_tool"
+MC_MODULE = "test_the_server_runs_as_a_module_and_writes_only_messages"
+MC_GUIDE = "test_the_guide_gives_the_servers_exit_statuses_and_tools"
+MC_FIFO = "test_a_fifo_is_refused_at_once_not_waited_on"
+MC_SWAP = "test_a_file_swapped_for_another_while_it_is_opened_is_refused"
+MC_ONE_READ = "test_each_call_reads_one_state_of_the_model_and_rechecks_its_version"
+MC_FAILS = "test_a_tool_that_fails_is_no_answer_and_the_next_request_is_answered"
+MC_NAN = "test_a_result_that_json_cannot_write_is_an_internal_error"
+MC_REACH_CASES = ("allowed", "denied", "pod-not-in-model", "not-a-pod-reference")
+MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran")
+MC_FLAGS = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK"
+MC_STRICT = "        return 2 if any(render.not_current(self.store, n, now) for n in render.COLLECTORS) else 0\n"
+MC_IS_ERROR = '"isError": code not in TOOLS[name]["answers"]}'
+MC_VERSION = '"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]'
+MC_PARSE = "        except (ValueError, RecursionError):"
+MC_ESCAPE = '    text = text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026")\n'
+
+
+def MCT(name, case=None):
+    return f"{MC}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("the server opens the model read-write", MCS, ' + "?mode=ro", uri=True)', ' + "", uri=True)', [MCT(MC_NO_WRITE)]),
+    ("a call may write: query_only is not set", MCS, '        db.execute("PRAGMA query_only=1")\n', "", [MCT(MC_NO_WRITE)]),
+    ("the server's reach and ask open --db as a command does", CLI,
+     '    store = a.model if getattr(a, "model", None) is not None else _open(a.cmd, a.db)\n',
+     "    store = _open(a.cmd, a.db)\n", [MCT(MC_NO_WRITE)]),
+    ("the server follows a link", MCS, MC_FLAGS, "os.O_RDONLY | os.O_NONBLOCK", [MCT(MC_REFUSED, "link")]),
+    ("a FIFO is waited on", MCS, MC_FLAGS, "os.O_RDONLY | os.O_NOFOLLOW", [MCT(MC_FIFO)]),
+    ("a directory or a FIFO is opened as a model", MCS, "    if not stat.S_ISREG(first.st_mode):\n", "    if False:\n",
+     [MCT(MC_REFUSED, "directory"), MCT(MC_FIFO)]),
+    ("another error opening the path is called a link", MCS, "        if exc.errno != errno.ELOOP:\n",
+     "        if False:\n", [MCT(MC_REFUSED, "under-a-file")]),
+    ("a missing file is named as another error", MCS, "        raise StoreError(READER_MISSING) from None\n",
+     "        raise StoreError('cannot be opened as a model') from None\n", [MCT(MC_REFUSED, "missing")]),
+    ("a file swapped while it is opened is read", MCS,
+     "        if (now.st_dev, now.st_ino) != (first.st_dev, first.st_ino):\n", "        if False:\n", [MCT(MC_SWAP)]),
+    ("a file with no model is served", MCS, "    if steps is not None:\n", "    if False:\n", [MCT(MC_REFUSED, "empty")]),
+    ("an older model is read as one a writer may bring up to date", MCS, "store._steps(False)", "store._steps(True)",
+     [MCT(MC_REFUSED, "older")]),
+    ("the schema version is not read", MCS, "        steps = store._steps(False)\n", "        steps = None\n",
+     [MCT(MC_REFUSED, "newer"), MCT(MC_ONE_READ)]),
+    ("a file that is not SQLite ends in a traceback", MCS,
+     '    except sqlite3.DatabaseError as exc:\n        raise StoreError(f"cannot be opened as a model ({term(exc)})")'
+     ' from None\n', "    except KeyError:\n        raise\n", [MCT(MC_REFUSED, "not-sqlite")]),
+    ("a request of any size is read", MCS, "                if len(body) > MAX_REQUEST:\n", "                if False:\n",
+     [MCT(MC_OVERSIZED)]),
+    ("a request at the limit is refused", MCS, "if len(body) > MAX_REQUEST:", "if len(body) >= MAX_REQUEST:",
+     [MCT(MC_OVERSIZED)]),
+    ("the rest of an oversized line is read as a request", MCS, "                    while not whole:  # skip",
+     "                    while False:  # skip", [MCT(MC_OVERSIZED)]),
+    ("a line that is not JSON stops the server", MCS, MC_PARSE, "        except RecursionError:",
+     [MCT(MC_MALFORMED, "not-json"), MCT(MC_MALFORMED, "not-utf8")]),
+    ("JSON nested too deep stops the server", MCS, MC_PARSE, "        except ValueError:", [MCT(MC_MALFORMED, "too-deep")]),
+    ("an empty batch gets no reply", MCS, "            if not msg:\n", "            if False:\n",
+     [MCT(MC_MALFORMED, "empty-batch")]),
+    ("a batch is not answered", MCS, "            return replies or None\n", "            return None\n", [MCT(MC_INIT)]),
+    ("a message that is not an object stops the server", MCS, "        if not isinstance(msg, dict):\n",
+     "        if False:\n", [MCT(MC_MALFORMED, "not-an-object")]),
+    ("an id of true is taken for an integer", MCS, "(isinstance(mid, bool) or not isinstance(mid, (str, int)))",
+     "(not isinstance(mid, (str, int)))", [MCT(MC_MALFORMED, "id-not-a-string-or-integer")]),
+    ("jsonrpc is not checked", MCS, '        if msg.get("jsonrpc") != "2.0":\n', "        if False:\n",
+     [MCT(MC_MALFORMED, "no-jsonrpc")]),
+    ("a method that is not a string is not refused as a request", MCS, "        if not isinstance(method, str):\n",
+     "        if False:\n", [MCT(MC_MALFORMED, "method-not-a-string")]),
+    ("params that are not an object are taken", MCS, "        if not isinstance(params, dict):\n", "        if False:\n",
+     [MCT(MC_MALFORMED, "params-not-an-object")]),
+    ("an unknown method is called an invalid request", MCS, "return _error(mid, METHOD_NOT_FOUND, f\"method not found",
+     "return _error(mid, INVALID_REQUEST, f\"method not found", [MCT(MC_MALFORMED, "no-such-method")]),
+    ("a notification is answered", MCS, "        if not has_id:\n            return None  # a notification",
+     "        if False:\n            return None  # a notification", [MCT(MC_INIT)]),
+    ("a response from the client is answered", MCS,
+     '        if method is None and has_id and ("result" in msg or "error" in msg):\n', "        if False:\n", [MCT(MC_INIT)]),
+    ("a tool is listed before initialize", MCS, "        if not self.ready:\n", "        if False:\n", [MCT(MC_INIT)]),
+    ("initialize is taken twice", MCS, "            if self.ready:\n", "            if False:\n", [MCT(MC_INIT)]),
+    ("a version the server does not speak is echoed", MCS, MC_VERSION, '"protocolVersion": asked', [MCT(MC_INIT)]),
+    ("the newest version is given whatever the client asks", MCS, MC_VERSION,
+     '"protocolVersion": PROTOCOL_VERSIONS[0]', [MCT(MC_INIT)]),
+    ("initialize without a version is taken", MCS, "            if not isinstance(asked, str):\n",
+     "            if False:\n", [MCT(MC_INIT)]),
+    ("a tool that does not exist is run", MCS, "            if not isinstance(name, str) or name not in TOOLS:\n",
+     "            if not isinstance(name, str):\n", [MCT(MC_UNKNOWN)]),
+    ("arguments that are not an object are read", MCS, "    if not isinstance(args, dict):\n", "    if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("an argument the tool does not take is not refused", MCS, '        if key not in schema["properties"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a required argument may be left out", MCS, "        if key not in args:\n", "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("an argument of the wrong type is taken", MCS, "        if not fits:\n", "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("true is taken for a port", MCS, '"integer": isinstance(value, int) and not isinstance(value, bool),',
+     '"integer": isinstance(value, int),', [MCT(MC_UNKNOWN)]),
+    ("a value outside the list is taken", MCS, '        if "enum" in spec and value not in spec["enum"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a port outside 1 to 65535 is taken", MCS,
+     '        if "minimum" in spec and not spec["minimum"] <= value <= spec["maximum"]:\n', "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("a finding ID of any form is taken", MCS,
+     '        if "pattern" in spec and not re.fullmatch(spec["pattern"], value):\n', "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("a pod name of any length is taken", MCS, '        if "maxLength" in spec and len(value) > spec["maxLength"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a call with no arguments is refused", MCS, "    args = {} if args is None else args\n", "", [MCT(MC_UNKNOWN)]),
+    ("isError is never set", MCS, MC_IS_ERROR, '"isError": False}',
+     [MCT(MC_LIST, "degraded"), MCT(MC_STALE), MCT(MC_SOURCES), *(MCT(MC_REACH, c) for c in MC_REACH_CASES[2:]),
+      *(MCT(MC_ASK, c) for c in MC_ASK_CASES[1:])]),
+    ("isError is set for every status but 0", MCS, MC_IS_ERROR, '"isError": code != 0}', [MCT(MC_REACH, "denied")]),
+    ("reach's denied is not an answer", MCS, '"answers": (0, 1)},', '"answers": (0,)},', [MCT(MC_REACH, "denied")]),
+    ("the server's tools give 0 whatever the sources", MCS, MC_STRICT, "        return 0\n",
+     [*(MCT(MC_LIST, m) for m in ("degraded", "stale", "hostile")), MCT(MC_SOURCES), MCT(MC_STALE)]),
+    ("the server's tools give 2 whatever the sources", MCS, MC_STRICT, "        return 2\n",
+     [MCT(MC_LIST, "full"), MCT(MC_LIST, "kept"), MCT(MC_SOURCES), MCT(MC_GET)]),
+    ("the server's tools read the first source only", MCS, "for n in render.COLLECTORS) else 0",
+     "for n in render.COLLECTORS[:1]) else 0", [MCT(MC_LIST, "stale")]),
+    ("list_findings leaves out the status", MCS, '        status = args.get("status")\n', "        status = None\n",
+     [MCT(MC_LIST_ARGS)]),
+    ("list_findings leaves out the history", MCS,
+     '        hist = history(self.store, self.rules, now) if args.get("history") else None\n', "        hist = None\n",
+     [MCT(MC_LIST_ARGS)]),
+    ("get_finding takes the first of many", MCS, "        if len(hits) != 1:\n", "        if not hits:\n",
+     [MCT(MC_GET)]),
+    ("get_finding needs the whole ID", MCS, 'if f["finding_id"].startswith(ref)]', 'if f["finding_id"] == ref]',
+     [MCT(MC_GET)]),
+    ("get_finding's no match is an answer", MCS, "            return 1, data\n", "            return 0, data\n",
+     [MCT(MC_GET)]),
+    ("source_status says its sources are current whatever they are", MCS,
+     '"sources_current": all(s["current"] for s in sources)}', '"sources_current": True}', [MCT(MC_SOURCES)]),
+    ("reach asks over UDP by default", MCS, 'protocol=args.get("protocol", "TCP")', 'protocol=args.get("protocol", "UDP")',
+     [MCT(MC_REACH, "allowed"), MCT(MC_REACH, "denied")]),
+    ("reach and ask give no lines", MCS, '            doc["lines"] = lines\n', "            pass\n",
+     [*(MCT(MC_REACH, c) for c in MC_REACH_CASES), *(MCT(MC_ASK, c) for c in MC_ASK_CASES)]),
+    ("reach says its source is current whatever it is", MCS,
+     '"sources_current": not render.not_current(self.store, rests[0], now)}', '"sources_current": True}',
+     [MCT(MC_STALE)]),
+    ("the server's ask calls a model", CLI, '            if a.provider == "query":', "            if False:",
+     [MCT(MC_ASK, "current")]),
+    ("the server's ask runs another query than the client's", MCS, '        return {"query": self.query, "note": ""}',
+     '        return {"query": None, "note": ""}', [MCT(MC_ASK, c) for c in ("current", "cannot-match", "never-ran")]),
+    ("the server's ask says no one wrote the query", MCS, '{"served_by": "the MCP client"}', '{"served_by": None}',
+     [MCT(MC_ASK, "current")]),
+    ("a refused query ends the call with no answer", MCS, "        except QueryError:\n            return code,",
+     "        except KeyError:\n            return code,", [MCT(MC_ASK, "refused")]),
+    ("ask says its sources are current whatever they are", MCS,
+     '"sources_current": not any(render.not_current(self.store, n, now) for n in rests)}', '"sources_current": True}',
+     [MCT(MC_ASK, "never-ran"), MCT(MC_STALE)]),
+    ("the text is not marked as data", MCS, '"text": "\\n".join([DATA_LINE, *lines, *errors])',
+     '"text": "\\n".join([*lines, *errors])', [MCT(MC_LIST, "full"), MCT(MC_HOSTILE)]),
+    ("a message holds characters outside ASCII", MCS, "sort_keys=True, ensure_ascii=True, allow_nan=False",
+     "sort_keys=True, ensure_ascii=False, allow_nan=False", [MCT(MC_HOSTILE)]),
+    ("a message holds <, > and &", MCS, MC_ESCAPE, "", [MCT(MC_HOSTILE)]),
+    ("a value JSON cannot write is written", MCS, "allow_nan=False", "allow_nan=True", [MCT(MC_NAN)]),
+    ("a tool that fails stops the server", MCS, "        except (Exception, SystemExit) as exc:  # no answer",
+     "        except SystemExit as exc:  # no answer", [MCT(MC_FAILS)]),
+    ("a failed tool's error is not escaped", MCS, 'err.write(f"no answer: {term(type(exc).__name__)}: {term(exc)}\\n")',
+     'err.write(f"no answer: {term(type(exc).__name__)}: {exc}\\n")', [MCT(MC_FAILS)]),
+    ("a call is not one read of the model", MCS, '            db.execute("BEGIN")\n', "", [MCT(MC_ONE_READ)]),
+    ("the read is left open after a call", MCS, "            db.rollback()\n", "            pass\n", [MCT(MC_ONE_READ)]),
+    ("the version is not checked again at each call", MCS, "                check(self.store)\n", "",
+     [MCT(MC_ONE_READ)]),
+    ("a model refused at a call is named as a failure", MCS, "            if isinstance(exc, StoreError):\n",
+     "            if False:\n", [MCT(MC_ONE_READ)]),
+    ("a --now that is not a time starts the server", MCS, "            FixedClock(a.now)\n", "            pass\n",
+     [MCT(MC_MODULE)]),
+    ("the server's help gives another status", MCS, '" nothing was read, 2 the command line',
+     '" nothing was read, 3 the command line', [MCT(MC_GUIDE)]),
+    ("the guide leaves out a tool", "docs/operator-guide.md", "| `source_status` |", "| `sources` |", [MCT(MC_GUIDE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -7767,7 +7951,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust and unread-group test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group and MCP test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -7777,7 +7961,8 @@ def chain_tests():
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
-                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True)):
+                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
+                       (MC, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -7803,9 +7988,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -7838,7 +8023,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust and unread-group tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group and MCP tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
