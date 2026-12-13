@@ -3736,3 +3736,100 @@ close. It added tests for the controls and named the case. It changed no code.
   for v1, 1720 for v2); 4 test cases are new, in 2 tests. `tests/mutants.py` holds 2230 mutants
   in 4092 mutant-test pairs; 6 mutants are new. The review changed no code, so the README and
   the commands of this diary print what they printed before it.
+
+Slice 6k does for an IAM role what slice 6e did for an Entra ID application. A role's trust
+policy can name a repository that the model holds in the form that its tokens do not carry: the
+name form for a repository that uses the ID form, the ID form for one that uses the name form, or
+the ID form with IDs that are not the repository's. Such a value admits no workflow. Until this
+slice the model gave it no edge and said nothing more. If the repository's subject form changes
+in GitHub, the value starts to admit workflows with no change in AWS.
+
+- The link step lists each such value in `github_trust_dead` on the role. `POST-DEPLOY-002`
+  (low) opens for a role that lists one. Its note names the statement by number, and by its
+  `Sid` when it has one, the operator, the value, the repository, the form the value is in, and
+  the form the repository's tokens carry.
+- The check is slice 6e's. It moved from `federation.py` to `oidc.py`, and the Entra ID side
+  calls it there. Every test of slice 6e passes unchanged.
+- A `StringLike` value is checked only when the text before its first wildcard holds the whole
+  repository segment and the colon after it. So `repo:OWNER/NAME:*` is checked, and
+  `repo:OWNER/*`, `repo:OWNER/NAME*` and a wildcard in an owner, a name or an ID are not: such a
+  value can name more than one repository.
+- Each value is checked on its own. A statement lists each dead value, also beside a value that
+  admits, and the value that admits makes the edge it made before.
+- What the check does not read. A `Deny` statement, a statement with no condition on `sub`, and a
+  condition operator that slice 4 does not read (such as `StringEqualsIgnoreCase` or
+  `ForAnyValue:StringLike`) are read as slice 4 reads them: the `Deny` is noted on the edge, and
+  the other two admit every repository, not evaluated, and open `POST-DEPLOY-001`. A value in the
+  repository's own form but in another letter case keeps its edge and the note that slice 4 gives
+  it. A value for a repository the model does not hold stays with `POST-DEPLOY-001`. A value in
+  the ID form with IDs that are not the repository's opens both rules, as in slice 6e.
+- A trust for an enterprise's issuer (`token.actions.githubusercontent.com/SLUG`) is read as
+  slice 4 reads it, as GitHub's. Its values are checked too. Slice 6e does not check a
+  credential of an enterprise's issuer.
+- The list is not known (`null`) in three cases: the trust policy could not be read; a value
+  could be dead and the model holds no GitHub account; a value names a repository whose subject
+  form the last snapshot did not read. One such repository makes the whole list not known, even
+  beside a dead value, because the list may be short. A filter on the attr then marks the row,
+  and `ask` exits 2. A role whose values cannot be dead, such as one that trusts
+  `repo:OWNER/*` only, lists none with no GitHub snapshot.
+- When the list becomes not known, an open finding stays open with the note of slice 6j.
+  `POST-GH-005` on the repository, or `POST-IAM-007` on the role, names the cause. A model
+  written before this slice has no such list. It reads as not known until the next snapshot of
+  either source writes it.
+- No edge changes. `POST-DEPLOY-001`, `PATH-DEPLOY-001` and `PATH-DEPLOY-002` read as before.
+- `read_trust` keeps a statement's `Sid` when it is text. A statement without one keeps the form
+  it had, so the trust of a model written before this slice does not change.
+
+```
+O=fixtures/oidc
+C=fixtures/chain/aws
+.venv/bin/python -m codeguardian ingest --db dead-trust.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $O/iam-dead.json --aws-buckets $C/s3-buckets.json --aws-tags $C/s3-tags.json \
+  --github fixtures/github/export.json
+.venv/bin/python -m codeguardian findings --db dead-trust.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ask --db dead-trust.db --now 2026-11-14T10:30:00Z \
+  --question "Which roles trust a GitHub subject that no token can match?" --provider recorded \
+  --answer $O/ask-answer-dead.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db dead-trust-alone.db --now 2026-11-14T10:30:00Z \
+  --at 2026-11-14T09:55:00Z --aws-iam $O/iam-dead.json --aws-buckets $C/s3-buckets.json \
+  --aws-tags $C/s3-tags.json
+.venv/bin/python -m codeguardian ask --db dead-trust-alone.db --now 2026-11-14T10:30:00Z \
+  --question "Which roles trust a GitHub subject that no token can match?" --provider recorded \
+  --answer $O/ask-answer-dead.json; echo "exit $?"
+```
+
+`fixtures/oidc/iam-dead.json` is `iam.json` with one change. The trust statement of
+`payments-deploy` has the `Sid` `PaymentsDeploy` and a second `sub` value: `payments-api` in the
+name form. The tokens of `payments-api` carry the ID form. A test holds that. The saved answer is
+written by hand.
+
+Measured on 2026-12-13 at commit `df9063f` on the `v2/dead-trust-aws` branch, in a cloud container
+(x86_64 Linux, Python 3.13.18), on these recorded fixtures. The "before" figures are from commit
+`7c709fb` on the `v2/unread-stays-open` branch, with the same two files copied in.
+
+- The first `ingest` opens 9 findings. Before, it opened 8. The one more is `POST-DEPLOY-002` on
+  `payments-deploy`. The other 8 are the same, with the same notes. `iam.json` with the same GitHub
+  export opens the same 8.
+- `payments-deploy` keeps its one edge, from `payments-api`, closed by the required checks. The
+  dead value adds none.
+- The first `ask` lists `payments-deploy` and exits 0. The second, on the AWS export alone, says
+  that `github.state` never ran, lists the five roles whose trust names one repository, each
+  ending in `(not evaluated: github_trust_dead)`, and exits 2. `org-assets`, which trusts
+  `repo:example-org/*`, is not listed. Before, both refused the query, because a role had no such
+  attr, and exited 2.
+- Every other command block of this diary prints what it printed before this slice and exits with
+  the same status: 26 blocks, run in order in one copy of the tree at each commit. The blocks that
+  call a real export, `watch --follow`, `bench`, the wheel or the mutation run were left out.
+- 1863 tests pass and 1 is skipped (107 for v1, 1756 for v2). 36 test cases are new: 34 in 17
+  tests in `tests/test_v2_dead_trust.py`, and one case each in the tables of the unknown-attr and
+  stays-open tests. `tests/mutants.py` holds 2259 mutants in 4254 mutant-test pairs; 29 mutants
+  are new. The mutants of slice 6e's check now mutate it in `oidc.py`, and 13 of them name tests
+  of this slice too. Before: 1827 tests, 2230 mutants, 4092 pairs.
+- Five older tests read what this slice changes. Two tests of slice 4 saw no finding on a role
+  whose value is dead; they now see `POST-DEPLOY-002` and still no path. The chain's test of the
+  rules that a role change runs counts `POST-DEPLOY-002`. Slice 8k's test of the fixtures' scopes
+  lists the new fixture, whose scopes are those of `iam.json`. Slice 8f's test compares a model
+  of commit `3170fd5` with a new one; it now takes `github_trust_dead` out of the new model's
+  roles, where it must be `[]`, or `null` for `deployer`, whose trust names a repository while
+  the model holds no GitHub account. The docs test counts 41 rules, and the README and the
+  changelog say 41 rules, 23 of them posture.
