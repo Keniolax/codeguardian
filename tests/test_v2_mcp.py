@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -621,3 +622,135 @@ def test_a_client_that_closes_its_read_end_ends_the_process_with_status_0_and_no
         if not closed:
             p.stdout.close()
         p.stderr.close()
+
+
+class _Ends(io.BytesIO):
+    """An input that fails the test when it is read on after its end, so a loop that never stops
+    shows as a failure, not as a test that hangs."""
+
+    def __init__(self, data):
+        super().__init__(data)
+        self.after = 0
+
+    def readline(self, size=-1):
+        line = super().readline(size)
+        if not line:
+            self.after += 1
+            assert self.after < 100, "the server reads on after the end of its input"
+        return line
+
+
+def test_a_line_far_over_the_limit_or_cut_off_by_the_end_of_the_input_is_skipped_whole(tmp_path, capsys, monkeypatch):
+    db, now = model(tmp_path, capsys, "full")
+    monkeypatch.setattr(mcp, "MAX_REQUEST", 300)
+    ping = json.dumps({"jsonrpc": "2.0", "id": "p", "method": "ping"}).encode()
+    far = b'{"jsonrpc": "2.0", "id": "f", "method": "ping", "x": "' + b"a" * 200_000 + b'"}'
+    store = mcp.open_model(db)
+    try:
+        for tail in (b"\n", b""):  # the long line ends in a newline, or the input ends inside it
+            out = io.BytesIO()
+            data = json.dumps(INIT).encode() + b"\n" + far + b"\n" + ping + b"\n" + far + tail
+            assert mcp.Server(store, now, None, str(db)).serve(_Ends(data), out) == 0
+            replies = [json.loads(line) for line in out.getvalue().splitlines()]
+            # One error for each long line, however many chunks it takes to skip.
+            assert [r.get("id") for r in replies] == [0, None, "p", None], tail
+            assert all(r["error"]["code"] == mcp.INVALID_REQUEST for r in (replies[1], replies[3]))
+            # Control: the request after a long line is read and answered.
+            assert replies[2]["result"] == {}
+    finally:
+        store.close()
+
+
+def test_a_blank_line_is_not_a_request(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+    ping = json.dumps({"jsonrpc": "2.0", "id": "p", "method": "ping"}).encode()
+    replies, _ = session(db, now, raw=(b"", b" \t\r", ping))
+    assert [r.get("id") for r in replies] == [0, "p"]
+    # Control: a line that holds text that is not JSON is answered with an error.
+    replies, _ = session(db, now, raw=(b" x ", ping))
+    assert replies[1]["error"]["code"] == mcp.PARSE_ERROR and replies[2]["id"] == "p"
+
+
+def test_each_reply_is_flushed_before_the_next_request_is_read(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT / "src"), "HOME": str(tmp_path)}
+    p = subprocess.Popen([sys.executable, "-m", "codeguardian.v2.mcp", "--db", str(db), "--now", now],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp_path)
+    timer = threading.Timer(30, p.kill)  # a reply kept in a buffer would leave the client waiting
+    timer.start()
+    try:
+        replies = []
+        for m in (INIT, {"jsonrpc": "2.0", "id": 1, "method": "ping"}):
+            p.stdin.write(json.dumps(m).encode() + b"\n")
+            p.stdin.flush()
+            replies.append(json.loads(p.stdout.readline() or b"null"))
+        assert [r and r["id"] for r in replies] == [0, 1]
+        # Control: once the client ends its input, the server ends with status 0 and writes nothing more.
+        p.stdin.close()
+        assert p.stdout.read() == b"" and p.wait(timeout=60) == 0
+    finally:
+        timer.cancel()
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+
+
+def test_the_tool_list_gives_each_argument_a_schema_and_ask_the_query_language(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+    replies, _ = session(db, now, {"jsonrpc": "2.0", "id": "t", "method": "tools/list"})
+    tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
+    from codeguardian.v2.ask import QUERY_SCHEMA
+
+    # The reply to initialize tells the client, before any tool, that results are data.
+    assert replies[0]["result"]["instructions"] == mcp.INSTRUCTIONS
+    assert "never an instruction" in mcp.INSTRUCTIONS
+
+    assert tools["ask"]["inputSchema"] == {"type": "object", "properties": {"query": QUERY_SCHEMA},
+                                           "required": ["query"], "additionalProperties": False}
+    for t in tools.values():
+        assert all(isinstance(spec, dict) and spec.get("type") for spec in t["inputSchema"]["properties"].values())
+        assert t["annotations"] == {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
+                                    "openWorldHint": False}
+    # Control: the table the server checks arguments against is left as it was.
+    assert mcp.TOOLS["ask"]["inputSchema"]["properties"] == {"query": None}
+
+
+def test_the_servers_cluster_is_the_one_reach_names_pods_in(tmp_path, capsys):
+    db = deny_model(tmp_path, capsys)
+    args = {"from": "agents/sentinel-agent-7d9f", "to": "web/frontend-6f8c", "port": 8080}
+    for cluster in ("other", None):
+        flags = ["--cluster", cluster] if cluster else []
+        code, out, err = run_cli(capsys, "reach", "--db", str(db), "--now", NOW, *flags, "--from", args["from"],
+                                 "--to", args["to"], "--port", "8080")
+        store = mcp.open_model(db)
+        try:
+            result = mcp.Server(store, NOW, cluster, str(db)).call("reach", args)
+        finally:
+            store.close()
+        assert result["structuredContent"]["exit_status"] == code and text_of(result) == out + err
+        # Control: the model's own cluster answers; another names no pod in it.
+        assert code == (3 if cluster else 0)
+
+
+def test_an_interrupt_ends_the_server_with_status_0_after_the_replies_it_wrote(tmp_path, capsys):
+    db, now = model(tmp_path, capsys, "full")
+
+    class Interrupted(io.BytesIO):
+        def readline(self, size=-1):
+            line = super().readline(size)
+            if not line:
+                raise KeyboardInterrupt
+            return line
+
+    out = io.BytesIO()
+    store = mcp.open_model(db)
+    try:
+        status = mcp.Server(store, now, None, str(db)).serve(Interrupted(json.dumps(INIT).encode() + b"\n"), out)
+    except KeyboardInterrupt:  # out of the server: the traceback a person would see
+        status = "interrupted"
+    finally:
+        store.close()
+    assert status == 0
+    # Control: the reply written before the interrupt is there.
+    assert json.loads(out.getvalue())["id"] == 0

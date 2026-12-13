@@ -7776,6 +7776,12 @@ MC_FAILS = "test_a_tool_that_fails_is_no_answer_and_the_next_request_is_answered
 MC_NAN = "test_a_result_that_json_cannot_write_is_an_internal_error"
 MC_CLOSED = "test_a_client_that_closes_its_end_ends_the_server_with_status_0"
 MC_CLOSED_PROCESS = "test_a_client_that_closes_its_read_end_ends_the_process_with_status_0_and_nothing_on_stderr"
+MC_FAR = "test_a_line_far_over_the_limit_or_cut_off_by_the_end_of_the_input_is_skipped_whole"
+MC_BLANK = "test_a_blank_line_is_not_a_request"
+MC_FLUSH = "test_each_reply_is_flushed_before_the_next_request_is_read"
+MC_TOOL_LIST = "test_the_tool_list_gives_each_argument_a_schema_and_ask_the_query_language"
+MC_CLUSTER = "test_the_servers_cluster_is_the_one_reach_names_pods_in"
+MC_INTERRUPT = "test_an_interrupt_ends_the_server_with_status_0_after_the_replies_it_wrote"
 MC_REACH_CASES = ("allowed", "denied", "pod-not-in-model", "not-a-pod-reference")
 MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran", "fails-as-it-runs")
 MC_FLAGS = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK"
@@ -7941,6 +7947,25 @@ MUTANTS += [
      "            pass\n", [MCT(MC_CLOSED_PROCESS)]),
     ("the server does not let go of its output when it ends", MCS, "        let_go(sys.stdout)\n", "",
      [MCT(MC_CLOSED_PROCESS)]),
+    ("an oversized last line with no newline is skipped for ever", MCS,
+     "                        if not part:\n                            break\n", "", [MCT(MC_FAR)]),
+    ("only one more chunk of an oversized line is skipped", MCS, '                        whole = part.endswith(b"\\n")\n',
+     "                        whole = True\n", [MCT(MC_FAR)]),
+    ("a blank line is answered as a request", MCS, "                if not body.strip():\n                    continue\n", "",
+     [MCT(MC_BLANK)]),
+    ("a reply waits in the buffer until the input ends", MCS,
+     "                    writer.write(encode(reply))\n                    writer.flush()\n",
+     "                    writer.write(encode(reply))\n", [MCT(MC_FLUSH)]),
+    ("tools/list gives ask's query no schema", MCS,
+     '        if name == "ask":\n            schema["properties"] = {"query": _query_schema()}\n', "", [MCT(MC_TOOL_LIST)]),
+    ("tools/list changes the table the arguments are checked against", MCS, '        schema = dict(t["inputSchema"])\n',
+     '        schema = t["inputSchema"]\n', [MCT(MC_TOOL_LIST)]),
+    ("the server's --cluster is not given to the command", MCS, "now=self.now, cluster=self.cluster, model=self.store",
+     "now=self.now, cluster=None, model=self.store", [MCT(MC_CLUSTER)]),
+    ("initialize gives no instructions", MCS, '                "instructions": INSTRUCTIONS}}\n', "                }}\n",
+     [MCT(MC_TOOL_LIST)]),
+    ("an interrupt ends the server with a traceback", MCS, "        except (KeyboardInterrupt, BrokenPipeError):",
+     "        except BrokenPipeError:", [MCT(MC_INTERRUPT)]),
     ("a --now that is not a time starts the server", MCS, "            FixedClock(a.now)\n", "            pass\n",
      [MCT(MC_MODULE)]),
     ("the server's help gives another status", MCS, '" nothing was read, 2 the command line',
