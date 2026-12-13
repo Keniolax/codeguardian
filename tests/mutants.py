@@ -7367,6 +7367,7 @@ SO_BEFORE = "test_a_model_written_before_the_slice_keeps_a_finding_resolved_this
 SO_COUNTS = "test_ingest_counts_a_kept_finding_as_neither_opened_nor_resolved"
 SO_SHOWN = "test_findings_history_and_json_show_the_note_as_any_note"
 SO_WORDS = "test_the_note_is_fixed_words_and_attr_names_whatever_the_names_hold"
+SO_DIARY = "test_the_diary_commands_keep_post_entra_007_open_while_the_subject_form_is_not_read"
 # rule -> the line of UNKNOWN_ATTRS that makes the attr its case tests not known
 SO_RULES = {
     "POST-IAM-001": '    ("iam_role", "admin_wildcard"): UNREAD_POLICIES,\n',
@@ -7405,7 +7406,8 @@ def SOT(name, case=None):
 MUTANTS += [
     ("a posture finding resolves while its attr is not known, as before slice 6j", POSTURE, SO_UNREAD, "    return []\n",
      [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH),
-      *(SOT(SO_EACH, r) for r in SO_RULES), SOT(SO_DECIDES), SOT(SO_SECOND), SOT(SO_SHOWN), SOT(SO_WORDS), *SO_OLDER]),
+      *(SOT(SO_EACH, r) for r in SO_RULES), SOT(SO_DECIDES), SOT(SO_SECOND), SOT(SO_SHOWN), SOT(SO_WORDS), SOT(SO_DIARY),
+      *SO_OLDER]),
     ("a known condition that fails does not decide a rule beside one not known", ASKS,
      '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
      '    if held or all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',

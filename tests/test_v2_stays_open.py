@@ -20,7 +20,7 @@ from codeguardian.v2.rules import load_rules
 from codeguardian.v2.schema import UNKNOWN_ATTRS, FixedClock, finding_id
 from codeguardian.v2.store import Store
 from test_v2_entra import (AFTER_LATER, DEPLOY_APP, GH_PAY, HOSTILE, LATER, PAY_NAME, PAY_SUB, app, cred, creds_of,
-                           dead_words, error, fx, gh_unread, linked, snap)
+                           dead_words, error, fx, gh_repo, gh_unread, linked, snap)
 from v2_helpers import ACCT, ENTRA, FX, GITHUB, NOW, SNAPSHOT_AT, build, oidc_model, role_entry
 
 AT = "2026-11-14T09:00:00Z"
@@ -505,3 +505,37 @@ def test_the_note_is_fixed_words_and_attr_names_whatever_the_names_hold(tmp_path
     assert not posture.KEPT_NOTE.match(note('"deploy-bot"'))
     assert not posture.KEPT_NOTE.match(note("github_trust_dead") + "\n- [resolved] high X")
     assert not posture.KEPT_NOTE.match("x" + note("github_trust_dead"))
+
+
+# The diary's commands for this slice: export-dead.json (slice 6e) and the GitHub export, then the
+# GitHub export with the subject settings of payments-api answered 403, then the GitHub export again.
+OIDC_403 = GITHUB.parent / "export-oidc-403.json"
+
+
+def test_the_diary_commands_keep_post_entra_007_open_while_the_subject_form_is_not_read(tmp_path, capsys):
+    # The fixture is the GitHub export with that one answer a 403, and nothing else changed.
+    gh, gh403 = json.loads(GITHUB.read_text()), json.loads(OIDC_403.read_text())
+    error = gh_repo(gh403, "payments-api")["oidc_subject"]
+    assert list(error) == ["Error"] and error["Error"]["Code"] == "HTTP 403"
+    gh_repo(gh, "payments-api")["oidc_subject"] = error
+    assert gh == gh403
+    db, base = tmp_path / "kept.db", ["--db", str(tmp_path / "kept.db"), "--now", NOW]
+    assert cli(["ingest", *base, "--at", SNAPSHOT_AT, "--entra", str(ENTRA.parent / "export-dead.json"),
+                "--github", str(GITHUB)]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "opened 17, resolved 0 findings"
+    fid = finding_id("POST-ENTRA-007", DEPLOY_APP, [])
+    assert Store(str(db)).finding(fid)["status"] == "open"
+    # POST-GH-005 opens on payments-api; POST-ENTRA-007 stays open with the note. Before this
+    # slice the line read "opened 1, resolved 1 findings".
+    assert cli(["ingest", *base, "--at", LATER, "--github", str(OIDC_403)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "opened 1, resolved 0 findings" and not any(fid in line for line in out)
+    f = Store(str(db)).finding(fid)
+    assert f["status"] == "open" and f["notes"][-1] == note("github_trust_dead") and f["last_seen"] < LATER
+    assert cli(["findings", *base]) == 0
+    assert sum(line.startswith("- [open] ") for line in capsys.readouterr().out.splitlines()) == 18
+    # Read again: POST-GH-005 resolves on payments-api, and the note goes.
+    assert cli(["ingest", *base, "--at", AFTER_LATER, "--github", str(GITHUB)]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "opened 0, resolved 1 findings"
+    f = Store(str(db)).finding(fid)
+    assert f["status"] == "open" and note("github_trust_dead") not in f["notes"]
