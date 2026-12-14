@@ -9095,8 +9095,9 @@ V_BOUND = "test_many_variables_give_a_bounded_number_of_lines_and_are_read_in_bo
 V_HOSTILE = "test_hostile_variable_and_policy_name_are_quoted_and_cut_so_the_words_after_them_are_shown"
 V_PAST = "test_the_mark_past_the_colon_reads_the_name_part_as_its_variables_read"
 V_FIX = "test_no_resource_written_in_the_fixtures_holds_a_variable_so_no_output_of_them_changes"
-V_ON = '        variables = doc.get("Version") not in PLAIN_VERSIONS\n'
-V_PLAIN = 'PLAIN_VERSIONS = (None, "2008-10-17")\n'
+V_NULL = "test_a_version_given_as_null_reads_variables_as_a_version_iam_does_not_know_does"
+V_ON = '        variables = doc.get("Version", NO_VERSION) not in PLAIN_VERSIONS\n'
+V_PLAIN = 'PLAIN_VERSIONS = (NO_VERSION, "2008-10-17")\n'
 V_SPECIALS = 'SPECIAL = {"*": STAR, "?": QUESTION, "$": "$"}\n'
 V_BUCKET = '        bucket = bucket.replace("*", STAR).replace("?", QUESTION)\n'
 V_LINES = "    lines = {VARIABLE.format(_quoted(v), _quoted(ref), n) for v in variables[:VARIABLE_LINES]}\n"
@@ -9118,7 +9119,7 @@ MUTANTS += [
       PVT(V_BOUND), PVT(V_HOSTILE), PVT(V_PAST)]),
     ("a policy of no Version reads its variables", POL, V_PLAIN, 'PLAIN_VERSIONS = ("2008-10-17",)\n',
      [PVT(V_VERSION), PVT(V_PROBE)]),
-    ("a policy of Version 2008-10-17 reads its variables", POL, V_PLAIN, "PLAIN_VERSIONS = (None,)\n",
+    ("a policy of Version 2008-10-17 reads its variables", POL, V_PLAIN, "PLAIN_VERSIONS = (NO_VERSION,)\n",
      [PVT(V_VERSION), PVT(V_PROBE), PVT(V_RECORD), PVT(V_PAST)]),
     ("a Version IAM does not know reads its variables as plain text", POL, V_ON,
      '        variables = doc.get("Version") == "2012-10-17"\n', [PVT(V_VERSION)]),
@@ -9185,6 +9186,21 @@ MUTANTS += [
      [PVT(V_HOSTILE), PVT(V_PROBE)]),
     ("the policy written as it is", POL, V_LINES, V_LINES.replace("_quoted(ref), n) for v", "ref, n) for v"),
      [PVT(V_HOSTILE), PVT(V_PROBE)]),
+]
+
+# Review of slice 6n: a Version given as null read as no Version, so a variable read as plain text.
+MUTANTS += [
+    ("a Version of null reads as no Version", POL, V_PLAIN, 'PLAIN_VERSIONS = (NO_VERSION, None, "2008-10-17")\n',
+     [PVT(V_NULL)]),
+    ("a Version of null is not told from no Version", POL, V_ON, '        variables = doc.get("Version") not in PLAIN_VERSIONS + (None,)\n',
+     [PVT(V_NULL)]),
+    # Three controls of the reader that no test held.
+    ("the wildcards of the text before a variable read as characters", POL, "        out.append(name[at:start])\n",
+     '        out.append(name[at:start].replace("*", STAR).replace("?", QUESTION))\n', [PVT(V_READ)]),
+    ("a Resource of four colons reads its variables", POL, "    if len(pieces) < 6:\n", "    if len(pieces) < 5:\n",
+     [PVT(V_READ), PVT(V_FIFTH)]),
+    ("a default value whose quotes close in the variable runs on to a later quote", POL,
+     "        if body.count(\"'\") % 2:\n", "        if \"'\" in body:\n", [PVT(V_READ)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

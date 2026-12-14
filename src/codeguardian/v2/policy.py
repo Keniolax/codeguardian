@@ -22,7 +22,7 @@ What it does not handle, and how each shows up instead of a silent allow or deny
   the Resource (_past_colon). Deny and NotResource statements are not read for it: a Deny is not
   subtracted at all, and a NotResource statement already carries its own marker.
 - A policy variable ("${aws:username}", "${aws:PrincipalTag/team, 'default'}") in a Resource, in a
-  policy whose Version is not "2008-10-17" and is given: IAM replaces it with a value of the request,
+  policy whose Version is not "2008-10-17" and is given (null too): IAM replaces it with a value of the request,
   and only in the part of the ARN after the fifth colon. There it reads as "*", the widest value it
   can take: the grant is kept, and the edge names each variable and its statement as not evaluated,
   as for a Condition (_read_variables). "${*}", "${?}" and "${$}" read as the characters they stand
@@ -157,7 +157,11 @@ def _quoted(value):
 
 # IAM replaces a policy variable only in a policy of Version "2012-10-17", which added them; a policy of
 # the older version, or of no Version, reads one as plain text (AWS's policy variables reference).
-PLAIN_VERSIONS = (None, "2008-10-17")
+# A Version that is given and is neither, null included, is one IAM refuses: only an edited export
+# holds it, and it reads variables, the wider reading. So a policy with no Version is told apart from
+# one whose Version is null.
+NO_VERSION = object()
+PLAIN_VERSIONS = (NO_VERSION, "2008-10-17")
 # "${*}" and "${?}" stand for the characters "*" and "?", not for the wildcards. The matcher reads
 # every "*" and "?" of a pattern as a wildcard, so each is held as a character of its own here, one
 # no S3 bucket name holds (a name holds lowercase letters, digits, "." and "-"). _bucket_scope reads
@@ -274,7 +278,7 @@ def resolve(policies, buckets, has_boundary=False):
         if doc is None:
             unknown.append(ref)
             continue
-        variables = doc.get("Version") not in PLAIN_VERSIONS
+        variables = doc.get("Version", NO_VERSION) not in PLAIN_VERSIONS
         # IAM keeps no policy without a Statement, so a missing one was not read either.
         st_list = doc.get("Statement")
         if not isinstance(st_list, (dict, list)):

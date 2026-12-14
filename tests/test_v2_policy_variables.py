@@ -73,8 +73,12 @@ READ = (
     ("arn:aws:s3:::x-${aws:x, 'a}b'}-y", "arn:aws:s3:::x-*-y", ("${aws:x, 'a}b'}",)),
     # A quote that never closes: the variable ends at the first "}".
     ("arn:aws:s3:::x-${aws:x, 'a}b", "arn:aws:s3:::x-*b", ("${aws:x, 'a}",)),
+    # Quotes that close inside the variable end it at the first "}", whatever quotes come after it.
+    ("arn:aws:s3:::${a, 'x'}-'q'/${b}", "arn:aws:s3:::*-'q'/*", ("${a, 'x'}", "${b}")),
     # Two variables, the same one twice, and wildcards of the text kept as they are.
     ("arn:aws:s3:::${a}-${b}-${a}?/*", "arn:aws:s3:::*-*-*?/*", ("${a}", "${b}")),
+    # Wildcards before the first variable and between two are kept as wildcards too.
+    ("arn:aws:s3:::*-${a}?${b}/*", "arn:aws:s3:::*-*?*/*", ("${a}", "${b}")),
     # A colon in the key name is the name's own: the ARN's five fields come before it.
     ("arn:aws:s3:::b/${aws:userid}:${s3:prefix}", "arn:aws:s3:::b/*:*", ("${aws:userid}", "${s3:prefix}")),
     # The three special variables read as their characters and are not named.
@@ -97,6 +101,8 @@ READ = (
     # A Resource of fewer than five ":" has no part after the fifth: it is plain text.
     ("${team}", "${team}", ()),
     ("arn:aws:s3:${team}", "arn:aws:s3:${team}", ()),
+    # Four ":" are not five: no part comes after a fifth.
+    ("arn:aws:s3::${x}", "arn:aws:s3::${x}", ()),
     # No variable: the Resource reads as it is written.
     ("arn:aws:s3:::example-*/*", "arn:aws:s3:::example-*/*", ()),
     ("*", "*", ()),
@@ -203,6 +209,26 @@ def test_a_variable_is_plain_text_in_a_policy_of_the_older_version_or_of_no_vers
         assert sorted(grants(doc(resource, version), buckets)) == sorted(buckets), version
 
 
+def test_a_version_given_as_null_reads_variables_as_a_version_iam_does_not_know_does(tmp_path):
+    # Review of slice 6n: a Version of null read as no Version, so the variable read as plain text:
+    # no grant and no line, though IAM refuses such a policy, as it refuses any Version it does not know.
+    resource = "arn:aws:s3:::${aws:username}"
+    buckets = ("app", "${aws:username}")
+    null = {"Version": None, "Statement": doc(resource)["Statement"]}
+    out = grants(null, buckets)
+    assert sorted(out) == sorted(buckets) and out["app"]["not_evaluated"] == [line("${aws:username}")]
+
+    # Through an export and the model: the path opens, with the variable's line on the edge.
+    def edit(data):
+        role_entry(data, "sentinel-agent")["RolePolicyList"].append(
+            {"PolicyName": "team-read", "PolicyDocument": {"Version": None, "Statement": doc(PROBE)["Statement"]}})
+    store, _ = build(tmp_path, iam="aws/iam.json", edit_iam=edit)
+    assert edge(store, ROLE, FINANCE)["attrs"]["not_evaluated"] == [line(TEAM, ref="inline:team-read")]
+    assert len(path_ai(store)) == 1
+    # Control: a policy that gives no Version reads the variable as plain text, as IAM does.
+    assert list(grants(doc(resource, None), buckets)) == ["${aws:username}"]
+
+
 # --- 4. the special variables --------------------------------------------------------------------
 
 def test_the_three_special_variables_read_as_the_characters_they_stand_for():
@@ -227,7 +253,7 @@ def test_the_three_special_variables_read_as_the_characters_they_stand_for():
 
 def test_a_variable_before_the_fifth_colon_or_in_a_resource_of_fewer_fields_is_plain_text():
     for resource in ("arn:${aws:partition}:s3:::app/*", "arn:aws:${x}:::app", "${aws:username}", "${*}",
-                     "arn:aws:s3::${aws:username}", "${team}", "arn:aws:s3:${team}"):
+                     "arn:aws:s3::${aws:username}", "${team}", "arn:aws:s3:${team}", "arn:aws:s3::${x}"):
         assert grants(doc(resource)) == {}, resource
         # With every action it is no grant of everything either.
         assert resolve(doc(resource, action="*"))[2] is False, resource
