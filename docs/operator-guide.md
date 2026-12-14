@@ -420,6 +420,30 @@ read as usual. Each call reads one state of the model, and checks its schema ver
 SQLite reads a model in WAL mode it may make the model's two side files, `-wal` and `-shm`; the
 bytes of the model file do not change.
 
+## Console (preview)
+
+```
+python -m codeguardian.v2.ui --db model.db
+```
+
+This serves a read-only view of the model at `http://127.0.0.1:8787/`; `--port` changes the
+port. It opens the model file in SQLite's read-only mode and never writes it. It listens on
+127.0.0.1 only and answers only requests that name that address as their host.
+
+The first page is a list of what to fix first. Open findings are sorted by severity, then kind
+(a path, then activity that was seen, then a single weak setting), then what is new since the
+last snapshot, then age; findings of one rule stand together. The order is a sort of what the
+model holds, not a score. Each item says why it matters and gives a next step, in words kept in
+one file by rule ID. A finding's page shows the same words above the rule's exact title and
+its evidence. Where a source failed, is stale, never ran or was read in part, the page says so
+beside the list, and an empty list is then said to be no clean result.
+
+The pages run no script and fetch nothing from another host. A name, a label or a note from
+your environment is shown as text. The question box is off unless you give `--provider`; then
+the rules of `ask` apply to what leaves the machine.
+
+The console is a preview. Tests hold its first page; the mutation run does not cover it yet.
+
 ## HTTP API
 
 ```
