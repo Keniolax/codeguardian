@@ -8961,6 +8961,8 @@ PO_WORDS = "test_the_note_names_the_entity_escaped_and_no_name_forges_a_line_or_
 PO_CLI = "test_ingest_findings_and_history_show_a_kept_path_finding_as_neither_opened_nor_resolved"
 PO_DIARY = "test_the_diary_commands_keep_path_ai_001_open_while_the_buckets_tags_are_not_read"
 PO_DENY = "test_a_deny_statement_on_the_role_keeps_the_path_open_after_its_grant_goes"
+PO_BOUND = "test_the_notes_pattern_reads_no_more_than_named_writes_so_a_long_line_from_an_export_is_read_quickly"
+PO_TYPE = "test_an_edge_of_another_type_between_the_two_entities_of_a_hop_does_not_hold_it"
 PO_WHERE_ROWS = ("PATH-AI-001-where", "PATH-AI-001-NP-where", "PATH-DEPLOY-001-where", "PATH-ENTRA-001-where",
                  "PATH-ENTRA-002-where", "PATH-ENTRA-003-where", "PATH-ENTRA-004-where")
 PO_START_ROWS = ("PATH-ENTRA-001-start", "PATH-ENTRA-004-start")
@@ -8975,7 +8977,8 @@ PO_HOLDER_LINE = '        holder = src if hop["dir"] == "out" else dst\n'
 PO_OTHER_END = '(e["dst"] if hop["dir"] == "out" else e["src"]) == dst["id"] and _edge_ok(hop, e)'
 PO_OLD_NOTES = '    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}\n'
 PO_RETURN = '    return {**finding, "notes": sorted(notes | {named(ent) + posture.kept_note(attrs) for ent, attrs in unread})}'
-PO_REGEX = """KEPT_NOTE = re.compile(r'.+ \\((?:[^"\\\\]|\\\\.)*\\): ' + posture.KEPT_NOTE.pattern)"""
+PO_REGEX = """KEPT_NOTE = re.compile(r'.{1,%d} \\((?:[^"\\\\]|\\\\.){0,%d}\\): ' % (NAME_SHOWN, ID_SHOWN) + posture.KEPT_NOTE.pattern)"""
+PO_BOUNDS = "NAME_SHOWN, ID_SHOWN = 100 + 20, ID_LIMIT + 20 - 2\n"
 
 
 def POT(name, case=None):
@@ -9052,10 +9055,24 @@ MUTANTS += [
     ("a kept path finding's note goes after the notes of its last walk", PATHS, PO_RETURN,
      '    return {**finding, "notes": sorted(notes) + sorted({named(ent) + posture.kept_note(attrs) for ent, attrs in unread})}',
      [POT(PO_TAGS)]),
-    ("the note's pattern takes a quote in the ID", PATHS, PO_REGEX, PO_REGEX.replace("""(?:[^"\\\\]|\\\\.)*""", ".*"),
+    ("the note's pattern takes a quote in the ID", PATHS, PO_REGEX, PO_REGEX.replace("""(?:[^"\\\\]|\\\\.){0,%d}""", ".{0,%d}"),
      [POT(PO_WORDS)]),
     ("the note's pattern takes a note with no name before it", PATHS, PO_REGEX,
-     """KEPT_NOTE = re.compile(r'(?:.+ \\((?:[^"\\\\]|\\\\.)*\\): )?' + posture.KEPT_NOTE.pattern)""", [POT(PO_WORDS)]),
+     """KEPT_NOTE = re.compile(r'(?:.{1,%d} \\((?:[^"\\\\]|\\\\.){0,%d}\\): )?' % (NAME_SHOWN, ID_SHOWN) + posture.KEPT_NOTE.pattern)""",
+     [POT(PO_WORDS)]),
+    # The review of slice 6m: the pattern reads no more than named writes, so a long line of a note,
+    # which can be the export's text, is read in bounded time; and a hop holds only on its own edge type.
+    ("the note's pattern reads a name of any length", PATHS, PO_BOUNDS, PO_BOUNDS.replace("100 + 20", "10 ** 6"),
+     [POT(PO_BOUND)]),
+    ("the note's pattern reads an ID of any length", PATHS, PO_BOUNDS, PO_BOUNDS.replace("ID_LIMIT + 20 - 2", "10 ** 6"),
+     [POT(PO_BOUND)]),
+    ("the note's pattern reads one character of name less than named writes", PATHS, PO_BOUNDS,
+     PO_BOUNDS.replace("100 + 20", "100 + 19"), [POT(PO_BOUND)]),
+    ("the note's pattern reads one character of ID less than named writes", PATHS, PO_BOUNDS,
+     PO_BOUNDS.replace("ID_LIMIT + 20 - 2", "ID_LIMIT + 20 - 3"), [POT(PO_BOUND)]),
+    ("an edge of another type between the two entities of a hop holds it", PATHS,
+     'for e in store.edges(src["id"], hop["edge"], hop["dir"])):', 'for e in store.edges(src["id"], None, hop["dir"])):',
+     [POT(PO_TYPE)]),
     ("a path rule that a read that failed can close has no row in the table", V2 + "rules/paths.toml",
      'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }]',
      'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }, { attr = "sensitive", op = "ne", value = false }]',

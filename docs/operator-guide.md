@@ -794,6 +794,9 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   arrives later and makes a value not known. `findings --history` replays the records in the
   order of their times, so it can show such a finding as open while `findings` shows it as
   resolved.
+- `plan` names no step for a path finding that is kept open on a grant that is not known: the
+  model holds no grant of that role on that bucket to remove, and the plan does not say so. The
+  finding's note names the role.
 - `POST-IAM-001` and `POST-IAM-004` stay open, with a note, after the grant of every action
   goes, while the role or user has a Deny statement, a permissions boundary or an S3 Resource
   with a `*` at the end of an ARN field. None of these grants an action, but each is a line

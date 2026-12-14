@@ -15,6 +15,7 @@ rule opens beside it as before. A hop that fails on what was read resolves it, a
 
 import copy
 import json
+import time
 
 import pytest
 
@@ -466,6 +467,38 @@ def test_the_role_or_user_named_is_the_one_the_gone_edge_went_out_of():
     assert pipe.evaluate_all(AFTER)["resolved"] == [fid]
 
 
+
+def test_an_edge_of_another_type_between_the_two_entities_of_a_hop_does_not_hold_it():
+    # A service principal can own the application it represents: two edges of different types
+    # join the two. PATH-ENTRA-004 opens from it. Then the owner's roles are not known and the owns
+    # edge goes on what was read. The represents edge does not stand for the owns hop: resolved.
+    rule = _rule("PATH-ENTRA-004")
+
+    def model(owns=True):
+        store = Store()
+        sp, app = "test:service_principal:0", "test:entra_application:1"
+        store.upsert_entity(sp, "service_principal", {"privileged_roles": [], "roles_unread": []}, {}, "builtin", LATER)
+        store.upsert_entity(app, "entra_application", {"privileged_roles": [], "roles_unread": [NOT_LISTED]}, {},
+                            "builtin", LATER)
+        store.upsert_edge("owns", sp, app, {}, "builtin", LATER)
+        store.upsert_edge("represents", sp, app, {}, "builtin", LATER)
+        pipe = Pipeline(store, [rule], FixedClock(NOW))
+        fid = finding_id("PATH-ENTRA-004", app, [sp, app])
+        assert pipe.evaluate_all(LATER)["opened"] == [fid]
+        store.upsert_entity(sp, "service_principal", OWNER[0], {}, "builtin", AFTER)
+        if not owns:
+            (edge,) = store.edges(sp, "owns")
+            store.delete_edge(edge["id"], AFTER)
+        return store, pipe.evaluate_all(AFTER), fid
+
+    store, changes, fid = model(owns=False)
+    assert store.edges("test:service_principal:0", "represents") and changes["resolved"] == [fid]
+    # Control: the owns edge still there, only the owner's roles not known: kept, with the note.
+    store, changes, fid = model()
+    assert changes == {"opened": [], "resolved": []} and status(store, fid) == "open"
+    assert kept_notes(store.finding(fid)) == [paths.named(store.entity("test:service_principal:0"))
+                                             + posture.kept_note(["privileged_roles"])]
+
 # --- Entra ID, from the fixture --------------------------------------------------------------------
 
 DEPLOY_WORDS = f'"deploy-bot" ({G("d1")}): '
@@ -543,6 +576,36 @@ def test_the_note_names_the_entity_escaped_and_no_name_forges_a_line_or_a_note(t
     # findings --format json puts the note under not_evaluated.
     assert mark(note(BUCKET_WORDS, "sensitive")) == "not_evaluated"
 
+
+
+def test_the_notes_pattern_reads_no_more_than_named_writes_so_a_long_line_from_an_export_is_read_quickly(tmp_path):
+    # The longest words named writes, with every character of the name and the ID escaped, make a
+    # kept note.
+    for name, native in (('"' * 200, '"' * 1000), ("\u0001" * 200, "\\" * 1000), ({"k": [0] * 99}, "a" * 1000)):
+        words = paths.named({"id": f"aws:iam_role:{native}", "attrs": {"name": name}})
+        assert paths.KEPT_NOTE.match(note(words, "admin_wildcard")), words[:20]
+    # One character of name, or of ID, more than named writes is no such note.
+    assert paths.KEPT_NOTE.match(note('"' + "a" * 118 + '" (x): ', "sensitive"))
+    assert not paths.KEPT_NOTE.match(note('"' + "a" * 119 + '" (x): ', "sensitive"))
+    assert paths.KEPT_NOTE.match(note('"a" (' + "b" * 718 + "): ", "sensitive"))
+    assert not paths.KEPT_NOTE.match(note('"a" (' + "b" * 719 + "): ", "sensitive"))
+
+    # A statement whose Effect is 20,000 characters of " (" puts that text, uncut, in a line of the
+    # role on the path, and the path finding takes the line as a note. Every note is read at each
+    # resolve: with a pattern of no bound, this one took seconds.
+    def odd(data):
+        role_entry(data, "sentinel-agent")["RolePolicyList"].append({"PolicyName": "odd", "PolicyDocument": {
+            "Version": "2012-10-17", "Statement": [{"Effect": " (" * 10000, "Action": "s3:GetObject", "Resource": "*"}]}})
+
+    store, pipe = build(tmp_path, edit_iam=odd)
+    (line,) = [n for n in store.finding(AI_ID)["notes"] if len(n) > 20000]
+    assert line.startswith(ROLE_WORDS)
+    start = time.perf_counter()
+    assert not paths.KEPT_NOTE.match(line)
+    assert time.perf_counter() - start < 0.5
+    # Control: the path resolves on what was read, and the line stays whole in its notes.
+    changes = again(tmp_path, pipe, LATER, iam=odd, k8s=_not_exposed)
+    assert AI_ID in changes["resolved"] and line in store.finding(AI_ID)["notes"]
 
 # --- the command line -----------------------------------------------------------------------------------
 

@@ -134,7 +134,13 @@ def evaluate(store, rule, now):
 # Slice 6m. The note a kept path finding takes for each entity whose value not known may be why
 # the walk no longer gives it: the words before the entity's lines (named), then slice 6j's note.
 # The name and ID are the estate's text, JSON-escaped and cut by named, so they hold no newline.
-KEPT_NOTE = re.compile(r'.+ \((?:[^"\\]|\\.)*\): ' + posture.KEPT_NOTE.pattern)
+# named writes at most NAME_SHOWN characters of name (_shown's default cut of 100, and the 20 it
+# lets quotes and escapes add) and ID_SHOWN of ID (its cut of ID_LIMIT, less the two quotes), and
+# the pattern reads no more. A note is matched at every resolve and at every walk that keeps a
+# finding, and a line of a note can be the export's text, uncut: with no bound, a line of 64,000
+# characters of " (" took 29 s to read (the review of slice 6m). Bounded, it takes milliseconds.
+NAME_SHOWN, ID_SHOWN = 100 + 20, ID_LIMIT + 20 - 2
+KEPT_NOTE = re.compile(r'.{1,%d} \((?:[^"\\]|\\.){0,%d}\): ' % (NAME_SHOWN, ID_SHOWN) + posture.KEPT_NOTE.pattern)
 
 
 def unread(store, rule, path):
