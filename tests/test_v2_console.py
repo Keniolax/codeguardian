@@ -241,7 +241,8 @@ def taint(db):
     """Put HOSTILE before every text the model holds from the environment: each text in an
     entity's attrs and labels (the keys of the labels too), in an edge's attrs, a finding's
     title and notes, a record's action, outcome and attrs, a source's error and the lists of
-    what a collector never reads. Written by hand into a copy of a fixture model: no collector
+    what a collector never reads. HOSTILE also stands in place of the time each finding was last
+    seen. Written by hand into a copy of a fixture model: no collector
     gives all of these at once. IDs, types, times, statuses and severities stay, so the
     pages still find their rows."""
     def deep(value, keys=False):
@@ -262,7 +263,8 @@ def taint(db):
             con.execute("UPDATE edges SET attrs=? WHERE id=?", (json.dumps(deep(json.loads(attrs))), eid))
         for fid, title, notes in con.execute("SELECT finding_id, title, notes FROM findings").fetchall():
             notes = json.loads(notes) or ["a note"]
-            con.execute("UPDATE findings SET title=?, notes=? WHERE finding_id=?", (HOSTILE + title, json.dumps(deep(notes)), fid))
+            con.execute("UPDATE findings SET title=?, notes=?, last_seen=? WHERE finding_id=?",
+                        (HOSTILE + title, json.dumps(deep(notes)), HOSTILE, fid))
         for eid, action, outcome, attrs in con.execute("SELECT event_id, action, outcome, attrs FROM events").fetchall():
             attrs = {**json.loads(attrs), "user_agent": "curl/8"}
             con.execute("UPDATE events SET action=?, outcome=?, attrs=? WHERE event_id=?",
@@ -994,6 +996,11 @@ def test_hostile_text_is_text_on_a_finding_an_entity_and_an_incident(tmp_path):
         ("/", "/overview", "/findings", "/incidents", "/ask", "/finding", "/entity", "/incident"), True)
     # A finding: its title and each note. An entity: each attr value, each label and its key.
     assert all(seen.text.count(HEAD) >= 2 for seen in kinds["/finding"])
+    # A time that is not one the model writes is text too, and stands in no attribute: every
+    # datetime on every page is a time in the model's own form.
+    assert all("last seen" + SHOWN[:39] + "…" in seen.text for seen in kinds["/finding"])
+    stamps = [v for group in kinds.values() for seen in group for v in seen.values("datetime")]
+    assert len(stamps) > 500 and all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", v) for v in stamps)
     with_labels = [seen for seen in kinds["/entity"] if "Text from the environment." in seen.text]
     assert with_labels and all(seen.text.count(HEAD) >= 2 for seen in with_labels)
     assert sum(HEAD in seen.text for seen in kinds["/entity"]) > len(kinds["/entity"]) * 0.8

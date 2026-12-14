@@ -79,6 +79,10 @@ def vh(words):
     return el("span", words, cls="vh")
 
 
+# A time as schema.ts() writes it. Only such a time goes in a datetime attribute.
+TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z")
+
+
 def when(stamp):
     """A normalised time as the model holds it, with the date and the time apart so a
     column of them lines up. In a narrow table cell the date may stand over the time;
@@ -86,6 +90,8 @@ def when(stamp):
     if not stamp:
         return el("span", "never", cls="muted")
     s = str(stamp)
+    if not TIME.fullmatch(s):  # not a time in the form the model writes: text, in no attribute
+        return el("span", clean(s, 40), cls="mono")
     return el("time", el("span", s[:10], cls="date"), " ", el("span", s[11:19], el("span", "Z", cls="muted"), cls="clock"), datetime=s)
 
 

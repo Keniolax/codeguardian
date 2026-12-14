@@ -4338,3 +4338,119 @@ branch, so the branch holds the console preview.
   (107 for v1, 1902 for v2); 8 tests are new. `tests/mutants.py` holds 2518 mutants in 4606
   mutant-test pairs; 15 mutants and 16 pairs are new, and one mutant was moved with its line.
 - Not measured: a browser or any other client against the server.
+
+Slice 9d makes the local console a part of the tool like any other. The console came to `main`
+on 2026-12-14 as a preview, with six tests and no mutant. `codeguardian console --db FILE` now
+starts it, beside `python -m codeguardian.v2.ui`. Both take the same options and give the same
+exit statuses. The console listens on 127.0.0.1 only, and has no option for another address.
+
+The build read every file of the package as code under review. It found these faults in the
+preview. Each is fixed, with a test that fails without the fix and a mutant:
+
+- Five requests got no answer: the connection closed, and a Python traceback went to stderr.
+  They were an address with more than 20 fields, a form with more than 8 fields, a form whose
+  token held a character outside ASCII, any request after the model file had gone, and any
+  request while stderr could not be written. The first two now get 400, the third 403 and the
+  fourth 503, and the last gets its page.
+- A request that http.server could not read, or whose method it did not know, got http.server's
+  own page. That page carried no content policy and repeated the request's text. Such a request
+  now gets the console's own words, with the headers of every answer.
+- A request with no HTTP version got a body with no status line and no header. It now gets 505
+  with both.
+- Of two `Host` headers, the console read the first. A request must now carry exactly one, as
+  for `serve`.
+- The console followed a symbolic link to the model file, which the store and `serve` refuse,
+  and it did not check the model's schema version. It now opens the model as `serve` does.
+- A page that could not be built put a traceback on the terminal, with the error's text as it
+  was. That text can hold a name from the model, and a terminal obeys the control characters in
+  it. The console now writes one line, escaped and cut.
+- A model with an open `POST-IAM-002` or `POST-IAM-005` (a policy document that the export does
+  not hold) read as "every source read in full". The console found the rules that mean "a part
+  was not read" by the name of the attr that a rule tests, and these two rules test another
+  attr. The set of rules is now written out in `ui/app.py`. A test holds that each posture rule
+  with one `nonempty` condition is in that set or in the set of rules that say what was read.
+- A `Content-Length` of `1_0` was read as 10. A length must now be digits only.
+
+The console's listener is the one that `serve` has (slice 9b). The two share the class that
+binds the address, the Host check, the read-only open of the model with the version checked
+inside the read's transaction, the writer of the log, and the readers of `--port` and `--now`.
+The mutants of that code name a test of each listener. Three things differ. The console answers
+421 to a `Host` that is not its own, where `serve` answers 403. It gives pages, where `serve`
+gives JSON. Its one POST needs the console's own `Origin` and a token in the form, where `serve`
+needs a bearer token.
+
+```
+.venv/bin/python -m codeguardian ingest --db console.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/chain/aws/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --k8s fixtures/chain/k8s/state.json --ai fixtures/chain/ai/inventory.json
+.venv/bin/python -m codeguardian console --db console.db --now 2026-11-14T10:30:00Z --port 8787 2> console.log &
+sleep 2
+curl -s http://127.0.0.1:8787/ | grep -o '[0-9]* findings are open, from [0-9]* rules'
+curl -s -D - -o /dev/null http://127.0.0.1:8787/findings | grep -i '^content-security-policy'
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: evil.example:8787" http://127.0.0.1:8787/
+curl -s -o /dev/null -w '%{http_code}\n' -d 'question=x' http://127.0.0.1:8787/ask
+curl -s http://127.0.0.1:8787/ask | grep -o 'No model is set[^<]*'
+kill $!; wait; cat console.log
+```
+
+The first command opens 4 findings. The first page says `4 findings are open, from 3 rules`.
+The findings list carries the policy `default-src 'none'; style-src 'self'; img-src 'self';
+form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. The request with another `Host`
+gets 421. The form that `curl` posts has no `Origin`, and gets 403. The page of the question box
+says `No model is set for this console, so the question box sends nothing anywhere.` The log
+holds the line that names the port, one line for each request (`GET / 200`, `GET /findings
+200`, `GET / 421`, `POST /ask 403`, `GET /ask 200`), and `stopped`.
+
+Choices that the review should judge:
+
+- `--answers` stays from the preview, though the plan's line for the verb names `--port`, `--now`
+  and `--provider` only. It replays recorded answers and sends nothing. The tests of the question
+  box need it, and it cannot be given with `--provider`.
+- `--port` takes what `serve` takes: 0, or 1024 to 65535. The plan says "a number `ask` and
+  `forward` would take", and neither takes a port.
+- `--provider` takes `anthropic` and `ollama`. It does not take `recorded`.
+- With no provider the page of the question box shows no form. A form sent all the same, with
+  the console's token, is answered with a page that says the question was sent nowhere.
+- A question goes to the provider with the query language, as for `ask`. The page beside the
+  box and the first line on stderr say where it goes and whether that is off this machine. The
+  console prints no notice for each question, as `explain` does for each incident.
+- The rules that mean "a part was not read" are a set in `ui/app.py`. The preview's own comment
+  proposed a key in the rule files. A key would change the rule loader and every rule file, and
+  the plan does not ask for it.
+- The log leaves out the query of an address: the words of a filter and the ID of an entity
+  stay out of it.
+- The six methods that http.server names get 405 with an `Allow` header. Any other method gets
+  501.
+- The tests of hostile text use two models. One is a fixture model with the hostile text
+  written by hand before every text that it holds from the environment, since no collector
+  gives all of those at once. The other is read by the collectors from fixtures that name a
+  bucket, a tag and a pod label in hostile text.
+- The words of `ui/guide.py` were not read against each rule in this build. The plan gives that
+  to the review. One new check holds that no next step tells the reader to take a check away.
+  Seen and not changed: the next steps of `POST-IAM-002` and `POST-IAM-005` say to take the
+  snapshot "with permission to read policy documents", and the build did not check that a
+  missing permission is why a document is not in an export.
+
+Measured on 2026-12-14 on the `v2/console-hardening` branch, in a cloud container (x86_64
+Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are from commit
+`3e3a450` on the `v2/http-api` branch.
+
+- 2036 tests pass and 1 is skipped (107 for v1, 1929 for v2). `tests/test_v2_console.py` held
+  6 tests and holds 33, none parametrized. `tests/mutants.py` holds 2688 mutants in 4818
+  mutant-test pairs. 170 mutants are new: 75 in the pages, 71 in the server, 9 in the escape, 9
+  in the stylesheet, 4 in the guide's words, and 2 in the verb and the module. 212 pairs are
+  new; 8 of them give a test of the console to an older mutant of the shared code. Seven
+  mutants of slice 9b were anchored again, on the Host check and on the listener's name.
+  Before: 2009 tests, 2518 mutants, 4606 pairs.
+- Contrast, from the stylesheet's colours as an sRGB screen shows them: 26 pairs of a text and
+  its ground and 26 pairs of a frame and its ground, in each theme. The lowest text pair is 5.41
+  to 1 in the light theme and 4.59 to 1 in the dark theme (the critical mark, both times). The
+  lowest frame pair is 3.19 to 1 in the light theme (a plain mark's frame on a row under the
+  pointer) and 3.65 to 1 in the dark theme. Seven colours of the light theme and three of the
+  dark theme lie a little outside sRGB; the measure cuts each part to the range of sRGB, as
+  such a screen does.
+- The wheel test (the CI job `package`) starts `codeguardian console` from the installed copy
+  and reads its first page and its stylesheet. It passed in this container with the build
+  backend downloaded against its hash.
+- Not measured: a browser or a screen reader against the console; the pages as a browser lays
+  them out; a question sent to a live provider.

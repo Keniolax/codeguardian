@@ -14,6 +14,7 @@ requirements-build.lock), and is skipped without it.
 
 import ast
 import fnmatch
+import http.client
 import json
 import os
 import re
@@ -373,6 +374,28 @@ def test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_t
     done = run(bin_ / "codeguardian", "findings", "--db", db, "--now", NOW, cwd=work, env=env)
     assert done.returncode == 0 and done.stderr == ""
     assert KNOWN_LINE in done.stdout and f"  id {KNOWN};" in done.stdout
+
+    # The console starts from the installed copy and serves its first page and its stylesheet, which
+    # is text in the package (slice 9d).
+    proc = subprocess.Popen([str(bin_ / "codeguardian"), "console", "--db", str(db), "--now", NOW, "--port", "0"],
+                            cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        line = proc.stderr.readline()
+        assert line.startswith("codeguardian console: listening on http://127.0.0.1:"), line + proc.stderr.read()
+        port, got = int(line.split("http://127.0.0.1:", 1)[1].split("/", 1)[0]), {}
+        for path in ("/", "/static/app.css"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request("GET", path)
+            r = c.getresponse()
+            got[path] = (r.status, r.headers["Content-Type"], r.read().decode("utf-8"))
+            c.close()
+    finally:
+        proc.terminate()
+        out, err = proc.communicate(timeout=30)
+    assert proc.returncode == 0 and out == "" and err.endswith("codeguardian console: stopped\n"), err
+    assert got["/"][:2] == (200, "text/html; charset=utf-8") and f'href="/finding?id={KNOWN}"' in got["/"][2]
+    assert "4 findings are open, from 3 rules." in got["/"][2]
+    assert got["/static/app.css"][:2] == (200, "text/css; charset=utf-8") and ".fixes" in got["/static/app.css"][2]
 
     done = run(bin_ / "codeguardian", "ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "anthropic",
                cwd=work, env=env)

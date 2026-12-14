@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward or API files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API or console files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -7797,8 +7797,11 @@ def MCT(name, case=None):
 
 
 MUTANTS += [
-    ("the server opens the model read-write", MCS, ' + "?mode=ro", uri=True)', ' + "", uri=True)', [MCT(MC_NO_WRITE)]),
-    ("a call may write: query_only is not set", MCS, '        db.execute("PRAGMA query_only=1")\n', "", [MCT(MC_NO_WRITE)]),
+    # The console (slice 9d) opens the model with this function: its test is named beside the server's.
+    ("the server opens the model read-write", MCS, ' + "?mode=ro", uri=True)', ' + "", uri=True)',
+     [MCT(MC_NO_WRITE), "tests/test_v2_console.py::test_the_model_is_opened_read_only_and_a_write_through_that_connection_fails"]),
+    ("a call may write: query_only is not set", MCS, '        db.execute("PRAGMA query_only=1")\n', "",
+     [MCT(MC_NO_WRITE), "tests/test_v2_console.py::test_the_model_is_opened_read_only_and_a_write_through_that_connection_fails"]),
     ("the server's reach and ask open --db as a command does", CLI,
      '    store = a.model if getattr(a, "model", None) is not None else _open(a.cmd, a.db)\n',
      "    store = _open(a.cmd, a.db)\n", [MCT(MC_NO_WRITE)]),
@@ -8184,11 +8187,12 @@ AP_VERSION = "test_a_model_brought_to_another_version_after_it_was_opened_is_not
 AP_DIGEST = "test_the_token_is_compared_in_a_time_that_does_not_say_how_much_of_it_was_right"
 AP_STOP = "test_the_server_stops_at_once_while_a_client_holds_a_connection"
 AP_ERROR = "test_an_error_in_a_connection_is_one_escaped_line_never_a_traceback"
-AP_HOST_CHECK = "        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:\n"
+CO_HOST_TEST = "tests/test_v2_console.py::test_a_request_whose_host_is_not_this_server_gets_421_before_anything_else"
+CO_ADDRESS_TEST = "tests/test_v2_console.py::test_it_listens_on_127_0_0_1_only_and_no_option_gives_another_address"
+AP_HOST_CHECK = "    return len(hosts) == 1 and hosts[0].lower() in own\n"
 AP_COMPARE = 'return scheme.lower() == "bearer" and hmac.compare_digest(given, self.token)'
 AP_FORM = "    if not TOKEN_MIN <= len(token) <= TOKEN_MAX or not TOKEN_FORM.fullmatch(token):\n"
-AP_ORDER_OLD = '''        hosts = headers.get_all("Host") or []
-        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+AP_ORDER_OLD = '''        if not names_this_server(headers, self.hosts):
             return 403, error(403, "the Host header must name this server, as 127.0.0.1:PORT or localhost:PORT"), {}
         given = headers.get_all("Authorization") or []
         if len(given) != 1 or not self.authorized(given[0]):
@@ -8199,8 +8203,7 @@ AP_ORDER_NEW = '''        given = headers.get_all("Authorization") or []
         if len(given) != 1 or not self.authorized(given[0]):
             return 401, error(401, f"send the token that {TOKEN_VARIABLE} gives the server, as Authorization:"
                                    " Bearer TOKEN"), {"WWW-Authenticate": 'Bearer realm="codeguardian"'}
-        hosts = headers.get_all("Host") or []
-        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+        if not names_this_server(headers, self.hosts):
             return 403, error(403, "the Host header must name this server, as 127.0.0.1:PORT or localhost:PORT"), {}
 '''
 
@@ -8236,16 +8239,17 @@ MUTANTS += [
      "            sources = [machine.source_entry(store, n, now) for n in render.COLLECTORS if store.source(n)]",
      [APT(AP_SOURCES), APT(AP_STALE)]),
     # The Host check.
-    ("the Host is not checked", APS, AP_HOST_CHECK, "        if False:\n", [APT(AP_HOST), APT(AP_PAGE)]),
+    # The check is one function since slice 9d, which the console calls too: its test is named beside the API's.
+    ("the Host is not checked", APS, AP_HOST_CHECK, "    return True\n", [APT(AP_HOST), APT(AP_PAGE), CO_HOST_TEST]),
     ("of two Host headers the first is read", APS, AP_HOST_CHECK,
-     "        if not hosts or hosts[0].lower() not in self.hosts:\n", [APT(AP_HOST)]),
-    ("a request with no Host is taken", APS, '        hosts = headers.get_all("Host") or []',
-     '        hosts = headers.get_all("Host") or sorted(self.hosts)[:1]', [APT(AP_HOST)]),
+     "    return bool(hosts) and hosts[0].lower() in own\n", [APT(AP_HOST), CO_HOST_TEST]),
+    ("a request with no Host is taken", APS, '    hosts = headers.get_all("Host") or []',
+     '    hosts = headers.get_all("Host") or sorted(own)[:1]', [APT(AP_HOST), CO_HOST_TEST]),
     ("any host with this port is taken", APS, AP_HOST_CHECK,
-     '        if len(hosts) != 1 or hosts[0].rpartition(":")[2] not in {h.rpartition(":")[2] for h in self.hosts}:\n',
-     [APT(AP_HOST)]),
+     '    return len(hosts) == 1 and hosts[0].rpartition(":")[2] in {h.rpartition(":")[2] for h in own}\n',
+     [APT(AP_HOST), CO_HOST_TEST]),
     ("the Host is read in one letter case", APS, AP_HOST_CHECK,
-     "        if len(hosts) != 1 or hosts[0] not in self.hosts:\n", [APT(AP_HOST)]),
+     "    return len(hosts) == 1 and hosts[0] in own\n", [APT(AP_HOST), CO_HOST_TEST]),
     ("the token is checked before the Host", APS, AP_ORDER_OLD, AP_ORDER_NEW, [APT(AP_HOST)]),
     # The token.
     ("any token is taken", APS, AP_COMPARE, 'return scheme.lower() == "bearer"', [APT(AP_TOKEN), APT(AP_PAGE)]),
@@ -8326,7 +8330,8 @@ MUTANTS += [
     ("a read that fails gives no answer", APS, "        except Exception as exc:  # no answer, never a part of one",
      "        except ImportError as exc:", [APT(AP_AGAIN)]),
     # The command.
-    ("the server listens on every address", APS, 'ADDRESS = "127.0.0.1"', 'ADDRESS = "0.0.0.0"', [APT(AP_ADDRESS)]),
+    ("the server listens on every address", APS, 'ADDRESS = "127.0.0.1"', 'ADDRESS = "0.0.0.0"',
+     [APT(AP_ADDRESS), CO_ADDRESS_TEST]),
     ("a port below 1024 is taken", APS, "not (value == 0 or PORT_MIN <= value <= PORT_MAX)",
      "not (value == 0 or 1 <= value <= PORT_MAX)", [APT(AP_ADDRESS)]),
     ("a second listener may share the port", APS, "    allow_reuse_port = False", "    allow_reuse_port = True",
@@ -8372,9 +8377,417 @@ MUTANTS += [
      [APT(AP_DIGEST)]),
     ("a held connection holds the stop", APS, "    daemon_threads = True\n", "    daemon_threads = False\n",
      [APT(AP_STOP)]),
-    ("an error in a connection prints a traceback", APS, '        exc = sys.exc_info()[1]\n        say(f"codeguardian serve:'
+    ("an error in a connection prints a traceback", APS, '        exc = sys.exc_info()[1]\n        say(f"{self.log_name}:'
      ' a connection ended early ({term(type(exc).__name__)})")\n', "        super().handle_error(request, client_address)\n",
      [APT(AP_ERROR)]),
+]
+
+# Slice 9d: the local console, `codeguardian console`. Its listener is the API's, so the mutants
+# of the Host check, of the address and of the read-only open above name its tests too.
+CO = "tests/test_v2_console.py"
+COS = V2 + "ui/server.py"
+COA = V2 + "ui/app.py"
+COH = V2 + "ui/html.py"
+COG = V2 + "ui/guide.py"
+COY = V2 + "ui/style.py"
+COM = V2 + "ui/__main__.py"
+CO_ADDRESS = "test_it_listens_on_127_0_0_1_only_and_no_option_gives_another_address"
+CO_HOST = "test_a_request_whose_host_is_not_this_server_gets_421_before_anything_else"
+CO_POST = "test_the_one_post_is_the_question_box_and_needs_the_origin_the_token_the_type_and_the_length"
+CO_DIGEST = "test_the_token_is_compared_in_a_time_that_does_not_say_how_much_of_it_was_right"
+CO_OTHER = "test_every_other_method_and_path_is_refused_in_the_consoles_own_words"
+CO_HEADERS = "test_every_answer_carries_the_content_policy_nosniff_no_framing_and_no_store"
+CO_READ_ONLY = "test_the_model_is_opened_read_only_and_a_write_through_that_connection_fails"
+CO_503 = "test_a_model_that_cannot_be_read_answers_503_and_no_file_is_made"
+CO_ONE_STATE = "test_each_page_is_read_from_one_state_of_the_model"
+CO_500 = "test_a_page_that_cannot_be_built_answers_500_with_no_data_in_it_and_one_escaped_line"
+CO_LOG = "test_a_log_line_is_escaped_holds_no_query_and_a_log_that_cannot_be_written_stops_no_answer"
+CO_IDLE = "test_a_client_that_sends_nothing_holds_one_connection_for_the_idle_time_not_the_console"
+CO_COMMAND = "test_console_runs_as_a_verb_and_as_a_module_answers_and_stops_with_status_0"
+CO_OPTIONS = "test_options_the_console_cannot_serve_with_are_refused_in_one_line_and_nothing_is_served"
+CO_NO_PROVIDER = "test_without_a_provider_the_question_box_sends_nothing_anywhere_and_says_so"
+CO_PROVIDER = "test_with_a_provider_the_page_says_where_a_question_goes_and_only_the_question_goes"
+CO_VERDICT = "test_the_question_box_gives_the_verdict_the_notes_and_the_exit_code_that_ask_gives"
+CO_ESCAPE = "test_the_escape_keeps_every_character_of_hostile_text_as_text"
+CO_LISTS = "test_hostile_text_is_text_on_the_first_page_the_findings_list_and_the_full_picture"
+CO_ONE = "test_hostile_text_is_text_on_a_finding_an_entity_and_an_incident"
+CO_ASK = "test_hostile_text_is_text_in_the_question_box_and_in_a_file_name"
+CO_CRAWL = "test_text_that_a_collector_read_is_text_and_every_link_of_every_page_is_answered"
+CO_NO_SCRIPT = "test_no_page_holds_a_script_an_inline_style_or_anything_from_another_host"
+CO_EVERY = "test_every_page_builds_on_every_model_and_says_what_was_not_read_wherever_it_shows_findings"
+CO_EMPTY = "test_an_empty_list_on_a_model_not_read_whole_never_reads_as_a_clean_result"
+CO_COVERAGE = "test_a_policy_document_the_export_does_not_hold_makes_its_source_covered_in_part"
+CO_GUIDE = "test_every_rule_has_plain_words_and_the_guide_names_no_rule_that_is_gone"
+CO_ORDER = "test_the_list_is_ordered_by_severity_then_kind_then_new_then_age_and_one_rule_stands_together"
+CO_FIRST = "test_the_first_page_lists_open_findings_in_that_order_with_why_and_next_step"
+CO_CONTRAST = "test_text_and_the_frames_of_marks_meet_wcag_aa_contrast_in_the_light_and_the_dark_theme"
+CO_WORDS = "test_every_state_has_a_word_beside_its_colour"
+CO_KEYS = "test_every_page_works_with_the_keyboard_alone"
+CO_DOCS = "test_the_guide_gives_the_consoles_command_its_controls_and_no_longer_calls_it_a_preview"
+CO_OWN = "        if not api.names_this_server(self.headers, self.server.hosts):\n"
+CO_ORIGIN = "        if len(origins) != 1 or origins[0] not in self.server.origins:\n"
+CO_TOKEN = 'not hmac.compare_digest(form.get("token", "").encode("utf-8", "replace"), ctx.token.encode("ascii"))'
+CO_LENGTH = "        if len(lengths) != 1 or not (lengths[0].isascii() and lengths[0].isdigit()):\n"
+CO_TEXT = "    return Safe(html.escape(clean(value, limit), quote=True))"
+CO_SAY = '        api.say(f"{LOG}: {term(format % args, 300)}")'
+CO_LOOPBACK = "    if _loopback(host) and proxy is None:\n"
+CO_KEY = "0 if marking and is_new(f, cut) else 1, f[\"first_seen\"], f[\"finding_id\"]))"
+CO_KINDS = 'KIND_ORDER = {"path": 0, "detection": 1, "posture": 2}'
+CO_VERBS = '''COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
+                  "stale": "hold facts older than the refresh period"}'''
+CO_CHIP = '    return el("span", word, cls="chip chip-" + (kind if kind in CHIP_KINDS else "plain"))'
+CO_HEAD = 'el("link", rel="stylesheet", href="/static/app.css"))'
+
+
+def COT(name):
+    return f"{CO}::{name}"
+
+
+MUTANTS += [
+    # The address and the options.
+    ("the console listens on every address", COS, "    server = Server((api.ADDRESS, ctx.port), Handler)",
+     '    server = Server(("0.0.0.0", ctx.port), Handler)', [COT(CO_ADDRESS)]),
+    ("the console takes any port number", COS, '    p.add_argument("--port", type=api._port, default=DEFAULT_PORT,',
+     '    p.add_argument("--port", type=int, default=DEFAULT_PORT,', [COT(CO_ADDRESS)]),
+    ("an option gives the console another address", COS, '    p.add_argument("--now", type=api._time,',
+     '    p.add_argument("--host")\n    p.add_argument("--now", type=api._time,', [COT(CO_ADDRESS), COT(CO_OPTIONS)]),
+    ("the console's port is another", COS, "DEFAULT_PORT = 8787", "DEFAULT_PORT = 8788", [COT(CO_ADDRESS), COT(CO_DOCS)]),
+    ("the console takes a provider it has no rule for", COS, 'PROVIDERS = ("anthropic", "ollama")',
+     'PROVIDERS = ("anthropic", "ollama", "recorded")', [COT(CO_OPTIONS), COT(CO_DOCS)]),
+    # The Host check.
+    ("the console's Host is not checked", COS, CO_OWN, "        if False:\n", [COT(CO_HOST), COT(CO_HEADERS)]),
+    ("a GET is answered before its Host is checked", COS, "    def do_GET(self):\n        if not self._own():\n            return\n",
+     "    def do_GET(self):\n", [COT(CO_HOST)]),
+    ("a POST is read before its Host is checked", COS, "    def do_POST(self):\n        if not self._own():\n            return\n",
+     "    def do_POST(self):\n", [COT(CO_HOST)]),
+    ("another method is refused before its Host is checked", COS, "        if self._own():\n            self._plain(405, REFUSED[501]",
+     "        if True:\n            self._plain(405, REFUSED[501]", [COT(CO_HOST)]),
+    # The one POST.
+    ("a question is taken from any origin", COS, CO_ORIGIN, "        if False:\n", [COT(CO_POST), COT(CO_HEADERS)]),
+    ("of two Origin headers the first is read", COS, CO_ORIGIN,
+     "        if not origins or origins[0] not in self.server.origins:\n", [COT(CO_POST)]),
+    ("an origin is matched by its start", COS, CO_ORIGIN,
+     "        if len(origins) != 1 or not origins[0].startswith(tuple(self.server.origins)):\n", [COT(CO_POST)]),
+    ("a question needs no token", COS, "        if " + CO_TOKEN + ":\n", "        if False:\n", [COT(CO_POST), COT(CO_HEADERS)]),
+    ("the console's token is compared with ==", COS, CO_TOKEN, 'form.get("token", "") != ctx.token', [COT(CO_DIGEST)]),
+    ("a token that is not ASCII ends the connection", COS, CO_TOKEN,
+     'not hmac.compare_digest(form.get("token", ""), ctx.token)', [COT(CO_POST)]),
+    ("a form of any type is read", COS, ' or self.headers.get("Content-Type", "").split(";")[0].strip() != FORM_TYPE:', ":",
+     [COT(CO_POST), COT(CO_HEADERS)]),
+    ("a form of any length is read", COS, "        if not 0 < length <= MAX_FORM or ", "        if ", [COT(CO_POST)]),
+    ("the longest form is a megabyte", COS, "MAX_FORM = 8192", "MAX_FORM = 1 << 20", [COT(CO_DOCS)]),
+    ("a length that is not a number is read", COS, CO_LENGTH, "        if len(lengths) != 1 or not lengths[0].strip():\n",
+     [COT(CO_POST)]),
+    ("of two lengths the first is read", COS, CO_LENGTH,
+     "        if not lengths or not (lengths[0].isascii() and lengths[0].isdigit()):\n", [COT(CO_POST)]),
+    ("a form with no length is read to its end", COS, CO_LENGTH, "        if len(lengths) > 1:\n", [COT(CO_POST), COT(CO_HEADERS)]),
+    ("a body that ends early is read", COS, " if len(body) == length else None", "", [COT(CO_POST)]),
+    ("a form of any number of fields is read", COS, "max_num_fields=FORM_FIELDS)", "max_num_fields=None)", [COT(CO_POST)]),
+    ("a form of too many fields ends the connection", COS, "        except ValueError:\n            fields = None\n",
+     "        except KeyError:\n            fields = None\n", [COT(CO_POST)]),
+    ("a POST to any path is the question box", COS, '        if self.path.partition("?")[0] != "/ask":\n', "        if False:\n",
+     [COT(CO_POST), COT(CO_HEADERS)]),
+    # Every other method and path.
+    ("another method is served as a GET", COS, "= do_TRACE = do_CONNECT = _other", "= do_TRACE = do_CONNECT = do_GET",
+     [COT(CO_OTHER), COT(CO_HEADERS)]),
+    ("a request http.server refuses gets its own page", COS,
+     "        self.close_connection = True\n        self._plain(int(code), REFUSED.get(int(code), REFUSED[400]))\n",
+     "        super().send_error(code, message, explain)\n", [COT(CO_OTHER)]),
+    ("the console's refusal repeats the request's text", COS, "self._plain(int(code), REFUSED.get(int(code), REFUSED[400]))",
+     "self._plain(int(code), message or REFUSED.get(int(code), REFUSED[400]))", [COT(CO_OTHER)]),
+    ("a request with no version gets no status line", COS,
+     '        if self.request_version == "HTTP/0.9":\n            self.request_version = "HTTP/1.0"\n', "", [COT(CO_OTHER)]),
+    ("a request with no version is served", COS,
+     '        if self.request_version == "HTTP/0.9":\n            self._plain(505, REFUSED[505])\n            return False\n', "",
+     [COT(CO_OTHER)]),
+    ("an address of too many fields ends the connection", COS, "        except ValueError:\n            return self._plain(400,",
+     "        except KeyError:\n            return self._plain(400,", [COT(CO_OTHER)]),
+    ("an address may hold any number of fields", COS, "max_num_fields=QUERY_FIELDS)", "max_num_fields=None)", [COT(CO_OTHER)]),
+    ("a page is found by the start of its path", COS, "        build = app.ROUTES.get(path, _missing)",
+     '        build = app.ROUTES.get(path.rstrip("/") or "/", _missing)', [COT(CO_OTHER)]),
+    ("the stylesheet is served at every path under /static/", COS, '        if path == "/static/app.css":',
+     '        if path.startswith("/static/"):', [COT(CO_OTHER)]),
+    # The headers of every answer.
+    ("an answer has no content policy", COS, '("Content-Security-Policy", CSP), ', "", [COT(CO_HEADERS)]),
+    ("the content policy lets the console's own scripts run", COS, "CSP = \"default-src 'none'; ", "CSP = \"default-src 'self'; ",
+     [COT(CO_HEADERS)]),
+    ("the content policy lets another page frame the console", COS, "; frame-ancestors 'none'\"", '"', [COT(CO_HEADERS)]),
+    ("the content policy lets a form go to another host", COS, " form-action 'self';", "", [COT(CO_HEADERS)]),
+    ("an answer may be read as another type", COS, '("X-Content-Type-Options", "nosniff"), ', "", [COT(CO_HEADERS)]),
+    ("an answer may be framed by an old browser", COS, '("X-Frame-Options", "DENY"),', "", [COT(CO_HEADERS)]),
+    ("the referrer policy makes the form's origin null", COS, '("Referrer-Policy", "same-origin"), ',
+     '("Referrer-Policy", "no-referrer"), ', [COT(CO_HEADERS)]),
+    ("an answer may be kept by a cache", COS, '("Cache-Control", "no-store"),', "", [COT(CO_HEADERS)]),
+    ("another origin may load an answer", COS, ',\n           ("Cross-Origin-Resource-Policy", "same-origin"))', ")",
+     [COT(CO_HEADERS)]),
+    ("the console's Server header names Python", COS, '    def version_string(self):\n        return "codeguardian-console"\n', "",
+     [COT(CO_HEADERS)]),
+    ("a HEAD is sent the page", COS, '        if self.command != "HEAD":\n            self.wfile.write(data)\n',
+     "        self.wfile.write(data)\n", [COT(CO_HEADERS)]),
+    # The model: read-only, one state, and an answer when it cannot be read.
+    ("the console opens the model to write", COS, "            store = open_model(ctx.db)\n",
+     '            store = __import__("codeguardian.v2.store", fromlist=["Store"]).Store(ctx.db, create=False)\n',
+     [COT(CO_READ_ONLY)]),
+    ("a model the console cannot read is refused in other words", COS,
+     "            store = open_model(ctx.db)\n        except StoreError as exc:",
+     "            store = open_model(ctx.db)\n        except ImportError as exc:", [COT(CO_503)]),
+    ("an open that fails another way ends the connection", COS,
+     "        except Exception as exc:  # a file gone between two calls, an error of SQLite: still an answer\n",
+     "        except ImportError as exc:\n", [COT(CO_503)]),
+    ("the 503 holds the error's words", COS, 'f" ({term(type(exc).__name__)}).")', 'f" ({term(exc)}).")', [COT(CO_503)]),
+    ("the console does not check the version inside the read", COS, "            check(store)\n", "",
+     [COT(CO_503), COT(CO_ONE_STATE)]),
+    ("a model changed under the read is a page that cannot be built", COS,
+     "        except StoreError as exc:\n            answer = 503,", "        except ImportError as exc:\n            answer = 503,",
+     [COT(CO_503)]),
+    ("a page is read from more than one state of the model", COS, '            store.db.execute("BEGIN")\n', "",
+     [COT(CO_ONE_STATE)]),
+    # A page that cannot be built.
+    ("a page that cannot be built ends the connection", COS, "        except Exception as exc:  # no page, never a part of one\n",
+     "        except ImportError as exc:\n", [COT(CO_500), COT(CO_HEADERS)]),
+    ("the 500 holds the error's words", COS, 'f"The console could not build this page ({term(type(exc).__name__)}). The',
+     'f"The console could not build this page ({term(exc)}). The', [COT(CO_500)]),
+    ("a page that cannot be built prints a traceback", COS, "            self._failed(exc)\n", "            traceback.print_exc()\n",
+     [COT(CO_500)]),
+    ("the line on a page that cannot be built is not escaped", COS, 'f" {term(exc, 300)}")', 'f" {exc}")', [COT(CO_500)]),
+    ("the line on a page that cannot be built holds the query", COS, '        path = (self.path or "").partition("?")[0]\n',
+     '        path = self.path or ""\n', [COT(CO_500)]),
+    # The log.
+    ("the console's log holds the query", COS, '        path = (getattr(self, "path", "") or "").partition("?")[0]\n',
+     '        path = getattr(self, "path", "") or ""\n', [COT(CO_LOG)]),
+    ("the console's log is not escaped", COS, CO_SAY, '        api.say(f"{LOG}: {format % args}")', [COT(CO_LOG)]),
+    ("a log the console cannot write ends the connection", COS, CO_SAY,
+     '        __import__("sys").stderr.write(f"{LOG}: {term(format % args, 300)}\\n")', [COT(CO_LOG)]),
+    ("a client that sends the console nothing is held for ever", COS, "        self.timeout = self.server.idle\n",
+     "        self.timeout = None\n", [COT(CO_IDLE)]),
+    # The command.
+    ("the console's time is the system clock", COS, "FixedClock(a.now) if a.now else SystemClock(), a.port",
+     "SystemClock(), a.port", [COT(CO_COMMAND)]),
+    ("a TERM signal ends the console with a failure", COS, "    before = signal.signal(signal.SIGTERM, api._stop)\n",
+     "    before = signal.getsignal(signal.SIGTERM)\n", [COT(CO_COMMAND)]),
+    ("the verb console is not run", CLI, '    if a.cmd == "console":\n        from .ui.server import run as console\n\n'
+     "        return console(a)\n", "", [COT(CO_COMMAND), COT(CO_OPTIONS)]),
+    ("the console's --db path is not checked at start", COS, "        open_model(a.db).close()\n", "        pass\n",
+     [COT(CO_OPTIONS)]),
+    ("the path in the console's refusal is not escaped", COS, '        api.say(f"{LOG}: error: --db {exc}: {term(a.db)}")',
+     '        api.say(f"{LOG}: error: --db {exc}: {a.db}")', [COT(CO_OPTIONS)]),
+    ("a provider and recorded answers are taken together", COS, "    if a.provider and a.answers:\n", "    if False:\n",
+     [COT(CO_OPTIONS)]),
+    ("an --answers directory with no answer is served", COS, "    if a.answers and not ctx.recorded:\n", "    if False:\n",
+     [COT(CO_OPTIONS)]),
+    ("a port the console cannot take ends in a traceback", COS, "        server = make(ctx)\n    except OSError as exc:",
+     "        server = make(ctx)\n    except ImportError as exc:", [COT(CO_OPTIONS)]),
+    ("the module beside the verb exits 0 whatever happened", COM, "    return run(p.parse_args(argv))",
+     "    run(p.parse_args(argv))\n    return 0", [COT(CO_OPTIONS)]),
+    # The question box.
+    ("a console with no model asks one", COS, '        if not self.provider:\n            raise app.NoModel("This console was started'
+     ' without a model, so the question was sent nowhere.")\n', "", [COT(CO_NO_PROVIDER)]),
+    ("the form is shown with no model behind it", COA, "    if ctx.provider is None and not ctx.recorded:\n        out = [el(",
+     "    if False:\n        out = [el(", [COT(CO_NO_PROVIDER)]),
+    ("the page does not say that nothing is sent", COA,
+     '        return "No model is set for this console, so the question box sends nothing anywhere.", False',
+     '        return "No model is set for this console.", False', [COT(CO_NO_PROVIDER), COT(CO_COMMAND)]),
+    ("a question to the Claude API is not said to leave", COA,
+     '        return "Each question leaves this machine: it goes to the Claude API, with the query language.", True',
+     '        return "Each question leaves this machine: it goes to the Claude API, with the query language.", False',
+     [COT(CO_PROVIDER)]),
+    ("Ollama behind a proxy reads as this machine", COA, CO_LOOPBACK, "    if _loopback(host):\n", [COT(CO_PROVIDER)]),
+    ("Ollama on another host reads as this machine", COA, CO_LOOPBACK, "    if proxy is None:\n", [COT(CO_PROVIDER)]),
+    ("the page shows the user name and password in OLLAMA_HOST", COA, '    to = f"Ollama at {_where(host)}"',
+     '    to = f"Ollama at {host}"', [COT(CO_PROVIDER)]),
+    ("the page leaves out the proxy on the way to Ollama", COA, ' + (f", through the proxy {_where(proxy)}" if proxy else "")', "",
+     [COT(CO_PROVIDER)]),
+    ("the mark that a question leaves this machine is not shown", COA, 'chip("leaves this machine", "part") if leaves else None',
+     "None", [COT(CO_PROVIDER)]),
+    ("a missing anthropic package is named as any error", COS,
+     '            if exc.name != "anthropic":\n                raise\n            raise NotInstalled(NO_ANTHROPIC) from None\n',
+     "            raise\n", [COT(CO_PROVIDER)]),
+    ("any missing module reads as the anthropic package", COS, '            if exc.name != "anthropic":\n                raise\n', "",
+     [COT(CO_PROVIDER)]),
+    ("the question box calls an answer from facts that may not hold an answer", COA,
+     '        verdict = "not evaluated" if held or result["not_evaluated"] else (',
+     '        verdict = "not evaluated" if result["not_evaluated"] else (', [COT(CO_VERDICT)]),
+    ("the question box calls an answer with a row not evaluated an answer", COA,
+     '        verdict = "not evaluated" if held or result["not_evaluated"] else (',
+     '        verdict = "not evaluated" if held else (', [COT(CO_VERDICT)]),
+    ("the question box leaves out the notes on its sources", COA,
+     '    held = [line for name in sources(result["query"]) for line in render.not_current(store, name, now)]\n', "    held = []\n",
+     [COT(CO_VERDICT)]),
+    ("the question box calls a query that cannot match an answer", COA,
+     '("not an answer" if result["cannot_match"] else "answer")', '"answer"', [COT(CO_VERDICT)]),
+    ("the question box always shows exit code 0", COA, 'el("span", "0" if verdict == "answer" else "2", cls="mono", id="exit-code")',
+     'el("span", "0", cls="mono", id="exit-code")', [COT(CO_VERDICT)]),
+    ("rows that are no answer are not said to be incomplete", COA, 'section("Rows" if whole else "Rows (incomplete)",',
+     'section("Rows",', [COT(CO_VERDICT)]),
+    ("an empty answer that is no answer reads as none", COA, '"This does not mean none: read the verdict above.", cls="empty unanswered")',
+     '"Read the verdict above.", cls="empty unanswered")', [COT(CO_VERDICT)]),
+    # Text from the environment: the escape.
+    ("text in a page is not escaped", COH, CO_TEXT, "    return Safe(clean(value, limit))",
+     [COT(CO_ESCAPE), COT(CO_LISTS), COT(CO_ONE), COT(CO_ASK), COT(CO_CRAWL)]),
+    ("a quote in an attribute is not escaped", COH, CO_TEXT, "    return Safe(html.escape(clean(value, limit), quote=False))",
+     [COT(CO_ESCAPE), COT(CO_LISTS), COT(CO_ONE), COT(CO_ASK)]),
+    ("a text is cut after its escape", COH, CO_TEXT, "    return Safe(html.escape(clean(value), quote=True)[:limit])",
+     [COT(CO_ESCAPE)]),
+    ("a control character stays in a page's text", COH, '        elif unicodedata.category(c)[0] != "C":\n            out.append(c)',
+     "        else:\n            out.append(c)", [COT(CO_ESCAPE), COT(CO_LISTS), COT(CO_ONE), COT(CO_ASK)]),
+    ("a line break in a text is dropped with no space", COH, '        if c.isspace():\n            out.append(" ")\n        elif',
+     "        if", [COT(CO_ESCAPE)]),
+    ("a long text is not cut", COH, '    return s if len(s) <= limit else s[: limit - 1] + "…"', "    return s", [COT(CO_ESCAPE)]),
+    ("text that keeps its lines is not escaped", COH, '    return Safe(html.escape("\\n".join(lines), quote=True))',
+     '    return Safe("\\n".join(lines))', [COT(CO_ESCAPE), COT(CO_ASK)]),
+    ("a separator between parts is not escaped", COH, "    return Safe(text(sep).join(", "    return Safe(sep.join(", [COT(CO_ESCAPE)]),
+    ("a link's query is not encoded", COH, '    return path + ("?" + urlencode(query) if query else "")',
+     '    return path + ("?" + "&".join(f"{k}={v}" for k, v in query.items()) if query else "")', [COT(CO_ESCAPE), COT(CO_CRAWL)]),
+    # Text from the environment: one place on each page, written as markup.
+    ("a name on the first page is markup", COA, 'words = [el("span", type_word(e), cls="muted"), " ", el("b", short_name(store, e))]',
+     'words = [el("span", type_word(e), cls="muted"), " ", el("b", Safe(short_name(store, e)))]', [COT(CO_LISTS)]),
+    ("an entity's name in a list is markup", COA, 'if breaks else el("span", name, cls="mono")]',
+     'if breaks else el("span", Safe(name), cls="mono")]', [COT(CO_LISTS), COT(CO_ONE)]),
+    ("what a collector never reads is markup in the full picture", COA, 'el("li", clean(u, 400)) for u in s["never"]',
+     'el("li", Safe(u)) for u in s["never"]', [COT(CO_LISTS)]),
+    ("a time that is not in the model's form goes in an attribute", COA,
+     '    if not TIME.fullmatch(s):  # not a time in the form the model writes: text, in no attribute\n'
+     '        return el("span", clean(s, 40), cls="mono")\n', "", [COT(CO_ONE)]),
+    ("a note on a finding's page is markup", COA, 'el("li", clean(n, render.NOTE_LIMIT)) for n in f["notes"]',
+     'el("li", Safe(n)) for n in f["notes"]', [COT(CO_ONE)]),
+    ("a label on an entity's page is markup", COA, 'el("span", clean(v, 600), cls="env")]', 'el("span", Safe(v), cls="env")]',
+     [COT(CO_ONE), COT(CO_CRAWL)]),
+    ("a user agent on an incident's page is markup", COA, 'el("span", clean(ua, 200), cls="env")', 'el("span", Safe(ua), cls="env")',
+     [COT(CO_ONE)]),
+    ("the model's note in the question box is markup", COA, 'clean(result.get("note", ""), 500),', 'Safe(result.get("note", "")),',
+     [COT(CO_ASK)]),
+    ("the question is markup in its box", COA, 'el("textarea", question, name="question"', 'el("textarea", Safe(question), name="question"',
+     [COT(CO_ASK)]),
+    ("the name of the model file is markup", COA, 'el("span", clean(ctx.db_name, 80), cls="mono", title=str(ctx.db))',
+     'el("span", Safe(ctx.db_name), cls="mono", title=str(ctx.db))', [COT(CO_ASK)]),
+    ("the name of a recorded answer is markup", COA, 'el("option", words, value=v,', 'el("option", Safe(words), value=v,',
+     [COT(CO_ASK)]),
+    # No script, and nothing from another host.
+    ("a page loads a script", COA, CO_HEAD, CO_HEAD[:-1] + ', el("script", src="/static/app.js"))', [COT(CO_NO_SCRIPT)]),
+    ("a page loads its stylesheet from another host", COA, CO_HEAD, 'el("link", rel="stylesheet", href="https://192.0.2.1/app.css"))',
+     [COT(CO_NO_SCRIPT)]),
+    ("the stylesheet fetches from another host", COY, "CSS = r'''/* CodeGuardian console.",
+     "CSS = r'''@import url(\"https://192.0.2.1/x.css\");\n/* CodeGuardian console.", [COT(CO_NO_SCRIPT)]),
+    # Every page says what was not read.
+    ("the first page does not say what was not read", COA, "checked(cov, feeds(store)), tally, show_coverage=True, cov=cov)",
+     "checked(cov, feeds(store)), tally, show_coverage=False, cov=cov)", [COT(CO_EVERY)]),
+    ("the full picture does not say what was not read", COA, "None if lines else undecided, show_coverage=True, cov=cov)",
+     "None if lines else undecided, show_coverage=False, cov=cov)", [COT(CO_EVERY)]),
+    ("the findings list does not say what was not read", COA,
+     'empty="No finding matches this filter.", why=why),\n                show_coverage=True, cov=cov)',
+     'empty="No finding matches this filter.", why=why),\n                show_coverage=False, cov=cov)', [COT(CO_EVERY)]),
+    ("a finding's page does not say what was not read", COA, "show_coverage=True, scope=scope)", "show_coverage=False, scope=scope)",
+     [COT(CO_EVERY)]),
+    ("an entity's page does not say what was not read", COA, 'crumbs=(("Overview", "/"),), show_coverage=True, cov=cov, scope=scope)',
+     'crumbs=(("Overview", "/"),), show_coverage=False, cov=cov, scope=scope)', [COT(CO_EVERY)]),
+    ("the incidents list does not say what was not read", COA,
+     "why=not_none(cov) if feeds(store) else NO_RECORD),\n                show_coverage=True, cov=cov)",
+     "why=not_none(cov) if feeds(store) else NO_RECORD),\n                show_coverage=False, cov=cov)", [COT(CO_EVERY)]),
+    ("an incident's page does not say what was not read", COA, 'crumbs=(("Incidents", "/incidents"),), show_coverage=True,',
+     'crumbs=(("Incidents", "/incidents"),), show_coverage=False,', [COT(CO_EVERY)]),
+    ("the question box does not say what was not read", COA, 'return page(ctx, store, "Ask", "/ask", *out, show_coverage=True)',
+     'return page(ctx, store, "Ask", "/ask", *out, show_coverage=False)', [COT(CO_EVERY)]),
+    ("a source that never ran reads as ok on a page", COA, "        if current:\n", "        if current or s is None:\n",
+     [COT(CO_EVERY), COT(CO_EMPTY)]),
+    ("a failed source is not named on a page", COA, CO_VERBS, CO_VERBS.replace(' "failed": "failed on the last run",', ""),
+     [COT(CO_EVERY), COT(CO_EMPTY)]),
+    ("a stale source is not named on a page", COA, CO_VERBS,
+     CO_VERBS.replace(',\n                  "stale": "hold facts older than the refresh period"', ""), [COT(CO_EVERY)]),
+    ("a source that never ran is not named on a page", COA, CO_VERBS, CO_VERBS.replace('"never run": "never ran", ', ""),
+     [COT(CO_EVERY), COT(CO_EMPTY)]),
+    ("the lamp is not dashed when a source did not answer", COA,
+     '    level = "gaps" if any(r["state"] != "ok" for r in rows) else ("whole" if whole else "part")',
+     '    level = "whole" if whole else "part"', [COT(CO_EVERY)]),
+    ("a source read in part reads as read in full", COA, '    return row["state"] == "ok" and bool(row["gaps"] or row["conflicts"])',
+     "    return False", [COT(CO_EVERY), COT(CO_COVERAGE), COT(CO_EMPTY)]),
+    # An empty list.
+    ("an empty findings list on a model not read whole reads as none", COA, 'empty="No finding matches this filter.", why=why),',
+     'empty="No finding matches this filter.", why=None),', [COT(CO_EMPTY)]),
+    ("no open path on a model not read whole reads as none", COA, 'empty="No path rule has an open finding.", why=not_none(cov)),',
+     'empty="No path rule has an open finding.", why=None),', [COT(CO_EMPTY)]),
+    ("an entity no finding names on a model not read whole reads as clean", COA,
+     'empty="No finding names this entity.", why=not_none(cov))),', 'empty="No finding names this entity.", why=None)),',
+     [COT(CO_EMPTY)]),
+    ("no incident on a model not read whole reads as none", COA, "why=not_none(cov) if feeds(store) else NO_RECORD),",
+     "why=None),", [COT(CO_EMPTY)]),
+    ("no incident in a model with no record reads as none", COA, "why=not_none(cov) if feeds(store) else NO_RECORD),",
+     "why=not_none(cov)),", [COT(CO_EMPTY)]),
+    ("no detection in a model with no record reads as none", COA,
+     '    why = not_none(cov) or (NO_RECORD if kind == "detection" and not feeds(store) else None)\n',
+     "    why = not_none(cov)\n", [COT(CO_EMPTY)]),
+    ("an empty list with no answer looks like an empty list", COA,
+     'return el("p", empty or "None.", " ", why, cls="empty unanswered") if why', 'return el("p", empty or "None.", " ", why, cls="empty") if why',
+     [COT(CO_EMPTY)]),
+    ("nothing open reads as a clean result though a source was not read", COA, "    elif clean_read:\n", "    elif True:\n",
+     [COT(CO_EMPTY)]),
+    ("the first page does not say that no record was read", COA, "    no_record = None if records else el(",
+     "    no_record = None if True else el(", [COT(CO_EMPTY)]),
+    ("the full picture does not say that no record was read", COA, "    no_record = None if feed_rows else el(",
+     "    no_record = None if True else el(", [COT(CO_EMPTY)]),
+    ("a source read in part is not named beside an empty list", COA, "    if part:\n        bits.append(", "    if False:\n        bits.append(",
+     [COT(CO_EMPTY)]),
+    # The rules that say a part was not read.
+    ("a policy document not read leaves its source read in full", COA, 'COVERAGE_RULES = frozenset({"POST-IAM-002", ',
+     "COVERAGE_RULES = frozenset({", [COT(CO_COVERAGE)]),
+    ("tags not read leave their source read in full", COA, '"POST-S3-001", "POST-GH-005", "POST-ENTRA-005"})',
+     '"POST-GH-005", "POST-ENTRA-005"})', [COT(CO_COVERAGE)]),
+    ("a rule of what was read counts as a part not read", COA, 'NOT_COVERAGE_RULES = frozenset({"POST-DEPLOY-001", ',
+     "NOT_COVERAGE_RULES = frozenset({", [COT(CO_COVERAGE)]),
+    # The first page's order and the guide.
+    ("severity does not order the first page", COA, "key=lambda f: (sev_rank(f), KIND_ORDER.get(", "key=lambda f: (0, KIND_ORDER.get(",
+     [COT(CO_ORDER)]),
+    ("a weak setting comes before a path", COA, CO_KINDS, 'KIND_ORDER = {"path": 2, "detection": 1, "posture": 0}', [COT(CO_ORDER)]),
+    ("activity that was seen comes after a weak setting", COA, CO_KINDS, 'KIND_ORDER = {"path": 0, "detection": 2, "posture": 1}',
+     [COT(CO_ORDER)]),
+    ("what is new does not come first", COA, CO_KEY, '1, f["first_seen"], f["finding_id"]))', [COT(CO_ORDER)]),
+    ("a finding is put first as new when nothing can be marked", COA, CO_KEY,
+     '0 if is_new(f, cut) else 1, f["first_seen"], f["finding_id"]))', [COT(CO_ORDER)]),
+    ("age does not order the first page", COA, CO_KEY, '0 if marking and is_new(f, cut) else 1, f["finding_id"]))', [COT(CO_ORDER)]),
+    ("the findings of one rule stand apart", COA, '        groups.setdefault(f["rule_id"], []).append(f)',
+     '        groups.setdefault(f["finding_id"], []).append(f)', [COT(CO_ORDER), COT(CO_FIRST)]),
+    ("the first page shows fifty rules", COA, "FIRST = 5\n", "FIRST = 50\n", [COT(CO_FIRST)]),
+    ("the first page leaves out why and the next step", COA, 'known["fix"], cls="do")] if known else [',
+     'known["fix"], cls="do")] if False else [', [COT(CO_FIRST)]),
+    ("only the first place of a rule is linked", COA, '    where = [el("li", place(store, x)) for x in fs[:3]]',
+     '    where = [el("li", place(store, x)) for x in fs[:1]]', [COT(CO_FIRST)]),
+    ("the other places of a rule are not counted", COA, "    if more > 0:\n", "    if False:\n", [COT(CO_FIRST)]),
+    ("the rules the first page does not show are not counted", COA, "    if rest > 0:\n", "    if False:\n", [COT(CO_FIRST)]),
+    ("a rule has no plain words", COG, '    "DET-RT-003": (', '    "DET-RT-300": (', [COT(CO_GUIDE)]),
+    ("the guide names a rule that is gone", COG, "GUIDE = {\n", 'GUIDE = {\n    "POST-OLD-001": ("A rule that is gone", "why", "fix"),\n',
+     [COT(CO_GUIDE)]),
+    ("the guide gives words for a rule it does not know", COG, '    return dict(zip(("headline", "why", "fix"), entry)) if entry else None',
+     '    return dict(zip(("headline", "why", "fix"), entry or ("-", "-", "-")))', [COT(CO_GUIDE)]),
+    ("a next step tells the reader to take a check away", COG,
+     '"Add a ruleset or branch protection that requires at least one status check on the default branch."',
+     '"Remove the check on the default branch."', [COT(CO_GUIDE)]),
+    # Reading: the colours, the words and the keyboard.
+    ("muted text is too pale in the light theme", COY, "  --ink-2: oklch(0.42 0.02 250);", "  --ink-2: oklch(0.66 0.02 250);",
+     [COT(CO_CONTRAST)]),
+    ("the critical mark's text is too pale in the dark theme", COY, "--crit-ink: oklch(0.13 0 0);", "--crit-ink: oklch(0.45 0 0);",
+     [COT(CO_CONTRAST)]),
+    ("the frame of a plain mark is too pale", COY, "  --line-strong: oklch(0.62 0.012 245);", "  --line-strong: oklch(0.80 0.012 245);",
+     [COT(CO_CONTRAST)]),
+    ("the dark theme's button keeps the light theme's text", COY, "{ button { color: var(--bg); } }",
+     "{ button { color: var(--brand-ink); } }", [COT(CO_CONTRAST)]),
+    ("a text is set in a colour that is not measured", COY, "\n.muted { color: var(--ink-2); }", "\n.muted { color: var(--line-strong); }",
+     [COT(CO_CONTRAST)]),
+    ("a colour is written outside the variables", COY, ".lamp-part { background: transparent; border: 2px solid var(--ne-ink); }",
+     ".lamp-part { background: transparent; border: 2px solid oklch(0.9 0.02 295); }", [COT(CO_CONTRAST)]),
+    ("a mark has a colour and no word", COA, CO_CHIP, CO_CHIP.replace('el("span", word,', 'el("span", "",'), [COT(CO_WORDS)]),
+    ("a state the console does not know takes a class of its own", COA, CO_CHIP,
+     '    return el("span", word, cls="chip chip-" + kind)', [COT(CO_WORDS)]),
+    ("the lamp says nothing to a screen reader", COA, '    return el("span", vh(words + " "), cls="lamp " + cls, title=words)',
+     '    return el("span", cls="lamp " + cls, title=words)', [COT(CO_WORDS)]),
+    ("a mark for no answer has a solid frame", COY, ".chip-src-failed, .chip-verdict-none { border-style: dashed; }",
+     ".chip-src-failed, .chip-verdict-none { border-style: solid; }", [COT(CO_WORDS)]),
+    ("a table's region cannot take the focus", COA, 'cls="scroll", tabindex="0", role="region", aria_label=label)',
+     'cls="scroll", role="region", aria_label=label)', [COT(CO_KEYS)]),
+    ("the link that skips to the page is gone", COA, 'el("a", "Skip to the page", href="#main", cls="skip"),', "", [COT(CO_KEYS)]),
+    ("the page the skip link goes to has no name", COA, '*body, id="main")', "*body)", [COT(CO_KEYS)]),
+    ("a filter's control has no label", COA, '    return el("label", el("span", label),\n              el("select",',
+     '    return el("div", el("span", label),\n              el("select",', [COT(CO_KEYS)]),
+    ("the focus ring is taken away", COY, ":focus-visible { outline: 3px solid var(--link); outline-offset: 2px; border-radius: 3px; }",
+     ":focus-visible { outline: none; }", [COT(CO_KEYS)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS
@@ -8394,7 +8807,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -8405,7 +8818,8 @@ def chain_tests():
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
-                       (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True)):
+                       (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
+                       (CO, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -8431,9 +8845,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -8466,7 +8880,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
