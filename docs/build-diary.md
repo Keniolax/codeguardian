@@ -4639,3 +4639,35 @@ Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `
   on what could not be read. `tests/mutants.py` holds 2772 mutants in 4970 mutant-test pairs; 31
   mutants and 99 pairs are new. Three older mutants change lines that this slice changed, and
   their anchors now read as those lines do. Before: 2045 tests, 2741 mutants, 4871 pairs.
+
+A review on 2026-12-14 found one fault in slice 6m and one control with no test. It fixed the
+fault and added a test for each.
+
+- The pattern that knows the note of a kept path read a name and an ID of any length, and it
+  took time that grew with the square of a note's length. Each note of a finding is read at
+  every resolve and at every walk that keeps the finding. A line of a note can hold the export's
+  text uncut, such as the `Effect` of a statement that is not understood. On the chain, with an
+  `Effect` of 64,000 characters of ` (` on the role (an IAM export of about 130 KB), the
+  `ingest` that resolves `PATH-AI-001` took 29 s; at `71573c4` it took 0.01 s. The pattern now
+  reads no more than the words before a note can hold: 120 characters of name and 718 of ID.
+  The same `ingest` takes 0.01 s, and a note of 100,000 characters is read in under 2 ms.
+- A hop of a stored path held only on an edge of its own type, but no test held it. A service
+  principal can own the application it represents, so two edges of different types join the
+  two entities. A new test holds that the `represents` edge does not stand for a hop of `owns`
+  that went.
+- The review made ten small changes of its own to `paths.py` and `pipeline.py`. Eight made a
+  test fail. Of the two that left every test green, one is the control above. The other writes
+  a kept finding again at each walk that keeps it, which leaves the model the same.
+- Inputs the fixtures do not hold: a tags export cut short, a bucket missing from the tags
+  export, a tags entry or a role's policy list of the wrong type, and a role entry with no
+  policy list each stop the AWS snapshot, so the path stays as the last snapshot left it. The
+  same snapshot twice, and an older snapshot after the kept one, change nothing. A role name
+  with a newline, ESC, HTML and a forged finding line gives one escaped note in `findings`, in
+  its JSON and on the console's page.
+- `plan` names no step for a path that is kept open on a grant that is not known, and does not
+  say why. The guide names this as a limit, and it is a question for the user.
+
+- At the review's commit (x86_64, Linux, Python 3.12.3), 2084 tests pass and 1 is skipped (107
+  for v1, 1977 for v2); 2 tests are new. `tests/mutants.py` holds 2777 mutants in 4975
+  mutant-test pairs; 5 mutants and 5 pairs are new, and two mutants of the pattern were moved
+  with its line.
