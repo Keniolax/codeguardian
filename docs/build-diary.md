@@ -4211,3 +4211,89 @@ the faults and added a test for each control.
   mutant-test pairs; 21 mutants and 24 pairs are new, and two mutants were re-anchored.
 - Not measured: a run with a real SIEM agent or collector, a TLS handshake with a live server,
   and Splunk HEC's limits on a batch and on a line.
+
+Slice 9b gives the JSON of `findings --format json` over HTTP to a program on this machine.
+`codeguardian serve --db FILE` listens on 127.0.0.1 only, and has no option for another
+address. It serves three paths:
+
+- `/api/v1/findings`: the document that `findings --format json` prints, byte for byte, with
+  the query parameters `status` (`open`, `resolved`) and `history` (`true`, `false`).
+- `/api/v1/paths`: the same document with the path findings only. Its `filter` adds
+  `"kind": "path"`.
+- `/api/v1/sources`: each source's entry of that document, and `sources_current`.
+
+The server has the three controls of a console on this machine:
+
+- The `Host` header must be `127.0.0.1:PORT` or `localhost:PORT`. A web page whose name a DNS
+  server points at 127.0.0.1 sends its own name there, and gets 403. The server checks the
+  `Host` header before the token, so such a page learns nothing about the token.
+- Each request needs the token in the header `Authorization: Bearer TOKEN`. The server reads the
+  token from `CODEGUARDIAN_API_TOKEN` when it starts, and refuses to start without one of 32 to
+  512 characters of the form that RFC 6750 allows. It compares the token with
+  `hmac.compare_digest`. It never reads a token from the URL and never prints one.
+- No answer is a page. Each is JSON of the type `application/json`, with `nosniff` and a
+  `Content-Security-Policy` of `default-src 'none'`. `<`, `>` and `&`, and every character
+  outside ASCII, are JSON escapes. http.server's own refusals (a request line it cannot read, a
+  method it has no handler for, a header line too long) are JSON with the same headers, not its
+  page of HTML.
+
+Each request opens the model read-only, as the MCP server does, and reads one state of it. So a
+snapshot that `ingest` applies while the server runs is in the next answer, and a model file
+that is not there gives 503. Only `GET` is served; the other methods get 405.
+
+```
+.venv/bin/python -m codeguardian ingest --db api.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam fixtures/chain/aws/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json \
+  --aws-tags fixtures/chain/aws/s3-tags.json --k8s fixtures/chain/k8s/state.json --ai fixtures/chain/ai/inventory.json
+export CODEGUARDIAN_API_TOKEN="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+.venv/bin/python -m codeguardian serve --db api.db --now 2026-11-14T10:30:00Z --port 8765 2> serve.log &
+sleep 2
+curl -s -H "Authorization: Bearer $CODEGUARDIAN_API_TOKEN" http://127.0.0.1:8765/api/v1/paths \
+  | .venv/bin/python -c 'import json, sys; d = json.load(sys.stdin); print(d["sources_current"], [f["rule_id"] for f in d["findings"]])'
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/api/v1/findings
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: evil.example:8765" \
+  -H "Authorization: Bearer $CODEGUARDIAN_API_TOKEN" http://127.0.0.1:8765/api/v1/findings
+kill $!; wait; cat serve.log
+```
+
+The first command opens 4 findings. `/api/v1/paths` gives `False ['PATH-EXPOSED-001',
+'PATH-EXPOSED-001']`: the two path findings of the chain, and not current, because GitHub and
+Entra ID never ran. The request with no token gets 401, and the one with another `Host` gets
+403. The log holds the line that names the port, one line for each request (`GET
+/api/v1/paths 200`, `GET /api/v1/findings 401`, `GET /api/v1/findings 403`), and `stopped`.
+
+Choices that the review should judge:
+
+- `serve` is a verb of `codeguardian`, as `forward` is. It is not a module of its own, as the
+  MCP server is: it speaks no protocol on stdin and stdout.
+- An answer from a source that is not current has the status 200. The document says so in
+  `sources_current` and in each source's `state`, as `findings --format json` does without
+  `--strict`. The MCP server sets `isError` in that case; an HTTP answer has no such field
+  outside the document.
+- `/api/v1/paths` keeps the schema `codeguardian.findings/1` and adds `kind` to `filter`; a
+  field added keeps the number. `/api/v1/sources` and every error are `codeguardian.api/1`
+  documents.
+- The server never makes a token. The operator sets one, as for the push of `forward`.
+- One request to a connection (HTTP/1.0), so bytes after a request are never read as the next
+  one. A request with no version (HTTP/0.9) gets 505.
+- A query is read strictly: a parameter that the path does not take, a parameter given twice, a
+  value it may not have, and an empty field (such as a trailing `&`) each get 400.
+- http.server folds the leading slashes of a path into one, so `//api/v1/findings` is
+  served as `/api/v1/findings`.
+- The `Date` header of a response is the system clock's, also with `--now`. Every time inside a
+  document comes from `--now` or the clock that the command gives the logic.
+- Each connection has a thread of its own. A connection that sends nothing for 10 seconds is
+  closed. Nothing limits how many connections a program on this machine opens.
+- The system holds up to 128 connections for the server to take. With socketserver's default of
+  5, a burst of 50 clients that each sent a request and closed their end at once lost 1 to 22
+  of the 50 to a reset, in four runs. With 128, three bursts of 300 lost none.
+
+Measured on 2026-12-14 on the `v2/http-api` branch, in a cloud container (x86_64 Linux,
+Python 3.13.18), on the recorded fixtures. The "before" figures are from commit `c5c3cff` on
+the `main` branch.
+
+- 1995 tests pass and 1 is skipped (107 for v1, 1888 for v2). 18 tests are new, in
+  `tests/test_v2_api.py`. `tests/mutants.py` holds 2503 mutants in 4590 mutant-test pairs; 60
+  mutants and 71 pairs are new. Before: 1977 tests, 2443 mutants, 4519 pairs.
+- The server was run with the requests its tests send, and with `curl`. No browser and no other
+  client has run against it.
