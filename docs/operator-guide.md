@@ -33,6 +33,8 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
    [Forward to a SIEM](#forward-to-a-siem).
 8. `serve` gives the JSON of `findings` over HTTP to a program on this machine that holds its
    token. See [HTTP API](#http-api). The server only reads.
+9. `console` shows the model as pages to a browser on this machine. See [Console](#console).
+   The server only reads.
 
 The tool holds no credential. The core reads files and writes the model. Only the export
 package starts a process, and only for a command on its list. No command changes anything in
@@ -354,6 +356,9 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 | `codeguardian serve` | 0 | the server was interrupted or stopped |
 | `codeguardian serve` | 1 | the options were refused (the token, the `--db` path, or a port that could not be taken), and nothing was served |
 | `codeguardian serve` | 2 | the command line was not understood |
+| `codeguardian console` | 0 | the console was interrupted or stopped |
+| `codeguardian console` | 1 | the options were refused (the `--db` path, `--provider` with `--answers`, an `--answers` directory with no recorded answer, or a port that could not be taken), and nothing was served |
+| `codeguardian console` | 2 | the command line was not understood |
 | `codeguardian-export aws` | 0 | every part was read |
 | `codeguardian-export aws` | 2 | the export failed and wrote nothing new, or the command line was not understood |
 | `codeguardian-export aws` | 5 | the export was written, but some parts could not be read |
@@ -420,29 +425,66 @@ read as usual. Each call reads one state of the model, and checks its schema ver
 SQLite reads a model in WAL mode it may make the model's two side files, `-wal` and `-shm`; the
 bytes of the model file do not change.
 
-## Console (preview)
+## Console
 
 ```
-python -m codeguardian.v2.ui --db model.db
+codeguardian console --db model.db
 ```
 
-This serves a read-only view of the model at `http://127.0.0.1:8787/`; `--port` changes the
-port. It opens the model file in SQLite's read-only mode and never writes it. It listens on
-127.0.0.1 only and answers only requests that name that address as their host.
+This serves a read-only view of the model as pages at `http://127.0.0.1:8787/`.
+`python -m codeguardian.v2.ui --db model.db` starts the same server with the same options.
+`--port` changes the port: 1024 to 65535, or 0 for one the system picks, which the first line on
+stderr names. `--now` gives the time to read the model at. The console listens on `127.0.0.1`
+only, and no option gives another address.
 
 The first page is a list of what to fix first. Open findings are sorted by severity, then kind
 (a path, then activity that was seen, then a single weak setting), then what is new since the
 last snapshot, then age; findings of one rule stand together. The order is a sort of what the
 model holds, not a score. Each item says why it matters and gives a next step, in words kept in
 one file by rule ID. A finding's page shows the same words above the rule's exact title and
-its evidence. Where a source failed, is stale, never ran or was read in part, the page says so
-beside the list, and an empty list is then said to be no clean result.
+its evidence. Where a source failed, is stale, never ran or was read in part, each page that
+shows findings says so at its top, and an empty list is then said to be no clean result. A
+source counts as read in part while a finding is open that says a part of it was not read or
+not evaluated: `POST-IAM-002`, `POST-IAM-003`, `POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`,
+`POST-S3-001`, `POST-GH-005` or `POST-ENTRA-005`.
 
-The pages run no script and fetch nothing from another host. A name, a label or a note from
-your environment is shown as text. The question box is off unless you give `--provider`; then
-the rules of `ask` apply to what leaves the machine.
+What the server does with a request:
 
-The console is a preview. Tests hold its first page; the mutation run does not cover it yet.
+- It opens the model file again for each request, in SQLite's read-only mode with `query_only`
+  set, and reads one state of it. It never writes the file and creates none. A path with no
+  model at it, and a symbolic link, are refused when the console starts; after that such a
+  path answers 503.
+- A request whose `Host` header is not `127.0.0.1:PORT` or `localhost:PORT` gets 421. A page
+  whose name a DNS server points at this machine therefore reads nothing.
+- GET and HEAD read pages. The one POST is the question box. It must carry the console's own
+  `Origin`, a token that the console made when it started, the type of an HTML form, and a
+  length of at most 8,192 bytes. Any other method gets 405 or 501, and an address that is not a
+  page gets 404.
+- Every answer, a refusal included, carries a `Content-Security-Policy` that allows the
+  console's own stylesheet and its own form and nothing else, with `X-Content-Type-Options:
+  nosniff`, `X-Frame-Options: DENY` and `Cache-Control: no-store`. The pages run no script and
+  fetch nothing from another host.
+- A name, a label, a note, an attr value, a record's action and a file name are text from your
+  environment. Each is shown as text: markup in it is escaped, and control characters and
+  characters that turn text around are left out. No attribute takes such text but a link's
+  address, a tooltip and a form field's value, and a link goes only to a page of the console.
+- A page that cannot be built answers 500 with the kind of the error and nothing from the
+  model. A connection that sends nothing is closed after 10 seconds.
+- stderr gets one line for each request: the method, the path and the status, never the query.
+  A page that could not be built gets one more line, escaped for a terminal, never a traceback.
+
+The question box does what `ask` does, and shows the same notes, verdict and exit code. Without
+`--provider` it sends nothing anywhere, and the page shows no form and says so. With
+`--provider ollama` or `--provider anthropic`, each question goes to that provider with the
+query language and with no data of the model. The page, and the first line on stderr, say where
+a question goes and whether that is off this machine. `--answers` names a directory of
+recorded answers that the box replays in place of a model; it sends nothing, and it cannot be
+given with `--provider`.
+
+A test measures the colours of the stylesheet in the light and the dark theme: text has a
+contrast of at least 4.5 to 1 with its ground, and the frame of a mark at least 3 to 1 (WCAG
+2.2, level AA). Each state has a word beside its colour, and each page can be used with the
+keyboard alone.
 
 ## HTTP API
 
@@ -752,7 +794,7 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   findings resolve.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
   `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
-  answer), `prune` refuses it in one line, and `forward` and `serve` exit 2.
+  answer), `prune` refuses it in one line, and `forward`, `serve` and `console` exit 2.
 - `forward` has been tested against a local HTTP collector only, with no TLS. No SIEM agent and
   no real collector has read its lines. A finding that is no longer in the model, as when you
   point `forward` at a new database, gets no line.
@@ -760,6 +802,12 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   other client has run against it. It speaks HTTP, not HTTPS: on `127.0.0.1` the token does not
   cross a network. Each connection has a thread of its own, and the server does not limit how
   many connections a program on this machine opens.
+- `console` has been tested with the requests its tests send from this machine, and its pages
+  have been read by a parser, not by a browser. No test runs a browser or a screen reader
+  against it. Contrast is measured from the stylesheet's colours as an sRGB screen shows them.
+  Like `serve`, it speaks HTTP and does not limit how many connections are open. The words of
+  the plain-words guide for each rule were written by hand; a test holds that each rule has an
+  entry, not that each entry says only what its rule proves.
 - `ask` sends the question and the model's schema, but no data of the estate, to its provider.
   Its default provider is the Claude API. `explain` has no default: name its provider with
   `--provider`, and it says on stderr what it sends and to which host before it sends it.

@@ -67,6 +67,19 @@ REFUSED = {400: "the request could not be read", 408: "the request was not sent 
            501: "only GET is served: this API only reads", 505: "this HTTP version is not served"}
 
 
+def own_hosts(port):
+    """The two names a request may give a listener of this machine in its Host header."""
+    return {f"{ADDRESS}:{port}", f"localhost:{port}"}
+
+
+def names_this_server(headers, own):
+    """Whether a request's Host header names this server: one header, and its value one of the
+    server's own names, in any letter case. A page whose name a DNS server points at 127.0.0.1
+    sends its own name, and is refused. The console (slice 9d) asks this of each request too."""
+    hosts = headers.get_all("Host") or []
+    return len(hosts) == 1 and hosts[0].lower() in own
+
+
 def error(status, message):
     return {"schema": API_SCHEMA, "tool_version": TOOL_VERSION, "error": {"status": status, "message": message}}
 
@@ -107,15 +120,14 @@ class App:
         from .rules import load_rules
 
         self.db, self.token = db, token.encode("ascii")
-        self.hosts = {f"{ADDRESS}:{port}", f"localhost:{port}"}
+        self.hosts = own_hosts(port)
         self.clock = FixedClock(now) if now else SystemClock()
         self.rules = load_rules()
 
     def respond(self, method, target, headers):
         # The Host first: a page that a DNS server points at this machine learns nothing, not
         # even whether its token is right.
-        hosts = headers.get_all("Host") or []
-        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+        if not names_this_server(headers, self.hosts):
             return 403, error(403, "the Host header must name this server, as 127.0.0.1:PORT or localhost:PORT"), {}
         given = headers.get_all("Authorization") or []
         if len(given) != 1 or not self.authorized(given[0]):
@@ -261,6 +273,9 @@ class Server(http.server.ThreadingHTTPServer):
     request_queue_size = 128
     # No second listener on the port, by this user or any other.
     allow_reuse_port = False
+    # The name before each line this listener writes on stderr. The console (slice 9d) is this
+    # listener under another name.
+    log_name = "codeguardian serve"
 
     def server_bind(self):
         # HTTPServer.server_bind looks the address up by name; the name is known.
@@ -269,7 +284,7 @@ class Server(http.server.ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
-        say(f"codeguardian serve: a connection ended early ({term(type(exc).__name__)})")
+        say(f"{self.log_name}: a connection ended early ({term(type(exc).__name__)})")
 
 
 def serve(db, token, port, now=None):

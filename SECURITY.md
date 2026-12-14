@@ -35,7 +35,9 @@ set much of that text. These are problems in the tool:
 - a credential that reaches a part of the tool that should hold none;
 - data that leaves the machine without the notice that `explain` gives;
 - an answer of `serve` to a request without its token, or with a `Host` header that does not
-  name it, or an answer that a browser can run as a page.
+  name it, or an answer that a browser can run as a page;
+- a page of `console` that shows text from the estate as markup, an answer of it to a request
+  whose `Host` header does not name it, or a question that it takes from another site's page.
 
 A finding about your own estate is what the tool reports, not a problem in it.
 

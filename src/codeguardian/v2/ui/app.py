@@ -2,22 +2,16 @@
 the CLI says: the same source words, the same "not evaluated" lines, the same verdict for an
 answer. It adds layout, never a second opinion.
 
-A preview: tests hold the first page (its order, its plain words, what it says of a gap); no
-mutant names this module yet.
+Every name, label, note and attr value is text from the environment. A page is a tree of
+html.el() calls, which escape it; no function here writes markup by hand.
 """
 
-import functools
 import json
 import re
-import sqlite3
-from pathlib import Path
-from urllib.parse import quote
 
 from .. import render, respond
 from ..correlate import members, timeline
-from ..rules import load_rules
 from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known
-from ..store import Store
 from .html import Safe, clean, el, join, pre, url
 from .guide import explain
 
@@ -31,24 +25,19 @@ SOURCE_OF_DOMAIN = {"aws": "aws.state", "k8s": "k8s.state", "ai": "ai.inventory"
                     "entra": "entra.state"}
 
 
-class ReadOnlyStore(Store):
-    """The model, opened so that nothing can write to it: SQLite's read-only mode, and
-    query_only for any statement that would still try."""
-
-    def __init__(self, path):
-        self.db = sqlite3.connect("file:" + quote(str(Path(path).resolve())) + "?mode=ro", uri=True)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA query_only=ON")
-
-    def feeds(self):
-        """Each record feed the model holds records from, with how many and the newest time.
-        The model keeps no health for a feed: this is what arrived, not whether it is connected."""
-        return [dict(r) for r in self.db.execute(
-            "SELECT source, COUNT(*) AS records, MAX(time) AS newest FROM events GROUP BY source ORDER BY source")]
+def feeds(store):
+    """Each record feed the model holds records from, with how many and the newest time.
+    The model keeps no health for a feed: this is what arrived, not whether it is connected."""
+    return [dict(r) for r in store.db.execute(
+        "SELECT source, COUNT(*) AS records, MAX(time) AS newest FROM events GROUP BY source ORDER BY source")]
 
 
 class NotFound(Exception):
     pass
+
+
+class NoModel(Exception):
+    """The question box was used on a console that has no model to send a question to."""
 
 
 # --- small parts ---------------------------------------------------------------------------
@@ -194,22 +183,24 @@ def rule_link(rule_id, status="open"):
 
 # --- sources: the CLI's words, laid out ----------------------------------------------------------
 
-@functools.lru_cache(maxsize=1)
+# The posture rules that open when the model records something it could not read or did not
+# evaluate: a read that was refused, a policy document the export does not hold, a statement
+# the resolver skipped. An open finding of one means the model covers that entity only in
+# part, so its source is "covered in part" and no page says "read in full". The set is
+# written out, not found by the shape of a rule: POST-IAM-002 and POST-IAM-005 test
+# unknown_policy_documents, which a test on the attr's name (not_evaluated, or one that ends
+# in _error) left out. A test holds that every posture rule whose one condition is `nonempty`
+# is either here or in NOT_COVERAGE_RULES, so a new rule of that shape must be placed.
+COVERAGE_RULES = frozenset({"POST-IAM-002", "POST-IAM-003", "POST-IAM-005", "POST-IAM-006", "POST-IAM-007",
+                            "POST-S3-001", "POST-GH-005", "POST-ENTRA-005"})
+# Rules of the same shape that say what was read: a trust that reaches outside the model, a
+# trust that is dead, a role that is held, a secret that lives long.
+NOT_COVERAGE_RULES = frozenset({"POST-DEPLOY-001", "POST-DEPLOY-002", "POST-ENTRA-001", "POST-ENTRA-004",
+                                "POST-ENTRA-006", "POST-ENTRA-007"})
+
+
 def coverage_rules():
-    """The posture rules that open when the model records something it could not read or
-    did not evaluate: one condition, `nonempty`, on `not_evaluated` or on an attr whose name
-    ends in `_error`. Some name a read that was refused, some a policy statement the resolver
-    did not evaluate; either way the model covers that entity only in part, and the finding is
-    the model's own word for it. A rule of that kind under another attr name would not be
-    found here; when the console becomes a slice, the rule file should say it with a key of
-    its own."""
-    out = set()
-    for rule in load_rules():
-        where = rule.get("where") or []
-        if rule.get("kind") == "posture" and len(where) == 1 and where[0].get("op") == "nonempty" \
-                and (where[0].get("attr") == "not_evaluated" or str(where[0].get("attr")).endswith("_error")):
-            out.add(rule["id"])
-    return frozenset(out)
+    return COVERAGE_RULES
 
 
 def coverage_findings(store):
@@ -342,11 +333,11 @@ def scope_of(store, entity_ids=(), sources=()):
     for eid in entity_ids:
         e = store.entity(eid, include_deleted=True) if eid else None
         names.append(e["source"] if e else None)
-    known_feeds = {f["source"] for f in store.feeds()} | set(FEED_COLLECTOR)
-    collectors, feeds, unplaced = set(), set(), False
+    known_feeds = {f["source"] for f in feeds(store)} | set(FEED_COLLECTOR)
+    collectors, shown, unplaced = set(), set(), False
     for s in names:
         if s in known_feeds:
-            feeds.add(s)
+            shown.add(s)
             s = FEED_COLLECTOR.get(s)
             if s is None:
                 continue
@@ -354,7 +345,7 @@ def scope_of(store, entity_ids=(), sources=()):
             collectors.add(s)
         elif s not in DERIVED_SOURCES:
             unplaced = True
-    return {"collectors": [c for c in render.COLLECTORS if c in collectors], "feeds": sorted(feeds), "unplaced": unplaced}
+    return {"collectors": [c for c in render.COLLECTORS if c in collectors], "feeds": sorted(shown), "unplaced": unplaced}
 
 
 def listed(names):
@@ -636,8 +627,9 @@ def fix_item(store, fs, cut, marking):
               el("p", "Rule ", rule_link(f["rule_id"]), cls="rule-ref"), cls="fix")
 
 
-def checked(cov, feeds):
-    """Each source in a short sentence, in the CLI's own state words."""
+def checked(cov, records):
+    """Each source in a short sentence, in the CLI's own state words. `records` is whether the
+    model holds any record."""
     items = []
     for s in cov["rows"]:
         if s["state"] != "ok":
@@ -649,10 +641,10 @@ def checked(cov, feeds):
         items.append(el("li", el("span", SOURCE_WORDS.get(s["name"], s["name"]), cls="src-name"), " ", el("span", src_state(s), cls="nw"),
                         el("span", words, cls="src-words"),
                         el("span", el("span", s["name"], cls="mono"), " · last good run ", when(s["last"]), cls="muted small")))
-    records = None if feeds else el(
+    no_record = None if records else el(
         "p", chip("not evaluated", "noteval"), " No activity record has been read. This page can say how things are set up; "
         "it cannot say what has happened. ", cls="qualifier")
-    return section("What was checked", el("ul", *items, cls="checked"), records,
+    return section("What was checked", el("ul", *items, cls="checked"), no_record,
                    el("p", el("a", "Source detail and what each collector never reads", href="/overview#sources"), cls="more"),
                    note="A finding covers only what was read. Anything not read is a gap, not a clean result.", id="checked")
 
@@ -696,7 +688,7 @@ def start(ctx, store, q):
     return page(ctx, store, "Start here", "/", lead, alarm,
                 section("Fix first", todo, el("p", *after, cls="more"),
                         el("details", el("summary", "How this order is made"), el("p", ORDER_WORDS)), id="fix-first") if shown else None,
-                checked(cov, store.feeds()), tally, show_coverage=True, cov=cov)
+                checked(cov, feeds(store)), tally, show_coverage=True, cov=cov)
 
 
 # --- overview ----------------------------------------------------------------------------------------
@@ -741,8 +733,8 @@ def overview(ctx, store, q):
     # "Not evaluated" section stands between the two.
     qualifier = el("p", chip("not evaluated", "noteval") if cov["level"] == "gaps" else chip("in part", "part"), " ", *source_clauses(cov),
                    "A 0 here counts what was read; it does not mean none.", cls="qualifier") if lines and not cov["whole"] else None
-    feeds = [[el("span", f["source"], cls="mono"), td(str(f["records"]), "num"), when(f["newest"])] for f in store.feeds()]
-    no_record = None if feeds else el(
+    feed_rows = [[el("span", f["source"], cls="mono"), td(str(f["records"]), "num"), when(f["newest"])] for f in feeds(store)]
+    no_record = None if feed_rows else el(
         "p", chip("not evaluated", "noteval"), " The model holds no record, so no detection or incident could open. "
         "A 0 for detections or incidents does not mean none.", cls="qualifier")
     src_rows = []
@@ -772,7 +764,7 @@ def overview(ctx, store, q):
                         note="A finding covers only what its sources read. A source that failed, never ran, is stale or is "
                              "covered in part leaves a gap, not a clean result."),
                 section("Record feeds",
-                        table(["feed", el("th", "records", scope="col", cls="num"), "newest record"], feeds, "Record feeds",
+                        table(["feed", el("th", "records", scope="col", cls="num"), "newest record"], feed_rows, "Record feeds",
                               empty="The model holds no record. Detections and incidents come from records, so there are none to show.",
                               why="This does not mean nothing happened."),
                         note="Detections and incidents come from records that the watch command reads. The model keeps no health "
@@ -852,7 +844,7 @@ def findings(ctx, store, q):
             sort_head("first seen", "first_seen", keep, sort, direction)]
     head = [h for h in head if h is not None]
     cov = coverage(store, ctx.now())
-    why = not_none(cov) or (NO_RECORD if kind == "detection" and not store.feeds() else None)
+    why = not_none(cov) or (NO_RECORD if kind == "detection" and not feeds(store) else None)
     return page(ctx, store, "Findings", "/findings", form, el("p", *summary, cls="lede"),
                 table(head, body, "Findings", empty="No finding matches this filter.", why=why),
                 show_coverage=True, cov=cov)
@@ -1030,7 +1022,7 @@ def incidents(ctx, store, q):
                         "Incidents come from records that the watch command reads.", cls="lede"),
                 table(["incident", "status", "worst", el("th", "findings", scope="col", cls="num"), "first seen", "last seen",
                        "shared entities"], rows, "Incidents", empty="No incident.",
-                      why=not_none(cov) if store.feeds() else NO_RECORD),
+                      why=not_none(cov) if feeds(store) else NO_RECORD),
                 show_coverage=True, cov=cov)
 
 
@@ -1095,15 +1087,38 @@ def ask_form(ctx, question="", chosen=""):
     return el("form", *fields, method="post", action="/ask#verdict", cls="ask")
 
 
+def asking(ctx):
+    """Where the question box sends a question, and whether that is off this machine: the words
+    the page shows beside the box and the console prints when it starts, so the reader knows
+    before a question goes (slice 8e's rule for `explain`). What goes is the question and the
+    query language, as for `ask`: never a name or a value from the model."""
+    if ctx.recorded:
+        return "A recorded answer file stands in for the model: a question is sent nowhere.", False
+    if not ctx.provider:
+        return "No model is set for this console, so the question box sends nothing anywhere.", False
+    if ctx.provider != "ollama":
+        return "Each question leaves this machine: it goes to the Claude API, with the query language.", True
+    from ...providers import OllamaProvider
+    from ..cli import _loopback, _proxy, _where
+
+    host = OllamaProvider().host
+    proxy = _proxy(host)
+    to = f"Ollama at {_where(host)}" + (f", through the proxy {_where(proxy)}" if proxy else "")
+    if _loopback(host) and proxy is None:
+        return f"Each question goes to {to}, which is this machine, with the query language.", False
+    return f"Each question leaves this machine: it goes to {to}, with the query language.", True
+
+
 def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chosen=""):
+    words, leaves = asking(ctx)
     if ctx.provider is None and not ctx.recorded:
-        how = el("p", "No model is set for this console. Start it with --provider NAME, or with --answers DIR to replay recorded answers.",
-                 cls="empty")
+        out = [el("p", words, " Start the console with --provider NAME to ask a model, or with --answers DIR to replay "
+                       "recorded answers.", cls="empty")]
     else:
-        served = "a recorded answer file stands in for the model" if ctx.recorded else f"the provider {ctx.provider}"
-        how = el("p", f"A model writes a query from your question and the model's schema; code checks the query and runs it read-only. "
-                      f"The model never sees the data. Here {served}.", cls="lede")
-    out = [how, ask_form(ctx, question, chosen)]
+        out = [el("p", "A model writes a query from your question and the query language; code checks the query and runs it "
+                       "read-only. The model never sees the data.", cls="lede"),
+               el("p", chip("leaves this machine", "part") if leaves else None, " ", words, cls="qualifier", id="asking"),
+               ask_form(ctx, question, chosen)]
     if error:
         out.append(section("No answer", el("p", error)))
     if result:
@@ -1161,6 +1176,8 @@ def ask_post(ctx, store, form):
         return ask_page(ctx, store, {}, error="Write a question first.", chosen=chosen)
     try:
         result = ask(store, question, ctx.make_provider(chosen))
+    except NoModel as exc:
+        return ask_page(ctx, store, {}, error=str(exc))
     except QueryError as exc:
         return ask_page(ctx, store, {}, error=f"query refused: {clean(exc, 500)}", question=question, chosen=chosen)
     except Exception as exc:  # a failed model call, or an answer that cannot be read, is no answer

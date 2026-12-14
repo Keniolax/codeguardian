@@ -122,9 +122,10 @@ def test_the_verbs_that_only_read_are_the_six_that_write_nothing():
     assert set(READ_ONLY) == set(READERS)
     # forward (slice 9c) writes a file of its own and opens the model as the MCP server does; its
     # refusals of a --db path are in tests/test_v2_forward.py. serve (slice 9b) opens it the same
-    # way for each request; its refusals are in tests/test_v2_api.py.
-    assert set(COMMANDS) - set(READ_ONLY) == {"ingest", "watch", "bench", "prune", "forward", "serve"}
-    assert set(COMMANDS) - {"forward", "serve"} == set(VERBS)
+    # way for each request; its refusals are in tests/test_v2_api.py. console (slice 9d) does the
+    # same; its refusals are in tests/test_v2_console.py.
+    assert set(COMMANDS) - set(READ_ONLY) == {"ingest", "watch", "bench", "prune", "forward", "serve", "console"}
+    assert set(COMMANDS) - {"forward", "serve", "console"} == set(VERBS)
 
 
 @pytest.mark.parametrize("verb", READERS)
