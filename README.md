@@ -121,8 +121,8 @@ schedule, how to back up the model, and the known limits.
 ```
 
 The second command removes one control at a time and checks that a test fails. CI runs both on
-every push, on Linux. The tests use the recorded fixtures and fake `aws`, `kubectl`, `gh` and `az`
-programs; no test calls a real account.
+every push, on Linux. The tests use the recorded fixtures and fake `aws`, `kubectl`, `gh`, `az` and
+`gcloud` programs; no test calls a real account.
 
 Measured at commit `89683cc`, from a clean clone (x86_64 Linux, Python 3.13): 1784 tests pass and
 1 is skipped, the one that builds the wheel (107 for version 1, 1677 for version 2).

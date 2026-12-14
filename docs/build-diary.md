@@ -4123,10 +4123,11 @@ HTTP Event Collector. It opens the model read-only, as the MCP server does.
 .venv/bin/python -m codeguardian forward --db siem.db --now 2026-11-14T12:00:00Z --out siem.ndjson
 ```
 
-The first `forward` writes 9 lines: the 5 sources (GitHub and Entra ID `never_run`) and the 4
-findings `ingest` opened. The second writes none. The third writes 1: at 12:00 the Kubernetes
+The first `forward` writes 10 lines: the 6 sources (GitHub, Entra ID and Google Cloud
+`never_run`) and the 4 findings `ingest` opened. The second writes none. The third writes 1: at 12:00 the Kubernetes
 snapshot of 09:55 is past its refresh period of one hour, so `k8s.state` is `stale`. Each
-command exits 0. The file is mode 0600 and holds 5,864 bytes; its longest line is 916 bytes.
+command exits 0. The file is mode 0600 and holds 6,310 bytes; its longest line is 928 bytes.
+(Before slice 10a added the sixth source: 9 lines, 5,864 bytes and 916 bytes.)
 
 Choices that the review should judge:
 
@@ -4858,6 +4859,12 @@ The export ran against a fake `gcloud` only. The "before" figures are from commi
   known.
 - `findings` prints a sixth source line. On a model with no Google Cloud snapshot it reads
   `NEVER RUN`, so `findings --strict` exits 2 there, as it does for any source that never ran.
+- Every older command block of this diary, and the README's first block, exits with the status
+  it had before: 37 blocks, run in order in one shell in a copy of the tree at each commit. They
+  print 24 lines that differ. 23 are that source line. The other is the first `forward` of
+  slice 9c, which writes 10 lines, one for each of 6 sources; it wrote 9. The first block ran
+  without its `bench` and mutation-run lines. The three blocks that call a real export and the
+  block that builds the wheel were left out.
 - Input of another shape: the fixture was sent to the collector 1,875 times, each time with one
   value replaced by a value of another type or removed. The collector refused 1,297 files and
   applied 578. None ended in a traceback, and none left a list of another type in the model.
