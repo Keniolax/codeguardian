@@ -12,7 +12,8 @@ Records arrive out of order, so each input is ordered by the time in its data:
   applied, sent again, is a no-op. Other content at the time of a snapshot already
   taken is refused and marked.
 - A snapshot whose export names another estate (AWS account, cluster, GitHub owner, Entra ID
-  tenant) than the one the model holds for its collector is refused before it is read, and
+  tenant, Google Cloud project) than the one the model holds for its collector is refused
+  before it is read, and
   changes nothing: one model holds one estate.
 - An IAM change record older than the snapshot that last confirmed its role is history;
   one for a role the model does not hold yet waits for a snapshot that brings the role.
@@ -42,6 +43,7 @@ from .collectors import CollectorError, Delta
 from .collectors import ai as ai_collector
 from .collectors import aws as aws_collector
 from .collectors import entra as entra_collector
+from .collectors import gcp as gcp_collector
 from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
@@ -52,6 +54,7 @@ from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, 
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
+SNAPSHOT_ORDER += (gcp_collector.SOURCE,)
 # A collector's own words can quote a name from its file. Where a reason follows them, they are
 # cut first, so that the reason still shows in the one line ingest prints for a run (cut at 1000).
 ERROR_LIMIT = 300
@@ -132,9 +135,10 @@ class Pipeline:
                                         f" the {ESTATE[name]} this database holds, {term(held, ESTATE_LIMIT)}"))
         return unchecked
 
-    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None, identities=None):
-        """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github and entra
-        are paths. identities = source -> the estate its export names, for the ones that name one.
+    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None, identities=None,
+                 gcp=None):
+        """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github, entra and
+        gcp are paths. identities = source -> the estate its export names, for the ones that name one.
 
         A snapshot of another estate than the model holds is refused before its files are read,
         so it changes nothing, whether or not they are whole: it is not journalled, and its
@@ -159,6 +163,8 @@ class Pipeline:
             loaders.append((github_collector.SOURCE, lambda: github_collector.load(github)))
         if entra is not None:
             loaders.append((entra_collector.SOURCE, lambda: entra_collector.load(entra)))
+        if gcp is not None:
+            loaders.append((gcp_collector.SOURCE, lambda: gcp_collector.load(gcp)))
         identities = identities or {}
         estate = [(name, "estate", reason) for name, _ in loaders
                   if (reason := self._other_estate(name, identities.get(name))) is not None]
@@ -295,6 +301,8 @@ class Pipeline:
                 github_collector.apply(self.store, content["data"], at)
             elif name == entra_collector.SOURCE:
                 entra_collector.apply(self.store, content["data"], at)
+            elif name == gcp_collector.SOURCE:
+                gcp_collector.apply(self.store, content["data"], at)
             else:
                 ai_collector.apply(self.store, content["data"], at)
             self.store.record_source(name, True, at)

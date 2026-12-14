@@ -1,8 +1,8 @@
 # CodeGuardian
 
 CodeGuardian finds the weak points and attack paths of an estate. Version 2 keeps one model of an
-AWS account, a Kubernetes cluster, a GitHub owner, a Microsoft Entra ID tenant and the AI agents
-that run there, in one SQLite file. Rules find what is wrong in it, and a model only explains.
+AWS account, a Kubernetes cluster, a GitHub owner, a Microsoft Entra ID tenant, a Google Cloud
+project and the AI agents that run there, in one SQLite file. Rules find what is wrong in it, and a model only explains.
 Version 1, which reviews pull requests, is described after version 2.
 
 This is defensive coursework for a security engineering course. Every example here runs on
@@ -17,12 +17,13 @@ which exports have also run on a real account.
 ### Version 2: one model of the estate
 
 - The exports run in your environment, under a read-only identity that you give them. They run
-  the `aws`, `kubectl`, `gh` or `az` CLI you already have, and only the calls on a fixed list.
+  the `aws`, `kubectl`, `gh`, `az` or `gcloud` CLI you already have, and only the calls on a
+  fixed list.
   The tool holds no credential.
 - `ingest` reads the exports into the model. Each source (AWS, Kubernetes, the AI inventory,
-  GitHub and Entra ID) writes its own part and pins the estate it read, so one database holds
+  GitHub, Entra ID and Google Cloud) writes its own part and pins the estate it read, so one database holds
   one estate.
-- 41 rules in TOML run on the model: 23 posture, 12 path and 6 detection rules. A path rule
+- 47 rules in TOML run on the model: 29 posture, 12 path and 6 detection rules. A path rule
   follows edges across sources: for example, from the internet to an AI agent's pod, to the IAM
   role the pod takes, to a sensitive bucket that the role can read.
 - `findings` prints the findings and the state of each source, as text or as JSON. A source that
@@ -101,8 +102,8 @@ F=fixtures/chain
 
 The first command opens 4 findings and prints their IDs. The second lists them: `POST-IAM-001`
 on the role `deployer`, `POST-K8S-001` on a privileged pod, and `PATH-EXPOSED-001` on two pods
-that a Service exposes to the internet. It ends with `exit 2`. The GitHub and Entra ID sources
-never ran, so the findings do not cover them, and `--strict` says so. The
+that a Service exposes to the internet. It ends with `exit 2`. The GitHub, Entra ID and
+Google Cloud sources never ran, so the findings do not cover them, and `--strict` says so. The
 [build diary](docs/build-diary.md) goes on from here: the events of the recorded attack, the
 incident they form, its plan and its explanation.
 

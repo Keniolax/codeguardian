@@ -32,6 +32,7 @@ REFUSAL_LIMIT = 2000
 READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")
 SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
                   "k8s", "ai", "github", "entra")
+SOURCE_OPTIONS += ("gcp_export", "gcp")
 
 
 def add_subcommands(sub):
@@ -65,6 +66,10 @@ def add_subcommands(sub):
                                    " the time")
     p.add_argument("--entra-export", help="directory written by `python -m codeguardian.export entra`;"
                                           " its manifest gives the time")
+    p.add_argument("--gcp", help="gcp.json written by `python -m codeguardian.export gcp`; --at gives"
+                                 " the time")
+    p.add_argument("--gcp-export", help="directory written by `python -m codeguardian.export gcp`;"
+                                        " its manifest gives the time")
     p.add_argument("--stale-after", action="append", metavar="SOURCE=DURATION", type=_stale_after,
                    help="the refresh period of a source, after which its facts are stale, such as k8s.state=2h;"
                         " a whole number of s, m, h or d, from 1 h to 30 d; the model keeps it for every later"
@@ -75,7 +80,8 @@ def add_subcommands(sub):
                 " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
                 " snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"
-                " cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"
+                " cluster, GitHub owner, Entra ID tenant or Google Cloud project) than the one this database"
+                " holds; 2 comes before 4,"
                 " and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"
                 " nothing")
 
@@ -258,7 +264,8 @@ def run(a):
 
     if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):
         raise SystemExit("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export,"
-                         " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github or --entra")
+                         " --gcp-export, --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github, --entra"
+                         " or --gcp")
     if a.cmd == "ingest":
         from .machine import periods
 
@@ -488,7 +495,10 @@ def _group_name(u):
 def _estate_named(m, kind):
     """The estate an export's manifest names (m is the manifest), or None. An AWS export of an
     account with no role, user, group or policy of its own names none."""
-    named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
+    if kind == "gcp":  # Google Cloud (slice 10a): its manifest names the project
+        named = m.get("project_id")
+    else:
+        named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
     return named if isinstance(named, str) else None
 
 
@@ -520,10 +530,12 @@ def _ingest(a, store, pipe, clock, outcomes=None):
         raise SystemExit("use --github-export or --github, not both")
     if a.entra_export and a.entra:
         raise SystemExit("use --entra-export or --entra, not both")
+    if a.gcp_export and a.gcp:
+        raise SystemExit("use --gcp-export or --gcp, not both")
     jobs, errors, refused = [], [], []
     for kind, directory, source in (("k8s", a.k8s_export, "k8s.state"), ("aws", a.aws_export, "aws.state"),
                                     ("github", a.github_export, "github.state"),
-                                    ("entra", a.entra_export, "entra.state")):
+                                    ("entra", a.entra_export, "entra.state"), ("gcp", a.gcp_export, "gcp.state")):
         if not directory:
             continue
         try:
@@ -555,6 +567,11 @@ def _ingest(a, store, pipe, clock, outcomes=None):
             for repo, parts in sorted((m.get("not_evaluated") or {}).items()):
                 for part, code in sorted(parts.items()):
                     print(f"repository {term(repo)}: {term(part)} not read ({term(code)}); shown as not evaluated")
+        elif kind == "gcp":
+            jobs.append({"gcp": paths["gcp"], "at": m["exported_at"]})
+            print(f"Google Cloud export of project {term(m['project_id'])} taken at {m['exported_at']}")
+            for what, code in sorted((m.get("not_evaluated") or {}).items()):
+                print(f"{term(what)} not read ({term(code)}); shown as not evaluated")
         elif kind == "entra":
             jobs.append({"entra": paths["entra"], "at": m["exported_at"]})
             print(f"Entra ID export of tenant {term(m['tenant_id'])} taken at {m['exported_at']}")
@@ -567,7 +584,8 @@ def _ingest(a, store, pipe, clock, outcomes=None):
                 print(f"bucket {term(bucket)}: tags not read ({term(code)}); shown as not evaluated")
         # The estate the manifest names, which the pipeline checks against the one the model holds.
         jobs[-1]["identities"] = {source: _estate_named(m, kind)}
-    typed = {"aws": aws if all(aws) else None, "k8s": a.k8s, "ai": a.ai, "github": a.github, "entra": a.entra}
+    typed = {"aws": aws if all(aws) else None, "k8s": a.k8s, "ai": a.ai, "github": a.github, "entra": a.entra,
+             "gcp": a.gcp}
     if any(typed.values()):
         jobs.append({**typed, "at": a.at and _ts(a.at)})
     opened = resolved = 0

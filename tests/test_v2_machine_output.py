@@ -24,7 +24,7 @@ from test_v2_export import aws_error, fake_cli, recorded_plan, run_export, taggi
 from test_v2_github import fake_gh, gh_plan  # noqa: F401 (fake_gh is a fixture)
 from test_v2_github import fx as github_fx
 from test_v2_github import run_export as run_github_export
-from v2_helpers import ACCT, ENTRA, FX, GITHUB, NOW, SNAPSHOT_AT
+from v2_helpers import ACCT, ENTRA, FX, GCP_QUIET, GITHUB, NOW, SNAPSHOT_AT
 
 LATER = "2026-11-14T12:00:00Z"
 FAILED_AT = "2026-11-14T10:10:00Z"
@@ -34,6 +34,9 @@ WIDE = ["--aws-iam", str(FX / "aws/iam-wide.json"), "--aws-buckets", str(FX / "a
         "--aws-tags", str(FX / "aws/s3-tags.json")]
 K8S = ["--k8s", str(FX / "k8s/state.json")]
 AI = ["--ai", str(FX / "ai/inventory.json")]
+# Google Cloud (slice 10a): a project read whole on which no rule opens, so a model that holds it
+# has that source current and no finding more.
+GCP = ["--gcp", str(GCP_QUIET)]
 EVENTS = str(FX / "events/chain.ndjson")
 # A value an attacker may choose: it tries to end the document, forge a line of the text, run a
 # script in a page that shows it, colour or clear a terminal, and turn the text around.
@@ -78,13 +81,13 @@ def full(tmp_path):
     """Every source current, an estate held, the chain's records replayed."""
     db = tmp_path / "full.db"
     aws = _export(tmp_path / "aws", "aws", _aws_files(), SNAPSHOT_AT, ACCT)
-    assert _ingest(db, NOW, SNAPSHOT_AT, *aws, *K8S, *AI, "--github", str(GITHUB), "--entra", str(ENTRA)) == 0
+    assert _ingest(db, NOW, SNAPSHOT_AT, *aws, *K8S, *AI, "--github", str(GITHUB), "--entra", str(ENTRA), *GCP) == 0
     _watch(db, NOW)
     return db, NOW
 
 
 def degraded(tmp_path):
-    """AWS and Entra ID never ran, GitHub failed: records are held and IAM changes wait."""
+    """AWS, Entra ID and Google Cloud never ran, GitHub failed: records are held and IAM changes wait."""
     db = tmp_path / "degraded.db"
     assert _ingest(db, NOW, SNAPSHOT_AT, *K8S, *AI) == 0
     (tmp_path / "truncated.json").write_text('{"repositories": [')
@@ -112,7 +115,7 @@ def kept(tmp_path):
     db = tmp_path / "kept.db"
     assert _ingest(db, NOW, SNAPSHOT_AT, "--aws-iam", str(FX / "aws/iam-trust-unread.json"), "--aws-buckets",
                    str(FX / "aws/s3-buckets.json"), "--aws-tags", str(FX / "aws/s3-tags-denied.json"), *K8S, *AI,
-                   "--github", str(GITHUB.parent / "export-workflow-403.json"), "--entra", str(ENTRA)) == 0
+                   "--github", str(GITHUB.parent / "export-workflow-403.json"), "--entra", str(ENTRA), *GCP) == 0
     assert _ingest(db, NOW, "2026-11-14T10:00:00Z", "--entra", str(ENTRA.parent / "export-403.json")) == 0
     _watch(db, NOW)
     return db, NOW
@@ -371,7 +374,7 @@ def test_a_source_that_is_not_current_is_never_current_in_the_json(tmp_path, cap
     name, state = STATES[case]
     db, now = tmp_path / "m.db", NOW
     assert _ingest(db, NOW, SNAPSHOT_AT, *AWS, *K8S, *AI, *([] if case == "never-run" else
-                                                           ["--github", str(GITHUB), "--entra", str(ENTRA)])) == 0
+                                                           ["--github", str(GITHUB), "--entra", str(ENTRA), *GCP])) == 0
     if case == "failed":
         (tmp_path / "truncated.json").write_text('{"items": [')
         assert _ingest(db, NOW, FAILED_AT, "--k8s", str(tmp_path / "truncated.json")) == 2
@@ -408,7 +411,7 @@ def test_the_json_of_a_model_with_every_source_current_says_so_and_exits_0_stric
     db, now = _model(tmp_path, capsys, "full")
     code, doc, _ = _document(db, now, capsys, "--strict")
     assert code == 0 and doc["sources_current"] is True
-    assert [s["state"] for s in doc["sources"]] == ["current"] * 5
+    assert [s["state"] for s in doc["sources"]] == ["current"] * 6
     assert all(s["current"] and s["conflicts"] == [] for s in doc["sources"])
     # Control: an hour later Kubernetes is past its period.
     code, doc, _ = _document(db, "2026-11-14T11:00:00Z", capsys, "--strict")
@@ -648,7 +651,7 @@ def test_stale_after_sets_the_period_findings_reads_on_both_sides_of_it(tmp_path
 
 
 def test_ask_reach_and_strict_read_the_period_the_model_keeps(tmp_path, capsys):
-    every = [*AWS, *K8S, *AI, "--github", str(GITHUB), "--entra", str(ENTRA)]
+    every = [*AWS, *K8S, *AI, "--github", str(GITHUB), "--entra", str(ENTRA), *GCP]
     late = "2026-11-14T12:30:00Z"  # 2 h 35 min after the snapshot
     models = {"short": ["aws.state=2h", "k8s.state=4h"], "long": ["k8s.state=4h"], "default": []}
     for name, given in models.items():
@@ -768,7 +771,7 @@ STALE_AFTER = {
     "31d": ("aws.state=31d", "31d is outside the periods a source may have, from 1 h to 30 d"),
     "721h": ("aws.state=721h", "721h is outside the periods a source may have, from 1 h to 30 d"),
     "cloudtrail": ("aws.cloudtrail=2h", "aws.cloudtrail is not a source; give one of aws.state, k8s.state,"
-                                        " ai.inventory, github.state, entra.state, as SOURCE=DURATION"),
+                                        " ai.inventory, github.state, entra.state, gcp.state, as SOURCE=DURATION"),
     "prefix": ("k8s=2h", "k8s is not a source; give one of"),
     "no-equals": ("k8s.state", " is not a duration; give a whole number and a unit, s, m, h or d, such as 90m, 6h"
                                " or 2d"),

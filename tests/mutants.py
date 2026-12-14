@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open or policy-variable files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable or Google Cloud files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -5754,7 +5754,7 @@ ES_PARTS_BEFORE = ('        estate = store.setting(f"identity:{name}")\n        
                    '        if unread:\n'
                    '            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."\n')
 ES_HELP_4 = '" snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"'
-ES_HELP_ORDER = '" cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"'
+ES_HELP_ORDER = '" holds; 2 comes before 4,"'
 MUTANTS += [
     ("an export whose manifest names another estate, and whose files do not match it, fails the source held",
      MANIFESTS, "        exc.manifest = m\n", "        pass\n", ES(ES_BROKEN, *ES_BROKEN_CASES)),
@@ -7203,9 +7203,9 @@ MUTANTS += [
     ("the guide leaves out a rule", GUIDE, DOC_RT_ROW, "", [DT(DOC_RULES)]),
     ("a rule's severity changes and the guide does not", V2 + "rules/posture.toml", DOC_GH_RULE,
      DOC_GH_RULE.replace('"high"', '"medium"'), [DT(DOC_RULES)]),
-    ("the README counts the path rules wrong", "README.md", "23 posture, 12 path and 6 detection rules",
-     "23 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
-    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 41 rules: 23 posture", "- 40 rules: 23 posture",
+    ("the README counts the path rules wrong", "README.md", "29 posture, 12 path and 6 detection rules",
+     "29 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 47 rules: 29 posture", "- 46 rules: 29 posture",
      [DT(DOC_RULES)]),
     ("the Kubernetes source's period changes and the guide does not", SCHEMA, '    "k8s.state": 3600,\n',
      '    "k8s.state": 7200,\n', [DT(DOC_SOURCES)]),
@@ -7342,11 +7342,11 @@ MUTANTS += [
      I_SP_NOTE.replace('"roles_unread"):', '"privileged_roles"):'), [ET(I_SAME), ET(I_SP, "role-definition-not-listed")]),
     ("the guide leaves out PATH-ENTRA-004", GUIDE, I_ROW, "", [DT(DOC_RULES)]),
     # The review of slice 6i: a count with a digit before it held the right count as a substring.
-    ("the README counts 141 rules", "README.md", "- 41 rules in TOML", "- 141 rules in TOML", [DT(DOC_RULES)]),
-    ("the changelog counts 141 rules", "CHANGELOG.md", "- 41 rules: 23 posture", "- 141 rules: 23 posture",
+    ("the README counts 141 rules", "README.md", "- 47 rules in TOML", "- 147 rules in TOML", [DT(DOC_RULES)]),
+    ("the changelog counts 141 rules", "CHANGELOG.md", "- 47 rules: 29 posture", "- 147 rules: 29 posture",
      [DT(DOC_RULES)]),
-    ("the README counts 123 posture rules", "README.md", "23 posture, 12 path and 6 detection rules",
-     "123 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the README counts 123 posture rules", "README.md", "29 posture, 12 path and 6 detection rules",
+     "129 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
 ]
 
 # Slice 6j: a posture finding whose rule cannot be evaluated, because an attr its "where" tests is
@@ -9203,6 +9203,612 @@ MUTANTS += [
      "        if body.count(\"'\") % 2:\n", "        if \"'\" in body:\n", [PVT(V_READ)]),
 ]
 
+# Slice 10a: Google Cloud as a source. The export's seven gcloud reads, the collector, six posture
+# rules, and gcp.state in every list of sources.
+GC = "tests/test_v2_gcp.py"
+GCC = V2 + "collectors/gcp.py"
+POSTURE_TOML = V2 + "rules/posture.toml"
+GC_FIX = "test_fixture_opens_each_gcp_rule_on_its_case_and_not_on_its_control"
+GC_PRIV = "test_each_role_of_the_privileged_list_counts_and_only_on_the_projects_own_policy"
+GC_CASE = "test_a_service_account_named_in_another_letter_case_is_the_projects_own"
+GC_OUT = "test_a_principal_outside_the_project_with_a_privileged_role_opens_post_gcp_005"
+GC_PUB = "test_a_role_bound_to_everyone_opens_post_gcp_002_or_003_and_names_each"
+GC_KEY = "test_a_user_managed_key_opens_post_gcp_004_and_a_key_of_a_type_not_read_is_never_no_key"
+GC_COND = "test_a_binding_with_a_condition_keeps_its_grant_and_is_named_as_not_evaluated"
+GC_MEMBER = "test_a_member_of_a_form_not_read_is_named_with_its_role_and_opens_post_gcp_006"
+GC_BUCKET = "test_a_bucket_whose_policy_could_not_be_read_opens_post_gcp_006_and_never_reads_as_clean"
+GC_ACCOUNT = "test_keys_or_a_policy_of_a_service_account_that_could_not_be_read_are_not_evaluated"
+GC_CODE = "test_an_error_code_of_another_form_is_quoted_and_cut_and_the_note_keeps_its_words"
+GC_LABEL = "test_a_buckets_sensitivity_comes_from_its_label_and_labels_not_read_leave_it_not_known"
+GC_FLAG = "test_a_disabled_flag_is_read_and_a_value_of_another_form_is_not_known"
+GC_BAD = "test_malformed_snapshot_is_refused_and_the_model_stands"
+GC_SAME = "test_same_snapshot_twice_changes_nothing_an_older_one_is_refused_and_what_is_gone_is_deleted"
+GC_STALE = "test_gcp_facts_go_stale_after_a_day_without_a_snapshot"
+GC_HOSTILE = "test_hostile_text_in_any_field_cannot_change_a_finding_or_forge_a_line"
+GC_LONG = "test_long_text_is_cut_whole_and_every_note_keeps_the_words_after_it"
+GC_PAIRS = "test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs"
+GC_LINE = "test_gcp_source_line_names_what_the_export_does_not_read"
+GC_WORDS = "test_every_gcp_rule_has_plain_words_and_the_console_places_it"
+GC_GUIDE = "test_the_guide_names_each_privileged_role_with_the_reason_the_code_gives"
+GC_INGEST = "test_ingest_reads_a_gcp_export_or_one_file_and_every_reader_of_sources_names_gcp_state"
+GC_ESTATE = "test_a_second_projects_snapshot_is_refused_and_the_model_stands"
+GC_MANIFEST = "test_gcp_manifest_without_a_project_or_a_readable_map_is_refused_and_its_lines_are_escaped"
+GC_ROUND = "test_export_then_ingest_gives_the_fixture_and_keeps_no_key_material"
+GC_TOP = "test_a_failed_top_level_call_stops_the_export_and_writes_nothing"
+GC_ITEM = "test_a_failed_call_about_one_service_account_or_bucket_is_not_evaluated_and_the_export_goes_on"
+GC_NAMES = "test_export_runs_no_command_off_the_list_whatever_an_email_or_a_bucket_name_holds"
+GC_RUN = "test_run_refuses_a_gcloud_call_that_is_not_a_listed_read"
+GC_HELP = "test_export_help_names_the_project_option_and_the_statuses"
+# The cases the slice added to older parametrized tests.
+GC_STRICT = f"{XC}::test_findings_strict_reads_every_collector[gcp.state]"
+GC_ONE = f"{XC}::test_ingest_with_any_one_source_option_is_not_refused_as_having_none"
+GC_UNKNOWN = f"{UNK}::test_every_attr_a_collector_could_not_read_is_listed_not_evaluated"
+GC_KEPT = f"{SO}::test_each_posture_rule_on_an_attr_not_known_keeps_its_open_finding_with_a_note"
+GC_ALLOWED = ("        return any(len(argv) == len(call) and all(part.fullmatch(arg) for part, arg in zip(call, argv))\n")
+GC_PROJECT = '_GCP_PROJECT = r"[a-z][a-z0-9-]{4,28}[a-z0-9]"\n'
+GC_EMAIL = '_GCP_EMAIL = r"[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,200}\\.gserviceaccount\\.com"\n'
+GC_BUCKET_FORM = '_GCP_BUCKET = r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]"\n'
+GC_PART = ("        return _error(code, exc.stderr.strip()[:300])\n    except ExportError as exc:\n"
+           '        return _error("BadOutput", str(exc)[:300])\n\n\ndef export_gcp(')
+GC_CODE_LINE = ('        code = status.group(1) if status else f"HTTP {http.group(1)}" if http else (exc.error_code or'
+                ' "Failed")\n')
+GC_BINDING = ('        need(isinstance(b, dict) and isinstance(b.get("role"), str) and b["role"]\n'
+              '             and isinstance(b.get("members", []), list) and all(isinstance(m, str) for m in'
+              ' b.get("members", [])),\n')
+GC_ENTRY = ('        need(isinstance(account, dict) and isinstance(account.get("email"), str) and account["email"]\n'
+            '             and "keys" in e and "policy" in e, "gcp", "service_accounts: an entry lacks its email, its keys'
+            ' or its policy")\n')
+GC_KEYS_SHAPE = ('        need(_error(e["keys"]) or (isinstance(e["keys"], list) and all(isinstance(k, dict) for k in'
+                 ' e["keys"])), "gcp",\n')
+GC_BUCKET_ENTRY = ('        need(isinstance(bucket, dict) and isinstance(bucket.get("name"), str) and bucket["name"] and'
+                   ' "policy" in e,\n')
+GC_PROJECT_SHAPE = ('    need(isinstance(project, dict) and isinstance(project.get("projectId"), str)\n'
+                    '         and PROJECT.fullmatch(project["projectId"]) is not None, "gcp", "the project needs a'
+                    " projectId of Google's form\")\n")
+GC_IS_ERROR = ('    return isinstance(part, dict) and set(part) == {"Error"} and isinstance(part["Error"], dict) \\\n'
+               '        and isinstance(part["Error"].get("Code"), str)\n\n\ndef _code(part):\n    """The code of an answer'
+               " that could not be read, for a note: as the export writes it, or\n")
+GC_JOIN = '            if kind == "serviceAccount" and rest.lower() in accounts:\n                return accounts[rest.lower()]\n'
+GC_UNREAD_NOTE = ('                    notes[rid].append(f"its policy binds the role {_role(role)} to a member of a form the'
+                  ' collector"\n                                      f" does not read, {_shown(member, MEMBER_LIMIT)}: who'
+                  ' holds the role through it is not"\n')
+GC_KEYS_END = "    return sorted(out) if out or not unread else None\n"
+GC_LABELS = ("    if not (isinstance(labels, dict) and all(isinstance(v, str) for v in labels.values())):\n")
+GC_SENSITIVE = '    return labels.get(SENSITIVITY_LABEL, "").strip().lower() in SENSITIVE_VALUES, labels\n'
+GC_COND_LINE = ('    named = f"titled {_shown(title, 60)}" if isinstance(title, str) else "of a form the collector does not'
+                ' read"\n')
+GC_NOTED = 'NOTED += ("gcp_project", "gcp_service_account", "gcp_bucket")\n'
+GC_CONDITIONED = 'CONDITIONED = ("gcp_project", "gcp_service_account", "gcp_bucket", "gcp_principal")\n'
+GC_UNKNOWN_ATTRS = {a: f'    ("{t}", "{a}"): None,\n' for t, a in (
+    ("gcp_service_account", "disabled"), ("gcp_service_account", "user_managed_keys"), ("gcp_bucket", "sensitive"),
+    ("gcp_bucket", "public_roles"))}
+GC_OPTIONS = 'SOURCE_OPTIONS += ("gcp_export", "gcp")\n'
+GC_OUTSIDE = '{ attr = "kind", op = "in", value = ["serviceAccount", "domain"] }'
+GC_SHAPES = ("the-projects-policy-an-error", "bindings-not-a-list", "a-binding-not-an-object", "a-binding-without-a-role",
+             "a-binding-with-an-empty-role", "a-role-not-text", "members-null", "a-member-not-text")
+
+
+def GCT(name, case=None):
+    return f"{GC}::{name}" + (f"[{case}]" if case else "")
+
+
+def GC_CASES(*cases):
+    return [GCT(GC_BAD, c) for c in cases]
+
+
+MUTANTS += [
+    # The allow-list: a gcloud call is one of seven forms, whole.
+    ("a gcloud call with more arguments than its form is run", EXPORT, GC_ALLOWED,
+     "        return any(all(part.fullmatch(arg) for part, arg in zip(call, argv))\n", [GCT(GC_RUN)]),
+    ("a gcloud argument that only starts as its form does is run", EXPORT, GC_ALLOWED,
+     GC_ALLOWED.replace("part.fullmatch(arg)", "part.match(arg)"), [GCT(GC_RUN)]),
+    ("a gcloud call of any output format is run", EXPORT,
+     '    ("gcloud", "projects", "describe", _GCP_PROJECT, "--format=json"),\n',
+     '    ("gcloud", "projects", "describe", _GCP_PROJECT, "--format=.*"),\n', [GCT(GC_RUN)]),
+    ("a project ID in capitals is sent", EXPORT, GC_PROJECT, '_GCP_PROJECT = r"[a-zA-Z][a-zA-Z0-9-]{4,28}[a-zA-Z0-9]"\n',
+     [GCT(GC_RUN), GCT(GC_TOP)]),
+    ("a project ID of any length is sent", EXPORT, GC_PROJECT, '_GCP_PROJECT = r"[a-z][a-z0-9-]{3,280}[a-z0-9]"\n',
+     [GCT(GC_TOP)]),
+    ("a project ID that starts with a digit or a hyphen is sent", EXPORT, GC_PROJECT,
+     '_GCP_PROJECT = r"[a-z0-9-][a-z0-9-]{4,28}[a-z0-9]"\n', [GCT(GC_RUN), GCT(GC_TOP)]),
+    ("a project ID that ends in a hyphen is sent", EXPORT, GC_PROJECT, '_GCP_PROJECT = r"[a-z][a-z0-9-]{4,28}[a-z0-9-]"\n',
+     [GCT(GC_RUN), GCT(GC_TOP)]),
+    ("an email of any host is sent", EXPORT, GC_EMAIL,
+     '_GCP_EMAIL = r"[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,200}"\n', [GCT(GC_RUN), GCT(GC_NAMES)]),
+    ("an email in capitals is sent", EXPORT, GC_EMAIL,
+     '_GCP_EMAIL = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,200}\\.gserviceaccount\\.com"\n', [GCT(GC_NAMES)]),
+    ("an email that starts with a hyphen is sent", EXPORT, GC_EMAIL,
+     '_GCP_EMAIL = r"[a-z0-9-]{1,63}@[a-z0-9][a-z0-9.-]{0,200}\\.gserviceaccount\\.com"\n', [GCT(GC_RUN)]),
+    ("a bucket name with a wildcard is sent", EXPORT, GC_BUCKET_FORM,
+     '_GCP_BUCKET = r"[a-z0-9][a-z0-9._*?-]{1,220}[a-z0-9*]"\n', [GCT(GC_RUN), GCT(GC_NAMES)]),
+    ("a bucket name with an object after it is sent", EXPORT, GC_BUCKET_FORM,
+     '_GCP_BUCKET = r"[a-z0-9][a-z0-9._/-]{1,220}[a-z0-9.]"\n', [GCT(GC_RUN), GCT(GC_NAMES)]),
+    ("a bucket name in capitals is sent", EXPORT, GC_BUCKET_FORM,
+     '_GCP_BUCKET = r"[a-zA-Z0-9][a-zA-Z0-9._-]{1,220}[a-zA-Z0-9]"\n', [GCT(GC_RUN), GCT(GC_NAMES)]),
+    ("a bucket name of any length is sent", EXPORT, GC_BUCKET_FORM, '_GCP_BUCKET = r"[a-z0-9][a-z0-9._-]{0,2200}[a-z0-9]"\n',
+     [GCT(GC_RUN), GCT(GC_NAMES)]),
+    ("a bucket name that starts or ends with a dot or a hyphen is sent", EXPORT, GC_BUCKET_FORM,
+     '_GCP_BUCKET = r"[a-z0-9._-]{3,222}"\n', [GCT(GC_NAMES)]),
+    # export_gcp: what stops it, and what is one item's error.
+    ("a project ID of another form is sent", EXPORT,
+     '    if not isinstance(project, str) or not GCP_PROJECT.fullmatch(project):\n'
+     '        raise ExportError("the project is not a Google Cloud project ID (6 to 30 lowercase letters, digits and"\n'
+     '                          " hyphens, starting with a letter)")\n', "", [GCT(GC_TOP)]),
+    ("a describe that answers for another project is taken", EXPORT,
+     '    if not isinstance(described, dict) or described.get("projectId") != project:\n'
+     '        raise ExportError("project: the answer is not the project asked for")\n', "", [GCT(GC_TOP)]),
+    ("an answer that is not a policy is taken as one", EXPORT,
+     '    if not isinstance(data, dict) or not isinstance(data.get("bindings", []), list) \\\n'
+     '            or not all(isinstance(b, dict) for b in data.get("bindings", [])):\n'
+     '        raise ExportError(f"{what}: the answer is not a policy with a list of bindings")\n', "",
+     [GCT(GC_TOP), GCT(GC_ITEM)]),
+    ("a policy whose bindings are not objects is taken", EXPORT,
+     '            or not all(isinstance(b, dict) for b in data.get("bindings", [])):\n', "            or False:\n",
+     [GCT(GC_TOP)]),
+    ("a service account list of another shape is taken", EXPORT,
+     '    if not (isinstance(accounts, list)\n            and all(isinstance(a, dict) and isinstance(a.get("email"), str)'
+     ' and a["email"] for a in accounts)):\n        raise ExportError("service account list: the answer is not a list of'
+     ' service accounts with an email")\n', "", [GCT(GC_TOP)]),
+    ("a service account with an empty email is taken", EXPORT,
+     'isinstance(a.get("email"), str) and a["email"] for a in accounts', 'isinstance(a.get("email"), str) for a in accounts',
+     [GCT(GC_TOP)]),
+    ("a bucket list of another shape is taken", EXPORT,
+     '    if not (isinstance(buckets, list)\n            and all(isinstance(b, dict) and isinstance(b.get("name"), str)'
+     ' and b["name"] for b in buckets)):\n        raise ExportError("bucket list: the answer is not a list of buckets with'
+     ' a name")\n', "", [GCT(GC_TOP)]),
+    ("a bucket with an empty name is taken", EXPORT,
+     'isinstance(b.get("name"), str) and b["name"] for b in buckets', 'isinstance(b.get("name"), str) for b in buckets',
+     [GCT(GC_TOP)]),
+    ("a failed call about one item stops the export", EXPORT,
+     '        answer = _gcp_part(calls) if fits else _error("InvalidName", "the name was not passed to the CLI")\n',
+     '        answer = calls() if fits else _error("InvalidName", "the name was not passed to the CLI")\n', [GCT(GC_ITEM)]),
+    ("an answer of another shape about one item stops the export", EXPORT, GC_PART,
+     "        return _error(code, exc.stderr.strip()[:300])\n\n\ndef export_gcp(", [GCT(GC_ITEM)]),
+    ("an email that does not fit the form is passed to the CLI", EXPORT,
+     "        fits = GCP_EMAIL.fullmatch(email) is not None\n", "        fits = True\n", [GCT(GC_NAMES)]),
+    ("a bucket name that does not fit the form is passed to the CLI", EXPORT,
+     '        allow = part(f"policy of bucket {name}", GCP_BUCKET.fullmatch(name) is not None, lambda:',
+     '        allow = part(f"policy of bucket {name}", True, lambda:', [GCT(GC_NAMES)]),
+    ("an item that could not be read is not in the manifest", EXPORT,
+     '            not_evaluated[what] = answer["Error"]["Code"]\n        return answer\n\n    data = {"format": GCP_FORMAT,',
+     '            pass\n        return answer\n\n    data = {"format": GCP_FORMAT,', [GCT(GC_ITEM), GCT(GC_NAMES)]),
+    ("a timeout has the code Failed", EXPORT, GC_CODE_LINE, GC_CODE_LINE.replace('(exc.error_code or "Failed")', '"Failed"'),
+     [GCT(GC_ITEM)]),
+    ("an HTTP status is not read from the error", EXPORT, GC_CODE_LINE,
+     GC_CODE_LINE.replace('f"HTTP {http.group(1)}" if http else ', ""), [GCT(GC_ITEM)]),
+    ("a status of Google's is not read from the error", EXPORT, GC_CODE_LINE,
+     GC_CODE_LINE.replace("status.group(1) if status else ", ""), [GCT(GC_ITEM)]),
+    ("an error's text is kept whole", EXPORT, GC_PART, GC_PART.replace("exc.stderr.strip()[:300]", "exc.stderr.strip()"),
+     [GCT(GC_ITEM)]),
+    # What the export keeps.
+    ("the export keeps a key's private data", EXPORT,
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime")\n',
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "privateKeyData")\n', [GCT(GC_ROUND)]),
+    ("the export keeps every field of a key", EXPORT, "    return [_keep(k, GCP_KEY_KEYS) for k in data]\n",
+     "    return data\n", [GCT(GC_ROUND)]),
+    ("the export keeps a policy's other fields", EXPORT, '    return {"bindings": bindings}\n',
+     '    return {**data, "bindings": bindings}\n', [GCT(GC_ROUND)]),
+    ("the export keeps a binding's other fields", EXPORT, "        kept = _keep(b, GCP_BINDING_KEYS)\n",
+     "        kept = dict(b)\n", [GCT(GC_ROUND)]),
+    ("the export keeps a condition's description", EXPORT,
+     '            kept["condition"] = _keep(kept["condition"], GCP_CONDITION_KEYS)\n', "            pass\n",
+     [GCT(GC_ROUND)]),
+    ("the export keeps every field of a service account", EXPORT,
+     '{"service_account": _keep(a, GCP_ACCOUNT_KEYS), "keys": keys, "policy": allow}',
+     '{"service_account": a, "keys": keys, "policy": allow}', [GCT(GC_ROUND)]),
+    ("the export keeps every field of a bucket", EXPORT, '{"bucket": _keep(b, GCP_BUCKET_KEYS), "policy": allow}',
+     '{"bucket": b, "policy": allow}', [GCT(GC_ROUND)]),
+    ("the export keeps every field of the project", EXPORT, '"project": _keep(described, GCP_PROJECT_KEYS), "policy": policy,',
+     '"project": described, "policy": policy,', [GCT(GC_ROUND)]),
+    # The command line of the export.
+    ("the gcp export's help names no status for parts not read", EXPORT_MAIN,
+     "            p.epilog += NOT_ALL_READ_TEXT\n", "            pass\n", [GCT(GC_HELP)]),
+    ("the gcp export runs with no project", EXPORT_MAIN,
+     '            p.add_argument("--project", required=True, help="the ID of the Google Cloud project to read")\n',
+     '            p.add_argument("--project", help="the ID of the Google Cloud project to read")\n', [GCT(GC_HELP)]),
+    ("an item's name is printed as it is by the gcp export", EXPORT_MAIN,
+     'print(f"{term(what)} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)',
+     'print(f"{what} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)', [GCT(GC_NAMES)]),
+    # The manifest.
+    ("a gcp manifest with no project is read", MANIFESTS,
+     '        if not isinstance(m.get("project_id"), str):\n            raise CollectorError(f"{what}: manifest has no'
+     ' project_id")\n', "", [GCT(GC_MANIFEST)]),
+    ("a gcp manifest whose not_evaluated is a list is read", MANIFESTS,
+     "        if not isinstance(unread, dict) or not all(isinstance(code, str) for code in unread.values()):\n",
+     "        if isinstance(unread, dict) and not all(isinstance(code, str) for code in unread.values()):\n",
+     [GCT(GC_MANIFEST)]),
+    ("a gcp manifest whose not_evaluated holds objects is read", MANIFESTS,
+     "        if not isinstance(unread, dict) or not all(isinstance(code, str) for code in unread.values()):\n",
+     "        if not isinstance(unread, dict):\n", [GCT(GC_MANIFEST)]),
+    # ingest and the lists of sources.
+    ("--gcp alone is no source", CLI, GC_OPTIONS, 'SOURCE_OPTIONS += ("gcp_export",)\n', [f"{GC_ONE}[gcp]", GCT(GC_INGEST)]),
+    ("--gcp-export alone is no source", CLI, GC_OPTIONS, 'SOURCE_OPTIONS += ("gcp",)\n',
+     [f"{GC_ONE}[gcp_export]", GCT(GC_INGEST)]),
+    ("--gcp and --gcp-export go together", CLI,
+     '    if a.gcp_export and a.gcp:\n        raise SystemExit("use --gcp-export or --gcp, not both")\n', "",
+     [GCT(GC_INGEST)]),
+    ("ingest does not read a gcp export", CLI, ', ("gcp", a.gcp_export, "gcp.state")):\n', "):\n",
+     [GCT(GC_INGEST), GCT(GC_ESTATE), GCT(GC_ROUND)]),
+    ("ingest does not read a gcp file", CLI, '             "gcp": a.gcp}\n', '             "gcp": None}\n', [GCT(GC_INGEST)]),
+    ("a gcp manifest names no estate", CLI, '        named = m.get("project_id")\n',
+     '        named = m.get("project")\n', [GCT(GC_INGEST), GCT(GC_ESTATE)]),
+    ("ingest does not say which project an export is of", CLI,
+     '            print(f"Google Cloud export of project {term(m[\'project_id\'])} taken at {m[\'exported_at\']}")\n', "",
+     [GCT(GC_INGEST)]),
+    ("an item of a gcp manifest is printed as it is", CLI,
+     'print(f"{term(what)} not read ({term(code)}); shown as not evaluated")',
+     'print(f"{what} not read ({term(code)}); shown as not evaluated")', [GCT(GC_MANIFEST)]),
+    ("a code of a gcp manifest is printed as it is", CLI,
+     'print(f"{term(what)} not read ({term(code)}); shown as not evaluated")',
+     'print(f"{term(what)} not read ({code}); shown as not evaluated")', [GCT(GC_MANIFEST)]),
+    ("the JSON of ingest does not name a gcp file's source", MACH, 'JOB_SOURCES["gcp"] = "gcp.state"\n', "",
+     [GCT(GC_INGEST)]),
+    ("the JSON of ingest does not name a gcp export whose manifest could not be read", MACH,
+     'EXPORT_SOURCES["gcp_export"] = "gcp.state"\n', "", [GCT(GC_MANIFEST)]),
+    ("gcp.state is not a collector", RENDER, 'COLLECTORS += ("gcp.state",)  # Google Cloud (slice 10a)\n', "",
+     [GC_STRICT, GCT(GC_LINE), GCT(GC_INGEST)]),
+    ("a gcp snapshot is not applied", PL, "SNAPSHOT_ORDER += (gcp_collector.SOURCE,)\n", "", [GCT(GC_FIX)]),
+    ("a gcp file is not loaded", PL,
+     "        if gcp is not None:\n            loaders.append((gcp_collector.SOURCE, lambda: gcp_collector.load(gcp)))\n", "",
+     [GCT(GC_FIX)]),
+    ("a gcp snapshot is applied by another collector", PL,
+     '            elif name == gcp_collector.SOURCE:\n                gcp_collector.apply(self.store, content["data"], at)\n',
+     "", [GCT(GC_FIX)]),
+    # The tables of the schema.
+    ("a principal's edge to a resource is not declared", SCHEMA,
+     'GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket",'
+     ' "gcp_service_account")\n',
+     'GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account",), ("gcp_project", "gcp_bucket", "gcp_service_account")\n',
+     [GCT(GC_PAIRS)]),
+    ("an edge to a service account is not declared", SCHEMA,
+     'GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket",'
+     ' "gcp_service_account")\n',
+     'GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket")\n',
+     [GCT(GC_PAIRS)]),
+    ("has_role rests on another collector", SCHEMA, 'EDGE_SOURCES["has_role"] = ("gcp.state",)\n',
+     'EDGE_SOURCES["has_role"] = ("aws.state",)\n', [GCT(GC_PAIRS)]),
+    ("a gcp principal rests on no collector", SCHEMA,
+     'for t in ("gcp_project", "gcp_service_account", "gcp_bucket", "gcp_principal")})\n',
+     'for t in ("gcp_project", "gcp_service_account", "gcp_bucket")})\nTYPE_SOURCES["gcp_principal"] = ()\n',
+     [GCT(GC_PAIRS)]),
+    ("a disabled flag that was not read is known", SCHEMA, GC_UNKNOWN_ATTRS["disabled"], "",
+     [f"{GC_UNKNOWN}[gcp_service_account.disabled]", GCT(GC_FLAG), GCT(GC_PAIRS)]),
+    ("keys that were not read are known", SCHEMA, GC_UNKNOWN_ATTRS["user_managed_keys"], "",
+     [f"{GC_UNKNOWN}[gcp_service_account.user_managed_keys]", f"{GC_KEPT}[POST-GCP-004]", GCT(GC_KEY), GCT(GC_ACCOUNT)]),
+    ("labels that were not read are known", SCHEMA, GC_UNKNOWN_ATTRS["sensitive"], "",
+     [f"{GC_UNKNOWN}[gcp_bucket.sensitive]", GCT(GC_LABEL)]),
+    ("a bucket policy that was not read is known", SCHEMA, GC_UNKNOWN_ATTRS["public_roles"], "",
+     [f"{GC_UNKNOWN}[gcp_bucket.public_roles]", f"{GC_KEPT}[POST-GCP-003]", GCT(GC_BUCKET)]),
+    ("a service account's finding does not name its roles", SCHEMA,
+     '    ("gcp_service_account", "privileged_project_roles"): "holds on the project the privileged role ",\n', "",
+     [GCT(GC_FIX), GCT(GC_PRIV)]),
+    ("a principal's finding does not name its roles", SCHEMA,
+     '    ("gcp_principal", "privileged_project_roles"): "holds on the project the privileged role ",\n', "",
+     [GCT(GC_OUT)]),
+    ("a key finding does not name its keys", SCHEMA, '    ("gcp_service_account", "user_managed_keys"): "it has a ",\n', "",
+     [GCT(GC_FIX)]),
+    ("a project's finding does not name the roles it grants everyone", SCHEMA,
+     '    ("gcp_project", "public_roles"): "its policy grants ",\n', "", [GCT(GC_FIX), GCT(GC_PUB)]),
+    ("a bucket's finding does not name the roles it grants everyone", SCHEMA,
+     '    ("gcp_bucket", "public_roles"): "its policy grants ",\n', "", [GCT(GC_FIX)]),
+    ("gcp facts never go stale", SCHEMA, 'REFRESH_SECONDS["gcp.state"] = 24 * 3600\n',
+     'REFRESH_SECONDS["gcp.state"] = None\n', [GCT(GC_STALE)]),
+    ("gcp facts go stale after an hour", SCHEMA, 'REFRESH_SECONDS["gcp.state"] = 24 * 3600\n',
+     'REFRESH_SECONDS["gcp.state"] = 3600\n', [GCT(GC_STALE)]),
+    ("a project ID is compared in any letter case", SCHEMA, 'ESTATE_ANY_CASE = ("github.state", "entra.state")',
+     'ESTATE_ANY_CASE = ("github.state", "entra.state", "gcp.state")', [GCT(GC_ESTATE)]),
+    # Findings: what a finding on a Google Cloud entity carries.
+    ("a project's finding does not name what could not be read", POSTURE, GC_NOTED,
+     'NOTED += ("gcp_service_account", "gcp_bucket")\n', [GCT(GC_MEMBER), GCT(GC_BUCKET)]),
+    ("a service account's finding does not name what could not be read", POSTURE, GC_NOTED,
+     'NOTED += ("gcp_project", "gcp_bucket")\n', [GCT(GC_MEMBER), GCT(GC_ACCOUNT)]),
+    ("a bucket's finding does not name what could not be read", POSTURE, GC_NOTED,
+     'NOTED += ("gcp_project", "gcp_service_account")\n', [GCT(GC_MEMBER)]),
+    ("a project's finding does not name a binding with a condition", POSTURE, GC_CONDITIONED,
+     GC_CONDITIONED.replace('"gcp_project", ', ""), [GCT(GC_COND)]),
+    ("a service account's finding does not name a binding with a condition", POSTURE, GC_CONDITIONED,
+     GC_CONDITIONED.replace('"gcp_service_account", ', ""), [GCT(GC_COND)]),
+    ("a bucket's finding does not name a binding with a condition", POSTURE, GC_CONDITIONED,
+     GC_CONDITIONED.replace('"gcp_bucket", ', ""), [GCT(GC_COND)]),
+    ("a principal's finding does not name a binding with a condition", POSTURE, GC_CONDITIONED,
+     GC_CONDITIONED.replace(', "gcp_principal"', ""), [GCT(GC_COND)]),
+    # The rules.
+    ("a domain with a privileged role does not open POST-GCP-005", POSTURE_TOML, GC_OUTSIDE,
+     '{ attr = "kind", op = "in", value = ["serviceAccount"] }', [GCT(GC_OUT)]),
+    ("another project's service account with a privileged role does not open POST-GCP-005", POSTURE_TOML, GC_OUTSIDE,
+     '{ attr = "kind", op = "in", value = ["domain"] }', [GCT(GC_FIX), GCT(GC_OUT)]),
+    ("a user with a privileged role opens POST-GCP-005", POSTURE_TOML, GC_OUTSIDE,
+     '{ attr = "kind", op = "in", value = ["serviceAccount", "domain", "user"] }', [GCT(GC_FIX), GCT(GC_OUT)]),
+    ("an outside principal with no privileged role opens POST-GCP-005", POSTURE_TOML,
+     GC_OUTSIDE + ', { attr = "privileged_project_roles", op = "nonempty" }]', GC_OUTSIDE + "]", [GCT(GC_FIX), GCT(GC_OUT)]),
+    ("POST-GCP-001 is of medium severity", POSTURE_TOML, 'id = "POST-GCP-001"\nversion = 1\nkind = "posture"\nseverity = "high"',
+     'id = "POST-GCP-001"\nversion = 1\nkind = "posture"\nseverity = "medium"', [GCT(GC_FIX)]),
+    ("POST-GCP-004 is of high severity", POSTURE_TOML, 'id = "POST-GCP-004"\nversion = 1\nkind = "posture"\nseverity = "medium"',
+     'id = "POST-GCP-004"\nversion = 1\nkind = "posture"\nseverity = "high"', [GCT(GC_FIX)]),
+    ("POST-GCP-006 is of low severity", POSTURE_TOML, 'id = "POST-GCP-006"\nversion = 1\nkind = "posture"\nseverity = "medium"',
+     'id = "POST-GCP-006"\nversion = 1\nkind = "posture"\nseverity = "low"', [GCT(GC_FIX)]),
+    # The console.
+    ("the console places a gcp finding under no source", COA, 'SOURCE_OF_DOMAIN["gcp"] = "gcp.state"\n', "",
+     [GCT(GC_WORDS)]),
+    ("POST-GCP-006 is not a coverage rule", COA, 'COVERAGE_RULES |= {"POST-GCP-006"}\n', "", [GCT(GC_WORDS)]),
+    ("POST-GCP-003 is a coverage rule", COA, 'COVERAGE_RULES |= {"POST-GCP-006"}\n',
+     'COVERAGE_RULES |= {"POST-GCP-006", "POST-GCP-003"}\n', [GCT(GC_WORDS)]),
+    ("a gcp rule of the shape is not placed", COA,
+     'NOT_COVERAGE_RULES |= {"POST-GCP-001", "POST-GCP-002", "POST-GCP-003", "POST-GCP-004"}\n',
+     'NOT_COVERAGE_RULES |= {"POST-GCP-001", "POST-GCP-002", "POST-GCP-003"}\n', [GCT(GC_WORDS)]),
+    ("a gcp rule has no plain words", COG, '    "POST-GCP-006": (\n', '    "POST-GCP-006-x": (\n', [GCT(GC_WORDS)]),
+    # The guide's table of privileged roles.
+    ("the guide leaves a privileged role out", GUIDE,
+     "| `roles/storage.admin` | full control of buckets and objects, and of each bucket's allow policy |\n", "",
+     [GCT(GC_GUIDE)]),
+]
+
+# The collector: what a file must hold.
+MUTANTS += [
+    ("a file of another format is read", GCC, 'isinstance(data, dict) and data.get("format") == FORMAT, "gcp"',
+     'isinstance(data, dict), "gcp"', GC_CASES("another-format", "no-format")),
+    ("a file that is not an object stops the collector", GCC, 'isinstance(data, dict) and data.get("format") == FORMAT, "gcp"',
+     'data.get("format") == FORMAT, "gcp"', GC_CASES("the-file-a-list")),
+    ("a project that is not an object stops the collector", GCC, GC_PROJECT_SHAPE,
+     GC_PROJECT_SHAPE.replace("isinstance(project, dict) and ", ""), GC_CASES("no-project", "a-project-not-an-object")),
+    ("a project ID that is not text stops the collector", GCC, GC_PROJECT_SHAPE,
+     GC_PROJECT_SHAPE.replace(' and isinstance(project.get("projectId"), str)', ""), GC_CASES("a-project-id-not-text")),
+    ("a project ID of any form is read", GCC, GC_PROJECT_SHAPE,
+     GC_PROJECT_SHAPE.replace('\n         and PROJECT.fullmatch(project["projectId"]) is not None', ""),
+     GC_CASES("a-project-id-not-of-googles-form", "a-project-id-with-more-after-it")),
+    ("a project ID with more after it is read", GCC, GC_PROJECT_SHAPE,
+     GC_PROJECT_SHAPE.replace("PROJECT.fullmatch(", "PROJECT.match("), GC_CASES("a-project-id-with-more-after-it")),
+    ("a file without one of its parts stops the collector", GCC,
+     '    need(not missing, "gcp", f"{\', \'.join(missing)} not collected")\n', "",
+     GC_CASES("no-policy", "no-buckets", "no-service-accounts")),
+    ("the project's policy is not checked", GCC, '    _policy(data["policy"], "the project\'s policy")\n', "",
+     GC_CASES(*GC_SHAPES)),
+    ("a policy with no list of bindings is read", GCC,
+     '    need(isinstance(policy, dict) and isinstance(policy.get("bindings"), list), "gcp",\n'
+     '         f"{what} must be an object with a list of bindings, or an error")\n', "",
+     GC_CASES("the-projects-policy-an-error", "bindings-not-a-list", "a-service-accounts-policy-without-bindings",
+              "a-buckets-policy-an-error-not-an-object", "a-buckets-policy-an-error-without-a-code")),
+    ("a binding that is not an object stops the collector", GCC, GC_BINDING,
+     GC_BINDING.replace("isinstance(b, dict) and ", ""), GC_CASES("a-binding-not-an-object")),
+    ("a binding with no role is read", GCC, GC_BINDING, GC_BINDING.replace(' and isinstance(b.get("role"), str)', ""),
+     GC_CASES("a-binding-without-a-role", "a-role-not-text", "a-service-accounts-policy-with-a-binding-without-a-role")),
+    ("a binding with an empty role is read", GCC, GC_BINDING, GC_BINDING.replace(' and b["role"]\n', "\n"),
+     GC_CASES("a-binding-with-an-empty-role")),
+    ("members that are not a list are read", GCC, GC_BINDING,
+     GC_BINDING.replace(' and isinstance(b.get("members", []), list)', " and True"), GC_CASES("members-null")),
+    ("a member that is not text is read", GCC, GC_BINDING,
+     GC_BINDING.replace(' and all(isinstance(m, str) for m in b.get("members", []))', ""),
+     GC_CASES("a-member-not-text", "a-buckets-policy-with-a-member-not-text")),
+    ("service accounts that are not a list are read as none", GCC,
+     'need(isinstance(data["service_accounts"], list) and isinstance(data["buckets"], list), "gcp",',
+     'need(isinstance(data["buckets"], list), "gcp",', GC_CASES("service-accounts-not-a-list")),
+    ("buckets that are not a list stop the collector", GCC,
+     'need(isinstance(data["service_accounts"], list) and isinstance(data["buckets"], list), "gcp",',
+     'need(isinstance(data["service_accounts"], list), "gcp",', GC_CASES("buckets-not-a-list")),
+    ("a service account entry that is not an object stops the collector", GCC,
+     '        account = e.get("service_account") if isinstance(e, dict) else None\n',
+     '        account = e.get("service_account")\n', GC_CASES("a-service-account-not-an-object")),
+    ("a service account with no email stops the collector", GCC, GC_ENTRY,
+     GC_ENTRY.replace(' and isinstance(account.get("email"), str) and account["email"]', ""),
+     GC_CASES("a-service-account-without-an-email")),
+    ("a service account with an empty email is read", GCC, GC_ENTRY, GC_ENTRY.replace(' and account["email"]\n', "\n"),
+     GC_CASES("a-service-account-with-an-empty-email")),
+    ("a service account without its keys stops the collector", GCC, GC_ENTRY, GC_ENTRY.replace('"keys" in e and ', ""),
+     GC_CASES("a-service-account-without-its-keys")),
+    ("a service account without its policy stops the collector", GCC, GC_ENTRY,
+     GC_ENTRY.replace('and "keys" in e and "policy" in e,', 'and "keys" in e,'),
+     GC_CASES("a-service-account-without-its-policy")),
+    ("one email listed twice is read as one account", GCC,
+     '        need(email.lower() not in emails, "gcp", f"service_accounts: {_shown(email)} is listed twice")\n', "",
+     GC_CASES("one-email-twice-in-two-letter-cases")),
+    ("an email in another letter case is another account", GCC,
+     '        need(email.lower() not in emails, "gcp", f"service_accounts: {_shown(email)} is listed twice")\n'
+     "        emails.add(email.lower())\n",
+     '        need(email not in emails, "gcp", f"service_accounts: {_shown(email)} is listed twice")\n'
+     "        emails.add(email)\n", GC_CASES("one-email-twice-in-two-letter-cases")),
+    ("keys that are not a list are read", GCC, GC_KEYS_SHAPE,
+     GC_KEYS_SHAPE.replace('(isinstance(e["keys"], list) and all(isinstance(k, dict) for k in e["keys"]))',
+                           'all(isinstance(k, dict) for k in e["keys"])'), GC_CASES("keys-not-a-list")),
+    ("a key that is not an object stops the collector", GCC, GC_KEYS_SHAPE,
+     GC_KEYS_SHAPE.replace(' and all(isinstance(k, dict) for k in e["keys"])', ""), GC_CASES("a-key-not-an-object")),
+    ("an Error beside another key is an answer not read", GCC, GC_IS_ERROR,
+     GC_IS_ERROR.replace('isinstance(part, dict) and set(part) == {"Error"} and', 'isinstance(part, dict) and "Error" in part and'),
+     GC_CASES("keys-an-error-with-another-key")),
+    ("an Error that is not an object stops the collector", GCC, GC_IS_ERROR,
+     GC_IS_ERROR.replace(' and isinstance(part["Error"], dict) \\\n        and isinstance(part["Error"].get("Code"), str)',
+                         ""), GC_CASES("a-buckets-policy-an-error-not-an-object")),
+    ("an Error with no code stops the collector", GCC, GC_IS_ERROR,
+     GC_IS_ERROR.replace(' \\\n        and isinstance(part["Error"].get("Code"), str)', ""),
+     GC_CASES("a-buckets-policy-an-error-without-a-code")),
+    ("a service account's policy is not checked", GCC,
+     '            _policy(e["policy"], f"service_accounts: the policy of {_shown(email)}")\n', "            pass\n",
+     GC_CASES("a-service-accounts-policy-without-bindings", "a-service-accounts-policy-with-a-binding-without-a-role")),
+    ("a bucket entry that is not an object stops the collector", GCC,
+     '        bucket = e.get("bucket") if isinstance(e, dict) else None\n', '        bucket = e.get("bucket")\n',
+     GC_CASES("a-bucket-not-an-object")),
+    ("a bucket with no name stops the collector", GCC, GC_BUCKET_ENTRY,
+     GC_BUCKET_ENTRY.replace(' and isinstance(bucket.get("name"), str) and bucket["name"]', ""),
+     GC_CASES("a-bucket-without-a-name")),
+    ("a bucket with an empty name is read", GCC, GC_BUCKET_ENTRY, GC_BUCKET_ENTRY.replace(' and bucket["name"] and', " and"),
+     GC_CASES("a-bucket-with-an-empty-name")),
+    ("a bucket without its policy stops the collector", GCC, GC_BUCKET_ENTRY,
+     GC_BUCKET_ENTRY.replace(' and "policy" in e,', ","), GC_CASES("a-bucket-without-its-policy")),
+    ("one bucket listed twice is read as one", GCC,
+     '        need(bucket["name"] not in names, "gcp", f"buckets: {_shown(bucket[\'name\'])} is listed twice")\n', "",
+     GC_CASES("one-bucket-twice")),
+    ("a bucket's policy is not checked", GCC,
+     '            _policy(e["policy"], f"buckets: the policy of {_shown(bucket[\'name\'])}")\n', "            pass\n",
+     GC_CASES("a-buckets-policy-with-a-member-not-text", "a-buckets-policy-an-error-not-an-object",
+              "a-buckets-policy-an-error-without-a-code")),
+]
+
+# The collector: what it writes.
+MUTANTS += [
+    ("no member is a service account of the project", GCC, GC_JOIN, "", [GCT(GC_FIX), GCT(GC_CASE)]),
+    ("a service account is joined in its own letter case only", GCC, GC_JOIN,
+     '            if kind == "serviceAccount" and rest in accounts:\n                return accounts[rest]\n',
+     [GCT(GC_CASE)]),
+    ("a member of any kind with an account's email is the account", GCC, GC_JOIN,
+     GC_JOIN.replace('kind == "serviceAccount" and ', ""), [GCT(GC_CASE)]),
+    ("a listed email in capitals has an ID in capitals", GCC,
+     '        sid = node(entity_id("gcp_service_account", email.lower()), "gcp_service_account",\n',
+     '        sid = node(entity_id("gcp_service_account", email), "gcp_service_account",\n', [GCT(GC_CASE)]),
+    ("a principal in another letter case is another principal", GCC, '            native = f"{kind}:{rest.lower()}"\n',
+     '            native = f"{kind}:{rest}"\n', [GCT(GC_CASE)]),
+    ("a member with more after its form is read", GCC, "        elif MEMBER.fullmatch(member):\n",
+     "        elif MEMBER.match(member):\n", [GCT(GC_MEMBER)]),
+    ("a member of any kind is read", GCC, 'MEMBER = re.compile(rf"(?:user|group|serviceAccount):{_EMAIL}',
+     'MEMBER = re.compile(rf"(?:[a-zA-Z]+):{_EMAIL}', [GCT(GC_MEMBER)]),
+    ("allUsers is read in any letter case", GCC,
+     "        if member in PUBLIC:\n            kind, native = member, member\n",
+     "        if member.lower() in [p.lower() for p in PUBLIC]:\n            kind, native = member, member\n",
+     [GCT(GC_PUB)]),
+    ("a member of a form not read is dropped", GCC, GC_UNREAD_NOTE + '                                      " evaluated")\n',
+     "                    pass\n", [GCT(GC_MEMBER), GCT(GC_PUB)]),
+    ("a member of a form not read is written as it is", GCC, GC_UNREAD_NOTE,
+     GC_UNREAD_NOTE.replace("{_shown(member, MEMBER_LIMIT)}", "{member}"), [GCT(GC_MEMBER), GCT(GC_HOSTILE), GCT(GC_LONG)]),
+    ("the role of a member not read is written as it is", GCC, GC_UNREAD_NOTE,
+     GC_UNREAD_NOTE.replace("{_role(role)}", "{role}"), [GCT(GC_LONG)]),
+    ("a binding with a condition of null is read as one with none", GCC, '                if "condition" in b:\n',
+     '                if b.get("condition"):\n', [GCT(GC_COND)]),
+    ("a binding with a condition is dropped", GCC,
+     '                grant["roles"].add(role)\n                if "condition" in b:\n',
+     '                if "condition" in b:\n                    continue\n                grant["roles"].add(role)\n'
+     '                if "condition" in b:\n', [GCT(GC_COND)]),
+    ("the edge does not keep a condition's text", GCC,
+     '                    grant["conditions"][json.dumps(kept, sort_keys=True)] = kept\n', "", [GCT(GC_COND), GCT(GC_HOSTILE)]),
+    ("the edge does not name a condition as not evaluated", GCC, '                    grant["not_evaluated"].add(line)\n', "",
+     [GCT(GC_COND)]),
+    ("the member does not name its binding with a condition", GCC, "                    conditions[src].add(line)\n", "",
+     [GCT(GC_COND)]),
+    ("the resource does not name its binding with a condition", GCC, "                    conditions[rid].add(line)\n", "",
+     [GCT(GC_COND)]),
+    ("a condition's title is written as it is", GCC, GC_COND_LINE, GC_COND_LINE.replace("{_shown(title, 60)}", "{title}"),
+     [GCT(GC_COND), GCT(GC_HOSTILE), GCT(GC_LONG)]),
+    ("a title that is not text is shown as one", GCC, GC_COND_LINE,
+     GC_COND_LINE.replace("if isinstance(title, str) else", "if isinstance(cond, dict) and title is not None else"),
+     [GCT(GC_COND)]),
+    ("a condition's expression is kept whole", GCC, "_text(expression) and expression[:TEXT_LIMIT]}",
+     "_text(expression)}", [GCT(GC_HOSTILE)]),
+    ("the member of a binding with a condition is written as it is", GCC,
+     'to {_shown(member, MEMBER_LIMIT)} on {where} has a condition"', 'to {member} on {where} has a condition"',
+     [GCT(GC_COND)]),
+    ("a role bound to everyone is not named", GCC,
+     '                if member in PUBLIC:\n                    public.add(f"the role {_role(role)} to {member}")\n', "",
+     [GCT(GC_FIX), GCT(GC_PUB)]),
+    ("a role bound to anyone is named as bound to everyone", GCC,
+     '                if member in PUBLIC:\n                    public.add(', "                if True:\n                    public.add(",
+     [GCT(GC_FIX), GCT(GC_PUB)]),
+    ("a role bound to everyone is written as it is", GCC, 'public.add(f"the role {_role(role)} to {member}")',
+     'public.add(f"the role {role} to {member}")', [GCT(GC_HOSTILE), GCT(GC_LONG)]),
+    ("a privileged role on a bucket or a service account counts", GCC, "                if rid == pid and role in PRIVILEGED:\n",
+     "                if role in PRIVILEGED:\n", [GCT(GC_PRIV)]),
+    ("every role on the project counts as privileged", GCC, "                if rid == pid and role in PRIVILEGED:\n",
+     "                if rid == pid:\n", [GCT(GC_FIX), GCT(GC_PRIV)]),
+    ("Owner is not privileged", GCC, '    "roles/owner": "legacy basic role', '    "roles/owner-x": "legacy basic role',
+     [GCT(GC_PRIV), GCT(GC_GUIDE)]),
+    ("Admin is not privileged", GCC, '    "roles/admin": "basic role', '    "roles/admin-x": "basic role',
+     [GCT(GC_PRIV), GCT(GC_GUIDE)]),
+    ("Writer is not privileged", GCC, '    "roles/writer": "basic role', '    "roles/writer-x": "basic role', [GCT(GC_PRIV)]),
+    ("Service Account User is not privileged", GCC, '    "roles/iam.serviceAccountUser": "it can',
+     '    "roles/iam.serviceAccountUser-x": "it can', [GCT(GC_PRIV)]),
+    ("a role's reason differs from the guide's", GCC, '"roles/iam.securityAdmin": "it can get and set any allow policy"',
+     '"roles/iam.securityAdmin": "it can get any allow policy"', [GCT(GC_GUIDE)]),
+    # A policy that could not be read.
+    ("a policy that could not be read is not named", GCC,
+     '        notes[rid].append(f"its allow policy: not read ({_code(part)}); the model keeps the grants it last read{more}")\n',
+     "", [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("the grants on a resource whose policy could not be read are deleted", GCC, "            seen_x.add(x[\"id\"])\n"
+     '            if store.entity(x["src"])["type"] == "gcp_principal":\n',
+     '            if store.entity(x["src"])["type"] == "gcp_principal":\n', [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("a principal that holds only a kept grant is deleted", GCC,
+     '            if store.entity(x["src"])["type"] == "gcp_principal":\n                holder(x["src"].split(":", 2)[2])\n',
+     "", [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("a service account that holds a kept grant is read as a principal", GCC,
+     '            if store.entity(x["src"])["type"] == "gcp_principal":\n                holder(',
+     "            if True:\n                holder(", [GCT(GC_BUCKET)]),
+    ("a bucket whose policy could not be read grants nothing to everyone", GCC,
+     '            attrs[bid]["public_roles"] = None\n', '            attrs[bid]["public_roles"] = []\n', [GCT(GC_BUCKET)]),
+    ("an error code is written as it is", GCC, "    return code if CODE.fullmatch(code) else _shown(code, 40)\n",
+     "    return code\n", [GCT(GC_CODE)]),
+    ("an error code of the export's form is quoted", GCC, "    return code if CODE.fullmatch(code) else _shown(code, 40)\n",
+     "    return _shown(code, 40)\n", [GCT(GC_BUCKET), GCT(GC_ACCOUNT), GCT(GC_CODE)]),
+    # Keys.
+    ("keys that could not be read are no keys", GCC, '            attrs[sid]["user_managed_keys"] = None\n',
+     '            attrs[sid]["user_managed_keys"] = []\n', [GCT(GC_ACCOUNT)]),
+    ("keys that could not be read are not named", GCC,
+     '            notes[sid].append(f"its keys: not read ({_code(e[\'keys\'])}), so whether it has a user-managed key is not"\n'
+     '                              " known")\n', "", [GCT(GC_ACCOUNT)]),
+    ("a key of a type not read is no key", GCC, GC_KEYS_END, "    return sorted(out)\n", [GCT(GC_KEY)]),
+    ("a key of a type not read is not named", GCC,
+     '            notes.append(f"its key {key}: the type {_shown(k.get(\'keyType\'), 40)} is not a value the collector reads")\n',
+     "", [GCT(GC_KEY)]),
+    ("a key type that is not read is written as it is", GCC, "the type {_shown(k.get('keyType'), 40)} is not",
+     "the type {k.get('keyType')} is not", [GCT(GC_KEY), GCT(GC_LONG)]),
+    ("a system-managed key counts", GCC, '        elif k["keyType"] == "USER_MANAGED":\n', "        else:\n", [GCT(GC_FIX)]),
+    ("an unspecified key type is read", GCC, 'KEY_TYPES = ("USER_MANAGED", "SYSTEM_MANAGED")\n',
+     'KEY_TYPES = ("USER_MANAGED", "SYSTEM_MANAGED", "KEY_TYPE_UNSPECIFIED")\n', [GCT(GC_KEY)]),
+    ("the keys are named in the order they came", GCC, GC_KEYS_END, "    return out if out or not unread else None\n",
+     [GCT(GC_KEY)]),
+    ("a key is named by its whole name", GCC,
+     '        key = _shown(name.rsplit("/", 1)[-1] if isinstance(name, str) else name, 60)\n',
+     "        key = _shown(name, 60)\n", [GCT(GC_FIX), GCT(GC_KEY)]),
+    ("a key name that is not text stops the collector", GCC,
+     '        key = _shown(name.rsplit("/", 1)[-1] if isinstance(name, str) else name, 60)\n',
+     '        key = _shown(name.rsplit("/", 1)[-1], 60)\n', [GCT(GC_KEY)]),
+    ("a key's time that cannot be read stops the collector", GCC,
+     "    try:\n        return ts(value)\n    except (TypeError, ValueError):\n        return \"a time that could not be read\"\n",
+     "    return ts(value)\n", [GCT(GC_KEY)]),
+    # Labels and the disabled flag.
+    ("labels of another form stop the collector", GCC, GC_LABELS,
+     "    if not all(isinstance(v, str) for v in labels.values()):\n", [GCT(GC_LABEL)]),
+    ("a label value that is not text stops the collector", GCC, GC_LABELS, "    if not isinstance(labels, dict):\n",
+     [GCT(GC_LABEL)]),
+    ("labels not read mean not sensitive", GCC, "        return None, {}\n", "        return False, {}\n", [GCT(GC_LABEL)]),
+    ("labels not read are not named", GCC,
+     '        notes.append("its labels have a form the collector does not read, so whether it holds sensitive data is not"\n'
+     '                     " known")\n', "", [GCT(GC_LABEL)]),
+    ("a label value is compared with its spaces", GCC, GC_SENSITIVE, GC_SENSITIVE.replace(".strip()", ""), [GCT(GC_LABEL)]),
+    ("a label value is compared in its own letter case", GCC, GC_SENSITIVE, GC_SENSITIVE.replace(".lower()", ""),
+     [GCT(GC_LABEL)]),
+    ("another label marks a bucket sensitive", GCC, 'SENSITIVITY_LABEL = "data-classification"\n',
+     'SENSITIVITY_LABEL = "classification"\n', [GCT(GC_LABEL)]),
+    ("a bucket's labels are not kept", GCC, '{"labels": labels[eid]} if eid in labels else {}', "{}", [GCT(GC_LABEL)]),
+    ("an account with no disabled flag is not known", GCC, '    value = account.get("disabled", False)\n',
+     '    value = account.get("disabled")\n', [GCT(GC_FLAG), GCT(GC_FIX)]),
+    ("a disabled flag of 1 is read as true", GCC, "    if isinstance(value, bool):\n        return value\n",
+     "    if value in (True, False):\n        return value\n", [GCT(GC_FLAG)]),
+    ("a disabled flag of another form is not named", GCC,
+     '    notes.append(f"disabled {_shown(value, 20)} is not a value the collector reads")\n', "", [GCT(GC_FLAG)]),
+    ("a name that is not text is kept", GCC, "def _text(value):\n    return value if isinstance(value, str) else None\n",
+     "def _text(value):\n    return value\n", [GCT(GC_FLAG), GCT(GC_COND)]),
+    # What the project names, and the model.
+    ("the project does not name an item that could not be read", GCC,
+     '            notes[pid] += [f"{names[eid]}: {n}" for n in notes[eid]]\n', "            pass\n",
+     [GCT(GC_MEMBER), GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("the project names its own lines twice", GCC,
+     '        if etype != "gcp_project":\n            notes[pid] += [f"{names[eid]}: {n}" for n in notes[eid]]\n',
+     '        if True:\n            notes[pid] += [f"{names[eid]}: {n}" for n in notes[eid]]\n', [GCT(GC_MEMBER)]),
+    ("the project is written before the items it names", GCC, "    for eid in sorted(attrs, key=lambda i: i == pid):\n",
+     "    for eid in attrs:\n", [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("a line that two bindings give is written twice", GCC, '            attrs[eid]["not_evaluated"] = sorted(set(notes[eid]))\n',
+     '            attrs[eid]["not_evaluated"] = sorted(notes[eid])\n', [GCT(GC_MEMBER)]),
+    ("a principal carries a list of what was not read", GCC,
+     '        if etype != "gcp_principal":\n            attrs[eid]["not_evaluated"] = sorted(set(notes[eid]))\n',
+     '        attrs[eid]["not_evaluated"] = sorted(set(notes[eid]))\n', [GCT(GC_FIX), GCT(GC_PAIRS)]),
+    ("an entity's name is always quoted in the project's line", GCC,
+     "def _named(name):\n    return name if PLAIN.fullmatch(name) else _shown(name)\n",
+     "def _named(name):\n    return _shown(name)\n", [GCT(GC_BUCKET), GCT(GC_ACCOUNT), GCT(GC_LONG)]),
+    ("an entity's name is written as it is in the project's line", GCC,
+     "def _named(name):\n    return name if PLAIN.fullmatch(name) else _shown(name)\n",
+     "def _named(name):\n    return name\n", [GCT(GC_LONG)]),
+    ("what is gone from a later snapshot stays", GCC, "    store.sweep(SOURCE, seen_e, seen_x, at)\n", "", [GCT(GC_SAME)]),
+    ("the source line names nothing the collector does not read", GCC,
+     '    store.set_setting(f"unread:{SOURCE}", json.dumps(list(NEVER_READ)))\n', "", [GCT(GC_LINE), GCT(GC_INGEST)]),
+    ("the source line does not say that ACLs are not read", GCC,
+     '    "bucket and object ACLs (only allow policies are read)",\n', "", [GCT(GC_LINE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -9220,7 +9826,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -9232,7 +9838,8 @@ def chain_tests():
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
-                       (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True)):
+                       (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
+                       (GC, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -9258,9 +9865,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -9293,7 +9900,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

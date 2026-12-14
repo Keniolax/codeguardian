@@ -190,7 +190,8 @@ def test_a_stale_failed_or_never_run_source_is_not_current_in_every_document(tmp
             states[name, path] = ({x["name"]: x["state"] for x in doc["sources"]}, doc["sources_current"])
     for path in ("findings", "paths", "sources"):
         assert states["degraded", path] == ({"aws.state": "never_run", "k8s.state": "current", "ai.inventory":
-                                            "current", "github.state": "failed", "entra.state": "never_run"}, False)
+                                            "current", "github.state": "failed", "entra.state": "never_run",
+                                            "gcp.state": "never_run"}, False)
         assert states["stale", path][0]["k8s.state"] == "stale" and states["stale", path][1] is False
         # Control: on the model where every source ran and is current, each says so.
         assert set(states["full", path][0].values()) == {"current"} and states["full", path][1] is True

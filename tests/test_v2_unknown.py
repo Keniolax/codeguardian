@@ -32,6 +32,12 @@ from test_v2_entra import ref as entra_ref
 from test_v2_entra import snap as entra_snap
 from test_v2_entra import sp as entra_sp
 from test_v2_entra import user as entra_user
+from test_v2_gcp import REPORTS as GCP_REPORTS
+from test_v2_gcp import SCRATCH as GCP_SCRATCH
+from test_v2_gcp import account as gcp_account
+from test_v2_gcp import bucket as gcp_bucket
+from test_v2_gcp import built as gcp_built
+from test_v2_gcp import error as gcp_error
 from test_v2_github import DOCS, LATER, ORG, PAY, PROD, WEB, built, entry, error, fx, snap
 from test_v2_netpol import LAYOUT
 from test_v2_users import group, uid, user, with_iam
@@ -548,6 +554,12 @@ def _entra(edit):
     return apply
 
 
+def _gcp(edit):
+    def apply(tmp_path):
+        return gcp_built(tmp_path, edit)[0]
+    return apply
+
+
 def _entra_kept(edit):
     """The Entra fixture, then the same export with the members of tier0-admins a 403: the model
     keeps each membership of tier0-admins it read first (slice 5's rework)."""
@@ -722,6 +734,20 @@ CASES = {
                                                  cond("github_trust_dead", "nonempty")),
     ("entra_application", "github_trust_outside"): (_federated(True), _federated(False), DEPLOY_APP,
                                                     cond("github_trust_outside", "nonempty")),
+    # Google Cloud (slice 10a): a flag or labels of a form the collector does not read, and keys
+    # or a bucket's policy that answered an error.
+    ("gcp_service_account", "disabled"): (
+        _gcp(None), _gcp(lambda d: gcp_account(d, "reports")["service_account"].update(disabled="yes")), GCP_REPORTS,
+        cond("disabled", "eq", False)),
+    ("gcp_service_account", "user_managed_keys"): (
+        _gcp(None), _gcp(lambda d: gcp_account(d, "reports").update(keys=gcp_error())), GCP_REPORTS,
+        cond("user_managed_keys", "empty")),
+    ("gcp_bucket", "sensitive"): (
+        _gcp(None), _gcp(lambda d: gcp_bucket(d, "example-scratch")["bucket"].update(labels="sensitive")), GCP_SCRATCH,
+        cond("sensitive", "eq", False)),
+    ("gcp_bucket", "public_roles"): (
+        _gcp(None), _gcp(lambda d: gcp_bucket(d, "example-scratch").update(policy=gcp_error())), GCP_SCRATCH,
+        cond("public_roles", "empty")),
 }
 
 

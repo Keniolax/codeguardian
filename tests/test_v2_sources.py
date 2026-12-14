@@ -23,7 +23,7 @@ from codeguardian.v2.rules import load_rules
 from codeguardian.v2.schema import EDGE_SOURCES, ENTITY_TYPES, TYPE_SOURCES, FixedClock
 from codeguardian.v2.store import Store
 from test_v2_netpol import LAYOUT
-from v2_helpers import ENTRA, GITHUB
+from v2_helpers import ENTRA, GCP, GITHUB
 from test_v2_users import group, user, with_iam
 from v2_helpers import AGENT, FX, NOW, POD, SA, SNAPSHOT_AT, build, chain, dump
 
@@ -93,8 +93,10 @@ def test_type_sources_name_the_collector_of_every_entity_and_edge_in_the_models(
     Pipeline(github, load_rules(), FixedClock(NOW)).snapshot(github=GITHUB, at=SNAPSHOT_AT)
     entra = Store()
     Pipeline(entra, load_rules(), FixedClock(NOW)).snapshot(entra=ENTRA, at=SNAPSHOT_AT)
+    gcp = Store()
+    Pipeline(gcp, load_rules(), FixedClock(NOW)).snapshot(gcp=GCP, at=SNAPSHOT_AT)
     seen = set()
-    for store in (chain_store, course, github, entra):
+    for store in (chain_store, course, github, entra, gcp):
         for e in store.entities():
             seen.add(e["type"])
             assert e["source"] in TYPE_SOURCES[e["type"]] or (e["source"] == "builtin"

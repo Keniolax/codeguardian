@@ -1,12 +1,12 @@
-"""python -m codeguardian.export {aws,k8s,github,entra,falco} --out DIR"""
+"""python -m codeguardian.export {aws,k8s,github,entra,gcp,falco} --out DIR"""
 
 import argparse
 import sys
 
 from ..v2.render import term
 from ..v2.schema import FixedClock, SystemClock
-from . import (FALCO_NAMESPACE, FALCO_SELECTOR, ExportError, export_aws, export_entra, export_falco, export_github,
-               export_k8s)
+from . import (FALCO_NAMESPACE, FALCO_SELECTOR, ExportError, export_aws, export_entra, export_falco, export_gcp,
+               export_github, export_k8s)
 
 # The status of an export that was written but holds parts it could not read (slice 8h). The
 # statuses 0 to 4 already mean something for some verb of version 2 (ingest: 1 options refused,
@@ -21,18 +21,23 @@ NOT_ALL_READ_TEXT = (f", {NOT_ALL_READ} the export was written but some parts co
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m codeguardian.export",
-                                 description="Take a read-only snapshot with the aws, kubectl, gh or az CLI.")
+                                 description="Take a read-only snapshot with the aws, kubectl, gh, az or gcloud"
+                                             " CLI.")
     sub = ap.add_subparsers(dest="kind", required=True)
-    for kind in ("aws", "k8s", "github", "entra", "falco"):
+    for kind in ("aws", "k8s", "github", "entra", "gcp", "falco"):
         p = sub.add_parser(kind)
         p.add_argument("--out", default=f"exports/{kind}", help=f"output directory (default: exports/{kind})")
         p.add_argument("--now", help="RFC 3339 time to record as the export time; default: the system clock")
         # Only these three record parts they could not read; k8s and falco read all or fail.
         p.epilog = EXIT_STATUS + (NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")
+        if kind == "gcp":  # Google Cloud (slice 10a) records the parts it could not read too
+            p.epilog += NOT_ALL_READ_TEXT
         if kind == "k8s":
             p.add_argument("--cluster-name", help="name for the cluster in entity IDs; default: the context name")
         if kind == "github":
             p.add_argument("--owner", required=True, help="the GitHub user or organisation whose repositories to read")
+        if kind == "gcp":
+            p.add_argument("--project", required=True, help="the ID of the Google Cloud project to read")
         if kind == "falco":
             p.add_argument("--cluster", required=True, help="the cluster's name, as the k8s export names it")
             p.add_argument("--since", required=True, help="RFC 3339 time: read the Falco logs written after it")
@@ -55,6 +60,11 @@ def main(argv=None):
             print(f"exported Entra ID tenant {term(m['tenant_id'])} at {m['exported_at']} to {term(a.out)}")
             for item, code in sorted(m["not_evaluated"].items()):
                 print(f"{term(item)} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)
+        elif a.kind == "gcp":
+            m = export_gcp(a.out, clock, a.project)
+            print(f"exported Google Cloud project {term(m['project_id'])} at {m['exported_at']} to {term(a.out)}")
+            for what, code in sorted(m["not_evaluated"].items()):
+                print(f"{term(what)} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)
         elif a.kind == "github":
             m = export_github(a.out, clock, a.owner)
             print(f"exported GitHub account {term(m['owner'])} (listing: {m['listing']}) at {m['exported_at']}"

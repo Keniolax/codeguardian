@@ -171,9 +171,11 @@ def periods(given):
 
 JOB_SOURCES = {"aws": "aws.state", "k8s": "k8s.state", "ai": "ai.inventory", "github": "github.state",
                "entra": "entra.state"}
+JOB_SOURCES["gcp"] = "gcp.state"
 # The export options of ingest and the source each fills.
 EXPORT_SOURCES = {"aws_export": "aws.state", "k8s_export": "k8s.state", "github_export": "github.state",
                   "entra_export": "entra.state"}
+EXPORT_SOURCES["gcp_export"] = "gcp.state"
 
 
 class Recorder:

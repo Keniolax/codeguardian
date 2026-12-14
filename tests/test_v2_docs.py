@@ -33,13 +33,14 @@ from v2_helpers import fixture
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs" / "operator-guide.md"
 DOCUMENTS = ("README.md", "SECURITY.md", "CHANGELOG.md", "docs/operator-guide.md", "docs/build-diary.md")
-EXPORT_KINDS = ("aws", "k8s", "github", "entra", "falco")
+EXPORT_KINDS = ("aws", "k8s", "github", "entra", "gcp", "falco")
 # What each placeholder of the guide's call tables stands for: values of the form the export
 # checks before it makes the call.
 FILL = {"{bucket}": "example-bucket", "{region}": "eu-west-1", "{context}": "lab", "{namespace}": "falco",
         "{selector}": "app.kubernetes.io/name=falco", "{time}": "2026-12-05T09:00:00.000000Z",
         "{dir}": "/srv/exports", "{owner}": "example-org", "{repo}": "web-frontend", "{branch}": "main",
-        "{n}": "1", "{id}": "00000000-0000-0000-0000-000000000001"}
+        "{n}": "1", "{id}": "00000000-0000-0000-0000-000000000001", "{project}": "example-project-1",
+        "{email}": "reports@example-project-1.iam.gserviceaccount.com"}
 
 
 def section(text, title):
@@ -94,7 +95,8 @@ def test_the_guide_gives_each_command_exactly_the_exit_statuses_its_help_names(c
     # Control: the reading finds each command's statuses, and a table that leaves one out, or
     # gives the export's 5 to another command, differs.
     assert expected["codeguardian ingest"] == {0, 1, 2, 3, 4} and expected["codeguardian-export aws"] == {0, 2, 5}
-    assert expected["codeguardian-export k8s"] == {0, 2} and len(expected) == 18
+    assert expected["codeguardian-export k8s"] == {0, 2} and len(expected) == 19
+    assert expected["codeguardian-export gcp"] == {0, 2, 5}
     short = guide().replace("| `codeguardian ingest` | 4 |", "| `codeguardian ingest` | 3 |")
     assert table_statuses(short) != expected
 
@@ -157,9 +159,12 @@ def calls(text):
     """Each call the guide's tables list, as the argument list the export would pass."""
     out = []
     body = section(text, "## What each export runs")
-    for title in ("### AWS, Kubernetes, Falco and local reads", "### GitHub", "### Microsoft Entra ID"):
+    for title in ("### AWS, Kubernetes, Falco and local reads", "### GitHub", "### Microsoft Entra ID",
+                  "### Google Cloud"):
         for row in rows(section(body, title)):
             call = row[0]
+            if title == "### Google Cloud" and not call.startswith("gcloud "):
+                continue  # the table of privileged roles, which test_v2_gcp.py reads
             for key, value in FILL.items():
                 call = call.replace(key, value)
             out.append(["az", "rest", "--method", "get", "--url", export.GRAPH + call, "--output", "json"]
@@ -179,17 +184,22 @@ def test_the_guide_lists_every_call_each_export_may_make_and_only_those():
     assert all(sum(bool(p.fullmatch(path)) for path in gh) == 1 for p in export.GH_READS)
     assert all(sum(bool(p.fullmatch(url)) for url in az) == 1 for p in export.AZ_READS)
     assert sum(c[:2] == ["kubectl", "logs"] for c in listed) == 1
+    gcloud = [c for c in listed if c[0] == "gcloud"]
+    assert len(gcloud) == len(export.GCLOUD_READS) == 7
+    assert all(sum(len(c) == len(read) and all(p.fullmatch(a) for p, a in zip(read, c)) for c in gcloud) == 1
+               for read in export.GCLOUD_READS)
     # Control: the same check refuses a call that writes, and a call with an option gh reads as
     # a write; a guide that lists one would fail above.
     assert not export.allowed(["gh", "api", "-X", "DELETE", "repos/example-org/web-frontend"])
     assert not export.allowed(["gh", "api", "repos/example-org/web-frontend/collaborators"])
     assert not export.allowed(["aws", "s3api", "put-bucket-tagging", "--bucket", "example-bucket"])
+    assert not export.allowed(["gcloud", "projects", "set-iam-policy", "example-project-1", "policy.json", "--format=json"])
 
 
 def test_the_guide_lists_every_rule_with_its_kind_severity_and_title():
     listed = [tuple(r) for r in rows(section(guide(), "## Rules"))]
     loaded = [(r["id"], r["kind"], r["severity"], r["title"]) for r in load_rules()]
-    assert sorted(listed) == sorted(loaded) and len(listed) == len(set(listed)) == 41
+    assert sorted(listed) == sorted(loaded) and len(listed) == len(set(listed)) == 47
     # Control: one severity changed in the table is a difference.
     wrong = [("POST-K8S-001", "posture", "medium", t) if i == "POST-K8S-001" else (i, k, s, t)
              for i, k, s, t in listed]
@@ -318,6 +328,7 @@ def test_the_readmes_first_commands_print_what_the_readme_says(tmp_path):
     assert f"It ends with `exit {re.search(r'exit ([0-9]+)$', out.rstrip())[1]}`." in told
     assert out.rstrip().endswith("exit 2")
     assert "source github.state: NEVER RUN" in out and "source entra.state: NEVER RUN" in out
+    assert "source gcp.state: NEVER RUN" in out and "GitHub, Entra ID and Google Cloud sources never ran" in told
     # Control: the rules the README names are the ones the model holds open, not any three.
     assert said == {"POST-IAM-001", "POST-K8S-001", "PATH-EXPOSED-001"}
 

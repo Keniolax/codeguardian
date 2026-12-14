@@ -191,8 +191,13 @@ def test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row(tmp_path,
     assert _tables(db) == sorted(layout) and _columns(db, "snapshots") == JOURNAL + ["tool_version"]
     assert _rows(db, layout) == before
     assert _written_by(db) == [TOOL_VERSION_NOT_KNOWN] * 3 and TOOL_VERSION_NOT_KNOWN == "not known"
-    # findings prints what the code of 3170fd5 printed for this model.
-    assert _findings(db, capsys) == OLD_FINDINGS.read_text()
+    # findings prints what the code of 3170fd5 printed for this model, and one line more: the
+    # source that slice 10a added, which that model never ran.
+    recorded = OLD_FINDINGS.read_text()
+    assert recorded.count("\n\nFindings:\n") == 1 and "gcp.state" not in recorded
+    never_ran = "- source gcp.state: NEVER RUN. Nothing from it is in the model; findings do not cover it.\n"
+    shown = recorded.replace("\n\nFindings:\n", "\n" + never_ran + "\nFindings:\n")
+    assert _findings(db, capsys) == shown
     assert hashlib.sha256(OLD.read_bytes()).hexdigest() == digest  # the fixture itself is never written
     # Control: the same commands on a new database give the same rows and the same findings.
     new = _new(tmp_path, capsys)
@@ -204,7 +209,7 @@ def test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row(tmp_path,
     assert timeless["entities"][1:4] == ["type", "domain", "attrs"]
     rows["entities"] = _without_dead(rows["entities"])
     assert rows == _rows(db, timeless)
-    assert _findings(new, capsys) == OLD_FINDINGS.read_text()
+    assert _findings(new, capsys) == shown
 
 
 def test_a_new_journal_row_names_the_tool_version_and_a_migrated_one_says_not_known(tmp_path, capsys):

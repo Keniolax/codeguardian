@@ -333,6 +333,10 @@ RULES = {
                        ["github_trust_outside"]),
     "POST-ENTRA-007": ({"github_trust_dead": ["x"]}, {"github_trust_dead": None}, {"github_trust_dead": []},
                        ["github_trust_dead"]),
+    # Google Cloud (slice 10a): a bucket's policy, or a service account's keys, that could not be read.
+    "POST-GCP-003": ({"public_roles": ["x"]}, {"public_roles": None}, {"public_roles": []}, ["public_roles"]),
+    "POST-GCP-004": ({"user_managed_keys": ["x"]}, {"user_managed_keys": None}, {"user_managed_keys": []},
+                     ["user_managed_keys"]),
 }
 
 

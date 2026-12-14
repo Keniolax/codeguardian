@@ -187,8 +187,8 @@ def test_a_source_that_fails_goes_stale_or_never_ran_gives_its_line(tmp_path, ca
     states = {x["name"]: x for x in _lines(out) if x["type"] == "source"}
     assert {n: (x["state"], x["current"]) for n, x in states.items()} == {
         "aws.state": ("never_run", False), "k8s.state": ("current", True), "ai.inventory": ("current", True),
-        "github.state": ("never_run", False), "entra.state": ("never_run", False)}
-    assert all(x["sources_not_current"] == ["aws.state", "github.state", "entra.state"]
+        "github.state": ("never_run", False), "entra.state": ("never_run", False), "gcp.state": ("never_run", False)}
+    assert all(x["sources_not_current"] == ["aws.state", "github.state", "entra.state", "gcp.state"]
                and x["sources_current"] is False for x in _lines(out) if x["type"] == "finding")
     n = len(_lines(out))
     (tmp_path / "truncated.json").write_text('{"items": [')
@@ -202,7 +202,7 @@ def test_a_source_that_fails_goes_stale_or_never_ran_gives_its_line(tmp_path, ca
     assert [(x["change"], x["fields_changed"], bool(x["marks"]["stale"])) for x in failed[1:]] == [
         ("changed", ["notes"], True)] * 3
     # A failed source is not current, as one that never ran is not.
-    assert all(x["sources_not_current"] == ["aws.state", "k8s.state", "github.state", "entra.state"]
+    assert all(x["sources_not_current"] == ["aws.state", "k8s.state", "github.state", "entra.state", "gcp.state"]
                and x["sources_current"] is False for x in failed[1:])
     n += len(failed)
     # Two days on, the AI inventory is past its period.
@@ -273,9 +273,9 @@ def test_a_crash_between_two_lines_leaves_whole_lines_and_the_next_run_writes_th
     assert _forward(db, clean) == 0
     whole = clean.read_bytes()
     total = whole.count(b"\n")
-    assert total == 8
+    assert total == 9  # six sources and three findings
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ROOT / "src")}
-    for after in (1, 2, 7):
+    for after in (1, 2, 8):
         out = tmp_path / f"crash-{after}.ndjson"
         run = subprocess.run([sys.executable, "-c", CRASH, str(after), "forward", "--db", str(db), "--now", NOW,
                               "--out", str(out)], env=env, capture_output=True, timeout=120)
@@ -304,13 +304,13 @@ def test_a_line_written_in_part_is_taken_back_and_the_next_run_writes_it(tmp_pat
     capsys.readouterr()
     assert _forward(db, out) == 1
     err = capsys.readouterr().err
-    assert "could not take line 3 of 8" in err and "the 2 lines before it are whole" in err
+    assert "could not take line 3 of 9" in err and "the 2 lines before it are whole" in err
     raw = out.read_bytes()
     assert raw.count(b"\n") == 2 and raw.endswith(b"\n")
     monkeypatch.setattr(os, "write", real)
     # Control: the next run writes the rest.
     assert _forward(db, out) == 0
-    assert out.read_bytes().count(b"\n") == 8
+    assert out.read_bytes().count(b"\n") == 9
 
 
 # --- 5. the file: mode 0600, appended, refused when it is not one forward writes ---------------
@@ -390,7 +390,7 @@ def test_the_push_sends_exactly_the_lines_of_the_file(tmp_path, capsys, monkeypa
     assert r["headers"]["Authorization"] == f"Bearer {TOKEN}"
     assert r["headers"]["Content-Type"] == "application/x-ndjson"
     host = c.url.split("/")[2]
-    assert f"notice: forward is about to send 8 lines of findings and source states, {len(c.bodies())} bytes in" \
+    assert f"notice: forward is about to send 9 lines of findings and source states, {len(c.bodies())} bytes in" \
            f" all, off this machine, to the collector {host}\n" in said.err
     assert TOKEN not in said.out + said.err and "channel" not in said.err and TOKEN.encode() not in out.read_bytes()
     # A run with no change sends nothing; a run with changes sends only the new lines.
@@ -433,9 +433,9 @@ def test_a_refused_push_a_timeout_and_a_redirect_exit_3_and_change_nothing_in_th
     capsys.readouterr()
     assert _forward(db, out, NOW, "--push", bad.url, "--push-timeout", "1") == 3
     err = capsys.readouterr().err
-    assert f"push failed: {words}. The file holds every line; the next run sends again the 8 lines" in err
+    assert f"push failed: {words}. The file holds every line; the next run sends again the 9 lines" in err
     assert _settled(db) == model
-    assert out.read_bytes().count(b"\n") == 8 and not Path(forward.pushed_path(str(out))).exists()
+    assert out.read_bytes().count(b"\n") == 9 and not Path(forward.pushed_path(str(out))).exists()
     assert len(bad.requests) == 1 and elsewhere.requests == [] and TOKEN not in err
     # Control: the next run, to a collector that takes them, sends every line of the file.
     good = collector()
@@ -559,7 +559,7 @@ def test_an_empty_push_url_is_refused_and_not_read_as_no_push(tmp_path, capsys, 
     # Control: with no --push at all, the lines are written and nothing is said of a push.
     assert _forward(db, out) == 0
     said = capsys.readouterr()
-    assert out.read_bytes().count(b"\n") == 8 and "push:" not in said.out and said.err == ""
+    assert out.read_bytes().count(b"\n") == 9 and "push:" not in said.out and said.err == ""
 
 
 def test_what_the_model_could_not_evaluate_gives_a_line_when_it_changes(tmp_path, capsys):
@@ -714,7 +714,7 @@ def test_a_push_whose_place_cannot_be_recorded_exits_3_and_the_next_run_sends_ag
     capsys.readouterr()
     assert _forward(db, out, NOW, "--push", c.url) == 3
     err = capsys.readouterr().err
-    assert "push failed: the collector took 8 lines, but where its copy ends could not be recorded" in err
+    assert "push failed: the collector took 9 lines, but where its copy ends could not be recorded" in err
     assert c.bodies() == out.read_bytes() and not Path(forward.pushed_path(str(out))).exists()
     # Control: with the record written, the next run sends the lines again, and then records them.
     monkeypatch.setattr(forward, "write_pushed", real)

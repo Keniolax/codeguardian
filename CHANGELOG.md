@@ -11,13 +11,19 @@ the model records it. It is on `main` since 2026-12-12.
 ### Version 2: one model of the estate
 
 - One SQLite model of entities and edges, each with its source and time. Collectors for AWS IAM
-  and S3, Kubernetes (with NetworkPolicy), a declared AI inventory, GitHub and Microsoft Entra
-  ID. Events from CloudTrail, Kubernetes audit and Falco.
-- Read-only exports for AWS, Kubernetes, GitHub, Entra ID and Falco. Each runs only the calls on
-  its list; the [operator guide](docs/operator-guide.md) names every one.
-- 41 rules: 23 posture, 12 path and 6 detection. Paths cover an AI agent that the internet
+  and S3, Kubernetes (with NetworkPolicy), a declared AI inventory, GitHub, Microsoft Entra ID
+  and Google Cloud. Events from CloudTrail, Kubernetes audit and Falco.
+- Read-only exports for AWS, Kubernetes, GitHub, Entra ID, Google Cloud and Falco. Each runs only
+  the calls on its list; the [operator guide](docs/operator-guide.md) names every one.
+- 47 rules: 29 posture, 12 path and 6 detection. Paths cover an AI agent that the internet
   reaches and that can read sensitive data, a GitHub workflow that can take an AWS role or sign
   in as an Entra ID application, and an Entra ID owner of a privileged application.
+- Google Cloud as a source. `codeguardian-export gcp --project ID` reads one project with seven
+  `gcloud` calls: its allow policy, its service accounts with the name, type and times of each
+  key, and its Cloud Storage buckets with their allow policies. `ingest --gcp-export DIR` reads
+  the export. Six posture rules, `POST-GCP-001` to `POST-GCP-006`, open on a service account
+  with a privileged role, a role granted to everyone, a user-managed key, an outside principal
+  with a privileged role, and a part that could not be read. It has run on recorded data only.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
   `bench`, `prune`, `forward`, `serve` and `console`.
 - A local console: `codeguardian console --db FILE` serves a read-only view of the model as

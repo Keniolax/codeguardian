@@ -18,19 +18,19 @@ from codeguardian.cli import main as cli
 from codeguardian.v2.cli import COMMANDS, READ_ONLY, SOURCE_OPTIONS
 from codeguardian.v2.explain import RecordedProvider
 from codeguardian.v2.store import Store, StoreError
-from v2_helpers import ENTRA, FX, GITHUB, NOW, SNAPSHOT_AT, dump
+from v2_helpers import ENTRA, FX, GCP_QUIET, GITHUB, NOW, SNAPSHOT_AT, dump
 
 FAILED_AT = "2026-11-14T10:10:00Z"
 AWS = ["--aws-iam", str(FX / "aws/iam.json"), "--aws-buckets", str(FX / "aws/s3-buckets.json"),
        "--aws-tags", str(FX / "aws/s3-tags.json")]
 K8S = ["--k8s", str(FX / "k8s/state.json")]
 AI = ["--ai", str(FX / "ai/inventory.json")]
-SAAS = ["--github", str(GITHUB), "--entra", str(ENTRA)]
+SAAS = ["--github", str(GITHUB), "--entra", str(ENTRA), "--gcp", str(GCP_QUIET)]
 EVENTS = str(FX / "events/chain.ndjson")
 MISSING = "--db does not exist, and reading a model creates none: "
 LINK = "--db is a symbolic link, which the store does not follow: "
-NO_SOURCE = ("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export,"
-             " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github or --entra")
+NO_SOURCE = ("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export, --gcp-export,"
+             " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github, --entra or --gcp")
 # verb -> the rest of its command line after --db PATH
 VERBS = {
     "ingest": ["--now", NOW, "--at", SNAPSHOT_AT, *AI],
@@ -305,8 +305,8 @@ def test_findings_strict_exits_2_when_a_source_is_not_current(tmp_path, capsys, 
     assert _findings(db, now) == 0
     plain = capsys.readouterr()
     assert words in plain.out and plain.err == ""
-    # Only the one source is not current (two never ran in the chain's model).
-    assert plain.out.count(": ok, last good run ") == {"never-run": 3, "conflict": 5}.get(case, 4)
+    # Only the one source is not current (three never ran in the chain's model).
+    assert plain.out.count(": ok, last good run ") == {"never-run": 3, "conflict": 6}.get(case, 5)
     # With it the status is 2, and what is printed is the same.
     assert _findings(db, now, "--strict") == 2
     assert capsys.readouterr() == plain
@@ -321,7 +321,7 @@ def test_findings_strict_exits_0_when_every_source_is_current(tmp_path, capsys):
     db = _chain_db(tmp_path, capsys, *SAAS)
     assert _findings(db, NOW) == 0
     plain = capsys.readouterr()
-    assert plain.out.count(": ok, last good run ") == 5 and "refused" not in plain.out
+    assert plain.out.count(": ok, last good run ") == 6 and "refused" not in plain.out
     assert _findings(db, NOW, "--strict") == 0
     assert capsys.readouterr() == plain
     # Open findings do not change the status: it speaks of the sources only.
@@ -332,7 +332,7 @@ def test_findings_strict_exits_0_when_every_source_is_current(tmp_path, capsys):
 
 # The review of 2026-12-11: each collector, alone not current, makes --strict exit 2.
 EACH = {"aws.state": AWS, "k8s.state": K8S, "ai.inventory": AI, "github.state": ["--github", str(GITHUB)],
-        "entra.state": ["--entra", str(ENTRA)]}
+        "entra.state": ["--entra", str(ENTRA)], "gcp.state": ["--gcp", str(GCP_QUIET)]}
 
 
 @pytest.mark.parametrize("name", sorted(EACH))
@@ -342,12 +342,12 @@ def test_findings_strict_reads_every_collector(tmp_path, capsys, name):
     capsys.readouterr()
     assert _findings(db, NOW, "--strict") == 2
     out = capsys.readouterr().out
-    assert f"source {name}: NEVER RUN." in out and out.count(": ok, last good run ") == 4
+    assert f"source {name}: NEVER RUN." in out and out.count(": ok, last good run ") == 5
     # Control: once that one has run too, every source is current, and the status is 0.
     assert _ingest(db, *EACH[name]) == 0
     capsys.readouterr()
     assert _findings(db, NOW, "--strict") == 0
-    assert capsys.readouterr().out.count(": ok, last good run ") == 5
+    assert capsys.readouterr().out.count(": ok, last good run ") == 6
 
 
 # --- 4. explain: a failed model call ---------------------------------------------------------
@@ -434,7 +434,7 @@ def test_ingest_with_only_empty_source_options_is_refused_as_having_none(tmp_pat
 # option -> its value, and how ingest ends when it is the only source given
 ONE_SOURCE = {
     "aws_export": (str(FX), 2), "k8s_export": (str(FX), 2), "github_export": (str(FX), 2),
-    "entra_export": (str(FX), 2),
+    "entra_export": (str(FX), 2), "gcp_export": (str(FX), 2), "gcp": (str(GCP_QUIET), 0),
     "aws_iam": (AWS[1], "--aws-iam, --aws-buckets and --aws-tags go together"),
     "aws_buckets": (AWS[3], "--aws-iam, --aws-buckets and --aws-tags go together"),
     "aws_tags": (AWS[5], "--aws-iam, --aws-buckets and --aws-tags go together"),

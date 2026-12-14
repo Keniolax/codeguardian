@@ -1,13 +1,15 @@
-"""Read-only snapshot export: runs the `aws`, `kubectl`, `gh` and `az` CLIs the person already
-has and writes exactly the files the collectors read, plus a manifest.
+"""Read-only snapshot export: runs the `aws`, `kubectl`, `gh`, `az` and `gcloud` CLIs the person
+already has and writes exactly the files the collectors read, plus a manifest.
 
 Every command goes through run(), which refuses anything not on the READ_ONLY list and
 passes an argument list, never a shell string. A `gh` call must be `gh api PATH` and
 nothing more, with PATH on the GH_READS list: no option, so no -X, -f, -F, --input or
 --method, and `gh api` sends a GET. An `az` call must be `az rest --method get --url URL
 --output json` and nothing more, with URL matched whole against the AZ_READS list: Microsoft
-Graph v1.0 only, no --body and no --headers. Nothing here writes to AWS, Kubernetes, GitHub or
-Microsoft Entra ID.
+Graph v1.0 only, no --body and no --headers. A `gcloud` call must be one of the seven of
+GCLOUD_READS, matched whole, argument by argument: a describe, a list or a get-iam-policy, with
+--format=json and no other option. Nothing here writes to AWS, Kubernetes, GitHub, Microsoft
+Entra ID or Google Cloud.
 
 Missing knowledge must not read as safe:
 - A bucket with no tags (NoSuchTagSet) is recorded as {"TagSet": []}.
@@ -26,6 +28,11 @@ Missing knowledge must not read as safe:
   follow, stops the export. A failure of one object's members or owners, or of one policy
   answer, is recorded as {"Error": {...}} for that item. A next page is followed only when its
   link is the same call with a $skiptoken or a $skip added.
+- Google Cloud: a failure of the project's describe, of its policy, of the service account
+  list or of the bucket list stops the export. A failure of one call about one service account
+  (its keys, its policy) or one bucket (its policy) is recorded as {"Error": {...}} for that
+  item, and so is an email or a bucket name that does not fit Google's form for it: it is not
+  sent. A key is metadata only; no key material is asked for or kept.
 - Falco: one `kubectl logs` call, whole, with the namespace, label selector and start time
   checked against fixed patterns. A failure stops the export and it writes nothing. A log
   line that is not an alert is not passed on, and the manifest counts it.
@@ -133,6 +140,9 @@ def _logs_allowed(argv):
 
 
 def allowed(argv):
+    if tuple(argv[:1]) == ("gcloud",):
+        return any(len(argv) == len(call) and all(part.fullmatch(arg) for part, arg in zip(call, argv))
+                   for call in GCLOUD_READS)
     if tuple(argv[:2]) == ("gh", "api"):
         return len(argv) == 3 and any(p.fullmatch(argv[2]) for p in GH_READS)
     if tuple(argv[:2]) == ("az", "rest"):
@@ -676,6 +686,140 @@ def export_entra(out, clock):
                 "not_evaluated": not_evaluated}
     _write(out, {FILES["entra"]["entra"]: _dump(data)}, MANIFEST["entra"], manifest)
     return manifest
+
+
+# --- Google Cloud (slice 10a) ------------------------------------------------------------------
+
+# The forms of the three values a call may hold, from Google's reference (read 2026-12-14). A
+# project ID: 6 to 30 lowercase letters, digits and hyphens, starting with a letter and not
+# ending in a hyphen. A service account's email: a name of lowercase letters, digits and
+# hyphens, then a host under gserviceaccount.com (NAME@PROJECT.iam.gserviceaccount.com,
+# PROJECT@appspot.gserviceaccount.com, NUMBER-compute@developer.gserviceaccount.com). A bucket
+# name: 3 to 222 lowercase letters, digits, hyphens, underscores and dots, starting and ending
+# with a letter or a digit. None can start with "-", so none reads as an option, and a bucket
+# name holds no "*", "?", "[" or "/", so its URL names one bucket and no object.
+_GCP_PROJECT = r"[a-z][a-z0-9-]{4,28}[a-z0-9]"
+_GCP_EMAIL = r"[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,200}\.gserviceaccount\.com"
+_GCP_BUCKET = r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]"
+GCP_PROJECT, GCP_EMAIL, GCP_BUCKET = (re.compile(p) for p in (_GCP_PROJECT, _GCP_EMAIL, _GCP_BUCKET))
+# Every gcloud call the export may make, whole: each argument is these words or a value of its
+# form, and the count of arguments is the call's. --format=json is the one option beside
+# --project and --iam-account, each written with "=", so a value is never an argument of its own.
+GCLOUD_READS = tuple(tuple(re.compile(part) for part in call) for call in (
+    ("gcloud", "projects", "describe", _GCP_PROJECT, "--format=json"),
+    ("gcloud", "projects", "get-iam-policy", _GCP_PROJECT, "--format=json"),
+    ("gcloud", "iam", "service-accounts", "list", f"--project={_GCP_PROJECT}", "--format=json"),
+    ("gcloud", "iam", "service-accounts", "keys", "list", f"--iam-account={_GCP_EMAIL}", f"--project={_GCP_PROJECT}",
+     "--format=json"),
+    ("gcloud", "iam", "service-accounts", "get-iam-policy", _GCP_EMAIL, f"--project={_GCP_PROJECT}", "--format=json"),
+    ("gcloud", "storage", "buckets", "list", f"--project={_GCP_PROJECT}", "--format=json"),
+    ("gcloud", "storage", "buckets", "get-iam-policy", f"gs://{_GCP_BUCKET}", "--format=json"),
+))
+GCP_FORMAT = "codeguardian.gcp-export/v1"
+GCP_TIMEOUT = 60
+# The status a failed call names, for the code of an item's Error: a status of Google's APIs, or
+# the HTTP status `gcloud storage` prints. The real error text has not been read from a real
+# project; any other failure has the code Failed, and a timeout Timeout.
+GCP_STATUS = re.compile(r"\b(PERMISSION_DENIED|NOT_FOUND|UNAUTHENTICATED|INVALID_ARGUMENT|FAILED_PRECONDITION"
+                        r"|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL)\b")
+GCP_HTTP = re.compile(r"\bHTTPError ([0-9]{3})\b")
+# What the export keeps of each answer. A key keeps its name, its type and its two times: no
+# private or public key data, which a list does not return and the export would drop if it did.
+GCP_PROJECT_KEYS = ("projectId", "projectNumber", "name")
+GCP_ACCOUNT_KEYS = ("email", "uniqueId", "displayName", "disabled")
+GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime")
+GCP_BUCKET_KEYS = ("name", "labels")
+GCP_BINDING_KEYS = ("role", "members", "condition")
+GCP_CONDITION_KEYS = ("title", "expression")
+
+
+def _gcloud(args, what):
+    return run_json(["gcloud", *args, "--format=json"], what, GCP_TIMEOUT)
+
+
+def _gcp_policy(data, what):
+    """An allow policy cut to its bindings: each one's role, members and condition, and of the
+    condition its title and expression. A policy with no binding has no bindings key."""
+    if not isinstance(data, dict) or not isinstance(data.get("bindings", []), list) \
+            or not all(isinstance(b, dict) for b in data.get("bindings", [])):
+        raise ExportError(f"{what}: the answer is not a policy with a list of bindings")
+    bindings = []
+    for b in data.get("bindings", []):
+        kept = _keep(b, GCP_BINDING_KEYS)
+        if isinstance(kept.get("condition"), dict):
+            kept["condition"] = _keep(kept["condition"], GCP_CONDITION_KEYS)
+        bindings.append(kept)
+    return {"bindings": bindings}
+
+
+def _gcp_keys(data, what):
+    if not (isinstance(data, list) and all(isinstance(k, dict) for k in data)):
+        raise ExportError(f"{what}: the answer is not a list of keys")
+    return [_keep(k, GCP_KEY_KEYS) for k in data]
+
+
+def _gcp_part(fn):
+    """One call about one service account or one bucket. Any failure is that item's Error."""
+    try:
+        return fn()
+    except CommandFailed as exc:
+        status, http = GCP_STATUS.search(exc.stderr), GCP_HTTP.search(exc.stderr)
+        code = status.group(1) if status else f"HTTP {http.group(1)}" if http else (exc.error_code or "Failed")
+        return _error(code, exc.stderr.strip()[:300])
+    except ExportError as exc:
+        return _error("BadOutput", str(exc)[:300])
+
+
+def export_gcp(out, clock, project):
+    if not isinstance(project, str) or not GCP_PROJECT.fullmatch(project):
+        raise ExportError("the project is not a Google Cloud project ID (6 to 30 lowercase letters, digits and"
+                          " hyphens, starting with a letter)")
+    out = prepare_output(out)
+    described = _gcloud(["projects", "describe", project], "project")
+    if not isinstance(described, dict) or described.get("projectId") != project:
+        raise ExportError("project: the answer is not the project asked for")
+    policy = _gcp_policy(_gcloud(["projects", "get-iam-policy", project], "project policy"), "project policy")
+    accounts = _gcloud(["iam", "service-accounts", "list", f"--project={project}"], "service account list")
+    if not (isinstance(accounts, list)
+            and all(isinstance(a, dict) and isinstance(a.get("email"), str) and a["email"] for a in accounts)):
+        raise ExportError("service account list: the answer is not a list of service accounts with an email")
+    buckets = _gcloud(["storage", "buckets", "list", f"--project={project}"], "bucket list")
+    if not (isinstance(buckets, list)
+            and all(isinstance(b, dict) and isinstance(b.get("name"), str) and b["name"] for b in buckets)):
+        raise ExportError("bucket list: the answer is not a list of buckets with a name")
+    not_evaluated = {}
+
+    def part(what, fits, calls):
+        """One item's answer: an Error when its name does not fit the form, so it is not sent,
+        or when the call fails."""
+        answer = _gcp_part(calls) if fits else _error("InvalidName", "the name was not passed to the CLI")
+        if isinstance(answer, dict) and set(answer) == {"Error"}:
+            not_evaluated[what] = answer["Error"]["Code"]
+        return answer
+
+    data = {"format": GCP_FORMAT, "project": _keep(described, GCP_PROJECT_KEYS), "policy": policy,
+            "service_accounts": [], "buckets": []}
+    for a in accounts:
+        email = a["email"]
+        fits = GCP_EMAIL.fullmatch(email) is not None
+        keys = part(f"keys of service account {email}", fits, lambda: _gcp_keys(_gcloud(
+            ["iam", "service-accounts", "keys", "list", f"--iam-account={email}", f"--project={project}"],
+            f"keys of {email}"), f"keys of {email}"))
+        allow = part(f"policy of service account {email}", fits, lambda: _gcp_policy(_gcloud(
+            ["iam", "service-accounts", "get-iam-policy", email, f"--project={project}"],
+            f"policy of {email}"), f"policy of {email}"))
+        data["service_accounts"].append({"service_account": _keep(a, GCP_ACCOUNT_KEYS), "keys": keys, "policy": allow})
+    for b in buckets:
+        name = b["name"]
+        allow = part(f"policy of bucket {name}", GCP_BUCKET.fullmatch(name) is not None, lambda: _gcp_policy(_gcloud(
+            ["storage", "buckets", "get-iam-policy", f"gs://{name}"], f"policy of {name}"), f"policy of {name}"))
+        data["buckets"].append({"bucket": _keep(b, GCP_BUCKET_KEYS), "policy": allow})
+    manifest = {"format": FORMAT, "kind": "gcp", "exported_at": clock.now(), "project_id": project,
+                "not_evaluated": not_evaluated}
+    _write(out, {FILES["gcp"]["gcp"]: _dump(data)}, MANIFEST["gcp"], manifest)
+    return manifest
+
+
 # --- Falco -----------------------------------------------------------------------------------
 
 FALCO_FILE, FALCO_MANIFEST = "falco.ndjson", "falco-manifest.json"

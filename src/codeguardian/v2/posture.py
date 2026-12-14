@@ -10,6 +10,11 @@ PRINCIPALS = ("iam_role", "iam_user")
 # Types whose finding names what the collector could not read about the entity.
 NOTED = PRINCIPALS + ("repository",)
 NOTED += ("entra_tenant", "entra_user", "entra_group", "entra_application", "service_principal")
+NOTED += ("gcp_project", "gcp_service_account", "gcp_bucket")
+# Google Cloud (slice 10a): a finding on one of these names each role binding with a condition
+# that the entity is the resource or the member of. The condition is not evaluated, and the grant
+# is kept.
+CONDITIONED = ("gcp_project", "gcp_service_account", "gcp_bucket", "gcp_principal")
 
 
 def evaluate(store, rule, ent, now):
@@ -21,6 +26,7 @@ def evaluate(store, rule, ent, now):
     notes = [f"stale: {ent['id']} not confirmed recently"] if store.is_stale(ent, now) else []
     # A role's or user's finding says what the resolver could not read, not only that it could not.
     notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []
+    notes += ent["attrs"].get("conditions", []) if ent["type"] in CONDITIONED else []
     unknown = ent["attrs"].get("unknown_policy_documents") if ent["type"] in PRINCIPALS else None
     if unknown:
         notes.append("policy documents not in the model: " + ", ".join(unknown))

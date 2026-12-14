@@ -514,6 +514,53 @@ ESTATE_ANY_CASE = ("github.state", "entra.state")
 # How much of an estate's name a line shows, so that the words after it are never cut off.
 ESTATE_LIMIT = 100
 
+# Google Cloud (slice 10a): one project, its service accounts and its Cloud Storage buckets, from
+# the gcloud export. A member of a role binding that is not a service account of the project is
+# a gcp_principal; kind is the form of the member (user, group, domain, serviceAccount for
+# another project's, allUsers, allAuthenticatedUsers, or Cloud Storage's projectOwner,
+# projectEditor and projectViewer). privileged_project_roles names the roles of the privileged list
+# (collectors/gcp.py) that the project's own policy binds to the principal. public_roles names
+# each role a policy binds to allUsers or allAuthenticatedUsers; a bucket's is None when its
+# policy could not be read. user_managed_keys names each user-managed key of a service account,
+# None when its keys could not be read. conditions names each binding with a condition that the
+# entity is the resource or the member of: the condition is not evaluated and the grant is kept.
+# not_evaluated says what the collector could not read about the entity; the project's names
+# every such item.
+ENTITY_TYPES.update({
+    "gcp_project": ("gcp", "cloud", ("name", "project_id", "project_number", "public_roles", "conditions",
+                                     "not_evaluated")),
+    "gcp_service_account": ("gcp", "identity", ("name", "email", "unique_id", "disabled", "privileged_project_roles",
+                                                "user_managed_keys", "conditions", "not_evaluated")),
+    "gcp_bucket": ("gcp", "cloud", ("name", "sensitive", "public_roles", "conditions", "not_evaluated")),
+    "gcp_principal": ("gcp", "identity", ("name", "kind", "privileged_project_roles", "conditions")),
+})
+GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket", "gcp_service_account")
+EDGE_TYPES += ("has_role",)
+EDGE_MEANINGS["has_role"] = (
+    "a service account of the project, or another principal, holds one or more roles on a Google Cloud project,"
+    " on a Cloud Storage bucket or on a service account, as that resource's own allow policy binds them; roles"
+    " lists them. A binding's condition is not evaluated: the grant is kept, and not_evaluated names the"
+    " condition. Roles granted on a folder or the organisation, or held through a group, are not read",
+    tuple((holder, resource) for holder in GCP_HOLDERS for resource in GCP_RESOURCES))
+EDGE_SOURCES["has_role"] = ("gcp.state",)
+TYPE_SOURCES.update({t: ("gcp.state",) for t in ("gcp_project", "gcp_service_account", "gcp_bucket", "gcp_principal")})
+# A value the export could not read, or one of a form the collector does not read.
+UNKNOWN_ATTRS.update({
+    ("gcp_service_account", "disabled"): None,
+    ("gcp_service_account", "user_managed_keys"): None,
+    ("gcp_bucket", "sensitive"): None,
+    ("gcp_bucket", "public_roles"): None,
+})
+NOTE_ATTRS.update({
+    ("gcp_service_account", "privileged_project_roles"): "holds on the project the privileged role ",
+    ("gcp_principal", "privileged_project_roles"): "holds on the project the privileged role ",
+    ("gcp_service_account", "user_managed_keys"): "it has a ",
+    ("gcp_project", "public_roles"): "its policy grants ",
+    ("gcp_bucket", "public_roles"): "its policy grants ",
+})
+REFRESH_SECONDS["gcp.state"] = 24 * 3600
+ESTATE["gcp.state"] = "Google Cloud project"
+
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 OUTCOMES = ("success", "failure", "unknown")
 

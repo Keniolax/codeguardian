@@ -14,6 +14,10 @@ FX = Path(__file__).resolve().parents[1] / "fixtures" / "chain"
 GITHUB = FX.parent / "github" / "export.json"
 OIDC = FX.parent / "oidc" / "iam.json"
 ENTRA = FX.parent / "entra" / "export.json"
+GCP = FX.parent / "gcp" / "export.json"
+# A Google Cloud project read whole on which no rule opens, for a model that needs the source
+# current and nothing more from it.
+GCP_QUIET = FX.parent / "gcp" / "export-quiet.json"
 SNAPSHOT_AT = "2026-11-14T09:55:00Z"
 NOW = "2026-11-14T10:30:00Z"
 ACCT = "111122223333"

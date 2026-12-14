@@ -1,0 +1,188 @@
+{
+  "format": "codeguardian.gcp-export/v1",
+  "project": {
+    "projectId": "example-project-1",
+    "projectNumber": "111122223333",
+    "name": "Example project"
+  },
+  "policy": {
+    "bindings": [
+      {
+        "role": "roles/owner",
+        "members": [
+          "user:alice@example.com"
+        ]
+      },
+      {
+        "role": "roles/editor",
+        "members": [
+          "serviceAccount:deploy-bot@example-project-1.iam.gserviceaccount.com"
+        ]
+      },
+      {
+        "role": "roles/storage.objectViewer",
+        "members": [
+          "serviceAccount:reports@example-project-1.iam.gserviceaccount.com"
+        ]
+      },
+      {
+        "role": "roles/browser",
+        "members": [
+          "allAuthenticatedUsers"
+        ]
+      },
+      {
+        "role": "roles/iam.serviceAccountTokenCreator",
+        "members": [
+          "serviceAccount:ci@other-project-2.iam.gserviceaccount.com"
+        ]
+      },
+      {
+        "role": "roles/viewer",
+        "members": [
+          "domain:example.org",
+          "group:auditors@example.com"
+        ]
+      }
+    ]
+  },
+  "service_accounts": [
+    {
+      "service_account": {
+        "email": "deploy-bot@example-project-1.iam.gserviceaccount.com",
+        "uniqueId": "100000000000000000001",
+        "displayName": "Deploy bot"
+      },
+      "keys": [
+        {
+          "name": "projects/example-project-1/serviceAccounts/deploy-bot@example-project-1.iam.gserviceaccount.com/keys/example-user-key-1",
+          "keyType": "USER_MANAGED",
+          "validAfterTime": "2026-03-01T08:00:00Z",
+          "validBeforeTime": "9999-12-31T23:59:59Z"
+        },
+        {
+          "name": "projects/example-project-1/serviceAccounts/deploy-bot@example-project-1.iam.gserviceaccount.com/keys/example-system-key-1",
+          "keyType": "SYSTEM_MANAGED",
+          "validAfterTime": "2026-11-01T00:00:00Z",
+          "validBeforeTime": "9999-12-31T23:59:59Z"
+        }
+      ],
+      "policy": {
+        "bindings": [
+          {
+            "role": "roles/iam.serviceAccountTokenCreator",
+            "members": [
+              "user:alice@example.com"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "service_account": {
+        "email": "reports@example-project-1.iam.gserviceaccount.com",
+        "uniqueId": "100000000000000000002",
+        "displayName": "Reports"
+      },
+      "keys": [
+        {
+          "name": "projects/example-project-1/serviceAccounts/reports@example-project-1.iam.gserviceaccount.com/keys/example-system-key-2",
+          "keyType": "SYSTEM_MANAGED",
+          "validAfterTime": "2026-11-01T00:00:00Z",
+          "validBeforeTime": "9999-12-31T23:59:59Z"
+        }
+      ],
+      "policy": {
+        "bindings": [
+          {
+            "role": "roles/iam.serviceAccountUser",
+            "members": [
+              "serviceAccount:deploy-bot@example-project-1.iam.gserviceaccount.com"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "service_account": {
+        "email": "legacy-batch@example-project-1.iam.gserviceaccount.com",
+        "uniqueId": "100000000000000000003",
+        "displayName": "Legacy batch",
+        "disabled": true
+      },
+      "keys": [],
+      "policy": {
+        "bindings": []
+      }
+    }
+  ],
+  "buckets": [
+    {
+      "bucket": {
+        "name": "example-public-site",
+        "labels": {
+          "team": "web"
+        }
+      },
+      "policy": {
+        "bindings": [
+          {
+            "role": "roles/storage.objectViewer",
+            "members": [
+              "allUsers"
+            ]
+          },
+          {
+            "role": "roles/storage.legacyBucketOwner",
+            "members": [
+              "projectEditor:example-project-1",
+              "projectOwner:example-project-1"
+            ]
+          },
+          {
+            "role": "roles/storage.legacyBucketReader",
+            "members": [
+              "projectViewer:example-project-1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "bucket": {
+        "name": "example-finance-ledger",
+        "labels": {
+          "data-classification": "sensitive"
+        }
+      },
+      "policy": {
+        "bindings": [
+          {
+            "role": "roles/storage.objectAdmin",
+            "members": [
+              "serviceAccount:reports@example-project-1.iam.gserviceaccount.com"
+            ],
+            "condition": {
+              "title": "office hours",
+              "expression": "request.time.getHours(\"Europe/Berlin\") >= 9"
+            }
+          },
+          {
+            "role": "roles/storage.objectViewer",
+            "members": [
+              "group:finance@example.com"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "bucket": {
+        "name": "example-scratch"
+      },
+      "policy": {
+        "bindings": []
+      }
+    }
+  ]
+}

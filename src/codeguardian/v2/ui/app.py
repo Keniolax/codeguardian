@@ -23,6 +23,7 @@ NAV = (("/", "Start here"), ("/findings", "Findings"), ("/incidents", "Incidents
 # The collector that writes each domain of entity ID.
 SOURCE_OF_DOMAIN = {"aws": "aws.state", "k8s": "k8s.state", "ai": "ai.inventory", "github": "github.state",
                     "entra": "entra.state"}
+SOURCE_OF_DOMAIN["gcp"] = "gcp.state"
 
 
 def feeds(store):
@@ -203,6 +204,11 @@ COVERAGE_RULES = frozenset({"POST-IAM-002", "POST-IAM-003", "POST-IAM-005", "POS
 # trust that is dead, a role that is held, a secret that lives long.
 NOT_COVERAGE_RULES = frozenset({"POST-DEPLOY-001", "POST-DEPLOY-002", "POST-ENTRA-001", "POST-ENTRA-004",
                                 "POST-ENTRA-006", "POST-ENTRA-007"})
+# Google Cloud (slice 10a): the project names every part that could not be read, and POST-GCP-006
+# opens on it. The four others of the shape say what was read: a role held, a role granted to
+# everyone, a key that exists.
+COVERAGE_RULES |= {"POST-GCP-006"}
+NOT_COVERAGE_RULES |= {"POST-GCP-001", "POST-GCP-002", "POST-GCP-003", "POST-GCP-004"}
 
 
 def coverage_rules():
@@ -574,6 +580,7 @@ TYPE_WORDS = {"iam_role": "role", "iam_user": "user", "s3_bucket": "bucket", "se
               "service_principal": "service principal", "repo": "repository", "app": "application", "netpol": "network policy"}
 SOURCE_WORDS = {"aws.state": "AWS account", "k8s.state": "Kubernetes cluster", "ai.inventory": "AI agent inventory",
                 "github.state": "GitHub", "entra.state": "Entra ID"}
+SOURCE_WORDS["gcp.state"] = "Google Cloud"
 ORDER_WORDS = ("Open findings only. The most severe come first. At the same severity an attack path comes before activity "
                "that was seen, and that before a single weak setting; then what is new since the last snapshot; then the "
                "oldest. Findings of one rule stand together, at the place of the first of them. This is a sort of what the "

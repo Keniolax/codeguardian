@@ -21,6 +21,9 @@ FILES = {
 }
 MANIFEST = {"aws": "aws-manifest.json", "k8s": "k8s-manifest.json", "github": "github-manifest.json",
             "entra": "entra-manifest.json"}
+# Google Cloud (slice 10a): one file, and a manifest that names the project.
+FILES["gcp"] = {"gcp": "gcp.json"}
+MANIFEST["gcp"] = "gcp-manifest.json"
 
 
 def sha256(data):
@@ -79,4 +82,10 @@ def _checked(d, kind, m, what):
         ne = m.get("not_evaluated", {})
         if not (isinstance(ne, dict) and all(isinstance(v, str) for v in ne.values())):
             raise CollectorError(f"{what}: manifest not_evaluated is not a map of item to code")
+    if kind == "gcp":
+        if not isinstance(m.get("project_id"), str):
+            raise CollectorError(f"{what}: manifest has no project_id")
+        unread = m.get("not_evaluated", {})
+        if not isinstance(unread, dict) or not all(isinstance(code, str) for code in unread.values()):
+            raise CollectorError(f"{what}: manifest not_evaluated is not a map of an item to its code")
     return paths, m

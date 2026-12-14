@@ -313,7 +313,7 @@ def test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_s
     assert lines[4].startswith(f"- source github.state: ok, last good run {FIRST_TS}; holds GitHub owner {SHOWN_SAFE};"
                                " not evaluated: ")
     assert not [line for line in lines if line.startswith(("- [resolved]", "snapshot refused"))]
-    assert lines.index("Findings:") == 7 and not [line for line in lines if "\x1b" in line or "A" * 30 in line]
+    assert lines.index("Findings:") == 8 and not [line for line in lines if "\x1b" in line or "A" * 30 in line]
     # ingest of a snapshot that names no estate: the line that it was not checked.
     assert _ingest(db, *_raw(tmp_path / "raw", "github", _github(), OTHER_AT)) == 0
     out = capsys.readouterr().out.splitlines()

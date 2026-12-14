@@ -1115,12 +1115,12 @@ def test_no_page_holds_a_script_an_inline_style_or_anything_from_another_host(tm
 
 # For each fixture model: its level, and the words a page that shows findings must say of it.
 GAPS = {
-    "degraded": ("gaps", ("2 of 5 sources never ran (aws.state, entra.state)", "1 of 5 sources failed on the last run (github.state)")),
-    "stale": ("gaps", ("1 of 5 sources hold facts older than the refresh period (k8s.state)",)),
+    "degraded": ("gaps", ("3 of 6 sources never ran (aws.state, entra.state, gcp.state)", "1 of 6 sources failed on the last run (github.state)")),
+    "stale": ("gaps", ("1 of 6 sources hold facts older than the refresh period (k8s.state)",)),
     "kept": ("part", ("covered in part",)),
     # The model with every source and the chain's records, read three days later: it has an incident to show.
-    "late": ("gaps", ("5 of 5 sources hold facts older than the refresh period (aws.state, k8s.state, ai.inventory,"
-                      " github.state, entra.state)",)),
+    "late": ("gaps", ("6 of 6 sources hold facts older than the refresh period (aws.state, k8s.state, ai.inventory,"
+                      " github.state, entra.state, gcp.state)",)),
 }
 LATE = "2026-11-17T10:30:00Z"
 
@@ -1178,7 +1178,7 @@ def _boxes(page):
 
 def test_an_empty_list_on_a_model_not_read_whole_never_reads_as_a_clean_result(tmp_path):
     db, now = MODELS["degraded"](tmp_path)
-    why = "This does not mean none: aws.state, entra.state never ran; github.state failed on the last run."
+    why = "This does not mean none: aws.state, entra.state, gcp.state never ran; github.state failed on the last run."
     store = open_model(db)
     in_findings = {e for f in store.findings() for e in (f["primary_entity"], *f["path"], *f["entities"])}
     account = next(e["id"] for e in store.entities() if e["type"] == "service_account" and e["id"] not in in_findings)
@@ -1186,10 +1186,10 @@ def test_an_empty_list_on_a_model_not_read_whole_never_reads_as_a_clean_result(t
     listing, named = _built(db, now, (app.findings, {"severity": "critical"}), (app.entity, {"id": account}))
     assert f"No finding matches this filter. {why}" in text_of(listing) and _boxes(listing) == ["empty unanswered"]
     assert f"No finding names this entity. {why}" in text_of(named) and "empty unanswered" in _boxes(named)
-    # A model that holds the AI inventory alone: nothing is open, and four sources never ran.
+    # A model that holds the AI inventory alone: nothing is open, and five sources never ran.
     only = tmp_path / "only-ai.db"
     assert _ingest(only, now, SNAPSHOT_AT, *AI) == 0
-    never = "This does not mean none: aws.state, k8s.state, github.state, entra.state never ran."
+    never = "This does not mean none: aws.state, k8s.state, github.state, entra.state, gcp.state never ran."
     first, picture, incidents, detections = _built(only, now, (app.start, {}), (app.overview, {}), (app.incidents, {}),
                                                    (app.findings, {"kind": "detection"}))
     words = text_of(first)
@@ -1227,13 +1227,13 @@ def test_an_empty_list_on_a_model_not_read_whole_never_reads_as_a_clean_result(t
 
 
 def _whole(db, record=True):
-    """A model whose five sources are current and covered in full, with nothing open and one
-    record: the chain, with its findings resolved by hand, the two sources the chain lacks
+    """A model whose six sources are current and covered in full, with nothing open and one
+    record: the chain, with its findings resolved by hand, the three sources the chain lacks
     marked as read, and one record put in. No fixture gives this state."""
     assert _ingest(db, NOW, SNAPSHOT_AT, *AWS, *K8S, *AI) == 0
     con = sqlite3.connect(db)
     con.execute("UPDATE findings SET status='resolved'")
-    for name in ("github.state", "entra.state"):
+    for name in ("github.state", "entra.state", "gcp.state"):
         con.execute("INSERT INTO sources VALUES (?, 'ok', ?, ?, NULL)", (name, SNAPSHOT_AT, SNAPSHOT_AT))
     if record:
         con.execute("INSERT INTO events VALUES ('e1', ?, ?, 'k8s.audit', 'kubernetes', 'get', NULL, '[]', 'success', '{}', 'r')",
@@ -1272,7 +1272,7 @@ def test_a_policy_document_the_export_does_not_hold_makes_its_source_covered_in_
     shaped = {r["id"] for r in load_rules() if r["kind"] == "posture" and [c.get("op") for c in r.get("where") or []] == ["nonempty"]}
     assert shaped == app.COVERAGE_RULES | app.NOT_COVERAGE_RULES and not app.COVERAGE_RULES & app.NOT_COVERAGE_RULES
     assert app.COVERAGE_RULES == {"POST-IAM-002", "POST-IAM-003", "POST-IAM-005", "POST-IAM-006", "POST-IAM-007",
-                                  "POST-S3-001", "POST-GH-005", "POST-ENTRA-005"}
+                                  "POST-S3-001", "POST-GH-005", "POST-ENTRA-005", "POST-GCP-006"}
     # Control: the fixture as recorded, read whole by the AWS collector.
     plain = chain_db(tmp_path, name="plain.db")
     store = open_model(plain)
@@ -1612,14 +1612,14 @@ def test_a_source_holds_by_the_period_the_model_keeps_and_one_dated_later_than_n
     # the words of `findings`, not that the facts are old.
     early = "2026-11-14T08:00:00Z"
     _, lines = _findings(plain, early, capsys)
-    assert len(lines) == 5 and all("NOT CURRENT" in line and "more than 10 minutes later than now" in line for line in lines.values())
+    assert len(lines) == 6 and all("NOT CURRENT" in line and "more than 10 minutes later than now" in line for line in lines.values())
     cov, first, picture = _read(plain, early)
     assert cov["level"] == "gaps" and {r["state"] for r in cov["rows"]} == {"not current"}
-    assert ("5 of 5 sources hold a snapshot dated later than now (aws.state, k8s.state, ai.inventory, github.state,"
-            " entra.state)") in first
+    assert ("6 of 6 sources hold a snapshot dated later than now (aws.state, k8s.state, ai.inventory, github.state,"
+            " entra.state, gcp.state)") in first
     assert "more than 10 minutes later than now (2026-11-14T08:00:00" in first and "When its facts held is not known" in first
     assert "older than its refresh period" not in first + text_of(picture) and "Nothing is open." not in first
-    assert picture.count('<span class="chip chip-src-not-current">not current</span>') == 10
+    assert picture.count('<span class="chip chip-src-not-current">not current</span>') == 12  # two for each of six
     assert "A source never ran, failed, is stale or is dated later than now." in text_of(picture)
     # Control: nine minutes before the snapshots is inside the margin, and every source holds.
     cov, first, _ = _read(plain, "2026-11-14T09:46:00Z")

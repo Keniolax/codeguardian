@@ -18,6 +18,7 @@ from .correlate import all_entities, members, timeline
 from .store import JOURNAL_START
 
 COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
+COLLECTORS += ("gcp.state",)  # Google Cloud (slice 10a)
 # How much of one finding note is shown. The longest note, a deploy gate's text (oidc.py),
 # holds a trust subject, a name and a repository name, each cut, then its reason.
 NOTE_LIMIT = 1500

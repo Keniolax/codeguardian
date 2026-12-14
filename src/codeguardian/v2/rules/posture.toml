@@ -260,3 +260,71 @@ title = "An Entra ID application has a federated credential that no token of the
 frameworks = []
 entity = "entra_application"
 where = [{ attr = "github_trust_dead", op = "nonempty" }]
+
+# Google Cloud (slice 10a). privileged_project_roles lists the roles of the privileged list that the
+# project's own policy binds to a principal. A binding's condition is not evaluated: the grant
+# counts, and the finding names the binding. A role held through a group, or granted on a folder
+# or the organisation above the project, is not read.
+
+[[rule]]
+id = "POST-GCP-001"
+version = 1
+kind = "posture"
+severity = "high"
+title = "A service account holds a privileged role on its Google Cloud project"
+frameworks = []
+entity = "gcp_service_account"
+where = [{ attr = "privileged_project_roles", op = "nonempty" }]
+
+[[rule]]
+id = "POST-GCP-002"
+version = 1
+kind = "posture"
+severity = "high"
+title = "A Google Cloud project's policy grants a role to allUsers or allAuthenticatedUsers"
+frameworks = []
+entity = "gcp_project"
+where = [{ attr = "public_roles", op = "nonempty" }]
+
+# None when the bucket's policy could not be read: POST-GCP-006 names it, and a finding that was
+# open stays open with a note.
+[[rule]]
+id = "POST-GCP-003"
+version = 1
+kind = "posture"
+severity = "high"
+title = "A Cloud Storage bucket's policy grants a role to allUsers or allAuthenticatedUsers"
+frameworks = []
+entity = "gcp_bucket"
+where = [{ attr = "public_roles", op = "nonempty" }]
+
+[[rule]]
+id = "POST-GCP-004"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "A service account has a user-managed key"
+frameworks = []
+entity = "gcp_service_account"
+where = [{ attr = "user_managed_keys", op = "nonempty" }]
+
+# Outside the project: a service account that the project does not list, or a whole domain.
+[[rule]]
+id = "POST-GCP-005"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "A service account of another project, or a whole domain, holds a privileged role on a Google Cloud project"
+frameworks = []
+entity = "gcp_principal"
+where = [{ attr = "kind", op = "in", value = ["serviceAccount", "domain"] }, { attr = "privileged_project_roles", op = "nonempty" }]
+
+[[rule]]
+id = "POST-GCP-006"
+version = 1
+kind = "posture"
+severity = "medium"
+title = "Parts of a Google Cloud project could not be read or evaluated, so its findings may be incomplete"
+frameworks = []
+entity = "gcp_project"
+where = [{ attr = "not_evaluated", op = "nonempty" }]

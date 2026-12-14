@@ -1,7 +1,8 @@
 # CodeGuardian operator guide
 
 This guide is for the person who runs CodeGuardian version 2 on an estate: an AWS account, a
-Kubernetes cluster, a GitHub owner and a Microsoft Entra ID tenant. It describes version
+Kubernetes cluster, a GitHub owner, a Microsoft Entra ID tenant and a Google Cloud project. It
+describes version
 `0.1.0`. Each command below names its exit statuses, and a test in
 `tests/test_v2_docs.py` checks the tables of this guide against the code.
 
@@ -12,12 +13,12 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
 ## How the parts fit
 
 1. An export runs in your environment, under a read-only identity that you give it. It
-   runs the `aws`, `kubectl`, `gh` or `az` CLI you already have, and only the calls on its
-   read-only list. It writes the files the collectors read and a manifest that records the
+   runs the `aws`, `kubectl`, `gh`, `az` or `gcloud` CLI you already have, and only the calls on
+   its read-only list. It writes the files the collectors read and a manifest that records the
    SHA-256 of each file.
 2. `ingest` reads an export into the model: one SQLite file. Each collector writes its
-   own part, which is its source: `aws.state`, `k8s.state`, `ai.inventory`, `github.state`
-   and `entra.state`.
+   own part, which is its source: `aws.state`, `k8s.state`, `ai.inventory`, `github.state`,
+   `entra.state` and `gcp.state`.
 3. Posture, path and detection rules run on the model. A rule opens a finding, and a
    later snapshot resolves it when the rule runs and no longer matches. When a posture rule
    cannot run because a value it tests is not known, its open finding stays open, with a note
@@ -48,7 +49,7 @@ the estate: `plan` prints commands for a person to review, and nothing runs them
   `ingest`, `findings`, `watch`, `prune` and the exports do not need it.
 - For each source you export, its CLI, signed in as an identity that holds the permissions in
   [Least privilege](#least-privilege): `aws` for AWS, `kubectl` for Kubernetes and Falco, `gh`
-  for GitHub, `az` for Entra ID.
+  for GitHub, `az` for Entra ID, `gcloud` for Google Cloud.
 - A directory that only the account which runs the tool can read. Exports and the model hold
   real account IDs, names, pod specs and, from Falco, command lines. The tool creates the
   model and each file of an export with mode 0600, and each export directory with mode 0700.
@@ -80,6 +81,7 @@ names.
 | Falco | `get` on `pods/log` and `list` on `pods` in Falco's namespace | No. The export has not run on a real cluster. |
 | GitHub | The REST reference says that a classic token needs the `repo` scope for the workflow permissions and the secret list, and that the secret list needs collaborator access. | No. The export ran once on a real account. |
 | Entra ID | One Microsoft Graph permission for each call: see the table under [Microsoft Entra ID](#microsoft-entra-id). Security defaults and Conditional Access need `Policy.Read.All`. | No. The export ran on one test tenant, signed in as an administrator. |
+| Google Cloud | One IAM permission for each call: see the table under [Google Cloud](#google-cloud). | No. The export has not run on a real project. |
 
 Give the export an identity of its own, with these permissions and no others. The tool does
 not check what the identity can do: a wider identity works the same way, and the export still
@@ -90,8 +92,8 @@ makes only the calls below.
 Every call goes through one function. It refuses any command that is not on the list below,
 and it passes an argument list, never a shell string. A value in braces is the only part that
 varies. The export checks the form of a bucket name, a region, a namespace, a label selector, a
-time, a login, a repository name, a branch name (percent-encoded), a page number and a GUID
-before it puts one in a call. The context is the name that `kubectl config current-context`
+time, a login, a repository name, a branch name (percent-encoded), a page number, a GUID, a
+project ID and a service account's email before it puts one in a call. The context is the name that `kubectl config current-context`
 printed, and the directory is the export directory's full path.
 
 ### AWS, Kubernetes, Falco and local reads
@@ -154,6 +156,42 @@ for both. They were not measured.
 | `policies/identitySecurityDefaultsEnforcementPolicy` | whether security defaults are on | `Policy.Read.All` |
 | `identity/conditionalAccess/policies` | Conditional Access policies | `Policy.Read.All` |
 
+### Google Cloud
+
+Each call is one of the seven below, whole. `--format=json` is its last argument. It takes no
+other option than `--project=` and `--iam-account=`, each written with `=`, so a value is never
+an argument of its own. A project ID is 6 to 30 lowercase letters, digits and hyphens, and
+starts with a letter. A service account's email or a bucket's name that does not fit Google's
+form is not sent, and that item shows as not evaluated. The permissions are the ones that
+Google's reference names (read on 2026-12-14). They were not measured: the export has not run
+on a real project.
+
+| Call | What it reads | Permission |
+|---|---|---|
+| `gcloud projects describe {project} --format=json` | the project's ID, number and name | `resourcemanager.projects.get` |
+| `gcloud projects get-iam-policy {project} --format=json` | the project's allow policy | `resourcemanager.projects.getIamPolicy` |
+| `gcloud iam service-accounts list --project={project} --format=json` | the project's service accounts | `iam.serviceAccounts.list` |
+| `gcloud iam service-accounts keys list --iam-account={email} --project={project} --format=json` | one service account's keys: the name, type and two times of each, and no key material | `iam.serviceAccountKeys.list` |
+| `gcloud iam service-accounts get-iam-policy {email} --project={project} --format=json` | one service account's allow policy | The reference's page for this method names none. By the names of the others it is `iam.serviceAccounts.getIamPolicy`, which was not checked. |
+| `gcloud storage buckets list --project={project} --format=json` | the project's buckets and their labels | `storage.buckets.list` |
+| `gcloud storage buckets get-iam-policy gs://{bucket} --format=json` | one bucket's allow policy | `storage.buckets.get` and `storage.buckets.getIamPolicy` |
+
+The collector counts ten roles as privileged, and only where the project's own policy binds
+them. The reasons are in the words of Google's reference where it gives some.
+
+| Role | Why it is on the list |
+|---|---|
+| `roles/owner` | legacy basic role: every Editor permission, and managing roles and permissions for the project |
+| `roles/editor` | legacy basic role: permissions for actions that modify state, on most services |
+| `roles/admin` | basic role: every Writer permission, and managing roles and permissions for the project |
+| `roles/writer` | basic role: permissions for actions that modify state, on most services |
+| `roles/resourcemanager.projectIamAdmin` | it can set the project's allow policy, so it can grant itself any role |
+| `roles/iam.securityAdmin` | it can get and set any allow policy |
+| `roles/iam.serviceAccountTokenCreator` | it can create short-lived credentials for a service account |
+| `roles/iam.serviceAccountKeyAdmin` | it can create a key for a service account |
+| `roles/iam.serviceAccountUser` | it can attach a service account to a resource, and so act as it |
+| `roles/storage.admin` | full control of buckets and objects, and of each bucket's allow policy |
+
 ## Export
 
 ```
@@ -161,6 +199,7 @@ codeguardian-export aws --out exports/aws
 codeguardian-export k8s --out exports/k8s --cluster-name prod
 codeguardian-export github --owner example-org --out exports/github
 codeguardian-export entra --out exports/entra
+codeguardian-export gcp --project example-project-1 --out exports/gcp
 codeguardian-export falco --cluster prod --since 2026-12-05T09:00:00Z --out exports/falco
 ```
 
@@ -170,13 +209,15 @@ codeguardian-export falco --cluster prod --since 2026-12-05T09:00:00Z --out expo
   do not match its manifest, so it never reads a partial or mixed set.
 - A failure of a call that the whole export rests on stops it, and it writes nothing new: the
   IAM call, the bucket list, the kubectl call, the GitHub account or repository list, an Entra
-  ID top-level list, or the Falco log call. The export exits 2, and an earlier export in that
+  ID top-level list, a Google Cloud project's describe, policy, service account list or bucket
+  list, or the Falco log call. The export exits 2, and an earlier export in that
   directory is unchanged.
 - A failure of one part (one bucket's tags, one part of one repository, one group's members,
-  one policy answer) is recorded as that part's error. The export goes on, exits 5, and names
+  one policy answer, one service account's keys or policy, one Cloud Storage bucket's policy) is
+  recorded as that part's error. The export goes on, exits 5, and names
   each part on stderr. `ingest` shows each such part as not evaluated, and a finding opens on
-  it: `POST-S3-001`, `POST-GH-005` or `POST-ENTRA-005`. A part that could not be read never
-  reads as safe.
+  it: `POST-S3-001`, `POST-GH-005`, `POST-ENTRA-005` or `POST-GCP-006`. A part that could not be
+  read never reads as safe.
 - The k8s export drops each container's env values and the
   `kubectl.kubernetes.io/last-applied-configuration` annotation, which can hold secrets.
 - The Falco export adds the alerts it has not seen yet to the end of `falco.ndjson`, so `watch
@@ -186,18 +227,20 @@ codeguardian-export falco --cluster prod --since 2026-12-05T09:00:00Z --out expo
 
 ```
 codeguardian ingest --db model.db --aws-export exports/aws --k8s-export exports/k8s \
-  --github-export exports/github --entra-export exports/entra --ai inventory.json --format json
+  --github-export exports/github --entra-export exports/entra --gcp-export exports/gcp \
+  --ai inventory.json --format json
 ```
 
 - `--ai FILE` reads the declared AI inventory (`codeguardian.ai-inventory/v1`; see
   `fixtures/chain/ai/inventory.json`). It names each agent, the pod it runs in and its tools.
   The cluster name in the inventory must match the one the k8s export gives.
 - `ingest` also reads raw files: `--aws-iam`, `--aws-buckets`, `--aws-tags`, `--k8s`,
-  `--github` and `--entra`, with `--at` for the time they were taken. Only a manifest names an
+  `--github`, `--entra` and `--gcp`, with `--at` for the time they were taken. Only a manifest names an
   estate, so a raw file is not checked against the estate the model holds; `ingest` prints a
   note that says so.
 - One model holds one estate. The first export of each collector pins the estate it names: the
-  AWS account ID, the cluster name, the GitHub owner or the Entra ID tenant ID. An export of
+  AWS account ID, the cluster name, the GitHub owner, the Entra ID tenant ID or the Google Cloud
+  project ID. An export of
   another is refused, nothing in the model changes, and `ingest` exits 4. Use one database file
   for each estate.
 - Snapshots are applied in the order of their time. A snapshot older than the last one applied
@@ -258,6 +301,7 @@ stale fact still counts, and every answer that rests on it says so.
 | `ai.inventory` | none | 24 h |
 | `github.state` | GitHub owner | 24 h |
 | `entra.state` | Entra ID tenant | 24 h |
+| `gcp.state` | Google Cloud project | 24 h |
 
 Run each export more often than its period, or set a longer period with `--stale-after`.
 
@@ -306,6 +350,12 @@ Run each export more often than its period, or set a longer period with `--stale
 | `POST-ENTRA-005` | posture | medium | Parts of the Entra ID state could not be read or evaluated, so the tenant's findings may be incomplete |
 | `POST-ENTRA-006` | posture | medium | An Entra ID application's federated credentials admit GitHub Actions workflows that the GitHub model does not hold, so who can sign in as it is not known |
 | `POST-ENTRA-007` | posture | low | An Entra ID application has a federated credential that no token of the repository it names can match, so it signs no workflow in today and a change of that repository's subject form would open it |
+| `POST-GCP-001` | posture | high | A service account holds a privileged role on its Google Cloud project |
+| `POST-GCP-002` | posture | high | A Google Cloud project's policy grants a role to allUsers or allAuthenticatedUsers |
+| `POST-GCP-003` | posture | high | A Cloud Storage bucket's policy grants a role to allUsers or allAuthenticatedUsers |
+| `POST-GCP-004` | posture | medium | A service account has a user-managed key |
+| `POST-GCP-005` | posture | medium | A service account of another project, or a whole domain, holds a privileged role on a Google Cloud project |
+| `POST-GCP-006` | posture | medium | Parts of a Google Cloud project could not be read or evaluated, so its findings may be incomplete |
 
 A rule whose ID ends in `-NP` finds the same path as the rule before it, but only where a
 NetworkPolicy denies the step into the pod. "Denied" holds only if the cluster's network plugin
@@ -370,6 +420,9 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 | `codeguardian-export entra` | 0 | every part was read |
 | `codeguardian-export entra` | 2 | the export failed and wrote nothing new, or the command line was not understood |
 | `codeguardian-export entra` | 5 | the export was written, but some parts could not be read |
+| `codeguardian-export gcp` | 0 | every part was read |
+| `codeguardian-export gcp` | 2 | the export failed and wrote nothing new, or the command line was not understood |
+| `codeguardian-export gcp` | 5 | the export was written, but some parts could not be read |
 | `codeguardian-export falco` | 0 | every part was read |
 | `codeguardian-export falco` | 2 | the export failed and wrote nothing new, or the command line was not understood |
 
@@ -447,8 +500,8 @@ read in part, each page that shows findings says so at its top, and an empty lis
 to be no clean result. A source is stale by the refresh period that the model keeps, the one
 `ingest --stale-after` sets, as for `findings`. A source counts as read in part while a finding
 is open that says a part of it was not read or not evaluated: `POST-IAM-002`, `POST-IAM-003`,
-`POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`, `POST-S3-001`, `POST-GH-005` or
-`POST-ENTRA-005`. It also counts as read in part while a snapshot of it, taken at or after its
+`POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`, `POST-S3-001`, `POST-GH-005`,
+`POST-ENTRA-005` or `POST-GCP-006`. It also counts as read in part while a snapshot of it, taken at or after its
 last good one, was refused as a conflict. Where `findings` ends a source's line with "not
 evaluated:" and a list of what its collector does not read, the first page says so for that
 source, and the full picture holds the list. The first page says "Nothing is open" only when
@@ -763,7 +816,7 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 
 - The AWS export has run on one throwaway account, the GitHub export on one account and the
   Entra ID export on one test tenant. The Kubernetes and Falco exports have not run on a real
-  cluster.
+  cluster, and the Google Cloud export has not run on a real project.
 - The IAM resolver reads Allow statements and wildcards. It lists conditions, Deny, `NotAction`,
   `NotResource` and permissions boundaries as not evaluated, and says that SCPs and bucket
   policies are not in the data. The export does not hold access keys, and the source line says
@@ -784,6 +837,18 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   administrative unit membership, the permissions of custom directory roles (only five built-in
   roles count as privileged), or the federated credentials of managed identities. The source
   line names each.
+- Google Cloud: the collector reads the allow policy of the project, of each service account and
+  of each bucket. It does not read roles granted on a folder or the organisation above the
+  project, the members of a group, what a custom role allows, deny policies, bucket and object
+  ACLs, or workforce and workload identity pools. A member of a binding in a form it does not
+  read, such as a pool or a deleted principal, is named with its role and `POST-GCP-006` opens.
+  The condition of a binding is not evaluated: the grant counts, and the finding names the
+  binding. The source line names each.
+- Google Cloud: `POST-GCP-005` opens on a service agent of Google's own that holds a privileged
+  role, since the project does not list it. Google's reference says that the Google APIs
+  service agent holds Editor on a project made before April 2026. `POST-GCP-004` counts a key
+  that is disabled. The text of a real gcloud error has not been read, so a part that could not
+  be read may carry the code `Failed` where a status would say more.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.

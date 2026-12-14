@@ -255,6 +255,54 @@ GUIDE = {
         "repository's token subjects could bring to life.",
         "Delete the credential, or correct its subject to the one you intend. A corrected subject lets a workflow "
         "sign in, so point it at the default branch with a required status check, or at a protected environment."),
+    # --- posture: Google Cloud -----------------------------------------------------------------
+    "POST-GCP-001": (
+        "A service account holds a privileged role on its Google Cloud project",
+        "The project's own policy binds a role of the privileged list to this service account: Owner or Editor, or a "
+        "role that can change who has access or act as other service accounts. Anything that runs as the service "
+        "account, or holds a key of it, can do what the role allows.",
+        "The notes name each role. In the project's policy, replace it with a role that grants only what the workload "
+        "needs, or remove the binding. The finding closes when the project's policy binds no role of the privileged "
+        "list to the service account. A binding with a condition counts: the tool does not evaluate conditions."),
+    "POST-GCP-002": (
+        "A Google Cloud project grants a role to everyone",
+        "The project's policy binds a role to allUsers, which is anyone on the internet, or to allAuthenticatedUsers, "
+        "which is anyone with a Google account. Whatever the role allows in the project, a stranger can do.",
+        "The notes name each role and which of the two it is bound to. Remove those bindings from the project's "
+        "policy, and bind the role to the people or service accounts that need it. The finding closes when no binding "
+        "of the project's policy names allUsers or allAuthenticatedUsers."),
+    "POST-GCP-003": (
+        "A Cloud Storage bucket grants a role to everyone",
+        "The bucket's policy binds a role to allUsers or allAuthenticatedUsers, so the bucket is open to strangers as "
+        "far as the role allows. That may be intended, as for the files of a public website.",
+        "Check that the bucket is meant to be public. If not, remove the bindings the notes name from the bucket's "
+        "policy. The finding closes when no binding of the bucket's policy names allUsers or allAuthenticatedUsers. If "
+        "a later snapshot cannot read the bucket's policy, the finding stays open with a note."),
+    "POST-GCP-004": (
+        "A service account has a user-managed key",
+        "A user-managed key is a secret that signs in as the service account from anywhere until it is deleted. "
+        "Whoever holds a copy of it holds the account.",
+        "The notes name each key. Delete it, and let the workload sign in without a key: attach the service account "
+        "to the resource the workload runs on. The finding closes when the service account has no user-managed key. A "
+        "key that is only disabled still counts: the tool does not read that flag."),
+    "POST-GCP-005": (
+        "An identity outside the Google Cloud project holds a privileged role on it",
+        "The project's policy binds a role of the privileged list to a service account that the project does not "
+        "list, or to every account of a whole domain. The project does not decide who can use that service account "
+        "or who joins that domain. A service agent of Google's own shows here too: it is a service account that the "
+        "project does not list.",
+        "The notes name each role. If the access is not intended, remove the binding. If it is, bind a role that "
+        "grants only what is needed, and for a domain bind it to the people who need it. The finding closes when the "
+        "project's policy binds no role of the privileged list to that principal."),
+    "POST-GCP-006": (
+        "Part of the Google Cloud project was not read or not evaluated",
+        "The notes name each part: a bucket's policy, a service account's keys or policy, a member of a binding in a "
+        "form the tool does not read, or a value in a form it does not read. What that part would show is not known, "
+        "so the other findings on the project may be incomplete.",
+        "For a part that answered an error such as PERMISSION_DENIED, let the identity that takes the snapshot read "
+        "it (the operator guide names the permission for each call), and take a new snapshot. A member in a form the "
+        "tool does not read, such as a workload identity pool or a deleted principal, stays named for as long as the "
+        "binding stands: check it by hand."),
 
     # --- detections ---------------------------------------------------------------------------
     "DET-AI-001": (
