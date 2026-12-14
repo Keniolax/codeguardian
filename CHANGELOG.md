@@ -78,6 +78,10 @@ the model records it. It is on `main` since 2026-12-12.
   tags of a bucket on it, or a grant of its role in a policy document the export did not hold.
   In the second case nothing on the path said why. It now stays open, with a note that names the
   entity and what is not known.
+- A policy variable in a Resource, such as `${aws:PrincipalTag/team}`, read as plain text. A
+  grant to a bucket named through one read as no grant, and nothing said so. In a policy of
+  Version `2012-10-17` it now reads as any value it can take, and the edge names it as not
+  evaluated.
 - An Entra ID group that holds a privileged role, whose members could not be read and had never
   been read, left every principal that held no other role reading as one that holds none, so no
   deploy path to such an application opened. Every other user, group and service principal is

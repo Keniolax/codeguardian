@@ -4671,3 +4671,85 @@ fault and added a test for each.
   for v1, 1977 for v2); 2 tests are new. `tests/mutants.py` holds 2777 mutants in 4975
   mutant-test pairs; 5 mutants and 5 pairs are new, and two mutants of the pattern were moved
   with its line.
+
+Slice 6n reads a policy variable in a Resource. IAM replaces `${aws:username}`,
+`${aws:PrincipalTag/team}` and the like with a value from the request. Before this slice the
+resolver read a variable as plain text. So a variable in or before a bucket's name reached no
+bucket, and nothing said so. The user chose on 2026-12-14 that such a variable reads as the
+widest value it can take.
+
+- The build read AWS's page "IAM policy elements: Variables and tags" on 2026-12-14. It says
+  three things that this slice follows. A variable is replaced only in a policy whose
+  `Version` is `2012-10-17`; with no `Version`, or the older one, it is plain text. In a
+  Resource, a variable is replaced only in the part of the ARN after the fifth colon. `${*}`,
+  `${?}` and `${$}` stand for the characters `*`, `?` and `$`. The slice's entry asked
+  for every variable in a Resource to read as `*`. The page says that the five fields before
+  the name keep theirs, so here they are plain text.
+- In a policy of Version `2012-10-17`, each variable after the fifth colon now reads as `*`.
+  The grant is kept. The edge takes one line for each variable of each statement that reaches
+  its bucket, as it takes one for a Condition: `policy variable '${aws:PrincipalTag/team}' in
+  policy 'inline:team-read' statement 0 not evaluated: read as any value it can take`. The
+  variable and the policy are quoted and cut to 200 characters, so a line break or an escape in
+  them cannot add a line. A statement that reaches one bucket through more than five variables
+  gives five such lines and one that counts the rest.
+- A `*` takes any run of characters, `/` included, so
+  `arn:aws:s3:::example-${aws:PrincipalTag/team}-records/*` reaches the objects of
+  `example-finance-records`, and some objects of each other bucket whose name starts with
+  `example-`: those whose key holds `-records/`.
+- A variable ends at the first `}`. A default value, as in
+  `${aws:PrincipalTag/team, 'company-wide'}`, is part of the variable. When a quote of a default
+  is open at the first `}`, the variable runs to the `}` after the closing quote. A `${` with
+  no `}` after it is plain text. The name is read once, from left to right.
+- `${*}` and `${?}` match only the characters `*` and `?`, in a bucket's name or a key.
+  `${$}` is `$`. None of the three is named on the edge.
+- A `Version` that IAM does not know reads as `2012-10-17`, the wider reading. IAM refuses
+  such a policy, so only an edited export can hold one.
+- The role takes no line of its own, as for a Condition. So `POST-IAM-003` does not open on it.
+  The edge's line goes on each path finding that passes the edge.
+- Slice 8m's mark, for a `*` that ends a field before the name, reads the name part as its
+  variables read. `arn:*:s3:::${aws:username}/x` is not marked in a policy of Version
+  `2012-10-17`: its name part reads as `*/x`, which takes in every bucket and key already. In
+  a policy of Version `2008-10-17` it is plain text, and it is marked.
+
+To see it, ingest the chain with one more inline policy on the role `sentinel-agent`, then the
+same export with every policy of Version `2008-10-17`:
+
+```
+C=fixtures/chain
+.venv/bin/python - > vars-iam.json <<'EOF'
+import json
+iam = json.load(open("fixtures/chain/aws/iam.json"))
+role = next(r for r in iam["RoleDetailList"] if r["RoleName"] == "sentinel-agent")
+role["RolePolicyList"].append({"PolicyName": "team-read", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::example-${aws:PrincipalTag/team}-records/*"}]}})
+print(json.dumps(iam))
+EOF
+.venv/bin/python -m codeguardian ingest --db vars.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam vars-iam.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json \
+  --k8s $C/k8s/state.json --ai $C/ai/inventory.json
+.venv/bin/python -m codeguardian findings --db vars.db --now 2026-11-14T10:30:00Z
+sed 's/"2012-10-17"/"2008-10-17"/g' vars-iam.json > vars-iam-old.json
+.venv/bin/python -m codeguardian ingest --db vars.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --aws-iam vars-iam-old.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+```
+
+Measured on 2026-12-14 on the `v2/policy-variables` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3 and 3.13.18), on the recorded fixtures. The "before" figures are from commit
+`7f0ff9c` on `main`, with the same commands.
+
+- The first `ingest` opens 5 findings. Before, it opened 4. The fifth is `PATH-AI-001`, from the
+  internet to `example-finance-records`, with the line above as a note. The second `ingest`
+  resolves it. Before, it resolved none, since nothing was open.
+- Every other command block of this diary, and the README's first block, prints what it printed
+  before this slice and exits with the same status: 37 blocks, run in order in one shell in a
+  copy of the tree at each commit. The first block of the diary ran without its `bench` and
+  mutation-run lines. The three blocks that call a real export and the block that builds the
+  wheel were left out.
+- Hostile input: a name part of a megabyte, of `${` with no `}` or of quotes that never close,
+  reads in under 65 ms. A Resource of 20,000 variables resolves in 24 ms and gives 6 lines.
+- 2096 tests pass and 1 is skipped (107 for v1, 1989 for v2). 12 tests are new, in
+  `tests/test_v2_policy_variables.py`. No older test changed: no fixture holds a variable, and a
+  test holds that. `tests/mutants.py` holds 2810 mutants in 5057 mutant-test pairs; 33 mutants
+  and 82 pairs are new. Four older mutants of slice 8m change the line that this slice changed,
+  and their anchors now read as that line does. Before: 2084 tests, 2777 mutants, 4975 pairs.
+- Not measured: a policy with a variable in a real account.

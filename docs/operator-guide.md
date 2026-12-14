@@ -768,6 +768,12 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   `NotResource` and permissions boundaries as not evaluated, and says that SCPs and bucket
   policies are not in the data. The export does not hold access keys, and the source line says
   so.
+- A policy variable in a Resource, such as `${aws:PrincipalTag/team}`, reads as any value it can
+  take, in a policy of Version `2012-10-17` and after the fifth colon of the ARN, where IAM
+  replaces it. The edge names each variable and its statement as not evaluated, as it names a
+  Condition, so a path that rests on it opens with that note. The role takes no line of its own,
+  so `POST-IAM-003` does not open for it. The resolver does not narrow a variable to the tags
+  or the name that the role holds.
 - GitHub: the export does not read the bypass lists of rulesets and branch protection, the
   secrets of an organisation or an environment, the organisation's OIDC subject template, the
   branch patterns and reviewers of environments, or the protection of branches other than the
