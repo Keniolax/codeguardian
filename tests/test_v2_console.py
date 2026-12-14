@@ -1862,20 +1862,54 @@ def test_each_page_marks_what_was_not_evaluated_and_a_plan_says_that_nothing_was
         assert '<p class="coverage">' not in usual
     finally:
         store.close()
+    health = "A fact on this page comes from a source whose health the model does not keep."
     _edit(kept, ("UPDATE entities SET source='other.tool' WHERE id=?", (pod,)))
     store = open_model(kept)
     try:
         odd = str(app.entity(ctx, store, {"id": pod}))
         assert f'<p class="coverage">{noteval}' in odd and "What this page shows covers only what was read." in text_of(odd)
+        assert health in text_of(odd) and health not in text_of(usual)
+    finally:
+        store.close()
+    # The same holds in a model whose sources are all current and read in full: such a page still says so.
+    whole = _whole(tmp_path / "whole.db")
+    store = open_model(whole)
+    try:
+        assert '<p class="coverage' not in str(app.entity(context(whole), store, {"id": pod}))
+    finally:
+        store.close()
+    _edit(whole, ("UPDATE entities SET source='other.tool' WHERE id=?", (pod,)))
+    store = open_model(whole)
+    try:
+        odd = str(app.entity(context(whole), store, {"id": pod}))
+        assert f'<p class="coverage">{noteval}' in odd and health in text_of(odd)
+        assert '<p class="coverage' not in str(app.entity(context(whole), store, {"id": role}))
     finally:
         store.close()
     # Controls: the model with every source read whole has none of these marks, and one with no record no alarm.
     (tmp_path / "full").mkdir()
     full, at = MODELS["full"](tmp_path / "full")
     ctx, store = context(full, at), open_model(full)
+    bucket = "aws:s3_bucket:arn:aws:s3:::example-finance-records"
+    absent = '<span class="mono">sensitive</span></td><td><div><span class="muted">absent</span> ' + unknown
     try:
         assert unknown not in str(app.entity(ctx, store, {"id": role}))
         assert '<div class="why">' + noteval not in badges(ctx, store, one(store, "PATH-EXPOSED-001"))[1]
+        assert "absent" not in text_of(str(app.entity(ctx, store, {"id": bucket})))
+        plans = [str(app.incident(ctx, store, {"id": i["incident_id"]})) for i in store.incidents()]
+        assert len(plans) == 2 and not any("refused " in text_of(plan) for plan in plans)
+    finally:
+        store.close()
+    # A model that an older version wrote holds no `sensitive` for a bucket: the attr is listed as absent and
+    # not known. A pod whose name is no Kubernetes name gets no command: the plan lists the action as refused.
+    _edit(full, ("UPDATE entities SET attrs=json_remove(attrs, '$.sensitive') WHERE id=?", (bucket,)),
+          ("UPDATE entities SET attrs=json_set(attrs, '$.name', ?) WHERE id=?", ("a pod; rm -rf /", pod)))
+    store = open_model(full)
+    try:
+        assert absent in str(app.entity(ctx, store, {"id": bucket}))
+        plans = [Seen(str(app.incident(ctx, store, {"id": i["incident_id"]}))) for i in store.incidents()]
+        assert any("refused k8s.isolate_pod: " in plan.text for plan in plans)
+        assert not any("rm -rf" in text for plan in plans for path, text in plan.texts if "code" in path or "pre" in path)
     finally:
         store.close()
     quiet = chain_db(tmp_path)
@@ -1885,3 +1919,32 @@ def test_each_page_marks_what_was_not_evaluated_and_a_plan_says_that_nothing_was
         assert '<p class="alarm">' not in first and "incidents open" not in text_of(first)
     finally:
         store.close()
+
+
+def test_what_a_collector_does_not_read_is_not_evaluated_on_the_first_page_as_in_findings(tmp_path, capsys):
+    (tmp_path / "full").mkdir()
+    db, now = MODELS["full"](tmp_path / "full")
+    _, lines = _findings(db, now, capsys)
+    assert "; not evaluated: Azure RBAC role assignments" in lines["entra.state"] and "not evaluated" not in lines["aws.state"]
+    cov, first, picture = _read(db, now)
+    rows = {r["name"]: r for r in cov["rows"]}
+    assert len(rows["entra.state"]["never"]) == 7 and rows["aws.state"]["never"] == [] and not app.in_part(rows["entra.state"])
+    assert "Entra ID okIt ran. Not evaluated: 7 things that its collector does not read." in first
+    # Control: a source whose collector wrote no such list.
+    assert "Entra ID okRead in full." not in first and "AWS account okRead in full." in first
+    # The full picture marks the list in the same word, and holds each item of it.
+    assert '<summary><span class="chip chip-noteval">not evaluated</span> 7 things this collector never reads</summary>' in picture
+    assert "eligible role assignments (Privileged Identity Management)" in text_of(picture)
+    # With nothing open, such a list stops the clean result, and the page points to where the list is.
+    whole = _whole(tmp_path / "whole.db")
+    _edit(whole, ("INSERT OR REPLACE INTO settings VALUES ('unread:aws.state', ?)",
+                  (json.dumps(["access keys of 2 IAM users (not in this export)"]),)))
+    assert "; not evaluated: access keys of 2 IAM users" in _findings(whole, NOW, capsys)[1]["aws.state"]
+    cov, first, _ = _read(whole, NOW)
+    assert cov["whole"] and "Nothing is open." not in first
+    assert ("No finding is open in what was read. That is not a clean result: part of the environment was not read, as the"
+            " list under What was checked says.") in first
+    assert "AWS account okIt ran. Not evaluated: 1 thing that its collector does not read." in first
+    # Control: the same model with an empty list.
+    cov, first, _ = _read(_whole(tmp_path / "plain.db"), NOW)
+    assert "Nothing is open. Every source was read in full" in first and "AWS account okRead in full." in first

@@ -449,9 +449,11 @@ to be no clean result. A source is stale by the refresh period that the model ke
 is open that says a part of it was not read or not evaluated: `POST-IAM-002`, `POST-IAM-003`,
 `POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`, `POST-S3-001`, `POST-GH-005` or
 `POST-ENTRA-005`. It also counts as read in part while a snapshot of it, taken at or after its
-last good one, was refused as a conflict. The first page says "Nothing is open" only when every
-source is current and read in full and `findings` would print nothing under "Not evaluated" or
-"Snapshots refused".
+last good one, was refused as a conflict. Where `findings` ends a source's line with "not
+evaluated:" and a list of what its collector does not read, the first page says so for that
+source, and the full picture holds the list. The first page says "Nothing is open" only when
+every source is current and read in full, no source has such a list, and `findings` would
+print nothing under "Not evaluated" or "Snapshots refused".
 
 What the server does with a request:
 

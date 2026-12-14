@@ -8447,6 +8447,7 @@ CO_FILTER = "test_a_filter_the_console_does_not_know_is_the_default_and_long_tex
 CO_UNREAD = "test_the_question_box_names_a_group_and_a_list_the_last_snapshot_could_not_read_as_ask_does"
 CO_MARKS = "test_each_page_marks_what_was_not_evaluated_and_a_plan_says_that_nothing_was_run"
 CO_LINE = 'f" {term(app.asking(ctx)[0], 300)} Ctrl-C stops it")'
+CO_NEVER = "test_what_a_collector_does_not_read_is_not_evaluated_on_the_first_page_as_in_findings"
 
 
 def COT(name):
@@ -8815,8 +8816,9 @@ MUTANTS += [
      ".chip-src-stale, .chip-src-not-current, .chip-gate-not-evaluated {", ".chip-src-stale, .chip-gate-not-evaluated {",
      [COT(CO_WORDS)]),
     # The lines under "Not evaluated".
-    ("a line under Not evaluated does not stop a clean result", COA, '    clean_read = cov["whole"] and not cov["undecided"]\n',
-     '    clean_read = cov["whole"]\n', [COT(CO_UNDECIDED)]),
+    ("a line under Not evaluated does not stop a clean result", COA,
+     '    clean_read = cov["whole"] and not cov["undecided"] and not unread\n', '    clean_read = cov["whole"] and not unread\n',
+     [COT(CO_UNDECIDED)]),
     ("the lines under Not evaluated are left off the full picture", COA, '    lines = cov["undecided"]\n', "    lines = []\n",
      [COT(CO_UNDECIDED)]),
     ("a refused snapshot is no line under Not evaluated", COA, 'for s in store.snapshots(statuses=("older", "conflict"))]',
@@ -8825,8 +8827,23 @@ MUTANTS += [
      '    return not_evaluated_lines(store) + [f"snapshot refused: {render.refused_line(s)}"',
      '    return [f"snapshot refused: {render.refused_line(s)}"', [COT(CO_UNDECIDED)]),
     ("the top of a page leaves out the lines under Not evaluated", COA,
-     '    if cov["whole"] and not cov["undecided"]:\n        return None\n', '    if cov["whole"]:\n        return None\n',
-     [COT(CO_UNDECIDED)]),
+     '    if cov["whole"] and not cov["undecided"] and placed:\n        return None\n',
+     '    if cov["whole"] and placed:\n        return None\n', [COT(CO_UNDECIDED)]),
+    # What a collector does not read: `findings` ends the source's line with "not evaluated:" and the list.
+    ("a source whose collector leaves a list unread is said to be read in full", COA, '        elif s["never"]:\n',
+     "        elif False:\n", [COT(CO_NEVER)]),
+    ("a list a collector does not read does not stop a clean result", COA,
+     '    clean_read = cov["whole"] and not cov["undecided"] and not unread\n', '    clean_read = cov["whole"] and not cov["undecided"]\n',
+     [COT(CO_NEVER)]),
+    ("what a collector does not read is left off every page", COA,
+     '        never = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []\n', "        never = []\n",
+     [COT(CO_NEVER)]),
+    ("the full picture does not mark what a collector does not read as not evaluated", COA,
+     'detail.append(el("details", el("summary", chip("not evaluated", "noteval"), " ",', 'detail.append(el("details", el("summary",',
+     [COT(CO_NEVER)]),
+    ("the first page points to a line above it that is not there", COA,
+     '"read, as the line above and the list under What was checked say." if coverage_line(cov) else',
+     '"read, as the line above and the list under What was checked say." if True else', [COT(CO_NEVER)]),
     # What makes a source, or the model, covered in part.
     ("a conflict alone leaves its source read in full", COA,
      '    return row["state"] == "ok" and bool(row["gaps"] or row["conflicts"])',
@@ -8899,7 +8916,18 @@ MUTANTS += [
     ("a source no collector's health covers reads as placed", COA, "        elif s not in DERIVED_SOURCES:\n            unplaced = True",
      "        elif s not in DERIVED_SOURCES:\n            unplaced = False", [COT(CO_MARKS)]),
     ("a page of facts that cannot be placed gets no filled block", COA,
-     '    if cov["level"] == "gaps" or (scope and scope["unplaced"]):', '    if cov["level"] == "gaps":', [COT(CO_MARKS)]),
+     '    if cov["level"] == "gaps" or not placed:', '    if cov["level"] == "gaps":', [COT(CO_MARKS)]),
+    ("a page of facts that cannot be placed says nothing while every source is current", COA,
+     '    if cov["whole"] and not cov["undecided"] and placed:\n        return None\n',
+     '    if cov["whole"] and not cov["undecided"]:\n        return None\n', [COT(CO_MARKS)]),
+    ("a page of facts that cannot be placed does not say why", COA,
+     'odd = None if placed else "A fact on this page comes from a source whose health the model does not keep. "', "odd = None",
+     [COT(CO_MARKS)]),
+    ("an attr that is absent and not known is left off the entity's page", COA,
+     '        if etype == e["type"] and attr not in e["attrs"] and not_known(etype, attr, e["attrs"]):', "        if False:",
+     [COT(CO_MARKS)]),
+    ("a response action that was refused is left off the plan", COA, '            el("ul", *refused, cls="notes") if refused else None]',
+     "            None]", [COT(CO_MARKS)]),
     ("a step's caution is left off the plan", COA,
      'el("p", el("span", "Read first: ", cls="verb"), r["note"], cls="caution") if r["note"] else None,', "None,", [COT(CO_MARKS)]),
     ("the plan does not say that nothing was executed", COA,

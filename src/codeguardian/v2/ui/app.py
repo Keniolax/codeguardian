@@ -396,15 +396,20 @@ def coverage_line(cov, scope=None):
     A model whose only gaps are sources covered in part gives one line, unless the page's own
     entities and edges come from such a source: then the block names it. `scope` is scope_of()
     for a page about one finding, entity or incident. The line says where the page's facts come
-    from, never that the page is complete. None when there is nothing to say."""
-    if cov["whole"] and not cov["undecided"]:
+    from, never that the page is complete. A page that shows a fact from a source whose health
+    the model does not keep gets the filled block whatever the sources say. None when there is
+    nothing to say."""
+    placed = not (scope and scope["unplaced"])
+    if cov["whole"] and not cov["undecided"] and placed:
         return None
     waiting = join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/overview#not-evaluated"), ". "]) \
         if cov["undecided"] else None
     sources = el("a", "Sources", href="/overview#sources")
     covers = "What this page shows covers only what was read. "
-    if cov["level"] == "gaps" or (scope and scope["unplaced"]):
-        return el("p", chip("not evaluated", "noteval"), " ", *source_clauses(cov), waiting, covers, sources, cls="coverage")
+    if cov["level"] == "gaps" or not placed:
+        # A fact whose source is no collector and no record feed: no health says whether it holds now.
+        odd = None if placed else "A fact on this page comes from a source whose health the model does not keep. "
+        return el("p", chip("not evaluated", "noteval"), " ", *source_clauses(cov), odd, waiting, covers, sources, cls="coverage")
     if not scope or not scope["collectors"]:
         return el("p", chip("in part", "part") if not cov["whole"] else None, " ", *source_clauses(cov), waiting, sources,
                   cls="coverage-note")
@@ -651,6 +656,9 @@ def checked(cov, records):
             words = s["words"]
         elif in_part(s):
             words = "It ran, but part of what it reads was refused or not evaluated. Findings may be missing."
+        elif s["never"]:
+            # `findings` ends this source's line with "not evaluated:" and the list.
+            words = f"It ran. Not evaluated: {plural(len(s['never']), 'thing')} that its collector does not read."
         else:
             words = "Read in full."
         items.append(el("li", el("span", SOURCE_WORDS.get(s["name"], s["name"]), cls="src-name"), " ", el("span", src_state(s), cls="nw"),
@@ -671,7 +679,8 @@ def start(ctx, store, q):
     marking = marks_new(store, cut)
     groups = fix_groups(fix_order(open_rows, cut, marking))
     cov = coverage(store, ctx.now())
-    clean_read = cov["whole"] and not cov["undecided"]
+    unread = any(r["never"] for r in cov["rows"])
+    clean_read = cov["whole"] and not cov["undecided"] and not unread
     open_incidents = [i for i in store.incidents() if i["status"] == "open"]
 
     if groups:
@@ -681,7 +690,9 @@ def start(ctx, store, q):
         lead = el("p", "Nothing is open. Every source was read in full, and no rule has an open finding.", cls="lead")
     else:
         lead = el("p", "No finding is open in what was read. That is not a clean result: part of the environment was not "
-                       "read, as the line above and the list under What was checked say.", cls="lead unanswered")
+                       "read, as the line above and the list under What was checked say." if coverage_line(cov) else
+                       "No finding is open in what was read. That is not a clean result: part of the environment was not "
+                       "read, as the list under What was checked says.", cls="lead unanswered")
     alarm = el("p", el("b", f"{plural(len(open_incidents), 'incident')} open. "),
                "An incident is several findings that share the same things inside a short time: the nearest this tool comes "
                "to saying something is happening now. ",
@@ -758,7 +769,8 @@ def overview(ctx, store, q):
         detail += [el("div", part) for part in gap_parts(s["gaps"])]
         detail += [el("div", chip("not evaluated", "noteval"), " ", c) for c in s["conflicts"]]
         if s["never"]:
-            detail.append(el("details", el("summary", f"{plural(len(s['never']), 'thing')} this collector never reads"),
+            detail.append(el("details", el("summary", chip("not evaluated", "noteval"), " ",
+                                              f"{plural(len(s['never']), 'thing')} this collector never reads"),
                              el("ul", *[el("li", clean(u, 400)) for u in s["never"]], cls="notes")))
         src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), s["period"],
                          el("div", *detail)])
