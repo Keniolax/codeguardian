@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console or path-open files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open or policy-variable files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -6433,7 +6433,7 @@ M_BEFORE = "        if not _glob(part, want, False):\n            return False\n
 M_NONE = "    else:\n        return False\n    name = parts[5]\n"
 M_LEAD = '    lead = name[:len(name) - len(name.lstrip("*?"))]\n'
 M_EVERY = '    return not ("*" in lead and all(_glob(part, want, False) for part, want in zip(parts, head)))\n'
-M_PAST = "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))\n"
+M_PAST = "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(read[r][0]))\n"
 M_LINES = "        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])\n"
 M_MORE = "            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))\n"
 M_QUOTE = "    return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]\n"
@@ -6473,7 +6473,7 @@ MUTANTS += [
      [MT(M_TABLE), MT(M_ORACLE)]),
     # Which statements give a line.
     ("a Resource marked only when it reaches a bucket field by field", POL, M_PAST,
-     M_PAST.replace("_past_colon(r))", "_past_colon(r) and any(_bucket_scope(r, b) for b in buckets))"),
+     M_PAST.replace("_past_colon(read[r][0]))", "_past_colon(read[r][0]) and any(_bucket_scope(read[r][0], b) for b in buckets))"),
      [MT(M_ALLOW), MT(M_BOUND)]),
     ("a Deny statement's Resource marked", POL, "                deny_refs.append(where)\n",
      "                deny_refs.append(where)\n"
@@ -6485,7 +6485,8 @@ MUTANTS += [
      '                past.setdefault(ref, set()).update(r for r in _list(st.get("NotResource")) if _past_colon(r))\n',
      [MT(M_ALLOW)]),
     ("a statement of no S3 action marked", POL, "            s3_actions = [a for a in actions if _could_be_s3(a)]\n",
-     M_PAST + "            s3_actions = [a for a in actions if _could_be_s3(a)]\n", [MT(M_ALLOW)]),
+     "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))\n"
+     "            s3_actions = [a for a in actions if _could_be_s3(a)]\n", [MT(M_ALLOW)]),
     ("every line names the first policy", POL, M_PAST, M_PAST.replace("past.setdefault(ref,", "past.setdefault(\"inline:p\","),
      [MT(M_ORDER), MT(M_ESTATE)]),
     # The line.
@@ -6539,7 +6540,7 @@ MUTANTS += [
     ("the fields of a name part that reaches every key held to the ARN in any letter case", POL, M_EVERY,
      M_EVERY.replace("want, False)", "want, True)"), [MT(M_TABLE)]),
     ("a statement's Resources put in place of those an earlier statement of the policy marked", POL, M_PAST,
-     "            past[ref] = {r for r in resources if _past_colon(r)}\n", [MT(M_ORDER)]),
+     "            past[ref] = {r for r in resources if _past_colon(read[r][0])}\n", [MT(M_ORDER)]),
     ("values cut at 100 characters", POL, "VALUE_LIMIT = 200\n", "VALUE_LIMIT = 100\n", [MT(M_HOSTILE)]),
     ("a value cut only after repr writes it", POL, M_QUOTE, "    return repr(value)[:VALUE_LIMIT + 2]\n", [MT(M_HOSTILE)]),
 ]
@@ -9079,6 +9080,113 @@ MUTANTS += [
      [POT(PO_TABLE)]),
 ]
 
+# Slice 6n: a policy variable in a Resource of a policy of Version 2012-10-17 reads as "*" after the
+# fifth colon, and the edge names it; "${*}", "${?}" and "${$}" read as their characters.
+PV = "tests/test_v2_policy_variables.py"
+V_READ = "test_each_resource_reads_as_iam_replaces_its_variables"
+V_PROBE = "test_a_variable_in_a_bucket_name_opens_path_ai_001_with_a_note_that_names_it"
+V_RECORD = "test_a_change_record_with_a_variable_reads_as_a_snapshot_does_and_a_later_version_drops_it"
+V_ESTATE = "test_each_role_and_user_that_holds_a_variable_reads_it_and_the_written_out_form_reads_no_note"
+V_VERSION = "test_a_variable_is_plain_text_in_a_policy_of_the_older_version_or_of_no_version"
+V_SPECIAL = "test_the_three_special_variables_read_as_the_characters_they_stand_for"
+V_FIFTH = "test_a_variable_before_the_fifth_colon_or_in_a_resource_of_fewer_fields_is_plain_text"
+V_EDGE = "test_the_edge_names_only_the_variables_of_its_own_resources_and_statements"
+V_BOUND = "test_many_variables_give_a_bounded_number_of_lines_and_are_read_in_bounded_time"
+V_HOSTILE = "test_hostile_variable_and_policy_name_are_quoted_and_cut_so_the_words_after_them_are_shown"
+V_PAST = "test_the_mark_past_the_colon_reads_the_name_part_as_its_variables_read"
+V_FIX = "test_no_resource_written_in_the_fixtures_holds_a_variable_so_no_output_of_them_changes"
+V_ON = '        variables = doc.get("Version") not in PLAIN_VERSIONS\n'
+V_PLAIN = 'PLAIN_VERSIONS = (None, "2008-10-17")\n'
+V_SPECIALS = 'SPECIAL = {"*": STAR, "?": QUESTION, "$": "$"}\n'
+V_BUCKET = '        bucket = bucket.replace("*", STAR).replace("?", QUESTION)\n'
+V_LINES = "    lines = {VARIABLE.format(_quoted(v), _quoted(ref), n) for v in variables[:VARIABLE_LINES]}\n"
+V_MORE = "        lines.add(VARIABLE_MORE.format(len(variables) - VARIABLE_LINES, _quoted(ref), n))\n"
+V_SCOPE = "                    scope = _bucket_scope(read[res][0], bucket)\n"
+V_ADD = '                if used:\n                    grants[bucket]["not_evaluated"].update(_variable_lines(used, ref, n))\n'
+
+
+def PVT(name, case=None):
+    return f"{PV}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # Which policies read their variables.
+    ("a policy of the older version reads its variables", POL, V_ON, "        variables = True\n",
+     [PVT(V_VERSION), PVT(V_PROBE), PVT(V_RECORD), PVT(V_PAST)]),
+    ("no policy reads its variables", POL, V_ON, "        variables = False\n",
+     [PVT(V_PROBE), PVT(V_RECORD), PVT(V_ESTATE), PVT(V_VERSION), PVT(V_SPECIAL), PVT(V_FIFTH), PVT(V_EDGE),
+      PVT(V_BOUND), PVT(V_HOSTILE), PVT(V_PAST)]),
+    ("a policy of no Version reads its variables", POL, V_PLAIN, 'PLAIN_VERSIONS = ("2008-10-17",)\n',
+     [PVT(V_VERSION), PVT(V_PROBE)]),
+    ("a policy of Version 2008-10-17 reads its variables", POL, V_PLAIN, "PLAIN_VERSIONS = (None,)\n",
+     [PVT(V_VERSION), PVT(V_PROBE), PVT(V_RECORD), PVT(V_PAST)]),
+    ("a Version IAM does not know reads its variables as plain text", POL, V_ON,
+     '        variables = doc.get("Version") == "2012-10-17"\n', [PVT(V_VERSION)]),
+    # Where a variable is replaced.
+    ("a Resource of fewer fields reads its variables", POL, "    if len(pieces) < 6:\n        return resource, ()\n", "",
+     [PVT(V_FIFTH), PVT(V_READ)]),
+    ("the five fields before the name read their variables", POL, "    head, name = pieces[:-1], pieces[-1]\n",
+     "    head, name = [], resource\n", [PVT(V_FIFTH), PVT(V_READ)]),
+    ("a variable reads as plain text", POL, '            out.append("*")\n', "            out.append(name[start:end + 1])\n",
+     [PVT(V_READ), PVT(V_PROBE), PVT(V_RECORD), PVT(V_ESTATE), PVT(V_VERSION), PVT(V_FIFTH), PVT(V_FIX)]),
+    ("a variable is not named", POL, "            found.setdefault(name[start:end + 1])\n", "            pass\n",
+     [PVT(V_READ), PVT(V_PROBE), PVT(V_EDGE), PVT(V_BOUND), PVT(V_HOSTILE), PVT(V_FIX)]),
+    ('a "${" with no "}" after it reads as a variable to the end of the name', POL,
+     '        end = name.find("}", start + 2) if start >= 0 else -1\n',
+     '        end = (name.find("}", start + 2) if "}" in name[start:] else len(name)) if start >= 0 else -1\n',
+     [PVT(V_READ)]),
+    ('a default value in quotes ends at the first "}"', POL, "        if body.count(\"'\") % 2:\n", "        if False:\n",
+     [PVT(V_READ)]),
+    ("a quote that never closes makes the rest of the name the variable", POL,
+     "            if close >= 0:\n                end, body = close, name[start + 2:close]\n",
+     "            end, body = (close, name[start + 2:close]) if close >= 0 else (len(name) - 1, name[start + 2:])\n",
+     [PVT(V_READ)]),
+    ("the wildcards of the text after the last variable read as characters", POL, "    out.append(name[at:])\n",
+     "    out.append(name[at:].replace(\"*\", STAR))\n", [PVT(V_FIX), PVT(V_READ)]),
+    # The special variables.
+    ("the special variables read as variables", POL, "        if body in SPECIAL:\n", "        if False:\n",
+     [PVT(V_READ), PVT(V_SPECIAL)]),
+    ('"${*}" reads as the wildcard', POL, V_SPECIALS, 'SPECIAL = {"*": "*", "?": QUESTION, "$": "$"}\n',
+     [PVT(V_READ), PVT(V_SPECIAL), PVT(V_PAST)]),
+    ('"${?}" reads as the wildcard', POL, V_SPECIALS, 'SPECIAL = {"*": STAR, "?": "?", "$": "$"}\n',
+     [PVT(V_READ), PVT(V_SPECIAL)]),
+    ('"${$}" reads as a variable', POL, V_SPECIALS, 'SPECIAL = {"*": STAR, "?": QUESTION}\n',
+     [PVT(V_READ), PVT(V_SPECIAL)]),
+    ('a "*" in a bucket\'s name is not the character "${*}" stands for', POL, V_BUCKET,
+     '        bucket = bucket.replace("?", QUESTION)\n', [PVT(V_SPECIAL)]),
+    ('a "?" in a bucket\'s name is not the character "${?}" stands for', POL, V_BUCKET,
+     '        bucket = bucket.replace("*", STAR)\n', [PVT(V_SPECIAL)]),
+    # What the resolver reads the read form for.
+    ("a bucket is matched on the Resource as written", POL, V_SCOPE, "                    scope = _bucket_scope(res, bucket)\n",
+     [PVT(V_PROBE), PVT(V_RECORD), PVT(V_ESTATE), PVT(V_VERSION), PVT(V_SPECIAL), PVT(V_FIFTH), PVT(V_HOSTILE)]),
+    ("the colon mark reads the Resource as written", POL, M_PAST, M_PAST.replace("_past_colon(read[r][0])", "_past_colon(r)"),
+     [PVT(V_PAST)]),
+    ("the edge lists the Resource as it is read", POL, '                    g["resources"].add(res)\n',
+     '                    g["resources"].add(read[res][0])\n', [PVT(V_PROBE), PVT(V_EDGE)]),
+    # The lines on the edge.
+    ("the edge takes no line for a variable", POL, V_ADD, "",
+     [PVT(V_PROBE), PVT(V_RECORD), PVT(V_ESTATE), PVT(V_EDGE), PVT(V_BOUND), PVT(V_HOSTILE)]),
+    ("the variables of every Resource of a statement are named on each edge", POL, V_SCOPE,
+     "                    used.update(read[res][1])\n" + V_SCOPE, [PVT(V_EDGE)]),
+    ("the variables of one bucket are named on the next", POL, "            for bucket in buckets:\n                used = set()\n",
+     "            used = set()\n            for bucket in buckets:\n", [PVT(V_EDGE)]),
+    ("every line names the first statement", POL, V_ADD, V_ADD.replace("_variable_lines(used, ref, n)", "_variable_lines(used, ref, 0)"),
+     [PVT(V_EDGE)]),
+    ("every variable gets a line", POL, V_LINES, V_LINES.replace("variables[:VARIABLE_LINES]", "variables"), [PVT(V_BOUND)]),
+    ("the variables past the limit are not counted", POL, "    if len(variables) > VARIABLE_LINES:\n", "    if False:\n",
+     [PVT(V_BOUND)]),
+    ("a count line at the limit itself", POL, "    if len(variables) > VARIABLE_LINES:\n",
+     "    if len(variables) >= VARIABLE_LINES:\n", [PVT(V_BOUND)]),
+    ("the count of every variable, not of the rest", POL, V_MORE, V_MORE.replace("len(variables) - VARIABLE_LINES", "len(variables)"),
+     [PVT(V_BOUND)]),
+    ("the last variables named, not the first", POL, "    variables = sorted(variables)\n",
+     "    variables = sorted(variables, reverse=True)\n", [PVT(V_BOUND)]),
+    ("the variable written as it is", POL, V_LINES, V_LINES.replace("VARIABLE.format(_quoted(v),", "VARIABLE.format(v,"),
+     [PVT(V_HOSTILE), PVT(V_PROBE)]),
+    ("the policy written as it is", POL, V_LINES, V_LINES.replace("_quoted(ref), n) for v", "ref, n) for v"),
+     [PVT(V_HOSTILE), PVT(V_PROBE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -9096,7 +9204,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -9108,7 +9216,7 @@ def chain_tests():
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
-                       (CO, lambda n: True), (PO, lambda n: True)):
+                       (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -9134,9 +9242,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -9169,7 +9277,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open and policy-variable tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

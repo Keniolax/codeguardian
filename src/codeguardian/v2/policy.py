@@ -21,6 +21,13 @@ What it does not handle, and how each shows up instead of a silent allow or deny
   the colon: the fields are read one by one, and the role carries a marker naming the policy and
   the Resource (_past_colon). Deny and NotResource statements are not read for it: a Deny is not
   subtracted at all, and a NotResource statement already carries its own marker.
+- A policy variable ("${aws:username}", "${aws:PrincipalTag/team, 'default'}") in a Resource, in a
+  policy whose Version is not "2008-10-17" and is given: IAM replaces it with a value of the request,
+  and only in the part of the ARN after the fifth colon. There it reads as "*", the widest value it
+  can take: the grant is kept, and the edge names each variable and its statement as not evaluated,
+  as for a Condition (_read_variables). "${*}", "${?}" and "${$}" read as the characters they stand
+  for. In a policy of Version "2008-10-17", or of no Version, and before the fifth colon, a variable
+  is plain text, as IAM reads it.
 - A policy whose document the model does not hold: the role lists it as unknown.
 - Never visible in this data at all: SCPs and RCPs, session policies, bucket policies and
   ACLs, and access points. Output that lists permissions says so.
@@ -98,6 +105,9 @@ def _bucket_scope(resource, bucket):
     one's: "objects-prefix"; the bucket's ARN and some object's: "bucket" and "objects-prefix"."""
     if resource == "*":
         return ("bucket-and-objects",)
+    if STAR in resource or QUESTION in resource:
+        # A "${*}" or "${?}" of the Resource matches the character it stands for in the name.
+        bucket = bucket.replace("*", STAR).replace("?", QUESTION)
     name = S3_PREFIX + bucket
     fields = resource.split(":", 5)
     if len(fields) == 6:
@@ -143,6 +153,67 @@ def _quoted(value):
     """The value cut, in quotes as repr writes it, and cut again: repr writes a character that is not
     printable (a line break, an escape) as an escape of up to ten characters."""
     return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]
+
+
+# IAM replaces a policy variable only in a policy of Version "2012-10-17", which added them; a policy of
+# the older version, or of no Version, reads one as plain text (AWS's policy variables reference).
+PLAIN_VERSIONS = (None, "2008-10-17")
+# "${*}" and "${?}" stand for the characters "*" and "?", not for the wildcards. The matcher reads
+# every "*" and "?" of a pattern as a wildcard, so each is held as a character of its own here, one
+# no S3 bucket name holds (a name holds lowercase letters, digits, "." and "-"). _bucket_scope reads
+# a "*" or "?" in a bucket's name as that character too.
+STAR, QUESTION = "\ue000", "\ue001"
+SPECIAL = {"*": STAR, "?": QUESTION, "$": "$"}
+# A statement whose Resources reach a bucket through many variables gives this many lines on the
+# edge, then one line that counts the rest.
+VARIABLE_LINES = 5
+VARIABLE = "policy variable {} in policy {} statement {} not evaluated: read as any value it can take"
+VARIABLE_MORE = "{} more policy variables in policy {} statement {} not evaluated: each read as any value it can take"
+
+
+def _read_variables(resource):
+    """(the Resource as the resolver matches it, the policy variables it holds, in order, each once).
+
+    IAM replaces a variable only in the part of the ARN after the fifth colon, so a Resource of
+    fewer fields, and the five fields before the name, keep theirs as plain text. A variable is "${",
+    a name, and the first "}" after it; a default value in single quotes that holds a "}" runs to the
+    "}" after its closing quote. Each reads as "*", but "${*}", "${?}" and "${$}", which read as their
+    characters. A "${" with no "}" after it is plain text. The text is read once, left to right."""
+    pieces = resource.split(":", 5)
+    if len(pieces) < 6:
+        return resource, ()
+    head, name = pieces[:-1], pieces[-1]
+    out, found, at = [], {}, 0
+    while True:
+        start = name.find("${", at)
+        end = name.find("}", start + 2) if start >= 0 else -1
+        if end < 0:
+            break
+        body = name[start + 2:end]
+        if body.count("'") % 2:
+            # A quote is open at the first "}": the default value runs to the next quote.
+            quote = name.find("'", end + 1)
+            close = name.find("}", quote + 1) if quote >= 0 else -1
+            if close >= 0:
+                end, body = close, name[start + 2:close]
+        out.append(name[at:start])
+        if body in SPECIAL:
+            out.append(SPECIAL[body])
+        else:
+            out.append("*")
+            found.setdefault(name[start:end + 1])
+        at = end + 1
+    out.append(name[at:])
+    return ":".join(head + ["".join(out)]), tuple(found)
+
+
+def _variable_lines(variables, ref, n):
+    """The lines an edge takes for the variables of one statement that its Resources reach it by."""
+    variables = sorted(variables)
+    lines = {VARIABLE.format(_quoted(v), _quoted(ref), n) for v in variables[:VARIABLE_LINES]}
+    if len(variables) > VARIABLE_LINES:
+        lines.add(VARIABLE_MORE.format(len(variables) - VARIABLE_LINES, _quoted(ref), n))
+    return lines
 
 
 def _past_colon(resource):
@@ -203,6 +274,7 @@ def resolve(policies, buckets, has_boundary=False):
         if doc is None:
             unknown.append(ref)
             continue
+        variables = doc.get("Version") not in PLAIN_VERSIONS
         # IAM keeps no policy without a Statement, so a missing one was not read either.
         st_list = doc.get("Statement")
         if not isinstance(st_list, (dict, list)):
@@ -238,14 +310,18 @@ def resolve(policies, buckets, has_boundary=False):
             s3_actions = [a for a in actions if _could_be_s3(a)]
             if not s3_actions:
                 continue
+            # Each Resource as it is matched, and the variables it holds; the lines name it as written.
+            read = {r: _read_variables(r) if variables else (r, ()) for r in resources}
             # Marked whether or not the fields read one by one reach a bucket: past the colon the
             # Resource may reach objects of any bucket.
-            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))
+            past.setdefault(ref, set()).update(r for r in resources if _past_colon(read[r][0]))
             for bucket in buckets:
+                used = set()
                 for res in resources:
-                    scope = _bucket_scope(res, bucket)
+                    scope = _bucket_scope(read[res][0], bucket)
                     if not scope:
                         continue
+                    used.update(read[res][1])
                     g = grants.setdefault(bucket, {"actions": set(), "resources": set(), "policies": set(),
                                                    "scopes": set(), "not_evaluated": set()})
                     g["actions"].update(s3_actions)
@@ -254,6 +330,8 @@ def resolve(policies, buckets, has_boundary=False):
                     g["scopes"].update(scope)
                     if conditional:
                         g["not_evaluated"].add(f"Condition in {where} not evaluated")
+                if used:
+                    grants[bucket]["not_evaluated"].update(_variable_lines(used, ref, n))
     if deny_refs:
         markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))
     for ref, found in past.items():
