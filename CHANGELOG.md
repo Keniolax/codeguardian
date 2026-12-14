@@ -20,6 +20,10 @@ the model records it. It is on `main` since 2026-12-12.
   in as an Entra ID application, and an Entra ID owner of a privileged application.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
   `bench`, `prune` and `forward`.
+- A preview of a local console: `python -m codeguardian.v2.ui --db FILE` serves a read-only view
+  of the model on 127.0.0.1. Its first page lists what to fix first, in plain words, with why
+  each matters and the next step. It runs no script and fetches nothing. It is a preview: its
+  first page has tests, and no mutant names it yet.
 - An MCP server over stdio, `python -m codeguardian.v2.mcp`, gives an MCP client the findings,
   one finding, the sources, `reach`, and `ask` for a query the client writes. It opens the model
   read-only, and each result says whether it is an answer to act on.

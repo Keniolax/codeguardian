@@ -117,3 +117,12 @@ def test_a_name_from_the_environment_is_text_on_the_first_page(tmp_path, monkeyp
     assert "&lt;img src=x onerror=alert(1)&gt;&quot;" in page
     assert "<img" not in page
     assert "\u202e" not in page
+
+
+def test_the_stylesheet_is_in_the_package_and_fetches_nothing():
+    from codeguardian.v2.ui.style import CSS
+
+    assert ".fixes" in CSS and ".coverage" in CSS
+    for outside in ("url(", "@import", "http:", "https:", "//"):
+        assert outside not in CSS, outside
+    assert not list((app.Path(app.__file__).parent).rglob("*.css"))

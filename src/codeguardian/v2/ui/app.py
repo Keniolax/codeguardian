@@ -2,7 +2,8 @@
 the CLI says: the same source words, the same "not evaluated" lines, the same verdict for an
 answer. It adds layout, never a second opinion.
 
-Prototype: no test or mutant names this module yet.
+A preview: tests hold the first page (its order, its plain words, what it says of a gap); no
+mutant names this module yet.
 """
 
 import functools

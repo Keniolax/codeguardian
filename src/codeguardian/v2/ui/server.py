@@ -21,8 +21,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import app
 from .html import clean
+from .style import CSS
 
-STATIC = Path(__file__).resolve().parent / "static"
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 MAX_FORM = 8192
 
@@ -96,7 +96,7 @@ def handler(ctx):
                 return
             parts = urlsplit(self.path)
             if parts.path == "/static/app.css":
-                return self._send(200, (STATIC / "app.css").read_text(encoding="utf-8"), "text/css; charset=utf-8")
+                return self._send(200, CSS, "text/css; charset=utf-8")
             build = app.ROUTES.get(parts.path)
             if build is None:
                 return self._page(lambda store: (_ for _ in ()).throw(app.NotFound("this console has no such page")))

@@ -1,4 +1,7 @@
-/* CodeGuardian console. One sheet, no script, no outside resource.
+"""The console's one stylesheet, held as text in the package so that an installed copy serves
+it without a data file. No script, no outside resource."""
+
+CSS = r'''/* CodeGuardian console. One sheet, no script, no outside resource.
    Read at a desk by day, in a tab beside the cloud consoles, by someone who owns the systems
    and is not a security specialist. So: body text at a reading size, plain words first, the
    exact IDs one step down. One blue belongs to the console itself (the top band, links, the
@@ -403,3 +406,4 @@ h2.evidence { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--l
   .frame { position: static; }
   .skip, .filters, .ask button { display: none; }
 }
+'''
