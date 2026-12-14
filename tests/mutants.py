@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API or console files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console or path-open files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -462,7 +462,7 @@ MUTANTS = [
      [T("test_b_event_opens_the_path_and_its_reversal_resolves_the_same_finding"),
       T("test_b_unreadable_policy_document_is_marked_unknown")]),
     ("path finding no longer produced is not resolved", V2 + "pipeline.py",
-     '            if old["finding_id"] not in produced:\n                self._resolve(old, at, changes)',
+     '            if not unread:\n                self._resolve(old, at, changes)',
      '            if False:\n                self._resolve(old, at, changes)',
      [T("test_b_event_opens_the_path_and_its_reversal_resolves_the_same_finding"),
       T("test_b_attach_of_a_policy_the_model_holds_opens_and_detach_resolves")]),
@@ -5011,8 +5011,9 @@ MUTANTS += [
     ("the marks named on every path finding that enters an application", PATHS,
      '            for c in hop.get("where", []):\n', '            for c in [*hop.get("where", []), {"attr": "roles_unread"}]:\n',
      [ET(G_ROLE_HELD), ET(G_SAME)]),
-    ("a hop's list attrs named as a posture finding names them", PATHS, "from .schema import PATH_NOTE_ATTRS, finding_id\n",
-     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id\n", [ET(G_SAME)]),
+    ("a hop's list attrs named as a posture finding names them", PATHS,
+     "from .schema import PATH_NOTE_ATTRS, finding_id, not_known\n",
+     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id, not_known\n", [ET(G_SAME)]),
 ]
 
 # Review of slice 6g: each other mark alone, a repository with a part not read, and the note table read on
@@ -7391,7 +7392,7 @@ SO_KEEP = '        kept = posture.kept(old, unread)\n        if kept["notes"] !=
 SO_NOT_OPEN = '        if not old or old["status"] != "open":\n            return\n'
 SO_RESOLVE = '        if not unread:\n            self._resolve(old, at, changes)\n            return\n'
 SO_MATCH = '        if f:\n            self._open(f, at, changes)\n            return\n'
-SO_STRIP = '        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]\n'
+SO_STRIP = '        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n) and not paths.KEPT_NOTE.match(n)]\n'
 SO_OLD_NOTES = '    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}\n'
 SO_REGEX = ('KEPT_NOTE = re.compile(r"not evaluated: [a-z0-9_]+(?:, [a-z0-9_]+)* not known in the model" + re.escape(KEPT_OPEN)'
             ' + r"\\Z")')
@@ -8938,6 +8939,129 @@ MUTANTS += [
      "\"Let the snapshot into the bucket, as POST-S3-001 says, and narrow", [COT(CO_GUIDE)]),
 ]
 
+# Slice 6m: an open path finding that the walk no longer gives stays open, with a note that names
+# the entity, while each hop of its stored path that fails, fails only on a value not known or on an
+# edge out of a role or user whose grants are not known; a hop that fails on what was read decides.
+PO = "tests/test_v2_path_open.py"
+PO_TAGS = "test_path_ai_001_stays_open_with_a_note_while_the_buckets_tags_are_not_read"
+PO_GRANT = "test_path_ai_001_stays_open_with_a_note_while_the_roles_grants_are_not_known"
+PO_GRANT_CASES = ("a-policy-document-not-in-the-model", "a-statement-not-evaluated")
+PO_REMOVED = "test_a_grant_removed_in_an_export_read_whole_resolves_the_path"
+PO_BREAK = "test_a_hop_that_fails_on_what_was_read_resolves_the_path_beside_a_grant_not_known"
+PO_GONE = "test_an_entity_of_the_path_that_is_gone_resolves_it_whatever_is_not_known"
+PO_REPLACED = "test_the_note_names_each_entity_whose_value_is_not_known_and_is_replaced_when_that_changes"
+PO_NEVER = "test_a_finding_never_open_does_not_open_while_its_path_is_not_known"
+PO_BEFORE = "test_a_model_written_before_the_slice_keeps_a_path_resolved_this_way_until_the_walk_gives_it"
+PO_CANNOT = "test_a_stored_path_the_rule_cannot_walk_resolves"
+PO_TABLE = "test_the_table_holds_every_path_rule_that_a_read_that_failed_can_close"
+PO_EACH = "test_each_path_rule_keeps_its_open_finding_with_a_note_while_the_cause_is_a_read_that_failed"
+PO_HOLDER = "test_the_role_or_user_named_is_the_one_the_gone_edge_went_out_of"
+PO_ENTRA = "test_path_entra_001_stays_open_while_the_applications_roles_are_not_known_and_path_entra_004_opens"
+PO_WORDS = "test_the_note_names_the_entity_escaped_and_no_name_forges_a_line_or_a_note"
+PO_CLI = "test_ingest_findings_and_history_show_a_kept_path_finding_as_neither_opened_nor_resolved"
+PO_DIARY = "test_the_diary_commands_keep_path_ai_001_open_while_the_buckets_tags_are_not_read"
+PO_DENY = "test_a_deny_statement_on_the_role_keeps_the_path_open_after_its_grant_goes"
+PO_WHERE_ROWS = ("PATH-AI-001-where", "PATH-AI-001-NP-where", "PATH-DEPLOY-001-where", "PATH-ENTRA-001-where",
+                 "PATH-ENTRA-002-where", "PATH-ENTRA-003-where", "PATH-ENTRA-004-where")
+PO_START_ROWS = ("PATH-ENTRA-001-start", "PATH-ENTRA-004-start")
+PO_GRANT_ROWS = ("PATH-AI-001-grant", "PATH-AI-001-NP-grant", "PATH-AI-002-grant", "PATH-AI-002-NP-grant",
+                 "PATH-DEPLOY-001-grant", "PATH-DEPLOY-002-grant")
+PO_LOOP = ('            if old["finding_id"] in produced:\n                continue\n'
+           '            unread = paths.unread(self.store, rule, old["path"])\n')
+PO_KEEP = ('            kept = paths.kept(old, unread)\n            if kept["notes"] != old["notes"]:\n'
+           '                self.store.put_finding(kept)\n')
+PO_WHERES = '[rule.get("start_where", [])] + [h.get("where", []) for h in hops]'
+PO_HOLDER_LINE = '        holder = src if hop["dir"] == "out" else dst\n'
+PO_OTHER_END = '(e["dst"] if hop["dir"] == "out" else e["src"]) == dst["id"] and _edge_ok(hop, e)'
+PO_OLD_NOTES = '    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}\n'
+PO_RETURN = '    return {**finding, "notes": sorted(notes | {named(ent) + posture.kept_note(attrs) for ent, attrs in unread})}'
+PO_REGEX = """KEPT_NOTE = re.compile(r'.+ \\((?:[^"\\\\]|\\\\.)*\\): ' + posture.KEPT_NOTE.pattern)"""
+
+
+def POT(name, case=None):
+    return f"{PO}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("an open path finding resolves while the cause of its going is a read that failed, as before slice 6m", PL,
+     PO_LOOP + '            if not unread:\n',
+     PO_LOOP + '            if True:\n',
+     [POT(PO_TAGS), *(POT(PO_GRANT, c) for c in PO_GRANT_CASES), POT(PO_REPLACED), POT(PO_ENTRA), POT(PO_WORDS),
+      POT(PO_CLI), POT(PO_HOLDER), POT(PO_DIARY), POT(PO_GONE), POT(PO_DENY), *(POT(PO_EACH, r) for r in PO_WHERE_ROWS + PO_START_ROWS + PO_GRANT_ROWS)]),
+    ("a path the walk gives again is read as one it no longer gives", PL,
+     '            if old["finding_id"] in produced:\n                continue\n', "", [POT(PO_TAGS)]),
+    ("a path whose stored hops fail on what was read is never resolved", PL,
+     '            if not unread:\n                self._resolve(old, at, changes)\n                continue\n',
+     '            if not unread:\n                continue\n', [POT(PO_REMOVED), POT(PO_BREAK, "the-agent-is-gone")]),
+    ("a kept path finding is never written", PL, PO_KEEP, "", [POT(PO_TAGS), POT(PO_ENTRA)]),
+    ("a kept path finding's last_seen moves", PL, PO_KEEP,
+     PO_KEEP.replace("paths.kept(old, unread)", '{**paths.kept(old, unread), "last_seen": at}'),
+     [POT(PO_TAGS), *(POT(PO_GRANT, c) for c in PO_GRANT_CASES), POT(PO_ENTRA), POT(PO_DIARY)]),
+    ("a kept path finding counts as opened", PL, PO_KEEP, PO_KEEP + '                changes["opened"].append(kept["finding_id"])\n',
+     [POT(PO_TAGS), POT(PO_CLI)]),
+    ("a kept path finding counts as resolved", PL, PO_KEEP,
+     PO_KEEP + '                changes["resolved"].append(kept["finding_id"])\n', [POT(PO_TAGS), POT(PO_ENTRA)]),
+    ("a resolved finding that is not open is kept open while its path is not known", PL,
+     '        for old in self.store.findings(status="open", rule_id=rule["id"]):\n            if old["finding_id"] in produced:',
+     '        for old in self.store.findings(rule_id=rule["id"]):\n            if old["finding_id"] in produced:',
+     [POT(PO_NEVER), POT(PO_BEFORE)]),
+    ("a resolved path finding keeps the note that says it is kept open", PL,
+     ' and not paths.KEPT_NOTE.match(n)]', "]", [POT(PO_EACH, "PATH-AI-001-where"), POT(PO_BREAK, "the-agent-is-gone")]),
+    ("a stored path longer than the rule's walk is read as far as the walk goes", PATHS,
+     '    if len(ents) != len(hops) + 1 or None in ents:\n', '    if None in ents:\n', [POT(PO_CANNOT)]),
+    ("an entity of the stored path that is gone is not looked for", PATHS,
+     '    if len(ents) != len(hops) + 1 or None in ents:\n', '    if len(ents) != len(hops) + 1:\n',
+     [POT(PO_BREAK, "the-bucket-is-gone")]),
+    ("the start's test is not read", PATHS, PO_WHERES, '[[]] + [h.get("where", []) for h in hops]',
+     [*(POT(PO_EACH, r) for r in PO_START_ROWS)]),
+    ("a test that holds is read as one that fails", PATHS,
+     '        if all(R.check(c, ent["attrs"]) for c in where):\n            continue\n', "",
+     [POT(PO_TAGS), POT(PO_EACH, "PATH-AI-001-grant")]),
+    ("a test that fails is never read as not known", PATHS,
+     '        attrs = unknown({"find": ent["type"], "where": where}, ent["attrs"])\n', "        attrs = []\n",
+     [POT(PO_TAGS), POT(PO_ENTRA), *(POT(PO_EACH, r) for r in PO_WHERE_ROWS + PO_START_ROWS)]),
+    ("a test that fails on what was read does not decide the path", PATHS,
+     '        if not attrs:\n            return []\n        out.append((ent, attrs))\n',
+     '        if not attrs:\n            continue\n        out.append((ent, attrs))\n',
+     [POT(PO_BREAK, "the-bucket-is-not-sensitive")]),
+    ("an entity whose test is not known is not named", PATHS, '        out.append((ent, attrs))\n', '        pass\n',
+     [POT(PO_TAGS), *(POT(PO_EACH, r) for r in PO_WHERE_ROWS)]),
+    ("a step a hop requires is not looked for", PATHS,
+     '        if any(not R.step(store, {dst["id"]}, s) for s in hop.get("require", [])):\n            return []\n', "",
+     [POT(PO_BREAK, "the-agent-is-gone")]),
+    ("an edge that fails the hop's tests holds", PATHS, PO_OTHER_END, PO_OTHER_END.replace(" and _edge_ok(hop, e)", ""),
+     [POT(PO_BREAK, "a-networkpolicy-denies-the-pod")]),
+    ("an edge of the hop's type to another entity holds", PATHS, PO_OTHER_END, "_edge_ok(hop, e)",
+     [POT(PO_BREAK, "the-pod-runs-as-another-service-account")]),
+    ("an edge walked in is read from its far end", PATHS, PO_OTHER_END,
+     PO_OTHER_END.replace('(e["dst"] if hop["dir"] == "out" else e["src"])', 'e["dst"]'), [POT(PO_TAGS)]),
+    ("the edge's own end is read on a hop walked in", PATHS, PO_HOLDER_LINE, "        holder = src\n", [POT(PO_HOLDER)]),
+    ("the hop's far end is read for the grants on a hop walked out", PATHS, PO_HOLDER_LINE, "        holder = dst\n",
+     [POT(PO_HOLDER), *(POT(PO_GRANT, c) for c in PO_GRANT_CASES)]),
+    ("an edge that goes from what was read keeps the path", PATHS,
+     '        if not not_known(holder["type"], "admin_wildcard", holder["attrs"]):\n            return []\n', "",
+     [POT(PO_REMOVED), POT(PO_BREAK, "the-service-no-longer-exposes-the-pod"), POT(PO_HOLDER)]),
+    ("a role whose grants are not known is not named", PATHS, '        out.append((holder, ["admin_wildcard"]))\n',
+     "        pass\n", [*(POT(PO_GRANT, c) for c in PO_GRANT_CASES), POT(PO_DENY), *(POT(PO_EACH, r) for r in PO_GRANT_ROWS)]),
+    ("a kept path finding loses the notes of its last walk", PATHS, PO_OLD_NOTES, "    notes = set()\n",
+     [POT(PO_TAGS), POT(PO_REPLACED)]),
+    ("a second note is added when what is not known changes on a path", PATHS, PO_OLD_NOTES,
+     '    notes = set(finding["notes"])\n', [POT(PO_REPLACED)]),
+    ("the note does not name the entity", PATHS, PO_RETURN, PO_RETURN.replace("named(ent) + ", ""),
+     [POT(PO_TAGS), POT(PO_WORDS)]),
+    ("a kept path finding's note goes after the notes of its last walk", PATHS, PO_RETURN,
+     '    return {**finding, "notes": sorted(notes) + sorted({named(ent) + posture.kept_note(attrs) for ent, attrs in unread})}',
+     [POT(PO_TAGS)]),
+    ("the note's pattern takes a quote in the ID", PATHS, PO_REGEX, PO_REGEX.replace("""(?:[^"\\\\]|\\\\.)*""", ".*"),
+     [POT(PO_WORDS)]),
+    ("the note's pattern takes a note with no name before it", PATHS, PO_REGEX,
+     """KEPT_NOTE = re.compile(r'(?:.+ \\((?:[^"\\\\]|\\\\.)*\\): )?' + posture.KEPT_NOTE.pattern)""", [POT(PO_WORDS)]),
+    ("a path rule that a read that failed can close has no row in the table", V2 + "rules/paths.toml",
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }]',
+     'edge_allows = ["s3:GetObject"]\nwhere = [{ attr = "tags_error", op = "nonempty" }, { attr = "sensitive", op = "ne", value = false }]',
+     [POT(PO_TABLE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -8955,7 +9079,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -8967,7 +9091,7 @@ def chain_tests():
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
-                       (CO, lambda n: True)):
+                       (CO, lambda n: True), (PO, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -8993,9 +9117,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -9028,7 +9152,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API and console tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console and path-open tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

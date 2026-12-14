@@ -526,13 +526,25 @@ class Pipeline:
             self.store.put_finding(kept)
 
     def _path(self, rule, at, changes):
+        """A path finding opens for each walk the rule gives, and resolves when the walk no longer
+        gives it. While the cause is a read that failed (slice 6m: an entity on its stored path whose
+        value the rule tests is not known, or a role or user whose grants are not known on a hop of
+        has_permission that went), an open one stays open, with a note, and its last_seen stays the
+        last walk that gave it: neither opened nor resolved, as slice 6j keeps a posture finding."""
         self.evals[rule["id"]] += 1
         produced = {f["finding_id"]: f for f in paths.evaluate(self.store, rule, self.clock.now())}
         for f in produced.values():
             self._open(f, at, changes)
         for old in self.store.findings(status="open", rule_id=rule["id"]):
-            if old["finding_id"] not in produced:
+            if old["finding_id"] in produced:
+                continue
+            unread = paths.unread(self.store, rule, old["path"])
+            if not unread:
                 self._resolve(old, at, changes)
+                continue
+            kept = paths.kept(old, unread)
+            if kept["notes"] != old["notes"]:
+                self.store.put_finding(kept)
 
     def _open(self, f, at, changes, event=None):
         old = self.store.finding(f["finding_id"])
@@ -568,8 +580,8 @@ class Pipeline:
         return f, was_open
 
     def _resolve(self, f, at, changes):
-        # A resolved finding is not kept open: the note of slice 6j that says so goes.
-        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]
+        # A resolved finding is not kept open: the note of slice 6j or 6m that says so goes.
+        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n) and not paths.KEPT_NOTE.match(n)]
         self.store.put_finding({**f, "status": "resolved", "notes": notes, "last_seen": max(at, f["last_seen"])})
         changes["resolved"].append(f["finding_id"])
         if self.recorder is not None:

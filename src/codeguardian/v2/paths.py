@@ -10,12 +10,19 @@ end does not read as one about its start.
 The rule loader caps a rule at MAX_HOPS hops, so every walk is bounded. A node is never
 entered twice in one walk, so a rule whose hops lead back to a node it passed (out over
 one edge type and back over another) cannot loop.
+
+Since slice 6m an open path finding that the walk no longer gives stays open, with a note,
+while the cause of its going is a read that failed (unread, kept). The pipeline decides.
 """
 
+import re
+
+from . import posture
 from . import rules as R
+from .ask import unknown
 from .collectors.github import _shown
 from .policy import NOT_IN_DATA, action_matches
-from .schema import PATH_NOTE_ATTRS, finding_id
+from .schema import PATH_NOTE_ATTRS, finding_id, not_known
 
 # Types whose not_evaluated notes go on every path finding that passes them.
 NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")
@@ -122,3 +129,54 @@ def evaluate(store, rule, now):
             "events": [], "frameworks": rule["frameworks"], "notes": sorted(notes),
         })
     return out
+
+
+# Slice 6m. The note a kept path finding takes for each entity whose value not known may be why
+# the walk no longer gives it: the words before the entity's lines (named), then slice 6j's note.
+# The name and ID are the estate's text, JSON-escaped and cut by named, so they hold no newline.
+KEPT_NOTE = re.compile(r'.+ \((?:[^"\\]|\\.)*\): ' + posture.KEPT_NOTE.pattern)
+
+
+def unread(store, rule, path):
+    """Slice 6m. Why the stored path of an open finding that the walk no longer gives may still
+    hold, as (entity, attrs) pairs: an entity on the path whose test of the rule fails only on a
+    value not known (start_where on the first, a hop's where on the entity it enters; the test
+    ask uses to mark a row, so the attrs are named as ask names them), and the entity a hop's edge
+    goes out of, when that edge is gone or fails the hop's tests while the entity's admin_wildcard
+    is not known: a role or user with a policy document not in the model or a line not evaluated.
+    Every edge out of a role or user is has_permission, the resolver's reading of its policies
+    (schema.EDGE_MEANINGS), so what it is granted may be in what was not read. [] when the path
+    resolves: an entity on it is gone, a test or a hop fails on what was read, or nothing fails."""
+    hops, ents = rule["hops"], [store.entity(n) for n in path]
+    if len(ents) != len(hops) + 1 or None in ents:
+        return []
+    out = []
+    for ent, where in zip(ents, [rule.get("start_where", [])] + [h.get("where", []) for h in hops]):
+        if all(R.check(c, ent["attrs"]) for c in where):
+            continue
+        attrs = unknown({"find": ent["type"], "where": where}, ent["attrs"])
+        if not attrs:
+            return []
+        out.append((ent, attrs))
+    for hop, src, dst in zip(hops, ents, ents[1:]):
+        # An entity's type is in its ID, and every edge type joins fixed pairs of types
+        # (schema.EDGE_MEANINGS), so an edge of the hop's type to dst is to an entity of its type.
+        if any(not R.step(store, {dst["id"]}, s) for s in hop.get("require", [])):
+            return []
+        if any((e["dst"] if hop["dir"] == "out" else e["src"]) == dst["id"] and _edge_ok(hop, e)
+               for e in store.edges(src["id"], hop["edge"], hop["dir"])):
+            continue
+        holder = src if hop["dir"] == "out" else dst
+        if not not_known(holder["type"], "admin_wildcard", holder["attrs"]):
+            return []
+        out.append((holder, ["admin_wildcard"]))
+    return out
+
+
+def kept(finding, unread):
+    """The open path finding as it stays while the cause of its going is a read that failed: its
+    notes from the last walk that gave it, and one note for each pair of unread, which names the
+    entity as its lines are named and then says what is not known in slice 6j's words, in place
+    of the notes of this kind it held before."""
+    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}
+    return {**finding, "notes": sorted(notes | {named(ent) + posture.kept_note(attrs) for ent, attrs in unread})}
