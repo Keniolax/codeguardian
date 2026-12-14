@@ -4592,6 +4592,13 @@ named the document. The user chose on 2026-12-14 that such a finding stays open,
   its grant. When a NetworkPolicy then denies the pod of such a path, the path finding resolves
   and nothing on the path is open. `POST-IAM-002` or `POST-IAM-003` on the role still names what
   was not read. This is a question for the user.
+- The order in which change records arrive can decide the status. A CloudTrail record that
+  attaches a policy whose document the model does not hold, at 10:10, and one that deletes the
+  role's grant, at 10:20, keep the path open when they arrive in that order. When the 10:20
+  record arrives first, the path resolves on what was read, and the late 10:10 record does not
+  open it again: a value that is not known never opens a finding that is not open. `findings
+  --history` replays the records in the order of their times and shows the path open, so the two
+  disagree. Slice 6j's posture findings have the same case. This is a question for the user.
 
 To see it, ingest the chain, then its AWS export with the tags of `example-finance-records`
 answered `AccessDenied`, then the AWS export again:

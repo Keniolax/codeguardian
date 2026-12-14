@@ -790,6 +790,10 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   No rule opens on a grant that is not known. So when a NetworkPolicy then denies the pod of such
   a path, the path finding resolves and its `-NP` twin does not open; `POST-IAM-002` or
   `POST-IAM-003` on the role still names what was not read.
+- A finding that resolved on what was read is not opened again by an older change record that
+  arrives later and makes a value not known. `findings --history` replays the records in the
+  order of their times, so it can show such a finding as open while `findings` shows it as
+  resolved.
 - `POST-IAM-001` and `POST-IAM-004` stay open, with a note, after the grant of every action
   goes, while the role or user has a Deny statement, a permissions boundary or an S3 Resource
   with a `*` at the end of an ARN field. None of these grants an action, but each is a line
