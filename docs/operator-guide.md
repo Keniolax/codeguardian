@@ -781,10 +781,15 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.
-- A path finding resolves when a value or an edge on its path can no longer be read. Where a
-  twin rule reads that case (`PATH-AI-002`, `PATH-DEPLOY-002`, `PATH-ENTRA-003`,
-  `PATH-ENTRA-004`), the twin opens. A grant whose policy document the export does not hold
-  removes the edge, and only `POST-IAM-002` on the role names the cause.
+- An open path finding stays open, with a note, while it fails only on what could not be read:
+  a value that its rule tests on an entity of the path is not known, or an edge from a role
+  went while the role's grants are not known (a policy document not in the export, or a line
+  that is not evaluated). The note names the entity. A Deny statement, a permissions boundary
+  and an S3 Resource with a `*` at the end of an ARN field count as such lines, as for
+  `POST-IAM-001` below, so a path whose grant you removed stays open while one is on the role.
+  No rule opens on a grant that is not known. So when a NetworkPolicy then denies the pod of such
+  a path, the path finding resolves and its `-NP` twin does not open; `POST-IAM-002` or
+  `POST-IAM-003` on the role still names what was not read.
 - `POST-IAM-001` and `POST-IAM-004` stay open, with a note, after the grant of every action
   goes, while the role or user has a Deny statement, a permissions boundary or an S3 Resource
   with a `*` at the end of an ARN field. None of these grants an action, but each is a line

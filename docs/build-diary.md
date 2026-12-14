@@ -4545,3 +4545,90 @@ control.
   new.
 - Not measured: a browser or a screen reader against the console; a question sent to a live
   provider.
+
+Slice 6m keeps a path finding open while its path fails only on what could not be read. Before
+this slice, a path finding resolved whenever the walk of its rule no longer gave its path. The
+walk also fails when a read fails: the tags of a bucket on the path could not be read, or a grant
+of the role on the path was in a policy document that the export did not hold. Nothing was
+fixed. In the second case nothing on the path said why it went; only `POST-IAM-002` on the role
+named the document. The user chose on 2026-12-14 that such a finding stays open, with a note.
+
+- When the walk no longer gives an open path finding, the pipeline walks the finding's stored
+  path again, hop by hop. The finding resolves, as before, when an entity of the path is gone or
+  when a hop fails on what was read: an edge that went, an edge that fails a test of the hop, a
+  step the hop requires that finds nothing, or a test on an entity that a known value fails.
+- The finding stays open when each hop that fails, fails only on what could not be read. That is
+  a test of the rule on an entity whose value is not known (the test that `ask` uses to mark a
+  row), or an edge that went from a role or user whose grants are not known: a policy document
+  is not in the model, or a line is not evaluated. Every edge out of a role or user is
+  `has_permission`, the resolver's reading of its policies, so the grant may be in what was not
+  read. The test of the rule's start counts too: `PATH-ENTRA-001` and `PATH-ENTRA-004` test the
+  owner's roles.
+- The finding takes one note for each such entity. The note names the entity as slice 6h names
+  it before its lines, then says what is not known in slice 6j's words, for example
+  `"example-finance-records" (arn:aws:s3:::example-finance-records): not evaluated: sensitive not
+  known in the model; the finding is kept open from the last time the rule could be evaluated`.
+  The name and the ID are escaped as JSON and cut, so a name cannot add a line. The finding keeps
+  the notes of the last walk that gave it, and its last-seen time stays that walk's time.
+  `ingest` counts it neither opened nor resolved.
+- When the walk gives the path again, the finding takes the notes of the new walk, and its
+  last-seen time moves. When what is not known changes, the notes of this slice are replaced,
+  not added to. A value that is not known never opens a path finding that was not open. A
+  finding that a model written before this slice holds as resolved stays resolved until the walk
+  gives its path again.
+- The twin rules open beside the kept finding, as before: `PATH-AI-002` when a bucket's tags
+  could not be read, and `PATH-ENTRA-004` when an application's roles are not known.
+- Ten path rules can be kept this way, the `-NP` twins included: `PATH-AI-001`, `PATH-AI-002`,
+  `PATH-DEPLOY-001`, `PATH-DEPLOY-002`, `PATH-ENTRA-001` to `PATH-ENTRA-004`, `PATH-AI-001-NP`
+  and `PATH-AI-002-NP`. A test runs each of them through open, kept and resolved, once for each
+  of its tests that can fail on what was not read (15 cases), and a second test fails if such a
+  rule has no row.
+- A Deny statement, a permissions boundary and an S3 Resource with a `*` at the end of an ARN
+  field each leave a line that is not evaluated on the role, and such a line makes the role's
+  grants not known. So a path whose grant was removed stays open while such a line is on the
+  role, as `POST-IAM-001` does (slice 6j). A test holds this for a Deny statement. Slice 6o, in
+  the queue, changes which lines count.
+- No rule opens on a grant that is not known, so no `-NP` twin opens on a path that is kept for
+  its grant. When a NetworkPolicy then denies the pod of such a path, the path finding resolves
+  and nothing on the path is open. `POST-IAM-002` or `POST-IAM-003` on the role still names what
+  was not read. This is a question for the user.
+
+To see it, ingest the chain, then its AWS export with the tags of `example-finance-records`
+answered `AccessDenied`, then the AWS export again:
+
+```
+C=fixtures/chain
+.venv/bin/python -m codeguardian ingest --db paths.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $C/aws/iam-wide.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json \
+  --k8s $C/k8s/state.json --ai $C/ai/inventory.json
+.venv/bin/python -m codeguardian ingest --db paths.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --aws-iam $C/aws/iam-wide.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags-denied.json
+.venv/bin/python -m codeguardian findings --db paths.db --now 2026-11-14T10:30:00Z
+.venv/bin/python -m codeguardian ingest --db paths.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:05:00Z \
+  --aws-iam $C/aws/iam-wide.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+```
+
+Measured on 2026-12-14 on the `v2/path-stays-open` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `71573c4` on the
+`v2/console-hardening` branch, with the same fixtures.
+
+- The first `ingest` opens 5 findings, as before. The second opens 2, `PATH-AI-002` and
+  `POST-S3-001` on the bucket, and resolves none. Before, it also resolved `PATH-AI-001`.
+  `findings` lists `PATH-AI-001` as open, with the note above, and with the first-seen and
+  last-seen time 09:55. The third `ingest` opens none and resolves those two. Before, it also
+  opened `PATH-AI-001` again.
+- With the role's grant `reports-read` attached as a managed policy whose document the export
+  does not hold, the second snapshot keeps `PATH-AI-001` open with the note
+  `"sentinel-agent" (arn:aws:iam::111122223333:role/sentinel-agent): not evaluated:
+  admin_wildcard not known in the model; ...`, and `POST-IAM-002` opens on the role. Before, the
+  path resolved. The same grant removed from an export read whole resolves the path, as before.
+  Tests hold both; no fixture file holds that export.
+- Every other command block of this diary prints what it printed before this slice and exits with
+  the same status: 35 blocks, run in order in one shell in a copy of the tree at each commit. The
+  first block ran without its `bench` and mutation-run lines. The three blocks that call a real
+  export and the block that builds the wheel were left out.
+- 2082 tests pass and 1 is skipped (107 for v1, 1975 for v2). 37 test cases are new, in 17 tests
+  in `tests/test_v2_path_open.py`. No older test changed: none read a path finding that resolved
+  on what could not be read. `tests/mutants.py` holds 2772 mutants in 4970 mutant-test pairs; 31
+  mutants and 99 pairs are new. Three older mutants change lines that this slice changed, and
+  their anchors now read as those lines do. Before: 2045 tests, 2741 mutants, 4871 pairs.

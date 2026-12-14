@@ -74,6 +74,10 @@ the model records it. It is on `main` since 2026-12-12.
   now refused.
 - A posture finding whose answer could no longer be read showed as resolved. It now stays open,
   with a note that names the value that is not known.
+- A path finding showed as resolved when its path failed only on what could not be read: the
+  tags of a bucket on it, or a grant of its role in a policy document the export did not hold.
+  In the second case nothing on the path said why. It now stays open, with a note that names the
+  entity and what is not known.
 - An Entra ID group that holds a privileged role, whose members could not be read and had never
   been read, left every principal that held no other role reading as one that holds none, so no
   deploy path to such an application opened. Every other user, group and service principal is
