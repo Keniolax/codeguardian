@@ -1,4 +1,5 @@
-"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench, prune, forward."""
+"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench, prune, forward,
+serve."""
 
 import ipaddress
 import json
@@ -10,7 +11,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune", "forward")
+COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune", "forward",
+            "serve")
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
 # The files bench reads from the chain fixture.
 BENCH_FILES = ("events/chain.ndjson", "aws/iam.json", "aws/s3-buckets.json", "aws/s3-tags.json", "k8s/state.json",
@@ -159,9 +161,11 @@ def add_subcommands(sub):
                 " options were refused (the --db path, or a --before that is not a time or is later than now) or"
                 " another command holds the model, and nothing was changed, 2 the command line was not understood")
 
+    from .api import add_parser as serve
     from .forward import add_parser as forward
 
     forward(sub)
+    serve(sub)
 
 
 def _no_answer(parser):
@@ -234,6 +238,10 @@ def run(a):
         from .forward import run as forward
 
         return forward(a)
+    if a.cmd == "serve":
+        from .api import run as serve
+
+        return serve(a)
     if a.cmd == "explain" and a.provider is None:
         # explain sends the incident's data to the provider, so it never picks one itself.
         print(NO_PROVIDER, file=sys.stderr)

@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP or forward files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward or API files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -8153,6 +8153,184 @@ MUTANTS += [
      '            change = "opened" if f["status"] == "open" or previous is None else "resolved"', [FWT(FW_FIRST)]),
 ]
 
+# Slice 9b: a read-only HTTP API on 127.0.0.1 gives the JSON of findings --format json, with a
+# Host check, a token, and no answer that a browser can run as a page.
+AP = "tests/test_v2_api.py"
+APS = V2 + "api.py"
+AP_FINDINGS = "test_findings_is_the_document_findings_format_json_prints"
+AP_PATHS = "test_paths_is_the_findings_document_with_the_path_findings_only"
+AP_SOURCES = "test_sources_is_each_sources_entry_of_the_findings_document"
+AP_STALE = "test_a_stale_failed_or_never_run_source_is_not_current_in_every_document"
+AP_HOST = "test_the_host_header_must_name_this_server_and_is_checked_before_the_token"
+AP_TOKEN = "test_every_request_needs_the_token_in_the_authorization_header"
+AP_ENV = "test_the_token_comes_from_the_environment_and_a_missing_or_weak_one_is_refused"
+AP_PAGE = "test_every_response_is_json_that_a_browser_cannot_run_or_render_as_a_page"
+AP_HOSTILE = "test_a_hostile_name_cannot_break_the_document_forge_a_field_or_a_log_line"
+AP_GET = "test_only_get_is_served_and_no_request_changes_the_model_file"
+AP_REFUSED = "test_a_path_or_a_query_the_api_does_not_serve_is_refused"
+AP_UNREAD = "test_a_request_the_server_cannot_read_is_refused_in_json_and_the_next_is_answered"
+AP_IDLE = "test_a_client_that_sends_nothing_holds_one_connection_for_the_idle_time_not_the_server"
+AP_DB = "test_a_db_path_that_is_not_a_model_is_refused_at_start_and_nothing_is_created"
+AP_AGAIN = "test_each_request_reads_the_model_again_so_a_new_snapshot_or_a_missing_file_shows"
+AP_ADDRESS = "test_it_listens_on_127_0_0_1_only_and_takes_no_option_for_another_address"
+AP_COMMAND = "test_serve_runs_as_a_command_answers_and_stops_with_status_0"
+AP_GUIDE = "test_the_guide_gives_the_apis_paths_parameters_and_controls"
+AP_HOST_CHECK = "        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:\n"
+AP_COMPARE = 'return scheme.lower() == "bearer" and hmac.compare_digest(given, self.token)'
+AP_FORM = "    if not TOKEN_MIN <= len(token) <= TOKEN_MAX or not TOKEN_FORM.fullmatch(token):\n"
+AP_ORDER_OLD = '''        hosts = headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+            return 403, error(403, "the Host header must name this server, as 127.0.0.1:PORT or localhost:PORT"), {}
+        given = headers.get_all("Authorization") or []
+        if len(given) != 1 or not self.authorized(given[0]):
+            return 401, error(401, f"send the token that {TOKEN_VARIABLE} gives the server, as Authorization:"
+                                   " Bearer TOKEN"), {"WWW-Authenticate": 'Bearer realm="codeguardian"'}
+'''
+AP_ORDER_NEW = '''        given = headers.get_all("Authorization") or []
+        if len(given) != 1 or not self.authorized(given[0]):
+            return 401, error(401, f"send the token that {TOKEN_VARIABLE} gives the server, as Authorization:"
+                                   " Bearer TOKEN"), {"WWW-Authenticate": 'Bearer realm="codeguardian"'}
+        hosts = headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+            return 403, error(403, "the Host header must name this server, as 127.0.0.1:PORT or localhost:PORT"), {}
+'''
+
+
+def APT(name):
+    return f"{AP}::{name}"
+
+
+MUTANTS += [
+    # The three paths.
+    ("the status is not passed to the document", APS,
+     '        doc = machine.findings_document(store, now, params.get("status"), hist)',
+     "        doc = machine.findings_document(store, now, None, hist)", [APT(AP_FINDINGS), APT(AP_PATHS)]),
+    ("the history is not passed to the document", APS,
+     '        hist = history(store, self.rules, now) if params.get("history") == "true" else None',
+     "        hist = None", [APT(AP_FINDINGS), APT(AP_PATHS)]),
+    ("history=false reads as history", APS, 'if params.get("history") == "true" else None',
+     'if params.get("history") else None', [APT(AP_FINDINGS)]),
+    ("the API's time is the system clock", APS, "        self.clock = FixedClock(now) if now else SystemClock()",
+     "        self.clock = SystemClock()", [APT(AP_FINDINGS), APT(AP_SOURCES), APT(AP_COMMAND)]),
+    ("paths gives every finding", APS,
+     '            doc["findings"] = [f for f in doc["findings"] if f["finding_id"] in paths]',
+     '            doc["findings"] = doc["findings"]', [APT(AP_PATHS)]),
+    ("paths keeps the history of every finding", APS,
+     '                doc["history"] = [e for e in doc["history"] if e["finding"]["finding_id"] in paths]',
+     '                doc["history"] = doc["history"]', [APT(AP_PATHS)]),
+    ("paths does not say it is filtered", APS, '            doc["filter"]["kind"] = "path"\n', "            pass\n",
+     [APT(AP_PATHS)]),
+    ("the sources read as current", APS, '                    "sources_current": all(s["current"] for s in sources)}',
+     '                    "sources_current": True}', [APT(AP_SOURCES), APT(AP_STALE)]),
+    ("the sources leave out one that never ran", APS,
+     "            sources = [machine.source_entry(store, n, now) for n in render.COLLECTORS]",
+     "            sources = [machine.source_entry(store, n, now) for n in render.COLLECTORS if store.source(n)]",
+     [APT(AP_SOURCES), APT(AP_STALE)]),
+    # The Host check.
+    ("the Host is not checked", APS, AP_HOST_CHECK, "        if False:\n", [APT(AP_HOST), APT(AP_PAGE)]),
+    ("of two Host headers the first is read", APS, AP_HOST_CHECK,
+     "        if not hosts or hosts[0].lower() not in self.hosts:\n", [APT(AP_HOST)]),
+    ("a request with no Host is taken", APS, '        hosts = headers.get_all("Host") or []',
+     '        hosts = headers.get_all("Host") or sorted(self.hosts)[:1]', [APT(AP_HOST)]),
+    ("any host with this port is taken", APS, AP_HOST_CHECK,
+     '        if len(hosts) != 1 or hosts[0].rpartition(":")[2] not in {h.rpartition(":")[2] for h in self.hosts}:\n',
+     [APT(AP_HOST)]),
+    ("the Host is read in one letter case", APS, AP_HOST_CHECK,
+     "        if len(hosts) != 1 or hosts[0] not in self.hosts:\n", [APT(AP_HOST)]),
+    ("the token is checked before the Host", APS, AP_ORDER_OLD, AP_ORDER_NEW, [APT(AP_HOST)]),
+    # The token.
+    ("any token is taken", APS, AP_COMPARE, 'return scheme.lower() == "bearer"', [APT(AP_TOKEN), APT(AP_PAGE)]),
+    ("a prefix of the token is taken", APS, AP_COMPARE, 'return scheme.lower() == "bearer" and self.token.startswith(given)',
+     [APT(AP_TOKEN)]),
+    ("the scheme is not read", APS, AP_COMPARE, "return hmac.compare_digest(given, self.token)", [APT(AP_TOKEN)]),
+    ("the scheme is read in one letter case", APS, AP_COMPARE,
+     'return scheme == "Bearer" and hmac.compare_digest(given, self.token)', [APT(AP_TOKEN)]),
+    ("of two Authorization headers the first is read", APS,
+     "        if len(given) != 1 or not self.authorized(given[0]):",
+     "        if not given or not self.authorized(given[0]):", [APT(AP_TOKEN)]),
+    ("a token in the URL is read", APS, '        given = headers.get_all("Authorization") or []',
+     '        given = headers.get_all("Authorization") or ["Bearer " + target.partition("token=")[2]]', [APT(AP_TOKEN)]),
+    ("a 401 does not name the scheme", APS, """{"WWW-Authenticate": 'Bearer realm="codeguardian"'}""", "{}",
+     [APT(AP_TOKEN)]),
+    ("a missing token is taken", APS, "    why = token_problem(token)", "    why = None", [APT(AP_ENV)]),
+    ("a short token is taken", APS, AP_FORM, "    if not len(token) <= TOKEN_MAX or not TOKEN_FORM.fullmatch(token):\n",
+     [APT(AP_ENV)]),
+    ("a long token is taken", APS, AP_FORM, "    if not TOKEN_MIN <= len(token) or not TOKEN_FORM.fullmatch(token):\n",
+     [APT(AP_ENV)]),
+    ("a token of any characters is taken", APS, AP_FORM, "    if not TOKEN_MIN <= len(token) <= TOKEN_MAX:\n",
+     [APT(AP_ENV)]),
+    ("a token with = inside is taken", APS, 'TOKEN_FORM = re.compile(r"[A-Za-z0-9._~+/-]+=*")',
+     'TOKEN_FORM = re.compile(r"[A-Za-z0-9._~+/=-]+=*")', [APT(AP_ENV)]),
+    ("the refusal names the token", APS, '                " with = only at its end")',
+     '                f" with = only at its end, not {token}")', [APT(AP_ENV)]),
+    # No page, no script.
+    ("an answer may be sniffed as a page", APS, '("X-Content-Type-Options", "nosniff"),', "", [APT(AP_PAGE)]),
+    ("an answer lets a script run", APS, """"default-src 'none'; frame-ancestors 'none'; sandbox\"""",
+     """"default-src 'self'\"""", [APT(AP_PAGE)]),
+    ("an answer is a page", APS, '("Content-Type", "application/json")', '("Content-Type", "text/html")',
+     [APT(AP_PAGE)]),
+    ("http.server's refusals are its page of HTML", APS, "    def send_error(self, code, message=None, explain=None):",
+     "    def _send_error(self, code, message=None, explain=None):", [APT(AP_PAGE), APT(AP_UNREAD)]),
+    ("the body is not escaped", APS, '        body = machine.dumps(doc).encode("ascii")',
+     '        body = machine.json.dumps(doc, ensure_ascii=False).encode()', [APT(AP_PAGE), APT(AP_FINDINGS)]),
+    ("a request with no version gets no answer", APS,
+     '        if self.request_version == "HTTP/0.9":  # a request with no version, which carries no header\n'
+     "            self.answer(505, error(505, REFUSED[505]))\n            return\n", "", [APT(AP_PAGE)]),
+    ("a refusal of a request whose version was not read has no status line", APS,
+     '        if self.request_version == "HTTP/0.9":\n            self.request_version = "HTTP/1.0"\n', "",
+     [APT(AP_PAGE)]),
+    ("HEAD gets a body", APS, '        if self.command != "HEAD":', "        if True:", [APT(AP_PAGE)]),
+    ("the log is not escaped", APS, '        sys.stderr.write(f"codeguardian serve: {term(format % args, 300)}\\n")',
+     '        sys.stderr.write(f"codeguardian serve: {format % args}\\n")', [APT(AP_HOSTILE)]),
+    # Read-only, and what is refused.
+    ("a method other than GET is served", APS, '        if method != "GET":', '        if method == "CONNECT":',
+     [APT(AP_GET), APT(AP_PAGE)]),
+    ("a 405 does not name the method", APS, '{"Allow": "GET"}', "{}", [APT(AP_GET)]),
+    ("the API opens the model read-write", APS, "            store = open_model(self.db)",
+     '            store = __import__("codeguardian.v2.store", fromlist=["Store"]).Store(self.db, create=False)',
+     [APT(AP_GET)]),
+    ("a path outside the prefix is served", APS,
+     "        name = path[len(PREFIX):] if path.startswith(PREFIX) else None",
+     '        name = path.rpartition("/")[2]', [APT(AP_REFUSED)]),
+    ("a parameter the path does not take is passed over", APS, " or any(k not in allowed for k, _ in pairs):", ":",
+     [APT(AP_REFUSED)]),
+    ("a parameter given twice is read once", APS, " or len({k for k, _ in pairs}) != len(pairs)", "",
+     [APT(AP_REFUSED)]),
+    ("a value a parameter may not have is passed on", APS, "        if any(v not in allowed[k] for k, v in pairs):",
+     "        if False:", [APT(AP_REFUSED)]),
+    ("a query is read loosely", APS, "strict_parsing=True", "strict_parsing=False", [APT(AP_REFUSED)]),
+    ("the sources take a parameter", APS, '        if not allowed:\n            return None, f"{PREFIX}{name} takes no',
+     '        if False:\n            return None, f"{PREFIX}{name} takes no', [APT(AP_REFUSED)]),
+    ("one connection reads more than one request", APS, '    protocol_version = "HTTP/1.0"',
+     '    protocol_version = "HTTP/1.1"', [APT(AP_UNREAD)]),
+    ("one connection is served at a time", APS, "class Server(http.server.ThreadingHTTPServer):",
+     "class Server(http.server.HTTPServer):", [APT(AP_IDLE)]),
+    ("a client that sends nothing is held for ever", APS, "        self.timeout = self.server.idle",
+     "        self.timeout = None", [APT(AP_IDLE)]),
+    ("the system holds 5 connections for the server", APS, "    request_queue_size = 128", "    request_queue_size = 5",
+     [APT(AP_IDLE)]),
+    ("the --db path is not checked at start", APS, "        open_model(a.db).close()", "        pass", [APT(AP_DB)]),
+    ("a model that cannot be opened gives no answer", APS,
+     "            store = open_model(self.db)\n        except StoreError as exc:",
+     "            store = open_model(self.db)\n        except ImportError as exc:", [APT(AP_AGAIN)]),
+    ("a read that fails gives no answer", APS, "        except Exception as exc:  # no answer, never a part of one",
+     "        except ImportError as exc:", [APT(AP_AGAIN)]),
+    # The command.
+    ("the server listens on every address", APS, 'ADDRESS = "127.0.0.1"', 'ADDRESS = "0.0.0.0"', [APT(AP_ADDRESS)]),
+    ("a port below 1024 is taken", APS, "not (value == 0 or PORT_MIN <= value <= PORT_MAX)",
+     "not (value == 0 or 1 <= value <= PORT_MAX)", [APT(AP_ADDRESS)]),
+    ("a second listener may share the port", APS, "    allow_reuse_port = False", "    allow_reuse_port = True",
+     [APT(AP_ADDRESS)]),
+    ("the log holds the query", APS, '        path = (getattr(self, "path", "") or "").partition("?")[0]',
+     '        path = getattr(self, "path", "") or ""', [APT(AP_COMMAND)]),
+    ("a TERM signal ends the server with no status", APS, "    before = signal.signal(signal.SIGTERM, _stop)",
+     "    before = signal.getsignal(signal.SIGTERM)", [APT(AP_COMMAND)]),
+    ("the guide names a value the code does not take", APS,
+     'FINDINGS_PARAMS = {"status": ("open", "resolved"), "history": ("true", "false")}',
+     'FINDINGS_PARAMS = {"status": ("open", "resolved"), "history": ("true",)}', [APT(AP_GUIDE)]),
+    ("the guide names another default port", APS, "DEFAULT_PORT = 8765", "DEFAULT_PORT = 8766", [APT(AP_GUIDE)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -8170,7 +8348,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -8181,7 +8359,7 @@ def chain_tests():
                        (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
                        (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
-                       (MC, lambda n: True), (FW, lambda n: True)):
+                       (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -8207,9 +8385,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -8242,7 +8420,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward and API tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

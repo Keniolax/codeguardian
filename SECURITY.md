@@ -33,7 +33,9 @@ set much of that text. These are problems in the tool:
 - a fact that could not be read and that the output shows as safe;
 - an export that runs a call that is not on its read-only list, or that writes to the estate;
 - a credential that reaches a part of the tool that should hold none;
-- data that leaves the machine without the notice that `explain` gives.
+- data that leaves the machine without the notice that `explain` gives;
+- an answer of `serve` to a request without its token, or with a `Host` header that does not
+  name it, or an answer that a browser can run as a page.
 
 A finding about your own estate is what the tool reports, not a problem in it.
 

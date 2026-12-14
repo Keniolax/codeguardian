@@ -622,6 +622,9 @@ FINDINGS_SCHEMA = "codeguardian.findings/1"
 INGEST_SCHEMA = "codeguardian.ingest/1"
 # The lines `forward` writes (slice 9c), one finding or source to a line.
 FORWARD_SCHEMA = "codeguardian.forward/1"
+# The documents of the HTTP API (slice 9b) that are not a findings document: the sources, and an
+# error.
+API_SCHEMA = "codeguardian.api/1"
 
 # The refresh period `ingest --stale-after` may set for a collector. The shortest is the shortest
 # default (k8s.state's hour): FUTURE_MARGIN_SECONDS must stay well under every period, or a

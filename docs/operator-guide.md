@@ -31,6 +31,8 @@ The [build diary](build-diary.md) says which exports have run on real data, and 
 7. `forward` writes each change of a finding or a source as one line of a file that a SIEM's
    agent reads, and can send the same lines to an HTTP collector. See
    [Forward to a SIEM](#forward-to-a-siem).
+8. `serve` gives the JSON of `findings` over HTTP to a program on this machine that holds its
+   token. See [HTTP API](#http-api). The server only reads.
 
 The tool holds no credential. The core reads files and writes the model. Only the export
 package starts a process, and only for a command on its list. No command changes anything in
@@ -349,6 +351,9 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 | `codeguardian forward` | 1 | the options or the file were refused, and nothing was written or sent; or a line could not be written, and the lines before it are whole |
 | `codeguardian forward` | 2 | the command line was not understood |
 | `codeguardian forward` | 3 | the push failed; the file holds every line, and the next run sends again the lines the collector did not take |
+| `codeguardian serve` | 0 | the server was interrupted or stopped |
+| `codeguardian serve` | 1 | the options were refused (the token, the `--db` path, or a port that could not be taken), and nothing was served |
+| `codeguardian serve` | 2 | the command line was not understood |
 | `codeguardian-export aws` | 0 | every part was read |
 | `codeguardian-export aws` | 2 | the export failed and wrote nothing new, or the command line was not understood |
 | `codeguardian-export aws` | 5 | the export was written, but some parts could not be read |
@@ -414,6 +419,59 @@ names a tool that does not exist, or gives arguments the tool does not take. The
 read as usual. Each call reads one state of the model, and checks its schema version again. When
 SQLite reads a model in WAL mode it may make the model's two side files, `-wal` and `-shm`; the
 bytes of the model file do not change.
+
+## HTTP API
+
+```
+export CODEGUARDIAN_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+codeguardian serve --db /srv/codeguardian/model.db
+curl -H "Authorization: Bearer $CODEGUARDIAN_API_TOKEN" http://127.0.0.1:8765/api/v1/findings
+```
+
+`serve` gives the JSON of `findings --format json` over HTTP to a program on this machine. It
+listens on `127.0.0.1` only, on the port that `--port` names: default `8765`, from 1024 to 65535,
+or 0 for a port the system picks, which the first line on stderr names. It has no option for
+another address, so a program on another machine cannot reach it.
+
+It opens the model read-only for each request, as the MCP server does. So it can run while
+`ingest` writes, and each answer is read from the model as it is at that time. It creates no
+model, calls no model of its own, and changes nothing. Only `GET` is served.
+
+| Path | Parameters | Gives |
+|---|---|---|
+| `/api/v1/findings` | `status` (`open`, `resolved`), `history` (`true`, `false`) | the document that `findings --format json` prints with the same options, byte for byte |
+| `/api/v1/paths` | `status` (`open`, `resolved`), `history` (`true`, `false`) | the same document with the path findings only; its `filter` adds `"kind": "path"` |
+| `/api/v1/sources` | none | a `codeguardian.api/1` document: each source's entry of that document, and `sources_current` |
+
+An answer that could be read has the status 200, also when a source is not current. Read
+`sources_current` and each source's `state` before you act on an answer, as for `findings
+--format json`.
+
+Three controls keep other programs and web pages out:
+
+- The `Host` header must be `127.0.0.1:PORT` or `localhost:PORT`. A web page whose name a DNS
+  server points at `127.0.0.1` sends its own name in this header, and gets 403. The server
+  checks the `Host` header before the token.
+- Each request needs the token, in the header `Authorization: Bearer TOKEN`. The server reads
+  the token from the environment variable `CODEGUARDIAN_API_TOKEN` when it starts. It refuses
+  to start without one, or with one that is shorter than 32 characters or holds a character
+  other than a letter, a digit, `-`, `.`, `_`, `~`, `+` and `/` (and `=` at its end). It never
+  reads a token from the URL, and never prints it. A request without the right token gets 401.
+- No answer is a page. Each is a JSON document of the type `application/json`, with the header
+  `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that lets nothing load or
+  run. Every character outside ASCII, and `<`, `>` and `&`, is a JSON escape, so a name from
+  the estate cannot become markup or a script in a browser. No answer lets a page of another
+  origin read it: the server sends no CORS header.
+
+An error is a `codeguardian.api/1` document with `error.status` and `error.message`. The server
+answers 400 for a parameter that the path does not take, a parameter given twice, or a value it
+may not have; 401 and 403 as above; 404 for a path that it does not serve; 405 for a method
+other than `GET`; 503 when the model cannot be read, such as when the file is not there. The
+server reads one request on each connection. It closes a connection that sends nothing for 10
+seconds.
+
+For each request the server writes one line on stderr: the method, the path and the status. It
+never writes the query, a header or the token.
 
 ## Forward to a SIEM
 
@@ -668,10 +726,14 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   findings resolve.
 - A `--now` that is not an RFC 3339 time ends `ingest`, `watch`, `findings`, `incidents`,
   `plan`, `explain` and `ask` with a Python traceback and exit status 1. `reach` answers 3 (no
-  answer), `prune` refuses it in one line, and `forward` exits 2.
+  answer), `prune` refuses it in one line, and `forward` and `serve` exit 2.
 - `forward` has been tested against a local HTTP collector only, with no TLS. No SIEM agent and
   no real collector has read its lines. A finding that is no longer in the model, as when you
   point `forward` at a new database, gets no line.
+- `serve` has been tested with the requests its tests send from this machine. No browser and no
+  other client has run against it. It speaks HTTP, not HTTPS: on `127.0.0.1` the token does not
+  cross a network. Each connection has a thread of its own, and the server does not limit how
+  many connections a program on this machine opens.
 - `ask` sends the question and the model's schema, but no data of the estate, to its provider.
   Its default provider is the Claude API. `explain` has no default: name its provider with
   `--provider`, and it says on stderr what it sends and to which host before it sends it.
