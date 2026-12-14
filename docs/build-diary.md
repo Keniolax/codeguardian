@@ -4753,3 +4753,30 @@ Python 3.12.3 and 3.13.18), on the recorded fixtures. The "before" figures are f
   and 82 pairs are new. Four older mutants of slice 8m change the line that this slice changed,
   and their anchors now read as that line does. Before: 2084 tests, 2777 mutants, 4975 pairs.
 - Not measured: a policy with a variable in a real account.
+
+A review on 2026-12-14 found one fault in slice 6n and three parts of the reader that no test
+held. It fixed the fault and added a test or a case for each.
+
+- A policy whose `Version` was `null` read as a policy with no `Version`. So a variable in it
+  was plain text: no grant, and no line said why. IAM refuses a `Version` of `null`, as it
+  refuses any `Version` it does not know, and this slice reads such a `Version` as
+  `2012-10-17`. On the chain, with the probe's policy given `"Version": null`, the first
+  `ingest` opened 4 findings and no `PATH-AI-001` at `f6e42ed`. It now opens 5, with
+  `PATH-AI-001` and the variable's line. A policy with no `Version` still reads a variable as
+  plain text.
+- Three parts of the reader held with no test. Wildcards before a variable or between two stay
+  wildcards. A Resource with four colons has no part after a fifth, so its variable is plain
+  text. A default value whose quotes close inside the variable ends at the first `}`. A case of
+  the first test now holds each, and a mutant breaks each.
+- The review made twelve small changes of its own to `policy.py`. Nine made a test fail. The
+  three that left every test green are the parts above.
+- Inputs the fixtures do not hold: the same change record twice changes nothing, and a change
+  record older than the snapshot is not applied. A variable and a policy name with a line
+  break, ESC, U+202E, HTML and a forged finding line give one escaped line in `findings`, a
+  `not_evaluated` mark in its JSON, and none of the console's 39 pages shows them unescaped. A
+  variable in a GitHub trust's `sub` condition is plain text there too, but it does not read
+  as safe: `POST-DEPLOY-001` opens, which says that who can take the role is not known.
+- At the review's commit (x86_64, Linux, Python 3.12.3), 2097 tests pass and 1 is skipped (107
+  for v1, 1990 for v2); 1 test is new. `tests/mutants.py` holds 2815 mutants in 5063
+  mutant-test pairs; 5 mutants and 6 pairs are new. Five mutants of the slice break the two
+  lines the fix changed, and their anchors moved with those lines.
