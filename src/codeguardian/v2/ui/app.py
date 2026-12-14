@@ -18,12 +18,13 @@ from ..rules import load_rules
 from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known
 from ..store import Store
 from .html import Safe, clean, el, join, pre, url
+from .guide import explain
 
 SEVERITIES = ("critical", "high", "medium", "low")
 KINDS = ("path", "posture", "detection")
 STATUSES = ("open", "resolved", "all")
 NAME_LIMIT = 120
-NAV = (("/", "Overview"), ("/findings", "Findings"), ("/incidents", "Incidents"), ("/ask", "Ask"))
+NAV = (("/", "Start here"), ("/findings", "Findings"), ("/incidents", "Incidents"), ("/ask", "Ask"), ("/overview", "Full picture"))
 # The collector that writes each domain of entity ID.
 SOURCE_OF_DOMAIN = {"aws": "aws.state", "k8s": "k8s.state", "ai": "ai.inventory", "github": "github.state",
                     "entra": "entra.state"}
@@ -53,7 +54,7 @@ class NotFound(Exception):
 
 CHIP_KINDS = {"plain", "noteval", "part", "new", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-ok-part", "src-failed",
               "src-stale", "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved",
-              "st-closed", "verdict-none"}
+              "st-closed", "verdict-none", "kind"}
 
 
 def plural(n, word):
@@ -170,9 +171,18 @@ def value(v, limit=600):
     return el("span", clean(json.dumps(v, sort_keys=True), limit), cls="mono")
 
 
+def headline(f):
+    """A finding's name for a list: the guide's plain words, or the rule's title for a rule the
+    guide does not know."""
+    known = explain(f["rule_id"])
+    return known["headline"] if known else clean(f["title"], 300)
+
+
 def title_link(f):
-    """A finding is opened by its title."""
-    return el("a", clean(f["title"], 300), href=url("/finding", id=f["finding_id"]), cls="title")
+    """A finding is opened by its name. Where that is the guide's wording, the rule's own title
+    is the link's tooltip, and the rule ID stands in the row beside it."""
+    return el("a", headline(f), href=url("/finding", id=f["finding_id"]), cls="title",
+              title=clean(f["title"], 300) if explain(f["rule_id"]) else None)
 
 
 def rule_link(rule_id, status="open"):
@@ -383,9 +393,9 @@ def coverage_line(cov, scope=None):
     from, never that the page is complete. None when there is nothing to say."""
     if cov["whole"] and not cov["undecided"]:
         return None
-    waiting = join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/#not-evaluated"), ". "]) \
+    waiting = join([el("a", plural(len(cov["undecided"]), "line") + " under Not evaluated", href="/overview#not-evaluated"), ". "]) \
         if cov["undecided"] else None
-    sources = el("a", "Sources", href="/#sources")
+    sources = el("a", "Sources", href="/overview#sources")
     covers = "What this page shows covers only what was read. "
     if cov["level"] == "gaps" or (scope and scope["unplaced"]):
         return el("p", chip("not evaluated", "noteval"), " ", *source_clauses(cov), waiting, covers, sources, cls="coverage")
@@ -441,7 +451,7 @@ LEGEND = (
 
 def strip(rows):
     cells = [el("li", el("span", s["name"], cls="mono"), " ", src_state(s)) for s in rows]
-    return el("nav", el("ul", *cells), el("a", "Sources", href="/#sources"), cls="strip", aria_label="Source health")
+    return el("nav", el("ul", *cells), el("a", "Sources", href="/overview#sources"), cls="strip", aria_label="Source health")
 
 
 def src_state(s):
@@ -543,6 +553,151 @@ def where_line(store, f):
     return path_line(store, f) if f["path"] else el("span", ent(store, f["primary_entity"], link=False), cls="pathline")
 
 
+# --- start here: what to fix first -----------------------------------------------------------------
+
+FIRST = 5
+KIND_ORDER = {"path": 0, "detection": 1, "posture": 2}
+KIND_WORDS = {"path": "attack path", "posture": "weak setting", "detection": "activity seen"}
+TYPE_WORDS = {"iam_role": "role", "iam_user": "user", "s3_bucket": "bucket", "service_account": "service account",
+              "service_principal": "service principal", "repo": "repository", "app": "application", "netpol": "network policy"}
+SOURCE_WORDS = {"aws.state": "AWS account", "k8s.state": "Kubernetes cluster", "ai.inventory": "AI agent inventory",
+                "github.state": "GitHub", "entra.state": "Entra ID"}
+ORDER_WORDS = ("Open findings only. The most severe come first. At the same severity an attack path comes before activity "
+               "that was seen, and that before a single weak setting; then what is new since the last snapshot; then the "
+               "oldest. Findings of one rule stand together, at the place of the first of them. This is a sort of what the "
+               "model holds. It is not a score, and it knows nothing of what matters most to your business.")
+
+
+def fix_order(open_rows, cut, marking):
+    """The open findings in the order to work through them. Every part of the key is a value
+    the model holds; the finding ID ends it, so two runs give one order."""
+    return sorted(open_rows, key=lambda f: (sev_rank(f), KIND_ORDER.get(f["kind"], len(KIND_ORDER)),
+                                            0 if marking and is_new(f, cut) else 1, f["first_seen"], f["finding_id"]))
+
+
+def fix_groups(ordered):
+    """The ordered findings, those of one rule together, each rule at the place of its first."""
+    groups = {}
+    for f in ordered:
+        groups.setdefault(f["rule_id"], []).append(f)
+    return list(groups.values())
+
+
+def short_name(store, eid):
+    """A short name for a list: the display name without the native ID after it, or the last
+    piece of an ARN. The whole ID is on the entity's page and in the link's tooltip."""
+    native = parts(eid)[2]
+    shown = display_name(store, eid)
+    if native and shown.endswith(f" ({native})"):
+        return clean(shown[: -len(native) - 3], 80)
+    if native.startswith("arn:"):
+        return clean(native.rsplit(":", 1)[-1].rsplit("/", 1)[-1] or native, 80)
+    return clean(native or str(eid), 80)
+
+
+def type_word(eid):
+    domain, etype, _ = parts(eid)
+    word = TYPE_WORDS.get(etype, etype.replace("_", " ") or domain)
+    return word.removeprefix(domain + " ") if domain else word
+
+
+def place(store, f):
+    """Where one finding is, as a link to it: the two ends of a path, or the one entity."""
+    if len(f["path"]) > 1:
+        a, b = f["path"][0], f["path"][-1]
+        words = [el("span", type_word(a), cls="muted"), " ", el("b", short_name(store, a)), el("span", " → ", vh("to "), cls="arrow"),
+                 el("span", type_word(b), cls="muted"), " ", el("b", short_name(store, b))]
+    else:
+        e = f["primary_entity"]
+        words = [el("span", type_word(e), cls="muted"), " ", el("b", short_name(store, e))]
+    return el("a", *words, href=url("/finding", id=f["finding_id"]), cls="place")
+
+
+def fix_item(store, fs, cut, marking):
+    f = fs[0]
+    known = explain(f["rule_id"])
+    more = len(fs) - 3
+    where = [el("li", place(store, x)) for x in fs[:3]]
+    if more > 0:
+        where.append(el("li", el("a", f"and {more} more", href=url("/findings", rule=f["rule_id"]))))
+    head = el("a", headline(f), href=url("/finding", id=f["finding_id"]) if len(fs) == 1 else url("/findings", rule=f["rule_id"]))
+    marks = [sev(f["severity"]), " ", chip(KIND_WORDS.get(f["kind"], f["kind"]), "kind")]
+    if marking and any(is_new(x, cut) for x in fs):
+        marks += [" ", chip("new", "new")]
+    if f["rule_id"] in coverage_rules():
+        marks += [" ", chip("not evaluated", "noteval")]
+    body = [el("p", known["why"]), el("p", el("b", "Next step. "), known["fix"], cls="do")] if known else [
+        el("p", clean(f["title"], 300)),
+        el("p", "This console has no plain-words guide for this rule yet. Open the finding for its notes.", cls="muted")]
+    return el("li", el("h3", head), el("p", *marks, cls="marks"), *body,
+              el("div", el("span", "Where" if len(fs) == 1 else f"Where ({len(fs)} places)", cls="label"), el("ul", *where, cls="plain"),
+                 cls="where-list"),
+              el("p", "Rule ", rule_link(f["rule_id"]), cls="rule-ref"), cls="fix")
+
+
+def checked(cov, feeds):
+    """Each source in a short sentence, in the CLI's own state words."""
+    items = []
+    for s in cov["rows"]:
+        if s["state"] != "ok":
+            words = s["words"]
+        elif in_part(s):
+            words = "It ran, but part of what it reads was refused or not evaluated. Findings may be missing."
+        else:
+            words = "Read in full."
+        items.append(el("li", el("span", SOURCE_WORDS.get(s["name"], s["name"]), cls="src-name"), " ", el("span", src_state(s), cls="nw"),
+                        el("span", words, cls="src-words"),
+                        el("span", el("span", s["name"], cls="mono"), " · last good run ", when(s["last"]), cls="muted small")))
+    records = None if feeds else el(
+        "p", chip("not evaluated", "noteval"), " No activity record has been read. This page can say how things are set up; "
+        "it cannot say what has happened. ", cls="qualifier")
+    return section("What was checked", el("ul", *items, cls="checked"), records,
+                   el("p", el("a", "Source detail and what each collector never reads", href="/overview#sources"), cls="more"),
+                   note="A finding covers only what was read. Anything not read is a gap, not a clean result.", id="checked")
+
+
+def start(ctx, store, q):
+    rows = store.findings()
+    open_rows = [f for f in rows if f["status"] == "open"]
+    cut = last_snapshot(store)
+    marking = marks_new(store, cut)
+    groups = fix_groups(fix_order(open_rows, cut, marking))
+    cov = coverage(store, ctx.now())
+    clean_read = cov["whole"] and not cov["undecided"]
+    open_incidents = [i for i in store.incidents() if i["status"] == "open"]
+
+    if groups:
+        lead = el("p", f"{plural(len(open_rows), 'finding')} {'is' if len(open_rows) == 1 else 'are'} open, from "
+                       f"{plural(len(groups), 'rule')}. Work down the list: it is in the order to fix them.", cls="lead")
+    elif clean_read:
+        lead = el("p", "Nothing is open. Every source was read in full, and no rule has an open finding.", cls="lead")
+    else:
+        lead = el("p", "No finding is open in what was read. That is not a clean result: part of the environment was not "
+                       "read, as the line above and the list under What was checked say.", cls="lead unanswered")
+    alarm = el("p", el("b", f"{plural(len(open_incidents), 'incident')} open. "),
+               "An incident is several findings that share the same things inside a short time: the nearest this tool comes "
+               "to saying something is happening now. ",
+               el("a", "Look at the incident" if len(open_incidents) == 1 else "Look at the incidents",
+                  href=url("/incident", id=open_incidents[0]["incident_id"]) if len(open_incidents) == 1 else "/incidents"),
+               cls="alarm") if open_incidents else None
+    shown = groups[:FIRST]
+    rest = len(groups) - len(shown)
+    todo = el("ol", *[fix_item(store, fs, cut, marking) for fs in shown], cls="fixes") if shown else None
+    after = [el("a", f"See all {len(open_rows)} open findings" if len(open_rows) > 1 else "See the finding", href="/findings")]
+    if rest > 0:
+        after = [f"{plural(rest, 'more rule')} {'has' if rest == 1 else 'have'} open findings. "] + after
+    counts = [join([el("a", f"{n} {s}", href=url("/findings", severity=s)) if n else el("span", f"0 {s}", cls="muted")])
+              for s in SEVERITIES for n in [sum(1 for f in open_rows if f["severity"] == s)]]
+    tally = el("p", "Open now: ", join(counts, " · "), " · ",
+               el("a", f"{len(rows) - len(open_rows)} resolved", href=url("/findings", status="resolved")), ". ",
+               el("a", "The full picture", href="/overview"), " has the table by kind, every source and the record feeds.",
+               cls="tally")
+    return page(ctx, store, "Start here", "/", lead, alarm,
+                section("Fix first", todo, el("p", *after, cls="more"),
+                        el("details", el("summary", "How this order is made"), el("p", ORDER_WORDS)), id="fix-first") if shown else None,
+                checked(cov, store.feeds()), tally, show_coverage=True, cov=cov)
+
+
 # --- overview ----------------------------------------------------------------------------------------
 
 def overview(ctx, store, q):
@@ -605,7 +760,7 @@ def overview(ctx, store, q):
                                      "not run, or ran and is covered in part, is named in Sources.", cls="empty"),
                         id="not-evaluated",
                         note="What the CLI prints under this heading: records and snapshots the model could not decide." if lines else None)
-    return page(ctx, store, "Overview", "/",
+    return page(ctx, store, "Full picture", "/overview",
                 undecided if lines else None,
                 section("Findings", counts, qualifier, no_record, el("p", *tail, cls="lede")),
                 section("Attack paths", table(["severity", "rule", "path", "notes"], path_rows, "Open attack paths",
@@ -663,7 +818,7 @@ def findings(ctx, store, q):
     rows = store.findings(status=None if status == "all" else status)
     rows = [f for f in rows if (not kind or f["kind"] == kind) and (not severity or f["severity"] == severity)
             and (not rule or f["rule_id"] == rule) and (not only_new or is_new(f, cut))
-            and (not words or words.lower() in " ".join([f["title"], f["primary_entity"], *f["path"], *f["notes"]]).lower())]
+            and (not words or words.lower() in " ".join([f["title"], headline(f), f["primary_entity"], *f["path"], *f["notes"]]).lower())]
     rows.sort(key=SORTS[sort], reverse=direction == "desc")
     keep = {"status": status if status != "open" else None, "kind": kind, "severity": severity, "rule": rule, "q": words,
             "new": "1" if only_new else None}
@@ -776,13 +931,19 @@ def finding(ctx, store, q):
     steps = [e["source"] for a, b in zip(f["path"], f["path"][1:]) for e, _ in hop_edges(store, a, b)]
     scope = scope_of(store, [f["primary_entity"], *f["path"], *f["entities"], *[ev["actor"] for ev in events if ev and ev["actor"]]],
                      steps + [ev["source"] for ev in events if ev])
-    return page(ctx, store, clean(f["title"], 300), "/findings",
+    known = explain(f["rule_id"])
+    plain = el("div", el("p", el("span", "The rule says", cls="label"), " ", clean(f["title"], 300), cls="rule-says"),
+               el("div", el("h2", "Why it matters"), el("p", known["why"])),
+               el("div", el("h2", "What to do"), el("p", known["fix"])), cls="explain") if known else None
+    return page(ctx, store, headline(f), "/findings",
                 el("p", sev(f["severity"]), " ", status_chip(f["status"]), " ",
                    join([chip("new", "new"), " "]) if marks_new(store, cut) and is_new(f, cut) else None,
                    join([chip("not evaluated", "noteval"), " "]) if f["status"] == "open" and f["rule_id"] in coverage_rules() else None,
                    join([el("a", plural(len(f["notes"]), "note"), href="#notes"), " "]) if f["notes"] and f["path"] else None,
                    *[el("a", f"in incident {i['incident_id'][:8]} ({plural(len(i['finding_ids']), 'finding')})",
                         href=url("/incident", id=i["incident_id"])) for i in in_incidents], cls="badges"),
+                plain,
+                el("h2", "The evidence", cls="evidence") if known else None,
                 facts,
                 notes_section if f["notes"] else None,
                 section("Path", path_ladder(store, f),
@@ -1019,5 +1180,5 @@ def not_found(ctx, store, message):
     return page(ctx, store, "Not found", None, el("p", message, cls="empty"), el("p", el("a", "Back to the overview", href="/")))
 
 
-ROUTES = {"/": overview, "/findings": findings, "/finding": finding, "/entity": entity, "/incidents": incidents,
+ROUTES = {"/": start, "/overview": overview, "/findings": findings, "/finding": finding, "/entity": entity, "/incidents": incidents,
           "/incident": incident, "/ask": ask_page}

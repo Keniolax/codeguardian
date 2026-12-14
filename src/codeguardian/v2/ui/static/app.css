@@ -1,16 +1,23 @@
 /* CodeGuardian console. One sheet, no script, no outside resource.
-   A bench instrument under a task lamp: a white faceplate, black legends, one lamp that
-   shows whether the model was read in full. Colour carries state only, and every colour
-   has a word beside it. Sizes are in rem on a fixed scale; nothing is set under 12px. */
+   Read at a desk by day, in a tab beside the cloud consoles, by someone who owns the systems
+   and is not a security specialist. So: body text at a reading size, plain words first, the
+   exact IDs one step down. One blue belongs to the console itself (the top band, links, the
+   numbers of the list). Every other colour carries a state, and every state has a word
+   beside its colour. A dashed border always means "no answer", never "clean". */
 
 :root {
   color-scheme: light dark;
-  --bg: oklch(1 0 0);
-  --panel: oklch(0.965 0 0);
-  --line: oklch(0.88 0 0);
-  --line-strong: oklch(0.60 0 0);
-  --ink: oklch(0.21 0 0);
-  --ink-2: oklch(0.43 0 0);
+  --bg: oklch(0.995 0.002 245);
+  --panel: oklch(0.965 0.006 245);
+  --line: oklch(0.89 0.008 245);
+  --line-strong: oklch(0.62 0.012 245);
+  --ink: oklch(0.22 0.02 250);
+  --ink-2: oklch(0.42 0.02 250);
+  --brand: oklch(0.31 0.085 250);
+  --brand-ink: oklch(0.98 0.005 245);
+  --brand-dim: oklch(0.84 0.03 245);
+  --link: oklch(0.44 0.15 252);
+  --link-bg: oklch(0.955 0.02 250);
 
   --crit-bg: oklch(0.55 0.21 26);   --crit-ink: oklch(1 0 0);
   --bad-bg: oklch(0.96 0.03 26);    --bad-ink: oklch(0.46 0.19 26);   --bad-line: oklch(0.58 0.19 26);
@@ -22,25 +29,31 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
-  /* The scale: 12, 12.5, 13, 14, 16 and 20px at the browser's default size. */
-  --t-chip: 0.86rem;
-  --t-small: 0.89rem;
-  --t-data: 0.93rem;
-  --t-h2: 1.14rem;
-  --t-h1: 1.43rem;
-  --prose: 75ch;
+  /* The scale at the browser's default size: 13, 14, 15, 16 (body), 18, 21 and 30px. */
+  --t-chip: 0.8125rem;
+  --t-small: 0.875rem;
+  --t-data: 0.9375rem;
+  --t-lead: 1.125rem;
+  --t-h2: 1.3125rem;
+  --t-h1: 1.875rem;
+  --prose: 68ch;
   --z-sticky: 10;
   --z-skip: 20;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: oklch(0.155 0 0);
-    --panel: oklch(0.195 0 0);
-    --line: oklch(0.29 0 0);
-    --line-strong: oklch(0.58 0 0);
-    --ink: oklch(0.93 0 0);
-    --ink-2: oklch(0.72 0 0);
+    --bg: oklch(0.17 0.012 250);
+    --panel: oklch(0.21 0.016 250);
+    --line: oklch(0.31 0.018 250);
+    --line-strong: oklch(0.58 0.02 250);
+    --ink: oklch(0.94 0.006 245);
+    --ink-2: oklch(0.75 0.012 245);
+    --brand: oklch(0.25 0.06 250);
+    --brand-ink: oklch(0.96 0.006 245);
+    --brand-dim: oklch(0.78 0.03 245);
+    --link: oklch(0.80 0.10 248);
+    --link-bg: oklch(0.25 0.04 250);
 
     --crit-bg: oklch(0.60 0.21 26);  --crit-ink: oklch(0.13 0 0);
     --bad-bg: oklch(0.25 0.06 26);   --bad-ink: oklch(0.80 0.13 26);   --bad-line: oklch(0.62 0.17 26);
@@ -53,12 +66,12 @@
 
 * { box-sizing: border-box; }
 
-html { font: 87.5%/1.45 var(--sans); background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+html { font: 100%/1.55 var(--sans); background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 
-a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
-a:hover { text-decoration-color: var(--ink); }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
+a { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--link); }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; border-radius: 3px; }
 
 .vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .skip { position: absolute; left: 8px; top: -4rem; z-index: var(--z-skip); padding: 6px 12px; background: var(--ink); color: var(--bg); border-radius: 3px; text-decoration: none; }
@@ -87,41 +100,47 @@ time .date { color: var(--ink-2); }
 }
 .top {
   display: flex; align-items: center; gap: 4px 28px; flex-wrap: wrap;
-  padding: 0 24px; min-height: 44px;
-  border-bottom: 1px solid var(--ink);
+  padding: 0 28px; min-height: 56px;
+  background: var(--brand); color: var(--brand-ink);
 }
-.mark { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; min-height: 28px; }
+.top a { color: inherit; }
+.top :focus-visible { outline-color: var(--brand-ink); }
+.mark { display: inline-flex; align-items: center; gap: 10px; font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; min-height: 32px; }
 .lamp { width: 14px; height: 14px; border-radius: 50%; flex: none; }
 .lamp-ok { background: var(--ok-line); border: 2px solid var(--ok-ink); }
 /* Every source current, one covered in part: a solid ring. A source that did not run: a dashed one. */
 .lamp-part { background: transparent; border: 2px solid var(--ne-ink); }
 .lamp-gaps { background: transparent; border: 2px dashed var(--ne-ink); }
-.tabs { display: flex; gap: 2px; align-self: stretch; }
-.tabs a { display: flex; align-items: center; padding: 0 12px; min-height: 44px; text-decoration: none; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; }
-.tabs a:hover { color: var(--ink); border-bottom-color: var(--line-strong); }
-/* A tab reaches the top of the window, so its ring is drawn inside it. */
-.tabs a:focus-visible { outline-offset: -3px; }
-.tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
-.where { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--t-small); padding: 6px 0; }
+/* On the band the lamp keeps its three shapes and takes the band's own light ink, so it is seen there. */
+.top .lamp-ok { background: oklch(0.80 0.16 155); border-color: var(--brand-ink); }
+.top .lamp-part, .top .lamp-gaps { border-color: var(--brand-ink); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tabs a { display: flex; align-items: center; padding: 0 14px; min-height: 36px; border-radius: 18px; text-decoration: none; color: var(--brand-dim); transition: background-color 140ms ease-out, color 140ms ease-out; }
+.tabs a:hover { color: var(--brand-ink); background: color-mix(in oklch, var(--brand-ink) 14%, transparent); }
+.tabs a[aria-current="page"] { color: var(--brand); background: var(--brand-ink); font-weight: 650; }
+.where { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--t-small); padding: 6px 0; color: var(--brand-dim); }
+.where .chip, .where .muted, .where time .date { color: var(--brand-dim); border-color: var(--brand-dim); }
+.where .mono, .where time { color: var(--brand-ink); }
 .where .mono, .where time { font-size: var(--t-small); }
 
-.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); padding: 0 24px; font-size: var(--t-small); }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); padding: 2px 28px; font-size: var(--t-small); }
 .strip ul { display: flex; flex-wrap: wrap; gap: 0; margin: 0; padding: 0; list-style: none; }
 .strip li { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 0; margin-right: 12px; border-right: 1px solid var(--line); }
 .strip li:last-child { border-right: 0; }
 .strip .mono { font-size: var(--t-small); }
 .strip > a { margin-left: auto; padding: 5px 0; }
 
-main { flex: 1; width: 100%; max-width: 1320px; margin: 0 auto; padding: 22px 24px 56px; }
-footer { border-top: 1px solid var(--line); padding: 12px 24px; color: var(--ink-2); font-size: var(--t-small); }
+main { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 36px 28px 72px; }
+footer { border-top: 1px solid var(--line); padding: 16px 28px; color: var(--ink-2); font-size: var(--t-small); }
 footer p { margin: 0 0 6px; }
 .legend { margin-top: 8px; gap: 6px 16px; color: var(--ink); }
 .legend .lamp { display: inline-block; vertical-align: middle; }
 .crumbs { font-size: var(--t-small); color: var(--ink-2); margin-bottom: 6px; }
 
-h1 { font-size: var(--t-h1); line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; margin: 0 0 10px; max-width: 60ch; text-wrap: balance; }
-h2 { font-size: var(--t-h2); line-height: 1.3; font-weight: 650; margin: 0 0 8px; text-wrap: balance; }
-section { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--line); }
+h1 { font-size: var(--t-h1); line-height: 1.18; font-weight: 720; letter-spacing: -0.022em; margin: 0 0 14px; max-width: 30ch; text-wrap: balance; }
+h2 { font-size: var(--t-h2); line-height: 1.3; font-weight: 680; letter-spacing: -0.012em; margin: 0 0 8px; text-wrap: balance; }
+h3 { font-size: var(--t-lead); line-height: 1.35; font-weight: 650; letter-spacing: -0.008em; margin: 0; text-wrap: balance; }
+section { margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); }
 section > h2 + .lede { margin-top: -4px; }
 p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .lede { color: var(--ink-2); }
@@ -162,6 +181,8 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 /* Covered in part: the source did answer, so the border is solid, as the lamp's ring is. */
 .chip-part { background: var(--ne-bg); color: var(--ne-ink); border: 1px solid var(--ne-line); }
 .chip-st-open { color: var(--ink); border-color: var(--ink); }
+/* What kind of finding: a quiet filled word, sans, so it is not taken for a state. */
+.chip-kind { font-family: var(--sans); border-color: transparent; background: var(--panel); color: var(--ink-2); }
 .chip-st-resolved, .chip-st-closed { color: var(--ink-2); border-color: var(--line-strong); }
 .chip-new { color: var(--bg); background: var(--ink); border-color: var(--ink); font-weight: 600; }
 
@@ -182,7 +203,8 @@ td .tag, .facts .tag { background: color-mix(in oklch, var(--ink) 9%, var(--bg))
   .ent .mono.soft wbr { display: inline; }
 }
 dl.kv dd .ent .mono { white-space: normal; overflow-wrap: anywhere; }
-a.ent .mono { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+a.ent { color: var(--ink); }
+a.ent .mono { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 a.ent:hover .mono { text-decoration-color: var(--ink); }
 
 /* --- tables --- */
@@ -202,7 +224,7 @@ a.ent:hover .mono { text-decoration-color: var(--ink); }
    so its focus ring is drawn inside the link's box and is seen whole. */
 .scroll td:first-child a:focus-visible, .scroll th:first-child a:focus-visible { outline-offset: -2px; }
 table { border-collapse: collapse; width: 100%; font-size: var(--t-data); }
-th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); }
 thead th { font-weight: 500; color: var(--ink-2); border-bottom-color: var(--line-strong); white-space: nowrap; font-size: var(--t-small); }
 thead th a { display: inline-block; min-height: 24px; text-decoration-style: dotted; }
 thead th[aria-sort] a { color: var(--ink); font-weight: 650; text-decoration-style: solid; text-decoration-color: var(--ink); }
@@ -212,7 +234,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-fam
 .matrix th, .matrix td { padding: 3px 14px 3px 0; vertical-align: middle; }
 .matrix td a, .matrix td > span { display: inline-block; min-width: 32px; min-height: 24px; padding: 2px 6px; line-height: 20px; text-align: right; }
 .matrix td.total, .matrix th:last-child { border-left: 1px solid var(--line); padding-left: 10px; font-weight: 600; }
-.title { font-weight: 500; }
+.title { font-weight: 600; }
+tbody tr:hover { background: var(--link-bg); }
 .pathline { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 4px; }
 .arrow { color: var(--ink-2); }
 .val .mono { overflow-wrap: anywhere; }
@@ -250,7 +273,7 @@ details[open] summary { margin-bottom: 4px; }
 .hop { align-items: start; padding: 2px 0; }
 .hop-n {
   width: 30px; height: 30px; display: grid; place-items: center; font-family: var(--mono); font-size: var(--t-data); font-weight: 600;
-  color: var(--bg); background: var(--ink); border-radius: 50%;
+  color: var(--brand-ink); background: var(--brand); border-radius: 50%;
 }
 .hop > div { padding-top: 4px; min-width: 0; }
 .link { position: relative; padding: 6px 0; }
@@ -276,10 +299,11 @@ select, input[type="search"], textarea {
 textarea { width: 100%; resize: vertical; font-family: var(--sans); }
 select:hover, input:hover, textarea:hover { border-color: var(--ink); }
 button {
-  font: inherit; font-weight: 600; min-height: 32px; padding: 4px 14px; border-radius: 3px; cursor: pointer;
-  color: var(--bg); background: var(--ink); border: 1px solid var(--ink);
+  font: inherit; font-weight: 600; min-height: 36px; padding: 4px 18px; border-radius: 18px; cursor: pointer;
+  color: var(--brand-ink); background: var(--link); border: 1px solid var(--link);
   transition: opacity 120ms ease-out;
 }
+@media (prefers-color-scheme: dark) { button { color: var(--bg); } }
 button:hover { opacity: 0.86; }
 button:active { opacity: 0.72; }
 .reset { align-self: center; color: var(--ink-2); padding: 4px 0; }
@@ -297,14 +321,67 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .because ul { margin-top: 2px; }
 .caution { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 3px; }
 
+/* --- start here: the list to work down --- */
+
+.lead { font-size: var(--t-lead); line-height: 1.5; max-width: 56ch; margin: 0 0 20px; }
+.lead.unanswered { padding: 12px 16px; border: 1px dashed var(--ne-line); background: var(--ne-bg); border-radius: 6px; }
+/* Something may be happening now: a whole frame and a tint, with the word "incident" first. */
+.alarm { padding: 14px 18px; border: 1px solid var(--bad-line); background: var(--bad-bg); border-radius: 6px; max-width: var(--prose); }
+.alarm b { color: var(--bad-ink); }
+
+/* The numbers are the order to work in, so they are drawn large; a rule's findings are one step. */
+.fixes { list-style: none; margin: 18px 0 0; padding: 0; counter-reset: fix; max-width: 86ch; }
+.fix { counter-increment: fix; display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); column-gap: 18px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.fix:first-child { padding-top: 6px; }
+.fix:last-child { border-bottom: 0; }
+.fix::before {
+  content: counter(fix); grid-row: 1 / span 6; align-self: start;
+  width: 3.25rem; height: 3.25rem; display: grid; place-items: center; border-radius: 50%;
+  font-size: 1.375rem; font-weight: 720; font-variant-numeric: tabular-nums; color: var(--brand-ink); background: var(--brand);
+}
+.fix > * { grid-column: 2; }
+.fix h3 a { color: var(--ink); text-decoration-color: transparent; }
+.fix h3 a:hover { color: var(--link); text-decoration-color: var(--link); }
+.fix p { margin: 8px 0 0; }
+.fix .marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.fix .do { padding: 10px 14px; background: var(--link-bg); border-radius: 6px; }
+.where-list { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-top: 12px; }
+.where-list ul { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.where-list ul.plain li + li { margin-top: 0; }
+.label { font-size: var(--t-small); font-weight: 600; color: var(--ink-2); }
+.place { display: inline-block; padding: 3px 10px; border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); background: var(--bg); transition: border-color 140ms ease-out, background-color 140ms ease-out; }
+.place:hover { border-color: var(--link); background: var(--link-bg); }
+.place b { font-weight: 600; overflow-wrap: anywhere; }
+.rule-ref { font-size: var(--t-small); color: var(--ink-2); }
+.rule-ref a { color: var(--ink-2); }
+.more { margin-top: 14px; }
+.tally { margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--ink-2); max-width: none; }
+
+.checked { list-style: none; margin: 12px 0 0; padding: 0; max-width: 86ch; }
+.checked li { display: grid; grid-template-columns: 13rem max-content minmax(0, 1fr); gap: 2px 14px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.checked li:last-child { border-bottom: 0; }
+.checked .src-name { font-weight: 600; }
+.checked .small { grid-column: 1 / -1; }
+@media (max-width: 720px) { .checked li { grid-template-columns: 1fr; } }
+
+/* --- a finding in plain words, above its evidence --- */
+
+.explain { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 40px; max-width: 104ch; margin: 6px 0 8px; }
+.explain .rule-says { grid-column: 1 / -1; max-width: none; color: var(--ink-2); margin-bottom: 10px; }
+.explain h2 { font-size: var(--t-lead); }
+.explain p { max-width: 52ch; }
+h2.evidence { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line); }
+
 @media (max-width: 720px) {
   .coverage .mono, .coverage-note .mono, .qualifier .mono { white-space: normal; overflow-wrap: anywhere; }
   /* On a narrow window a long name outside a table may break, so the page itself never scrolls sideways.
      A table keeps names whole and scrolls in its own region. */
   .ent .mono, .pathline .ent { white-space: normal; overflow-wrap: anywhere; }
   td .ent .mono { white-space: nowrap; overflow-wrap: normal; }
-  .top { padding: 0 14px; }
-  .strip { padding: 0 14px; }
+  .top { padding: 6px 14px; }
+  .strip { padding: 2px 14px; }
+  .fix { grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: 12px; }
+  .fix::before { width: 2.5rem; height: 2.5rem; font-size: 1.125rem; }
   .strip > a { margin-left: 0; }
   main { padding: 16px 14px 40px; }
   .where { margin-left: 0; }
