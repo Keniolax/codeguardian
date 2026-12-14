@@ -194,7 +194,8 @@ def _keys(keys, notes):
         name = k.get("name")
         key = _shown(name.rsplit("/", 1)[-1] if isinstance(name, str) else name, 60)
         if k.get("keyType") not in KEY_TYPES:
-            notes.append(f"its key {key}: the type {_shown(k.get('keyType'), 40)} is not a value the collector reads")
+            notes.append(f"its key {key}: the type {_shown(k.get('keyType'), 40)} is not a value the collector reads,"
+                         " so whether the key is user-managed is not known")
             unread = True
         elif k["keyType"] == "USER_MANAGED":
             out.append(f"user-managed key {key}, valid from {_time(k.get('validAfterTime'))} to"
@@ -220,7 +221,8 @@ def _disabled(account, notes):
     value = account.get("disabled", False)
     if isinstance(value, bool):
         return value
-    notes.append(f"disabled {_shown(value, 20)} is not a value the collector reads")
+    notes.append(f"disabled {_shown(value, 20)} is not a value the collector reads, so whether the account is"
+                 " disabled is not known")
     return None
 
 

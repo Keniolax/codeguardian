@@ -361,7 +361,7 @@ def test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_t
         assert (done.returncode, done.stdout, done.stderr) == (0, f"codeguardian {TOOL_VERSION}\n", "")
     for cmd in ([bin_ / "codeguardian-export", "--help"], [py, "-m", "codeguardian.export", "--help"]):
         done = run(*cmd, cwd=work, env=env)
-        assert done.returncode == 0 and "aws,k8s,github,entra,falco" in done.stdout, done.stderr
+        assert done.returncode == 0 and "aws,k8s,github,entra,gcp,falco" in done.stdout, done.stderr
 
     db = work / "m.db"
     done = run(bin_ / "codeguardian", "ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, *SOURCES, cwd=work,

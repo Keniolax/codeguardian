@@ -290,7 +290,8 @@ def test_a_user_managed_key_opens_post_gcp_004_and_a_key_of_a_type_not_read_is_n
                                                                                 key("k8", "SYSTEM_MANAGED")]))
         assert attrs(store, REPORTS)["user_managed_keys"] is None, odd
         assert opened(store, "POST-GCP-004") == [DEPLOY] and opened(store, "POST-GCP-006") == [PROJECT]
-        line = f'its key "k9": the type {json.dumps(odd)} is not a value the collector reads'
+        line = (f'its key "k9": the type {json.dumps(odd)} is not a value the collector reads, so whether the key is'
+                " user-managed is not known")
         assert attrs(store, REPORTS)["not_evaluated"] == [line]
         assert attrs(store, PROJECT)["not_evaluated"] == [f"service account {email('reports')}: {line}"]
         assert not_known("gcp_service_account", "user_managed_keys", attrs(store, REPORTS))
@@ -551,7 +552,9 @@ def test_a_disabled_flag_is_read_and_a_value_of_another_form_is_not_known(tmp_pa
     for odd in ("true", None, 1, []):
         store, _ = built(tmp_path, lambda d: account(d, "reports")["service_account"].update(disabled=odd))
         assert attrs(store, REPORTS)["disabled"] is None and not_known("gcp_service_account", "disabled", attrs(store, REPORTS))
-        assert attrs(store, REPORTS)["not_evaluated"] == [f"disabled {json.dumps(odd)} is not a value the collector reads"]
+        assert attrs(store, REPORTS)["not_evaluated"] == [
+            f"disabled {json.dumps(odd)} is not a value the collector reads, so whether the account is disabled is not"
+            " known"]
         assert opened(store, "POST-GCP-006") == [PROJECT]
     # A name or an ID that is not text is no name; the project's too.
     store, _ = built(tmp_path, lambda d: (account(d, "reports")["service_account"].update(displayName=["x"], uniqueId=7),
@@ -721,8 +724,7 @@ def test_long_text_is_cut_whole_and_every_note_keeps_the_words_after_it(tmp_path
         project = attrs(store, PROJECT)
         for line in project["not_evaluated"] + project["conditions"] + project["public_roles"]:
             assert len(line) < 700, line[:80]
-        assert all(line.endswith(("is not evaluated", "is not known", "is not a value the collector reads",
-                                  "is not evaluated: the grant is kept"))
+        assert all(line.endswith(("is not evaluated", "is not known", "is not evaluated: the grant is kept"))
                    for line in project["not_evaluated"] + project["conditions"]), text[:3]
         assert any(line.endswith("to allUsers") for line in project["public_roles"])
         assert any(line.startswith("bucket \"") and line.endswith("whether it is public is not known")
@@ -794,6 +796,32 @@ def test_every_gcp_rule_has_plain_words_and_the_console_places_it(tmp_path):
     assert console.SOURCE_WORDS["gcp.state"] == "Google Cloud"
     # Control: a project read whole has no gap.
     assert console.coverage_findings(built(tmp_path)[0]) == {}
+
+
+def test_every_line_the_collector_writes_has_a_mark_in_the_json_and_none_is_left_as_other(tmp_path):
+    def every(d):
+        account(d, "reports").update(keys=[{"name": "k9", "keyType": "ODD"}], policy=error())
+        account(d, "reports")["service_account"]["disabled"] = "yes"
+        account(d, "legacy-batch")["keys"] = error()
+        bucket(d, "example-scratch")["policy"] = error()
+        bucket(d, "example-public-site")["bucket"]["labels"] = ["x"]
+        bind(d["policy"], "roles/owner", UNREAD_MEMBERS[0], "domain:example.org", condition={"title": "t"})
+
+    store, _ = built(tmp_path, every)
+    lines = attrs(store, PROJECT)["not_evaluated"] + attrs(store, PROJECT)["conditions"]
+    marks = {line: machine.mark(line) for line in lines}
+    assert len(lines) == 8 and set(marks.values()) == {"not_evaluated", "kept"}
+    # A policy that could not be read keeps what the model held: its line says so. Every other
+    # line is of something not read, not known or not evaluated.
+    assert sorted(line for line, mark in marks.items() if mark == "kept") == sorted(
+        line for line in lines if "its allow policy: not read" in line) and list(marks.values()).count("kept") == 2
+    doc = machine.findings_document(store, NOW)
+    (gap,) = [f for f in doc["findings"] if f["rule_id"] == "POST-GCP-006"]
+    assert gap["marks"]["other"] == [] and len(gap["marks"]["not_evaluated"]) == 6 and len(gap["marks"]["kept"]) == 2
+    # Control: the note that names a role has no such mark.
+    (held,) = [f for f in doc["findings"] if f["rule_id"] == "POST-GCP-005" and f["primary_entity"] == DOMAIN]
+    assert held["marks"]["other"] == ["holds on the project the privileged role roles/owner"]
+    assert len(held["marks"]["not_evaluated"]) == 1
 
 
 def test_the_guide_names_each_privileged_role_with_the_reason_the_code_gives():

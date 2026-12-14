@@ -9239,6 +9239,7 @@ GC_ITEM = "test_a_failed_call_about_one_service_account_or_bucket_is_not_evaluat
 GC_NAMES = "test_export_runs_no_command_off_the_list_whatever_an_email_or_a_bucket_name_holds"
 GC_RUN = "test_run_refuses_a_gcloud_call_that_is_not_a_listed_read"
 GC_HELP = "test_export_help_names_the_project_option_and_the_statuses"
+GC_MARKS = "test_every_line_the_collector_writes_has_a_mark_in_the_json_and_none_is_left_as_other"
 # The cases the slice added to older parametrized tests.
 GC_STRICT = f"{XC}::test_findings_strict_reads_every_collector[gcp.state]"
 GC_ONE = f"{XC}::test_ingest_with_any_one_source_option_is_not_refused_as_having_none"
@@ -9741,8 +9742,13 @@ MUTANTS += [
      '                              " known")\n', "", [GCT(GC_ACCOUNT)]),
     ("a key of a type not read is no key", GCC, GC_KEYS_END, "    return sorted(out)\n", [GCT(GC_KEY)]),
     ("a key of a type not read is not named", GCC,
-     '            notes.append(f"its key {key}: the type {_shown(k.get(\'keyType\'), 40)} is not a value the collector reads")\n',
-     "", [GCT(GC_KEY)]),
+     '            notes.append(f"its key {key}: the type {_shown(k.get(\'keyType\'), 40)} is not a value the collector reads,"\n'
+     '                         " so whether the key is user-managed is not known")\n', "", [GCT(GC_KEY)]),
+    ("the line of a key type not read has no word the JSON marks", GCC,
+     '                         " so whether the key is user-managed is not known")\n',
+     '                         " so it does not count")\n', [GCT(GC_MARKS), GCT(GC_KEY)]),
+    ("the line of a disabled flag not read has no word the JSON marks", GCC,
+     '                 " disabled is not known")\n', '                 " disabled is open")\n', [GCT(GC_MARKS), GCT(GC_FLAG)]),
     ("a key type that is not read is written as it is", GCC, "the type {_shown(k.get('keyType'), 40)} is not",
      "the type {k.get('keyType')} is not", [GCT(GC_KEY), GCT(GC_LONG)]),
     ("a system-managed key counts", GCC, '        elif k["keyType"] == "USER_MANAGED":\n', "        else:\n", [GCT(GC_FIX)]),
@@ -9779,7 +9785,8 @@ MUTANTS += [
     ("a disabled flag of 1 is read as true", GCC, "    if isinstance(value, bool):\n        return value\n",
      "    if value in (True, False):\n        return value\n", [GCT(GC_FLAG)]),
     ("a disabled flag of another form is not named", GCC,
-     '    notes.append(f"disabled {_shown(value, 20)} is not a value the collector reads")\n', "", [GCT(GC_FLAG)]),
+     '    notes.append(f"disabled {_shown(value, 20)} is not a value the collector reads, so whether the account is"\n'
+     '                 " disabled is not known")\n', "", [GCT(GC_FLAG)]),
     ("a name that is not text is kept", GCC, "def _text(value):\n    return value if isinstance(value, str) else None\n",
      "def _text(value):\n    return value\n", [GCT(GC_FLAG), GCT(GC_COND)]),
     # What the project names, and the model.
