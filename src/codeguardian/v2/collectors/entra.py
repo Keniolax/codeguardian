@@ -52,10 +52,15 @@ list could not be read in this snapshot. An application that holds no role, and 
 the application of a service principal whose appId could not be read and that holds a role
 or may hold one, has privileged_roles None: not known. One that holds a role in that case
 also names "unjoined service principal" in roles_unread (slice 5c): its list may be short.
+Since slice 6d one that holds none names it too, beside the None, so the mark says why.
 A role assignment at the tenant scope that names a role definition the snapshot does not
 list is noted on the tenant, and since slice 6c the principal names "role definition not
 listed" in roles_unread, as does each principal that holds roles through it: it holds a role
-the list cannot name.
+the list cannot name. Since slice 6l, while a group that holds a privileged role, or whose own
+list may not be whole, could not have its members read and the model holds none of them from an
+earlier read, every other user, group and service principal names "unread role-holding group"
+in roles_unread, and so every application through its service principals: any of them may be a
+member. The tenant names the group.
 
 When multi-factor sign-in is "not evaluated" only because security defaults or the
 Conditional Access policies answered an error, and the tenant in the model holds "not
@@ -76,7 +81,7 @@ import json
 import re
 
 from .. import federation
-from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, entity_id, seconds_between, ts
+from ..schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, UNREAD_GROUP, entity_id, seconds_between, ts
 from . import Delta, need, read_json
 from .github import _shown
 
@@ -159,6 +164,9 @@ def _strings(value):
 def _refs(items, what):
     need(isinstance(items, list) and all(isinstance(i, dict) and _guid(i.get("id")) for i in items), "entra",
          f"{what} must be a list of objects with an id of GUID form")
+    # apply looks the type up in a table, so a list or an object there would stop it half-way.
+    need(all(i.get("@odata.type") is None or isinstance(i["@odata.type"], str) for i in items), "entra",
+         f"{what}: an entry has an @odata.type that is not text")
 
 
 def load(path):
@@ -560,13 +568,18 @@ def apply(store, data, at):
             owners.append((entity_id(etype, oid), target))
 
     # The privileged roles each principal holds tenant-wide, directly or through its groups, and
-    # why that list may not be whole (roles_unread, which ask reads).
+    # why that list may not be whole (roles_unread, which ask reads). Since slice 6f a principal
+    # with the mark NOT_LISTED also says why in its not_evaluated, as it does for a kept
+    # membership, so a path finding that starts at it carries the line. An application takes the
+    # mark from its service principals below and gets no line.
     for eid in attrs:
         if kinds[eid.split(":", 2)[2]] == "entra_application":
             continue
         # Groups that are members of each other end in a frontier the walk has passed.
         held, frontier, passed = set(direct.get(eid, ())), {eid}, set()
         why = {NOT_LISTED} if eid in unlisted else set()
+        if eid in unlisted:
+            notes[eid].append("it holds a role whose definition the snapshot does not list")
         for _ in range(MAX_DEPTH):
             frontier = {g for x in frontier for g in parents.get(x, ())}
             passed |= frontier
@@ -574,6 +587,7 @@ def apply(store, data, at):
                 held |= direct.get(g, set())
                 if g in unlisted:
                     why.add(NOT_LISTED)
+                    notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")
                 if g in kept:
                     notes[eid].append(f"its membership of the group {names[g]} is kept from an earlier read")
                     why.add(KEPT_MEMBERSHIP)
@@ -583,6 +597,22 @@ def apply(store, data, at):
             why.add(DEEPER)
         attrs[eid]["privileged_roles"] = sorted(held)
         attrs[eid]["roles_unread"] = sorted(why)
+    # A group whose members could not be read in this snapshot, of whose members the model holds
+    # none from an earlier read, and that holds a privileged role or whose own list may not be
+    # whole (a mark, as slice 5c reads a service principal it cannot join): who is in it is not
+    # known, so any principal may hold what it holds (slice 6l). Each user, group and service
+    # principal but the group itself names UNREAD_GROUP, read before any such mark is written, and
+    # each application takes it from its service principals below. The tenant names the group.
+    with_member = {g for eid in attrs for g in parents.get(eid, ())}
+    unread_groups = [gid for gid, _ in groups if gid in kept and gid not in with_member
+                     and (attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])]
+    for gid in unread_groups:
+        tenant_notes.append(f"group {names[gid]}: its members could not be read and the model holds none from an"
+                            f" earlier read, so every other user, group and service principal names \"{UNREAD_GROUP}\""
+                            " in roles_unread: any of them may hold its roles")
+    for eid in attrs:
+        if kinds[eid.split(":", 2)[2]] != "entra_application" and any(g != eid for g in unread_groups):
+            attrs[eid]["roles_unread"] = sorted({*attrs[eid]["roles_unread"], UNREAD_GROUP})
     for aid, _ in apps:
         app = attrs[aid]["app_id"]
         attrs[aid]["privileged_roles"] = sorted({r for sid, _ in sps if app and attrs[sid]["app_id"] == app
@@ -595,17 +625,18 @@ def apply(store, data, at):
     # principal holds a privileged role, or its list may not be whole, an application that
     # holds none is not known to hold none (None, which ask marks). One that holds a role keeps
     # its list, read in this snapshot, and since slice 5c names UNJOINED in its roles_unread: the
-    # list may be short. An application whose own appId could not be read holds no role by a
-    # join, so it never takes the mark.
+    # list may be short. Since slice 6d one that holds none names UNJOINED too, so the mark says
+    # why its list is not known, and a filter on roles_unread does not read it as whole. An
+    # application whose own appId could not be read holds no role by a join, so it takes the
+    # mark only beside None.
     app_ids = {attrs[aid]["app_id"] for aid, _ in apps} - {None}
     for aid, _ in apps:
         own = attrs[aid]["app_id"]
         loose = [sid for sid, _ in sps if attrs[sid]["app_id"] is None
                  or (own is None and attrs[sid]["app_id"] not in app_ids)]
         if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):
-            if attrs[aid]["privileged_roles"]:
-                attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})
-            else:
+            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})
+            if not attrs[aid]["privileged_roles"]:
                 attrs[aid]["privileged_roles"] = None
     for gid, e in groups:
         attrs[gid]["members_unread"] = gid in kept

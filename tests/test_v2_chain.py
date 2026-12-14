@@ -402,7 +402,8 @@ def test_e_event_reruns_only_the_rules_its_change_can_affect(tmp_path):
     # One role changed: the role rules run once, on that role; the path rules that walk a role
     # or its permissions, and their -NP twins, run once; the pod rule does not run at all.
     assert dict(pipe.evals) == {"POST-IAM-001": 1, "POST-IAM-002": 1, "POST-IAM-003": 1, "POST-IAM-007": 1,
-                                "POST-DEPLOY-001": 1, "PATH-AI-001": 1, "PATH-AI-002": 1, "PATH-AI-001-NP": 1,
+                                "POST-DEPLOY-001": 1, "POST-DEPLOY-002": 1, "PATH-AI-001": 1, "PATH-AI-002": 1,
+                                "PATH-AI-001-NP": 1,
                                 "PATH-AI-002-NP": 1, "PATH-DEPLOY-001": 1, "PATH-DEPLOY-002": 1, "DET-AI-002": 1}
 
 
@@ -656,5 +657,6 @@ def test_f_logic_reads_time_only_from_the_data_or_the_injected_clock():
             assert text.count("datetime.now(") == 1  # SystemClock, used only by the CLI
             continue
         assert "datetime.now(" not in text and "time.time(" not in text, path
-        if path.name != "gen.py" and path.name != "cli.py":
+        # The two benchmarks (gen.py, synth.py) time what they run; the CLI times bench.
+        if path.name not in ("gen.py", "synth.py", "cli.py"):
             assert "perf_counter" not in text and "import time" not in text, path

@@ -42,7 +42,29 @@ def load(path):
         if item["kind"] in KINDS:
             need(isinstance(md.get("namespace"), str), "k8s", f"{item['kind']} {md['name']!r} lacks a namespace")
             need(isinstance(item.get("spec", {}), dict), "k8s", f"{item['kind']} {md['name']!r} has a bad spec")
+            _check_shape(item, f"{item['kind']} {md['name']!r}")
     return data
+
+
+def _check_shape(item, what):
+    """The parts of a pod or a Service that apply reads beyond its metadata. A value of the
+    wrong type there would stop the collector half-way, with no source marked failed, so
+    each refuses the snapshot instead."""
+    spec = item.get("spec") or {}
+    if item["kind"] == "Pod":
+        containers = spec.get("containers") or []
+        need(isinstance(containers, list), "k8s", f"{what} has containers that are not a list")
+        need(all(isinstance(c, dict) for c in containers), "k8s", f"{what} has a container that is not an object")
+        for c in containers:
+            need(isinstance(c.get("securityContext") or {}, dict), "k8s", f"{what} has a bad securityContext")
+            need(isinstance(c.get("ports") or [], list), "k8s", f"{what} has container ports that are not a list")
+    elif item["kind"] == "Service":
+        status = item.get("status") or {}
+        need(isinstance(status, dict), "k8s", f"{what} has a bad status")
+        need(isinstance(status.get("loadBalancer") or {}, dict), "k8s", f"{what} has a bad status.loadBalancer")
+        need(isinstance(spec.get("selector") or {}, dict), "k8s", f"{what} has a bad selector")
+        need(isinstance(spec.get("loadBalancerSourceRanges") or [], list), "k8s",
+             f"{what} has loadBalancerSourceRanges that are not a list")
 
 
 def _native(cluster, md):
@@ -59,8 +81,67 @@ def _container_ports(spec):
     return out
 
 
+# kubectl apply keeps a copy of the whole object in this annotation, env values and all. The
+# export removes it; raw kubectl output still carries it, so it is dropped here as well.
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
 def _labels(md):
-    return {"labels": dict(md.get("labels") or {}), "annotations": dict(md.get("annotations") or {})}
+    return {"labels": dict(md.get("labels") or {}),
+            "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}
+
+
+# What the export writes in place of a container's env value, which this collector never reads.
+REMOVED = "<removed by export>"
+CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")
+# The kinds the collector reads, which are the kinds the export asks kubectl for. An object of
+# another kind (a Secret, a ConfigMap, a Deployment whose pod template holds env values) gives the
+# model nothing, and no export holds one.
+READ_KINDS = KINDS + (NAMESPACE,)
+
+
+def scrub(data):
+    """The input as the journal keeps it: what the export keeps of it, so raw kubectl output does
+    not put in the database file a value the collector never writes to the model (an object of a
+    kind it does not read, the last-applied annotation, and each container's env value, any of
+    which can hold a secret). Returns a copy and the number of objects and values taken out; an
+    export's own file comes back equal, with 0. The model written from either is the same: the
+    collector reads none of them. What else of an object the collector does not read, such as a
+    container's arguments, is kept, as the export keeps it."""
+    items, removed = [], 0
+    for item in data.get("items") or []:
+        md = item.get("metadata") if isinstance(item, dict) else None
+        if not isinstance(md, dict):
+            items.append(item)
+            continue
+        if item.get("kind") not in READ_KINDS:
+            removed += 1
+            continue
+        item = dict(item)
+        ann = md.get("annotations")
+        if isinstance(ann, dict) and LAST_APPLIED in ann:
+            item["metadata"] = {**md, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}
+            removed += 1
+        spec = item.get("spec")
+        if isinstance(spec, dict):
+            spec = dict(spec)
+            for group in CONTAINER_GROUPS:
+                if not isinstance(spec.get(group), list):
+                    continue
+                containers = []
+                for c in spec[group]:
+                    if isinstance(c, dict) and isinstance(c.get("env"), list):
+                        env = []
+                        for e in c["env"]:
+                            if isinstance(e, dict) and "value" in e and e["value"] != REMOVED:
+                                e, removed = {**e, "value": REMOVED}, removed + 1
+                            env.append(e)
+                        c = {**c, "env": env}
+                    containers.append(c)
+                spec[group] = containers
+            item["spec"] = spec
+        items.append(item)
+    return {**data, "items": items}, removed
 
 
 def _selects(selector, labels):

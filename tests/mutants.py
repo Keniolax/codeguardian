@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID or Falco files, has no mutant, or
-any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy, -NP,
-order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco files every
-parametrized case must also have a mutant of its own.
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP or forward files (but the
+packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
+-NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -249,6 +249,7 @@ UNK_ENTRIES = (
     ('("iam_role", "admin_wildcard"): UNREAD_POLICIES,', "iam_role.admin_wildcard"),
     ('("iam_user", "admin_wildcard"): UNREAD_POLICIES,', "iam_user.admin_wildcard"),
     ('("iam_role", "trust_subjects"): None,', "iam_role.trust_subjects"),
+    ('("iam_role", "github_trust"): None,', "iam_role.github_trust"),
     ('("iam_role", "github_trust_outside"): None,', "iam_role.github_trust_outside"),
     ('("service_account", "irsa_status"): NOT_EVALUATED,', "service_account.irsa_status"),
     ('("network_policy", "egress_rules"): None,', "network_policy.egress_rules"),
@@ -295,7 +296,12 @@ UNK_ENTRIES = (
     ('("repository", "unread_parts"): None,', "repository.unread_parts"),
     # Slice 6.
     ('("entra_application", "federated_credentials"): None,', "entra_application.federated_credentials"),
+    ('("entra_application", "github_trust"): None,', "entra_application.github_trust"),
     ('("entra_application", "github_trust_outside"): None,', "entra_application.github_trust_outside"),
+    # Slice 6e.
+    ('("entra_application", "github_trust_dead"): None,', "entra_application.github_trust_dead"),
+    # Slice 6k.
+    ('("iam_role", "github_trust_dead"): None,', "iam_role.github_trust_dead"),
 )
 
 
@@ -661,10 +667,10 @@ MUTANTS = [
     ("access keys not named as unread", AWS,
      "    if users:\n        out.append(", "    if False:\n        out.append(", [T("test_source_line_names_what_the_model_does_not_read[access-keys]", USERS)]),
     ("source line drops the unread list", V2 + "render.py",
-     "        if unread:\n            lines[-1] =", "        if False:\n            lines[-1] =",
+     "        if unread:\n            parts.append(", "        if False:\n            parts.append(",
      [T("test_source_line_names_what_the_model_does_not_read[access-keys]", USERS), T("test_source_line_names_what_the_model_does_not_read[no-user-list]", USERS), T("test_source_line_names_what_the_model_does_not_read[other-list]", USERS)]),
     ("source line names unread parts when there are none", V2 + "render.py",
-     "        if unread:\n            lines[-1] =", "        if True:\n            lines[-1] =",
+     "        if unread:\n            parts.append(", "        if True:\n            parts.append(",
      [T("test_source_line_names_what_the_model_does_not_read[nothing-unread]", USERS)]),
     ("user written under another source, so a later snapshot never sweeps it", AWS,
      '        if store.upsert_entity(uid, "iam_user", attrs, {"tags": _tags(u.get("Tags"))}, SOURCE, at):',
@@ -685,12 +691,15 @@ MUTANTS = [
      "f\"  id {f['finding_id']}; primary {safe(f['primary_entity'], 300)}\"",
      "f\"  id {f['finding_id']}; primary {f['primary_entity']}\"", [T("test_user_arn_from_the_export_cannot_forge_a_finding_line", USERS)]),
     ("model file left readable by others", V2 + "store.py",
-     "            os.chmod(path, 0o600)", "            pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS)]),
+     "                os.fchmod(fd, 0o600)", "                pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS),
+                                                              T("test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only", "tests/test_v2_exit_codes.py")]),
     ("cannot-match warning names one of the types the walk is at", V2 + "ask.py",
      '            here = " or ".join(sorted(at))', "            here = sorted(at)[0]",
      [T("test_cannot_match_warning_names_every_type_the_walk_is_at", USERS)]),
     ("model file not created owner-only first", V2 + "store.py",
-     "            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))", "            pass", [T("test_model_database_file_is_readable_by_its_owner_only", USERS)]),
+     "                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if create else 0), 0o600)",
+     "                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW, 0o600)", [T("test_model_database_file_is_readable_by_its_owner_only", USERS),
+                                                                              T("test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only", "tests/test_v2_exit_codes.py")]),
     # iam-users review of 2026-11-24: faults found by input, and controls that had no test.
     ("user finding drops what the resolver did not evaluate", V2 + "posture.py",
      '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []',
@@ -719,7 +728,7 @@ MUTANTS = [
      "        store.db.execute(\"UPDATE entities SET source='kept' WHERE id=?\", (gid,))",
      [T("test_next_snapshot_drops_a_bucket_and_a_group_and_moves_a_group", USERS)]),
     ("group names not checked as strings", AWS,
-     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "                 ,",
+     "                 and all(isinstance(g, str) for g in e.get(\"GroupList\", [])),", "             ,",
      [T("test_malformed_entry_refuses_the_snapshot_and_the_model_stands", USERS)]),
     ("user or group ARN not checked as a string", AWS,
      '            need(isinstance(e, dict) and isinstance(e.get(name_key), str) and isinstance(e.get("Arn"), str)',
@@ -861,7 +870,7 @@ MUTANTS = [
      '    if s is None:\n        return f"source {name}: ok", True\n        return f"source {name}: NEVER RUN.',
      [T("test_first_run_failure_reports_failed_not_empty", CORE), T(ASK_NEVER_RAN, SOURCES)]),
     ("source past its refresh period shown as ok", V2 + "render.py",
-     '    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:',
+     '    elif seconds_between(s["last_success"], now) > period:',
      '    elif False:',
      [T("test_source_past_its_refresh_period_is_shown_stale", CORE), T(f"{NOT_CURRENT}[stale]", SHADOW),
       T(f"{ASK_NOT_CURRENT}[stale]", SOURCES),
@@ -1317,8 +1326,8 @@ MUTANTS = [
     ("reach prints pod names unescaped (O9)", CLI, 'print(f"{answer}: {term(a.src)} -> {term(a.dst)}',
      'print(f"{answer}: {a.src} -> {a.dst}', [T("test_reach_escapes_the_pod_names_it_prints", SHADOW)]),
     ("a snapshot exactly one refresh period old read as stale (O12)", V2 + "render.py",
-     '    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:',
-     '    elif seconds_between(s["last_success"], now) >= REFRESH_SECONDS[name]:',
+     '    elif seconds_between(s["last_success"], now) > period:',
+     '    elif seconds_between(s["last_success"], now) >= period:',
      [T("test_reach_counts_a_snapshot_exactly_one_refresh_period_old_as_current", SHADOW)]),
     ("a networkpolicy test checked only on a hop into a pod (O13)", RULES,
      '                if c["attr"] == GATE["attr"]:', '                if c["attr"] == GATE["attr"] and h["to"] == "pod":',
@@ -1335,7 +1344,7 @@ MUTANTS = [
     ("snapshot older than the last applied one accepted", PL, "        elif last is not None and at < last:",
      "        elif False:", [T(OLDER, ORDER), T(PER_SOURCE, ORDER), T(EVERY_ORDER, ORDER), T(REPEAT, ORDER)]),
     ("repeated snapshot not recognised", PL,
-     '        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):\n'
+     '        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):\n'
      '            self.store.bump("snapshot_unchanged")\n',
      "        if False:\n", [T(REPLAY, ORDER), T(SAME_TIME, ORDER), T(INGEST, ORDER), T(REPEAT, ORDER)]),
     ("other content at the same time applied", PL, "        if others or (last is not None and at == last):",
@@ -1344,10 +1353,10 @@ MUTANTS = [
     ("other content at the last applied time applied when the journal lacks it", PL,
      "        if others or (last is not None and at == last):", "        if others:", [T(SAME_TIME, ORDER)]),
     ("a refused snapshot sent again reads as already in the model", PL,
-     '        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):',
-     '        if at == last and any(e["digest"] == d for e in same_time):', [T(REFUSED_AGAIN, ORDER)]),
+     '        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):',
+     '        if at == last and any(e["digest"] in same for e in same_time):', [T(REFUSED_AGAIN, ORDER)]),
     ("a refused snapshot sent again conflicts with itself", PL,
-     '        others = [e for e in same_time if e["digest"] != d]', "        others = same_time",
+     '        others = [e for e in same_time if e["digest"] not in same]', "        others = same_time",
      [T(REFUSED_AGAIN, ORDER)]),
     ("a record at a snapshot's time dropped when the snapshot arrives after it", V2 + "collectors/aws.py",
      '                   if e["time"] >= at} if old else {}', '                   if e["time"] > at} if old else {}',
@@ -1417,8 +1426,8 @@ MUTANTS = [
     ("findings dated by the input, not by the model", PL, "        return max(times)", "        return at",
      [T(NOT_BEFORE, ORDER)]),
     ("failed collector no longer re-evaluates", PL,
-     "        changes = self.apply_snapshot(contents, at, reevaluate=marked)",
-     "        changes = self.apply_snapshot(contents, at)", [T("test_bad_k8s_input_fails_loudly_and_marks_facts_stale[{}]", CORE)]),
+     "        changes = self.apply_snapshot(contents, at, reevaluate=marked, earlier=earlier)",
+     "        changes = self.apply_snapshot(contents, at, earlier=earlier)", [T("test_bad_k8s_input_fails_loudly_and_marks_facts_stale[{}]", CORE)]),
     ("broken snapshot older than the last good one marks the collector failed", PL,
      "                if last is not None and at < last:", "                if False:", [T(BROKEN_OLDER, ORDER)]),
     ("ingest says facts went stale when none did", V2 + "cli.py",
@@ -1433,10 +1442,11 @@ MUTANTS = [
      [T(REBUILDS, ORDER)]),
     ("reopened recorded as opened", PL, '"reopened" if old else "opened"', '"opened"', [T(REOPENED, ORDER)]),
     ("history leaves out snapshots refused as older", HIST,
-     '    for s in store.snapshots(statuses=("applied", "older")):', '    for s in store.snapshots(statuses=("applied",)):',
-     [T(FEW_ORDERS, ORDER)]),
+     '    for s in store.snapshots_to_replay(("applied", "older")):', '    for s in store.snapshots_to_replay(("applied",)):',
+     [T(FEW_ORDERS, ORDER), "tests/test_v2_journal_size.py::test_a_snapshot_sent_after_prune_is_ordered_as_before"]),
     ("history replays a snapshot that conflicts", HIST,
-     '    for s in store.snapshots(statuses=("applied", "older")):', "    for s in store.snapshots():", [T(SAME_TIME, ORDER)]),
+     '    for s in store.snapshots_to_replay(("applied", "older")):',
+     '    for s in store.snapshots_to_replay(("applied", "older", "conflict")):', [T(SAME_TIME, ORDER)]),
     ("history replays a record before a snapshot of the same time", HIST, "    out = [(at, 0, ", "    out = [(at, 2, ",
      [T(AT_SNAPSHOT, ORDER)]),
     ("history leaves out change records", HIST,
@@ -1770,8 +1780,8 @@ MUTANTS = [
     ("contains from an account written by the AI inventory", V2 + "schema.py",
      '    ("contains", "github_account", "repository"): ("github.state",),',
      '    ("contains", "github_account", "repository"): ("ai.inventory",),', [T(GH_PAIRS, GH), T(GH_NEVER_RAN, GH)]),
-    ("the history leaves out older snapshots", HIST, '    for s in store.snapshots(statuses=("applied", "older")):',
-     '    for s in store.snapshots(statuses=("applied",)):', [T("test_history_replays_github_snapshots_in_data_time", GH)]),
+    ("the history leaves out older snapshots", HIST, '    for s in store.snapshots_to_replay(("applied", "older")):',
+     '    for s in store.snapshots_to_replay(("applied",)):', [T("test_history_replays_github_snapshots_in_data_time", GH)]),
     ("the export keeps the deploy key text", EXPORT,
      '    return {k: v for k, v in key.items() if k != "key"} if isinstance(key, dict) else key', "    return key",
      [T(GH_ROUNDTRIP, GH)]),
@@ -1905,9 +1915,10 @@ MUTANTS = [
     ("ask exits 0 with rows not evaluated", CLI, ' or result["cannot_match"] or result["not_evaluated"] else 0',
      ' or result["cannot_match"] else 0', [*(T(f"{UNK_BUCKET}[{op}]", UNK) for op in UNK_BUCKET_OPS), T(UNK_CHECKS, UNK)]),
     ("ask help leaves out a row not evaluated", CLI,
-     # Slice 3c moved this line of the help: the anchor moved with it.
-     ' for an attr"\n                                     " the query filters on)"))',
-     '"\n                                     ")"))', [T(UNK_HELP, UNK)]),
+     # Slice 3c moved this line of the help, and the review of slice 8d added words after it: the anchor
+     # moved with them.
+     ' for an attr"\n                                     " the query filters on), or the options were refused',
+     '"\n                                     "), or the options were refused', [T(UNK_HELP, UNK)]),
     ('"not evaluated" read as a known value', SCHEMA, '    return value is None if when is None else value == when',
      # Since slice 3b, UNK_CHECKS's repositories are marked by their unread parts as well, so
      # only the case whose parts were all read shows the value "not evaluated" on its own.
@@ -2170,7 +2181,7 @@ MUTANTS = [
      '            notes += [prefix + str(item) for item in ent["attrs"].get(c["attr"]) or []]', "            pass",
      [OT(OD_OUTSIDE)]),
     ("a filter on what a trust admits outside the model does not rest on GitHub", SCHEMA,
-     '    ("iam_role", "github_trust_outside"): ("github.state",),\n}', "}", [OT(OD_ASK)]),
+     '    ("iam_role", "github_trust_outside"): ("github.state",),\n', "", [OT(OD_ASK)]),
     ("deploys_to rests on the AWS collector only", SCHEMA, '    "deploys_to": ("aws.state", "github.state"),',
      '    "deploys_to": ("aws.state",),', [OT(OD_ASK), OT(OD_PAIR)]),
     ("deploys_to declared the other way round", SCHEMA,
@@ -2356,8 +2367,8 @@ MUTANTS = [
     ("an edge kept to a repository the model no longer holds", PL,
      '                    if self.store.entity(e["src"]) is None:\n                        continue\n', "", [OT(OD_KEEP)]),
     ("what an unreadable trust admits outside the model read as nothing", PL,
-     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):',
-     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": []}):',
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None,\n',
+     '                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": [],\n',
      [OT(OD_KEEP), OT(OD_UNREAD, "not-json")]),
     ("a kept edge's gate left as it was", ODM, '    return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],',
      '    return {**attrs, "reasons": [], "closed_by": [],', [OT(OD_KEEP)]),
@@ -4090,7 +4101,7 @@ MUTANTS += [
     ("an application reaches no member list", ASKS, 'ROLE_HOLDERS = MEMBER_TYPES + ("entra_application",)',
      "ROLE_HOLDERS = MEMBER_TYPES", [ET(R_REACH, "applications"), ET(V_APPS_NOTE)]),
     ("an application that may hold a loose service principal's roles read as holding none", ENC,
-     '            attrs[aid]["privileged_roles"] = None\n', "            pass\n",
+     '                attrs[aid]["privileged_roles"] = None\n', "                pass\n",
      [ET(V_NOT_JOINED, c) for c in ("application", "service-principal", "both")]
      + [ET(V_LOOSE, c) for c in (L_OWN, L_SP_ROLE, L_SP_MARK)]),
     ("an application whose own appId is not read takes no loose service principal but one whose appId is not read",
@@ -4107,11 +4118,11 @@ MUTANTS += [
      [ET(V_LOOSE, L_SP_NONE), ET(V_LOOSE, L_OWN_NONE)]
      + [ET("test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked",
            "app-id-null-on-a-service-principal-with-no-role-and-no-mark"),
-        ET("test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark",
+        ET("test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none",
            "no-service-principal-it-may-be-holds-a-role"),
         ET("test_an_unjoined_service_principal_whose_list_rests_on_a_kept_membership_marks_the_applications")]),
-    ("an application that holds a role made not known too", ENC, '            if attrs[aid]["privileged_roles"]:\n',
-     "            if False:\n", [ET(V_LOOSE, L_SP_ROLE)]),
+    ("an application that holds a role made not known too", ENC, '            if not attrs[aid]["privileged_roles"]:\n',
+     "            if True:\n", [ET(V_LOOSE, L_SP_ROLE)]),
     ("every service principal loose", ENC, V_LOOSE_IF,
      '        loose = [sid for sid, _ in sps if True or attrs[sid]["app_id"] is None\n',
      [ET(V_LOOSE, L_ALL), ET(V_LOOSE, L_SP_NONE)]
@@ -4177,7 +4188,7 @@ S_GROUP_ROLES = ('        roles = None if not_known("entra_group", "privileged_r
 C_FIXTURE = "test_the_recorded_unjoined_export_is_the_full_export_with_the_app_id_of_ci_runner_null"
 C_UNDECIDED = "test_a_filter_that_turns_on_the_roles_of_an_unjoined_service_principal_marks_the_application_and_exits_2"
 C_DECIDED = "test_a_filter_that_what_was_read_decides_lists_an_application_with_an_unjoined_service_principal_unmarked"
-C_OWN = "test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark"
+C_OWN = "test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none"
 C_KEPT = "test_a_list_with_the_unjoined_mark_that_rests_on_a_kept_membership_is_not_known_to_nonempty"
 C_FINDINGS = "test_findings_are_the_same_with_and_without_the_unjoined_mark"
 C_EMPTY = "test_an_empty_list_with_the_unjoined_mark_is_not_known"
@@ -4283,34 +4294,29 @@ MUTANTS += [
 
 # Slice 5c: an application's roles that an unjoined service principal may add read as a list that
 # may be short.
-C_MARK_LINE = '                attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
-C_IF = ('        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n'
-        '            if attrs[aid]["privileged_roles"]:\n')
+C_MARK_LINE = '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
+C_IF = '        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n' + C_MARK_LINE
 C_SHORT = "        short = isinstance(why, list) and any(mark in why for mark in SHORT_MARKS)\n"
 C_PATH_HOP = ('to = ["entra_application", "service_principal"]\n'
               'where = [{ attr = "privileged_roles", op = "nonempty" }]\n')
 
 MUTANTS += [
-    ("the unjoined mark never written", ENC, C_MARK_LINE, "                pass\n",
+    ("the unjoined mark never written", ENC, C_MARK_LINE, "            pass\n",
      [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_FIXTURE), ET(C_KEPT), ET(C_FINDINGS), ET(C_OWN, C_OWN_ROLE),
                                                     ET(R_MARKS)]),
     ("the unjoined mark replaces the marks of the application's service principals", ENC,
      '{*attrs[aid]["roles_unread"], UNJOINED}', "{UNJOINED}", [ET(C_KEPT), ET(R_MARKS)]),
     ("the unjoined mark on every application that holds a role", ENC, C_IF,
      '        if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"]'
-     ' for s in loose):\n            if attrs[aid]["privileged_roles"]:\n',
+     ' for s in loose):\n' + C_MARK_LINE,
      [ET(C_DECIDED, c) for c in C_CONTROLS] + [ET(C_OWN, "no-service-principal-it-may-be-holds-a-role")]
      + [ET("test_the_unjoined_mark_is_added_beside_the_mark_an_application_takes_past_five_levels")]),
-    ("the unjoined mark on an application that holds no role", ENC,
-     '            if attrs[aid]["privileged_roles"]:\n' + C_MARK_LINE + "            else:\n",
-     '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["roles_unread"], UNJOINED})\n'
-     '            if not attrs[aid]["privileged_roles"]:\n', [ET(C_OWN, C_OWN_ROLE)]),
     ("a list of roles with the unjoined mark never short", SCHEMA, S_ROLES_SHORT,
      "        return isinstance(marks, list) and DEEPER in marks\n", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES]),
     ("an empty list with the unjoined mark read as known", SCHEMA, C_SHORT,
      "        short = isinstance(why, list) and DEEPER in why\n", [ET(C_EMPTY)]),
-    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
-     "SHORT_MARKS = (DEEPER, NOT_LISTED)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
+    ("the unjoined mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)",
+     "SHORT_MARKS = (DEEPER, NOT_LISTED, UNREAD_GROUP)", [ET(C_UNDECIDED, c) for c in C_ROLE_CASES] + [ET(C_EMPTY)]),
     ("the unjoined mark in other words", SCHEMA, 'UNJOINED = "unjoined service principal"', 'UNJOINED = "unjoined"',
      [ET(C_FIXTURE)]),
     ("a path rule reads the unjoined mark", V2 + "rules/paths.toml", C_PATH_HOP,
@@ -4498,21 +4504,35 @@ MUTANTS += [
      [ET(L_NO_MARK, "a-principal-not-in-the-snapshot")]),
     ("a principal's own assignment not listed not named in roles_unread", ENC, L_OWN, "        why = set()\n",
      [*(ET(L_ASKS, c) for c in L_ASK_CASES), ET(L_BESIDE)]),
-    ("the not-listed mark of a group not carried to its members", ENC, L_GROUP, "", [ET(L_CARRIED), ET(L_INSIDE)]),
+    ("the not-listed mark of a group not carried to its members", ENC, L_GROUP,
+     "                if g in unlisted:\n                    pass\n", [ET(L_CARRIED), ET(L_INSIDE)]),
     ("the not-listed mark carried from the first group only", ENC, L_GROUP,
      "                if g in unlisted and g in parents.get(eid, ()):\n                    why.add(NOT_LISTED)\n",
      [ET(L_INSIDE)]),
     ("the not-listed mark given to every principal", ENC, L_OWN, "        why = {NOT_LISTED} if unlisted else set()\n",
      [ET(L_CARRIED), ET(L_NO_MARK, "another-scope")]),
-    ("the not-listed mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)",
-     "SHORT_MARKS = (DEEPER, UNJOINED)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
+    ("the not-listed mark not one that may leave a list short", SCHEMA, "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)",
+     "SHORT_MARKS = (DEEPER, UNJOINED, UNREAD_GROUP)", [*(ET(L_ASKS, c) for c in L_ASK_CASES[:2]), ET(L_BESIDE)]),
     ("the not-listed mark in other words", SCHEMA, 'NOT_LISTED = "role definition not listed"',
      'NOT_LISTED = "role definition not in the snapshot"', [ET(R_TABLES)]),
-    ("an assignment not listed leaves a note on the principal", ENC, L_UNLISTED,
+    ("an assignment not listed leaves a second note, in other words, on the principal", ENC, L_UNLISTED,
      L_UNLISTED + '                notes[entity_id(kinds[pid], pid)].append("it holds a role the snapshot does not list")\n',
-     [ET(L_FINDINGS)]),
+     [ET(L_FINDINGS), ET("test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role")]),
     ("the tenant does not name an assignment not listed", ENC, L_NOTE, "            # Tenant-wide",
      [ET(L_CARRIED), ET(L_FINDINGS), ET(L_NO_MARK, "an-application")]),
+]
+
+# Review of slice 6c: two controls with no test. The ID of an assignment not listed read as it
+# is written; a group whose members could not be read, with such an assignment.
+L_CASE = "test_an_assignment_not_listed_marks_its_principal_whatever_the_case_of_its_id"
+L_KEPT = "test_a_group_whose_members_could_not_be_read_keeps_its_not_listed_mark_and_carries_it"
+MUTANTS += [
+    ("an assignment not listed looked up by its principalId as written", ENC, L_UNLISTED,
+     L_UNLISTED.replace("entity_id(kinds[pid], pid)", 'entity_id(kinds[pid], a["principalId"])'), [ET(L_CASE)]),
+    ("the not-listed mark of a group whose members could not be read not carried", ENC, L_GROUP,
+     L_GROUP.replace("if g in unlisted:", "if g in unlisted and g not in kept:"), [ET(L_KEPT)]),
+    ("a group whose members could not be read not marked for its own assignment not listed", ENC, L_OWN,
+     L_OWN.replace("if eid in unlisted", "if eid in unlisted and eid not in kept"), [ET(L_KEPT)]),
 ]
 
 # Slice 6: the trust from a GitHub Actions workflow to an Entra ID application. The two
@@ -4607,7 +4627,7 @@ MUTANTS += [
     ("the issuer with a slash at its end not read as GitHub's", FED, 'ISSUERS = (ISSUER, ISSUER + "/")',
      "ISSUERS = (ISSUER,)", [ET(F_SLASH)]),
     ("a credential of another issuer not noted", FED,
-     '            notes.append(f"{label}: its issuer {_text(c[\'issuer\'])!r} is not the issuer of GitHub.com, so who it"\n'
+     '            notes.append(f"{label}: its issuer {_quoted(c[\'issuer\'])} is not the issuer of GitHub.com, so who it"\n'
      '                         " admits was not evaluated")\n', "", [ET(F_ISSUER, c) for c in F_ISSUERS]),
     ("another audience read as the audience", FED, F_AUDIENCE_TEST, "        if False:\n",
      [*(ET(F_AUD, c) for c in F_AUDS), ET(F_AUD_CLOSED)]),
@@ -4815,6 +4835,3324 @@ MUTANTS += [
      [ET(F_RUN)]),
 ]
 
+# Review of slice 6: an application's github_trust, read from credentials that could not be read,
+# is not known (the two entries of the table are in UNK_ENTRIES above); a star in an environment's
+# name is text.
+F_TRUST_ASK = "test_a_filter_on_github_trust_marks_an_application_whose_credentials_were_not_read"
+MUTANTS += [
+    ("an application's github_trust not known only when it reads 'not evaluated'", SCHEMA,
+     '    ("entra_application", "github_trust"): None,\n',
+     '    ("entra_application", "github_trust"): NOT_EVALUATED,\n', [ET(F_TRUST_ASK)]),
+    ("an environment named with a star in a credential read as a git ref", ODM, "    names = subject.names(envs)\n",
+     "    names = subject.refs(envs)\n", [ET(F_SUBJECT, "environment-named-with-a-star")]),
+]
+
+# Slice 6d: an application whose roles are not known names why in roles_unread. The mutant of slice
+# 5c that put the mark on an application that holds no role is this slice's code, so it is gone;
+# the first mutant below is its reverse.
+D_CASE = "test_an_application_whose_roles_are_not_known_names_why_and_a_filter_on_the_mark_reads_it"
+D_ROLE_HELD = "test_an_application_that_holds_a_role_beside_an_unjoined_service_principal_reads_as_slice_5c_left_it"
+D_FINDINGS = "test_findings_are_the_same_with_and_without_the_mark_on_an_application_whose_roles_are_not_known"
+D_BEFORE = "test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct"
+D_NONE = '            if not attrs[aid]["privileged_roles"]:\n'
+D_NONE_LINE = '                attrs[aid]["privileged_roles"] = None\n'
+MUTANTS += [
+    ("the unjoined mark only on an application that holds a role", ENC, C_MARK_LINE + D_NONE,
+     '            if attrs[aid]["privileged_roles"]:\n    ' + C_MARK_LINE + "            else:\n",
+     [ET(D_CASE), ET(D_FINDINGS), ET(D_BEFORE), ET(C_OWN, C_OWN_ROLE), ET(R_MARKS)]),
+    ("the unjoined mark on every application", ENC, C_IF,
+     C_MARK_LINE[4:] + C_IF.replace(C_MARK_LINE, "            pass\n"), [ET(D_CASE), ET(D_ROLE_HELD), ET(D_BEFORE)]),
+    ("an application that holds a role beside an unjoined service principal made not known", ENC, D_NONE,
+     "            if True:\n", [ET(D_ROLE_HELD)]),
+    ("a path rule reads the mark on an application as a role", V2 + "rules/paths.toml", C_PATH_HOP,
+     C_PATH_HOP.replace('"privileged_roles"', '"roles_unread"'), [ET(D_FINDINGS)]),
+    ("the mark on an application whose roles are not known leaves a note", ENC, D_NONE + D_NONE_LINE,
+     D_NONE + D_NONE_LINE + '                notes[aid].append("its privileged roles are not known")\n',
+     [ET(D_FINDINGS)]),
+    ("a roles_unread that an application lacks read as known", SCHEMA,
+     '    ("entra_application", "roles_unread"): None,\n', "", [ET(D_BEFORE)]),
+]
+
+# Review of slice 6d: the mark beside None on an application that holds no role and has marks of
+# its own or a service principal of its own, and the mark when the unjoined service principal has
+# a mark but no role. Each of these left every older test green.
+D_BESIDE = "test_the_unjoined_mark_goes_beside_the_marks_of_an_application_that_holds_no_role"
+D_DEEP, D_OWN_SP = "its-own-service-principal-past-five-levels", "its-own-service-principal-with-no-mark"
+D_SP_MARK = "test_an_unjoined_service_principal_with_a_mark_and_no_role_names_it_on_an_application_that_holds_none"
+MUTANTS += [
+    ("beside None, the unjoined mark only when an unjoined service principal holds a role", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or any(attrs[s]["privileged_roles"] for s in loose):\n    '
+     + C_MARK_LINE, [ET(D_SP_MARK)]),
+    ("beside None, no unjoined mark when the application's own service principals gave one", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or not attrs[aid]["roles_unread"]:\n    ' + C_MARK_LINE,
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside None, the unjoined mark replaces the marks of the application's own service principals", ENC,
+     C_MARK_LINE, C_MARK_LINE.replace("\n", ' if attrs[aid]["privileged_roles"] else [UNJOINED]\n'),
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside the unjoined mark and a mark of its own, an application written as holding none", ENC, D_NONE,
+     '            if not attrs[aid]["privileged_roles"] and attrs[aid]["roles_unread"] == [UNJOINED]:\n',
+     [ET(D_BESIDE, D_DEEP)]),
+    ("beside None, the unjoined mark only on an application that no service principal joins", ENC, C_MARK_LINE,
+     '            if attrs[aid]["privileged_roles"] or own is None'
+     ' or not any(attrs[s]["app_id"] == own for s, _ in sps):\n    ' + C_MARK_LINE,
+     [ET(D_BESIDE, D_DEEP), ET(D_BESIDE, D_OWN_SP)]),
+]
+
+# Slice 6f: a principal with the mark NOT_LISTED says why in its not_evaluated, so a path finding
+# that starts at it carries the line. Since this slice the 6c mutant that left a note on the
+# principal leaves a second one, in other words, and the 6c mutant that drops a group's mark
+# keeps its line.
+N_PATH = "test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role"
+N_GROUP = "test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group"
+N_GROUP_CASES = ("a-member", "a-member-of-a-group-inside-it", "a-member-of-two-groups")
+N_NO_LINE = "test_an_assignment_not_listed_that_adds_no_mark_adds_no_line"
+N_APP = "test_an_application_whose_service_principal_has_the_not_listed_mark_gets_no_line"
+N_HOSTILE = "test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the_words"
+N_WORDS = "it holds a role whose definition the snapshot does not list"
+N_OWN = f'        if eid in unlisted:\n            notes[eid].append("{N_WORDS}")\n'
+N_LINE = '                    notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")\n'
+N_APP_MARKS = ('                                             if app and attrs[sid]["app_id"] == app for w in'
+               ' attrs[sid]["roles_unread"]})\n')
+N_LISTED = "        elif privileged:\n            direct.setdefault(peid, set()).add(role)\n"
+MUTANTS += [
+    ("a principal's own assignment not listed gives it no line", ENC, N_OWN, "",
+     [ET(N_PATH), ET(L_FINDINGS), ET(N_APP), *(ET(N_NO_LINE, c) for c in ("another-scope", "an-application",
+                                                                           "a-principal-not-in-the-snapshot"))]),
+    ("a member of a group with an assignment not listed gets no line", ENC, N_LINE, "",
+     [*(ET(N_GROUP, c) for c in N_GROUP_CASES), ET(N_HOSTILE, "hostile"), ET(N_HOSTILE, "long")]),
+    ("the line of a member only for a group it is a member of itself", ENC, N_LINE,
+     "                    if g in parents.get(eid, ()):\n    " + N_LINE, [ET(N_GROUP, "a-member-of-a-group-inside-it")]),
+    ("the line of a member for the first such group only", ENC, N_LINE,
+     '                    if not any("which holds such a role" in n for n in notes[eid]):\n    ' + N_LINE,
+     [ET(N_GROUP, "a-member-of-two-groups")]),
+    ("the line of a member names the group as the export wrote it, not quoted or cut", ENC, N_LINE,
+     N_LINE.replace("{names[g]}", "{attrs[g]['name']} ({g.rsplit(':', 1)[1]})"),
+     [ET(N_HOSTILE, "hostile"), ET(N_HOSTILE, "long")]),
+    ("the line written for an assignment not listed at any scope, on any entity the snapshot holds", ENC,
+     L_UNLISTED, f'            if pid in kinds:\n                notes[entity_id(kinds[pid], pid)].append("{N_WORDS}")\n'
+     + L_UNLISTED, [ET(N_NO_LINE, "another-scope"), ET(N_NO_LINE, "an-application")]),
+    ("the line written on the tenant for a principal the snapshot does not hold", ENC, L_UNLISTED,
+     f'            tenant_notes.append(f"{{pid}}: {N_WORDS}")\n' + L_UNLISTED,
+     [ET(N_NO_LINE, "a-principal-not-in-the-snapshot")]),
+    ("an application takes the line from its service principals", ENC, N_APP_MARKS,
+     N_APP_MARKS + f'        notes[aid] += ["{N_WORDS}" for sid, _ in sps'
+     ' if app and attrs[sid]["app_id"] == app and NOT_LISTED in attrs[sid]["roles_unread"]]\n', [ET(N_APP)]),
+    ("the line on a principal that holds a listed role that is not privileged", ENC, N_LISTED,
+     N_LISTED + f'        else:\n            notes[peid].append("{N_WORDS}")\n', [ET(N_PATH), ET(N_APP)]),
+]
+# Slice 6f: the 6c review's case of a group whose members could not be read, for the lines.
+N_KEPT = "test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment"
+MUTANTS += [
+    ("no line for a membership kept from an earlier read of a group with an assignment not listed", ENC, N_LINE,
+     "                    if g not in kept:\n    " + N_LINE, [ET(N_KEPT)]),
+    ("no line of its own on a group whose members could not be read", ENC, N_OWN,
+     N_OWN.replace("if eid in unlisted:", "if eid in unlisted and eid not in kept:"), [ET(N_KEPT)]),
+]
+# Review of slice 6f: three controls that no test held. Each of these left every test green.
+N_DEEP = "        if any(g not in passed for x in frontier for g in parents.get(x, ())):\n"
+N_KEPT_INSIDE = "test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_holds_such_a_role"
+MUTANTS += [
+    ("the line of a member dropped when it has an assignment not listed of its own", ENC, N_LINE,
+     "                    if eid not in unlisted:\n    " + N_LINE, [ET(N_GROUP, "its-own-and-a-group")]),
+    ("the line of a member written for a group past MAX_DEPTH levels, which the walk does not pass", ENC, N_DEEP,
+     "        for g in {g for x in frontier for g in parents.get(x, ()) if g not in passed and g in unlisted}:\n"
+     '            notes[eid].append(f"its membership of the group {names[g]}, which holds such a role")\n' + N_DEEP,
+     [ET(N_GROUP, "a-group-past-five-levels")]),
+    ("no line on a group whose members could not be read, for a group it is a member of", ENC, N_LINE,
+     "                    if eid not in kept:\n    " + N_LINE, [ET(N_KEPT_INSIDE)]),
+]
+# Review of slice 6f: an older control (slice 5) that the group line rests on when the walk reaches one
+# group at two levels. It left every test green.
+N_ONCE = '        attrs[eid]["not_evaluated"] = sorted(set(notes[eid] + scoped[eid]))\n'
+MUTANTS += [
+    ("an entity's not_evaluated keeps a line twice", ENC, N_ONCE, N_ONCE.replace("sorted(set(notes[eid] + scoped[eid]))",
+                                                                              "sorted(notes[eid] + scoped[eid])"),
+     [ET(N_GROUP, "a-member-twice")]),
+]
+
+# Slice 6g: a deploy path to an application whose privileged roles are not known opens PATH-ENTRA-003,
+# whose notes give the marks in its roles_unread (PATH_NOTE_ATTRS).
+PATHS = V2 + "paths.py"
+G_CASE = "test_a_deploy_path_to_an_application_whose_roles_are_not_known_opens_path_entra_003"
+G_ROLE_HELD = "test_an_application_that_holds_a_role_opens_path_entra_002_and_never_path_entra_003"
+G_NOT_LISTED = "test_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_003"
+G_MARKS = "test_path_entra_003_names_every_mark_of_the_application"
+G_GATE = "test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does"
+G_SAME = "test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice"
+G_GATE_LINE = 'edge_where = [{ attr = "gate", op = "ne", value = "closed" }]\n'
+G_WHERE = 'where = [{ attr = "privileged_roles", op = "empty" }, { attr = "roles_unread", op = "nonempty" }]\n'
+G_HOP = 'to = "entra_application"\n' + G_GATE_LINE + G_WHERE
+G_NOTE = '                    notes.update(prefix + str(item) for item in ent["attrs"].get(c["attr"]) or [])\n'
+MUTANTS += [
+    ("PATH-ENTRA-003 opens on a closed gate", V2 + "rules/paths.toml", G_HOP, 'to = "entra_application"\n' + G_WHERE,
+     [ET(G_GATE)]),
+    ("PATH-ENTRA-003 reads a gate that is not evaluated as closed (the loader refuses the rule)", V2 + "rules/paths.toml",
+     G_HOP, 'to = "entra_application"\nedge_where = [{ attr = "gate", op = "ne", value = "closed" },'
+     ' { attr = "gate", op = "ne", value = "not evaluated" }]\n' + G_WHERE, [ET(G_GATE)]),
+    ("PATH-ENTRA-003 opens on an application that holds a privileged role", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "roles_unread", op = "nonempty" }]\n',
+     [ET(G_CASE), ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("PATH-ENTRA-003 opens on an application whose list was read whole", V2 + "rules/paths.toml", G_HOP,
+     'to = "entra_application"\n' + G_GATE_LINE + 'where = [{ attr = "privileged_roles", op = "empty" }]\n',
+     [ET(G_CASE), ET(G_NOT_LISTED)]),
+    ("PATH-ENTRA-003 as critical as PATH-ENTRA-002", V2 + "rules/paths.toml",
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "high"',
+     'id = "PATH-ENTRA-003"\nversion = 1\nkind = "path"\nseverity = "critical"', [ET(G_CASE)]),
+    ("op empty reads only null, not an empty list", RULES, '    if op == "empty":\n        return not value\n',
+     '    if op == "empty":\n        return value is None\n', [ET(G_NOT_LISTED)]),
+    ("a path finding does not name the marks in an application's roles_unread", SCHEMA,
+     '    ("entra_application", "roles_unread"): "the application\'s privileged roles are not known; roles_unread names ",\n',
+     "", [ET(G_CASE), ET(G_NOT_LISTED), ET(G_MARKS), ET(G_GATE)]),
+    ("the marks read from the entity a hop leaves, not the one it enters", PATHS,
+     "        for hop, n in zip(hops, nodes[1:]):\n", "        for hop, n in zip(hops, nodes):\n", [ET(G_CASE)]),
+    ("only the first mark named", PATHS, G_NOTE,
+     G_NOTE.replace('in ent["attrs"].get(c["attr"]) or [])', 'in (ent["attrs"].get(c["attr"]) or [])[:1])'),
+     [ET(G_MARKS)]),
+    ("the marks named on every path finding that enters an application", PATHS,
+     '            for c in hop.get("where", []):\n', '            for c in [*hop.get("where", []), {"attr": "roles_unread"}]:\n',
+     [ET(G_ROLE_HELD), ET(G_SAME)]),
+    ("a hop's list attrs named as a posture finding names them", PATHS, "from .schema import PATH_NOTE_ATTRS, finding_id\n",
+     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id\n", [ET(G_SAME)]),
+]
+
+# Review of slice 6g: each other mark alone, a repository with a part not read, and the note table read on
+# every hop by the type the hop enters.
+G_EACH = "test_path_entra_003_opens_on_each_other_mark_alone_and_names_it"
+G_PARTLY = "test_path_entra_003_opens_from_a_repository_whose_settings_were_partly_not_read"
+G_ANY_HOP = "test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_its_type"
+G_START = 'start = "repository"\n\n[[rule.hops]]\nedge = "deploys_to"\ndir = "out"\n' + G_HOP
+MUTANTS += [
+    ("PATH-ENTRA-003 skips an application whose only mark is a kept membership", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["kept membership"] }]\n',
+     [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips an application whose only mark is a walk past five levels", V2 + "rules/paths.toml", G_WHERE,
+     G_WHERE[:-2] + ', { attr = "roles_unread", op = "ne", value = ["deeper than 5 levels"] }]\n',
+     [ET(G_EACH, "deeper-than-5-levels")]),
+    ("the mark of a kept membership not named", PATHS, G_NOTE,
+     G_NOTE.replace('or [])', 'or [] if item != "kept membership")'), [ET(G_EACH, "kept-membership")]),
+    ("PATH-ENTRA-003 skips a repository with a part the last snapshot could not read", V2 + "rules/paths.toml",
+     G_START, G_START.replace('start = "repository"\n', 'start = "repository"\nstart_where = [{ attr = "unread_parts",'
+                                                        ' op = "empty" }]\n'), [ET(G_PARTLY)]),
+    ("the note table read without the type of the entity the hop enters", PATHS,
+     'PATH_NOTE_ATTRS.get((ent["type"], c["attr"]))', 'PATH_NOTE_ATTRS.get(("entra_application", c["attr"]))',
+     [ET(G_ANY_HOP)]),
+    ("only the last hop of a rule read for notes", PATHS, "        for hop, n in zip(hops, nodes[1:]):\n",
+     "        for hop, n in zip(hops[-1:], nodes[-1:]):\n", [ET(G_ANY_HOP)]),
+]
+
+
+# --- slice 6e: a federated credential that no token of its repository can match --------------------
+
+DC_DEAD = "test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge"
+DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE = (
+    "the-name-form-for-a-repository-that-uses-the-id-form", "the-id-form-for-a-repository-that-uses-the-name-form",
+    "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-in-another-letter-case-for-the-id-form")
+DC_ID_CASE = "the-id-form-in-another-letter-case-for-the-name-form"
+DC_DEADS = (DC_NAME_FOR_ID, DC_ID_FOR_NAME, DC_OTHER_IDS, DC_CASE, DC_ID_CASE)
+DC_FIXTURE = "test_the_fixtures_hold_no_dead_credential"
+DC_NOT = "test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing"
+DC_NOTS = ("a-branch-name-that-git-refuses", "a-name-that-only-starts-with-the-repositorys",
+          "a-repository-the-model-does-not-hold", "a-subject-that-is-not-in-the-default-form", "an-enterprises-issuer",
+          "another-issuer", "no-subject", "the-repositorys-own-form-in-another-letter-case",
+          "the-id-form-of-another-owner-with-the-same-name")
+DC_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row"
+DC_NEVER = "test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read"
+DC_RESOLVE = "test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does"
+DC_OLD = "test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot"
+DC_GOES = "test_an_open_finding_stays_open_with_a_note_when_its_answer_goes_not_known_and_another_finding_names_the_cause"
+DC_HOSTILE = "test_hostile_text_in_a_dead_credential_forges_no_line"
+DC_README = "test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says"
+# Since slice 6k the check is oidc.dead, which federation.dead calls (ODM).
+DC_ISSUER_TEST = 'c["issuer"] in ISSUERS and isinstance(c.get("subject"), str)]'
+DC_READS = "            if after_repository(subject, a) or after_repository(subject, a, fold=True):\n"
+DC_RULE = 'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DC_ID_MATCH = '    m = ID_SEGMENT.match("repo:" + subject[5:]) if subject[:5].lower() == "repo:" else None\n'
+# The review of slice 6e.
+DC_CAPS = "test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does"
+DC_ESCAPE = "test_a_dead_credential_keeps_the_words_after_names_that_escape_long"
+DC_NOTE_ESCAPE = "test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_long"
+DC_NOTE_CASES = ("another-issuer", "other-audiences")
+DC_SLASH = "test_a_dead_credential_of_githubs_issuer_with_a_slash_at_its_end_is_listed"
+DC_TWO = "test_an_application_with_two_dead_credentials_lists_both_and_its_finding_names_both"
+
+MUTANTS += [
+    # federation.py: which credentials are listed.
+    ("no dead credential is listed", ODM, "    return sorted(out)\n\n\ndef dead_trust(", "    return []\n\n\ndef dead_trust(",
+     [*(ET(DC_DEAD, c) for c in DC_DEADS), *(ET(DC_NOT, c) for c in DC_NOTS), ET(DC_UNREAD), ET(DC_NEVER), ET(DC_RESOLVE),
+      ET(DC_OLD), ET(DC_HOSTILE), ET(DC_README), ET(DC_GOES)]),
+    ("a credential is listed for a repository it does not name", ODM,
+     "            if found is None:\n                continue\n",
+     '            if found is None:\n                found = (subject.value, "name")\n',
+     [ET(DC_NOT, "a-repository-the-model-does-not-hold"), ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys"),
+      ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name"), ET(DC_FIXTURE)]),
+    ("a name that only starts with a repository's is read as its name", ODM,
+     'subject.lower().startswith(head.lower() + ":")', "subject.lower().startswith(head.lower())",
+     [ET(DC_NOT, "a-name-that-only-starts-with-the-repositorys")]),
+    ("a credential with no subject is checked", FED, DC_ISSUER_TEST, 'c["issuer"] in ISSUERS]',
+     [ET(DC_NOT, "no-subject")]),
+    ("a credential of another issuer is checked", FED, DC_ISSUER_TEST, 'isinstance(c.get("subject"), str)]',
+     [ET(DC_NOT, "another-issuer"), ET(DC_NOT, "an-enterprises-issuer")]),
+    ("a credential of an enterprise's issuer is checked", FED, DC_ISSUER_TEST,
+     '(c["issuer"] in ISSUERS or ENTERPRISE.fullmatch(c["issuer"])) and isinstance(c.get("subject"), str)]',
+     [ET(DC_NOT, "an-enterprises-issuer")]),
+    ("a subject that is not in the default form is checked", ODM,
+     "    if custom_form(subject):\n        return False\n    owner, slash, rest = named_head(", "    owner, slash, rest = named_head(",
+     [ET(DC_NOT, "a-subject-that-is-not-in-the-default-form")]),
+    ("a subject in the repository's form in another letter case is listed", ODM, DC_READS,
+     "            if after_repository(subject, a):\n", [ET(DC_NOT, "the-repositorys-own-form-in-another-letter-case")]),
+    ("a subject that admits nothing for another reason is listed", ODM, DC_READS,
+     '            if admitted(subject, {"attrs": a}):\n', [ET(DC_NOT, "a-branch-name-that-git-refuses")]),
+    ("a subject in the ID form names no repository", ODM, DC_ID_MATCH + "    if m:\n", DC_ID_MATCH + "    if m and False:\n",
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
+    ("a subject in the ID form is said to be in the name form", ODM, 'return (subject[:m.end() - 1], "ID") if',
+     'return (subject[:m.end() - 1], "name") if',
+     [ET(DC_DEAD, DC_ID_FOR_NAME), ET(DC_DEAD, DC_OTHER_IDS), ET(DC_DEAD, DC_ID_CASE), ET(DC_CAPS)]),
+    ("a repository's name is matched in its own letter case only", ODM,
+     'return (subject[:len(head)], "name") if subject.lower().startswith(head.lower() + ":") else None',
+     'return (subject[:len(head)], "name") if subject.startswith(head + ":") else None', [ET(DC_DEAD, DC_CASE)]),
+    ("the form a repository uses is named as the other one", ODM,
+     'uses = "ID" if a["oidc_immutable_subject"] is True else "name"',
+     'uses = "name" if a["oidc_immutable_subject"] is True else "ID"', [ET(DC_DEAD, c) for c in DC_DEADS]),
+    ("the name of a dead credential is not cut", FED,
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {c['name']!r}\"", [ET(DC_HOSTILE)]),
+    # federation.py: when the list is not known.
+    ("credentials that were not read list no dead one", FED,
+     "    if credentials is None:\n        return None\n    read = [", "    if credentials is None:\n        return []\n    read = [",
+     [ET(DC_NEVER), ET(DC_GOES)]),
+    ("dead credentials read with no GitHub state", ODM, "        if not accounts:\n            return None\n", "",
+     [ET(DC_NEVER), ET(DC_README), T(f"{UNK_CASE}[entra_application.github_trust_dead]", UNK)]),
+    ("an application with no credential that could be dead reads as not known with no GitHub state", ODM,
+     "    out = set()\n    for label, subject in entries:\n",
+     "    out = set()\n    if not accounts:\n        return None\n    for label, subject in entries:\n",
+     [ET(DC_NEVER)]),
+    ("a repository whose subject form was not read reads as one that admits the credential", ODM,
+     "            if not form_known(a):\n                return None\n", "", [ET(DC_UNREAD), ET(DC_GOES)]),
+    ("a dead credential beside one whose repository's form was not read is listed", ODM,
+     "            if not form_known(a):\n                return None\n",
+     "            if not form_known(a):\n                continue\n", [ET(DC_UNREAD)]),
+    # The pipeline, the schema and the rule.
+    ("which credentials are dead is not written", PL, '            linked["github_trust_dead"] = dead\n', "",
+     [ET(DC_OLD), ET(DC_FIXTURE)]),
+    ("which credentials are dead is written as none", PL, '            linked["github_trust_dead"] = dead\n',
+     '            linked["github_trust_dead"] = []\n', [ET(DC_RESOLVE), ET(DC_NEVER), ET(DC_UNREAD)]),
+    ("a filter on dead credentials does not rest on GitHub", SCHEMA,
+     '    ("entra_application", "github_trust_dead"): ("github.state",),\n', "", [ET(DC_NEVER)]),
+    ("a finding does not say which credential is dead", SCHEMA, '    ("entra_application", "github_trust_dead"): "its ",\n',
+     "", [ET(DC_DEAD, c) for c in DC_DEADS]),
+    ("POST-ENTRA-007 fires on an application with no dead credential", V2 + "rules/posture.toml",
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "nonempty" }]',
+     'entity = "entra_application"\nwhere = [{ attr = "github_trust_dead", op = "empty" }]',
+     [ET(DC_FIXTURE), ET(DC_RESOLVE), ET(DC_README), *(ET(DC_DEAD, c) for c in DC_DEADS)]),
+    ("POST-ENTRA-007 above low", V2 + "rules/posture.toml", DC_RULE,
+     'id = "POST-ENTRA-007"\nversion = 1\nkind = "posture"\nseverity = "medium"', [ET(DC_DEAD, c) for c in DC_DEADS]),
+    # The review of slice 6e.
+    ("the leading repo: of the ID form read in lower case only", ODM, DC_ID_MATCH,
+     "    m = ID_SEGMENT.match(subject)\n", [ET(DC_CAPS)]),
+    ("the owner and the name of the ID form read in their own letter case only", ODM,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'f"{m.group(1)}/{m.group(3)}" == name',
+     [ET(DC_DEAD, DC_ID_CASE)]),
+    ("the ID form read by the repository's name alone, not its owner", ODM,
+     'f"{m.group(1)}/{m.group(3)}".lower() == name.lower()', 'm.group(3).lower() == name.lower().partition("/")[2]',
+     [ET(DC_NOT, "the-id-form-of-another-owner-with-the-same-name")]),
+    ("the issuer with a slash at its end not read by the check", FED, DC_ISSUER_TEST,
+     'c["issuer"] == ISSUER and isinstance(c.get("subject"), str)]', [ET(DC_SLASH)]),
+    ("only the first dead credential of an application listed", ODM, '            out.add(f"{label} names',
+     '            if out:\n                continue\n            out.add(f"{label} names', [ET(DC_TWO)]),
+    ("a quoted value cut before repr only", ODM, "    return repr(cut(value, limit))[:limit + 2]\n",
+     "    return repr(cut(value, limit))\n", [ET(DC_ESCAPE), *(ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES)]),
+    ("a dead credential's name cut before repr only", FED,
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"", [ET(DC_ESCAPE)]),
+    ("a dead credential's name cut at 200 characters, not Entra ID's 120", FED,
+     "entries = [(f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"",
+     "entries = [(f\"federated credential {_quoted(c['name'])}\"", [ET(DC_ESCAPE)]),
+    ("a dead credential's subject cut before repr only", ODM, "as {quoted(found[0])}, in the",
+     "as {cut(found[0])!r}, in the", [ET(DC_ESCAPE)]),
+    ("the subject form a dead credential's repository uses cut before repr only", ODM,
+     "carry {quoted(a['oidc_subject_prefix'])}, in the", "carry {cut(a['oidc_subject_prefix'])!r}, in the", [ET(DC_ESCAPE)]),
+    ("a federated credential's name cut before repr only, in a note", FED,
+     "        label = f\"federated credential {_quoted(c['name'], NAME_LIMIT)}\"\n",
+     "        label = f\"federated credential {_text(c['name'], NAME_LIMIT)!r}\"\n",
+     [ET(DC_NOTE_ESCAPE, c) for c in DC_NOTE_CASES]),
+    ("a federated credential's issuer cut before repr only, in a note", FED, "its issuer {_quoted(c['issuer'])} is not",
+     "its issuer {_text(c['issuer'])!r} is not", [ET(DC_NOTE_ESCAPE, "another-issuer")]),
+    ("a federated credential's audiences cut before repr only, in a note", FED,
+     "its audiences {_quoted(', '.join(c['audiences']))} are not", "its audiences {_text(', '.join(c['audiences']))!r} are not",
+     [ET(DC_NOTE_ESCAPE, "other-audiences")]),
+]
+
+
+# --- slice 8a: hostile and broken input ----------------------------------------------------------
+# A wildcard pattern matched in bounded steps, a Resource with a wildcard before the bucket name,
+# a feed record or a file that cannot be read, and an IAM export without a user or a group list.
+HD = "tests/test_v2_hardening.py"
+COLLECTORS = V2 + "collectors/__init__.py"
+MANIFESTS = V2 + "collectors/manifest.py"
+H_TABLE = "test_wildcard_matcher_decides_every_listed_case_as_the_regex_it_replaced_did"
+H_RANDOM = "test_wildcard_matcher_agrees_with_the_reference_regex_on_random_short_inputs"
+H_BOUND = "test_hostile_pattern_of_many_wildcards_is_scanned_in_bounded_steps"
+H_SCOPE = "test_resource_with_a_wildcard_before_the_bucket_name_reaches_the_bucket_at_the_scope_its_key_gives"
+H_TYPE = "test_record_with_a_field_of_the_wrong_type_is_skipped_and_the_next_record_is_read"
+H_NUMBER = "test_line_with_a_number_too_long_to_read_is_skipped_and_the_next_record_is_read"
+H_DOC = "test_change_record_whose_policy_document_cannot_be_read_leaves_it_unknown_and_the_next_record_is_read"
+H_FILE = "test_data_file_that_cannot_be_read_fails_its_source_and_ingest_exits_2"
+H_MANIFEST = "test_manifest_that_cannot_be_read_fails_its_source_and_ingest_exits_2"
+H_USERS = "test_iam_export_without_a_user_list_keeps_the_users_and_their_findings_open"
+H_GROUPS = "test_iam_export_without_a_group_list_keeps_the_groups_and_what_their_members_hold"
+H_SCAN = "    n = len(pattern)\n    at = [True] + [False] * n\n"
+# A matcher that tries each length of each "*" in turn, as the regex did. It stops counting at
+# 100000 steps, so the run of this mutant ends: the test must fail on the count, not hang.
+H_BACKTRACK = ('    count = [0]\n\n    def back(i, j):\n        count[0] += 1\n        if count[0] > 100000:\n'
+               '            return False\n        if i == len(pattern):\n            return j == len(text)\n'
+               '        if pattern[i] == "*":\n'
+               '            return back(i + 1, j) or (j < len(text) and back(i, j + 1))\n'
+               '        return j < len(text) and pattern[i] in ("?", text[j]) and back(i + 1, j + 1)\n\n'
+               '    if "*" in pattern:\n        return back(0, 0), count[0]\n')
+H_KEPT = "store.entities(SECTION_TYPES[key], SOURCE)"
+H_KEEP = ("        else:\n"
+          "            # A list the export does not hold was not read, which is not an empty list: its\n"
+          "            # entities stay as the model holds them. They are not confirmed, so they go\n"
+          "            # stale, but they are not deleted, and the source line names the list.\n"
+          f"            seen_entities.update(e[\"id\"] for e in {H_KEPT})\n")
+H_NUMBER_CLAUSE = ('    except ValueError as exc:\n        # A number of more digits than Python reads.\n'
+                   '        raise CollectorError(f"{what}: {path} holds JSON that cannot be read: {str(exc)[:200]}")'
+                   ' from exc\n')
+H_DEEP_CLAUSE = ('    except RecursionError as exc:\n'
+                 '        raise CollectorError(f"{what}: {path} holds JSON nested too deep to read") from exc\n')
+
+
+def HT(name, case=None):
+    return f"{HD}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The matcher.
+    ("the matcher tries each length of each wildcard in turn", POL, H_SCAN, H_BACKTRACK + H_SCAN, [HT(H_BOUND)]),
+    ("a * takes a line break", POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     "                    nxt[i] = True\n", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a ? takes a line break", POL, '(p == "?" and c != "\\n")', '(p == "?")', [HT(H_TABLE), HT(H_RANDOM)]),
+    ("letter case ignored where it was not asked for", POL, "                        ignore_case and (p.lower()",
+     "                        (p.lower()", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a * must take a character", POL, '        at[i + 1] = at[i] and pattern[i] == "*"  # a "*" can match nothing\n',
+     "        at[i + 1] = False\n", [HT(H_TABLE), HT(H_RANDOM)]),
+    ("a * takes one character at most", POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     '                    nxt[i + 1] = nxt[i + 1] or c != "\\n"\n', [HT(H_TABLE), HT(H_RANDOM), HT(H_BOUND)]),
+    ("actions matched with letter case", POL, "    return _glob(pattern, action, True)",
+     "    return _glob(pattern, action, False)", [HT(H_TABLE)]),
+    # Since slice 8k the name is held against the Resource in _bucket_scope's own lines.
+    ("a bucket matched without letter case", POL, "    whole = _glob(resource, name, False)\n",
+     "    whole = _glob(resource, name, True)\n", [HT(H_TABLE)]),
+    ("a service-account subject matched without letter case", POL, "_glob(value, sub, False)",
+     "_glob(value, sub, True)", [HT(H_TABLE)]),
+    # The Resource of a statement.
+    # Since slice 8k a Resource is read by its fields, not split at its first "/": these two are
+    # the same faults in the lines that replaced the ones they were written for.
+    ("a Resource with a wildcard in a field before the name matched whole, key and all", POL,
+     "    if len(fields) == 6:\n", "    if False:\n", [HT(H_SCOPE)]),
+    ("only the last field of a Resource matched, so one of another service reaches the bucket", POL,
+     "            return ()\n        resource, name = fields[5], bucket\n",
+     "            pass\n        resource, name = fields[5], bucket\n", [HT(H_SCOPE)]),
+    # A feed record that cannot be read.
+    ("a record with a field of the wrong type stops watch", EVENTS,
+     "    except (AttributeError, KeyError, TypeError, ValueError) as exc:",
+     "    except (KeyError, TypeError, ValueError) as exc:", [HT(H_TYPE)]),
+    ("a line with a number too long to read stops watch", CLI,
+     "            except ValueError as exc:  # not JSON, or a number of more digits than Python reads\n",
+     "            except json.JSONDecodeError as exc:\n", [HT(H_NUMBER)]),
+    ("a policy document with a number too long to read stops watch", AWS,
+     "        except (ValueError, RecursionError):\n", "        except (json.JSONDecodeError, RecursionError):\n",
+     [HT(H_DOC)]),
+    ("a policy document nested too deep stops watch", AWS, "        except (ValueError, RecursionError):\n",
+     "        except ValueError:\n", [HT(H_DOC)]),
+    # A file that cannot be read.
+    ("a data file that is not UTF-8 is no failed read", COLLECTORS, "    except (OSError, UnicodeDecodeError) as exc:",
+     "    except OSError as exc:", [HT(H_FILE, "not-utf-8")]),
+    ("a data file with a number too long to read is no failed read", COLLECTORS, H_NUMBER_CLAUSE, "",
+     [HT(H_FILE, "number-too-long")]),
+    ("a data file nested too deep is no failed read", COLLECTORS, H_DEEP_CLAUSE, "", [HT(H_FILE, "nested-too-deep")]),
+    ("a manifest that is not UTF-8, or with a number too long to read, is no failed read", MANIFESTS,
+     "    except (OSError, ValueError, RecursionError) as exc:",
+     "    except (OSError, json.JSONDecodeError, RecursionError) as exc:",
+     [HT(H_MANIFEST, "not-utf-8"), HT(H_MANIFEST, "number-too-long")]),
+    ("a manifest nested too deep is no failed read", MANIFESTS, "    except (OSError, ValueError, RecursionError) as exc:",
+     "    except (OSError, ValueError) as exc:", [HT(H_MANIFEST, "nested-too-deep")]),
+    # An IAM export without a user or a group list.
+    ("a list the IAM export does not hold read as an empty one", AWS, H_KEEP, "", [HT(H_USERS), HT(H_GROUPS)]),
+    ("only the users kept when a list is not in the export", AWS, H_KEPT, 'store.entities("iam_user", SOURCE)',
+     [HT(H_GROUPS)]),
+    ("only the groups kept when a list is not in the export", AWS, H_KEPT, 'store.entities("iam_group", SOURCE)',
+     [HT(H_USERS)]),
+    ("an empty list read as one the export does not hold", AWS, '        if key in data["iam"]:\n            section(store',
+     '        if data["iam"].get(key):\n            section(store', [HT(H_USERS), HT(H_GROUPS)]),
+    ("every entity of the source kept when a list is not in the export", AWS, H_KEPT, "store.entities(None, SOURCE)",
+     [HT(H_USERS)]),
+]
+
+
+# The review of slice 8a: a field of the wrong type in an export file fails its source.
+H_WRONG = "test_export_file_with_a_field_of_the_wrong_type_fails_its_source_and_ingest_exits_2"
+
+
+def HW(*cases):
+    return [HT(H_WRONG, c) for c in cases]
+
+
+MUTANTS += [
+    ("a policy version that is not an object stops ingest", AWS,
+     '        need(all(isinstance(v, dict) for v in p["PolicyVersionList"]), "aws iam",\n'
+     "             f\"{p['Arn']!r}: an entry of PolicyVersionList is not an object\")\n", "", HW("aws-policy-version")),
+    ("tags that are not a list stop ingest", AWS,
+     '    need(isinstance(e.get("Tags") or [], list), "aws iam", f"{arn!r}: Tags is not a list")\n', "",
+     HW("aws-tags")),
+    ("a pod's containers that are not a list stop ingest", K8S,
+     '        need(isinstance(containers, list), "k8s", f"{what} has containers that are not a list")\n', "",
+     HW("k8s-containers")),
+    ("a container that is not an object stops ingest", K8S,
+     '        need(all(isinstance(c, dict) for c in containers), "k8s", f"{what} has a container that is not an object")\n',
+     "", HW("k8s-container")),
+    ("a securityContext that is not an object stops ingest", K8S,
+     '            need(isinstance(c.get("securityContext") or {}, dict), "k8s", f"{what} has a bad securityContext")\n',
+     "", HW("k8s-security-context")),
+    ("container ports that are not a list stop ingest", K8S,
+     '            need(isinstance(c.get("ports") or [], list), "k8s", f"{what} has container ports that are not a list")\n',
+     "", HW("k8s-ports")),
+    ("a Service status that is not an object stops ingest", K8S,
+     '        need(isinstance(status, dict), "k8s", f"{what} has a bad status")\n', "", HW("k8s-status")),
+    ("a load balancer status that is not an object stops ingest", K8S,
+     '        need(isinstance(status.get("loadBalancer") or {}, dict), "k8s", f"{what} has a bad status.loadBalancer")\n',
+     "", HW("k8s-load-balancer")),
+    ("a selector that is not an object stops ingest", K8S,
+     '        need(isinstance(spec.get("selector") or {}, dict), "k8s", f"{what} has a bad selector")\n', "",
+     HW("k8s-selector")),
+    ("source ranges that are not a list stop ingest", K8S,
+     '        need(isinstance(spec.get("loadBalancerSourceRanges") or [], list), "k8s",\n'
+     '             f"{what} has loadBalancerSourceRanges that are not a list")\n', "", HW("k8s-source-ranges")),
+    ("a listing that is not text stops ingest", GHC, 'need(isinstance(data.get("listing"), str) and data["listing"] in LISTINGS',
+     'need(data.get("listing") in LISTINGS', HW("github-listing")),
+    ("letter case found by the lower case of each letter only", POL,
+     "(p.lower() == c.lower() or p.upper() == c.upper())", "(p.lower() == c.lower())", [HT(H_TABLE)]),
+    ("letter case found by the upper case of each letter only", POL,
+     "(p.lower() == c.lower() or p.upper() == c.upper())", "(p.upper() == c.upper())", [HT(H_TABLE)]),
+    ("the scan's steps not counted", POL, "            steps += 1\n", "", [HT(H_BOUND)]),
+    ("a StringLike subject matched as a prefix of the service account's", POL, "_glob(value, sub, False)",
+     '_glob(value + "*", sub, False)', [HT(H_TABLE)]),
+    ("a member or owner type that is not text stops ingest", ENC,
+     '    need(all(i.get("@odata.type") is None or isinstance(i["@odata.type"], str) for i in items), "entra",\n'
+     '         f"{what}: an entry has an @odata.type that is not text")\n', "", HW("entra-member-type", "entra-owner-type")),
+]
+
+# The owner's choice on the review of slice 8a: a user that rests on a list the export does not
+# hold says so, and a user that was kept is read again.
+H_GROUP_LINE = "test_user_read_against_a_group_list_the_export_lacks_says_so_until_the_list_is_read_again"
+H_USER_LINE = "test_user_kept_without_a_user_list_is_read_again_and_says_so_until_the_list_is_read_again"
+H_ITS_GROUPS = '(store.find_by_name("iam_group", n) for n in user["attrs"].get("groups") or [])'
+
+MUTANTS += [
+    ("a user that was kept does not say that the user list was not read", AWS,
+     '    if "UserDetailList" not in read:\n        lines.append(', "    if False:\n        lines.append(",
+     [HT(H_USER_LINE)]),
+    ("a user says it was kept when the user list was read", AWS,
+     '    if "UserDetailList" not in read:\n        lines.append(', "    if True:\n        lines.append(",
+     [HT(H_USER_LINE), HT(H_GROUP_LINE)]),
+    ("a member of a group that was kept does not say that the group list was not read", AWS,
+     "        if held:\n", "        if False:\n", [HT(H_GROUP_LINE)]),
+    ("a user says its groups were kept when the group list was read", AWS,
+     '    if "GroupDetailList" not in read:\n        held = ', "    if True:\n        held = ",
+     [HT(H_GROUP_LINE)]),
+    ("a user in no group says that its groups were kept", AWS, H_ITS_GROUPS, 'store.entities("iam_group", SOURCE)',
+     [HT(H_GROUP_LINE)]),
+    ("the line of a group that was kept gives the time the user was read", AWS, 'min(g["last_seen"] for g in held)',
+     'user["last_seen"]', [HT(H_GROUP_LINE)]),
+    ("a user that was kept is not read again", AWS,
+     '        users = [u["id"] for u in store.entities("iam_user", SOURCE)]\n', "        users = []\n",
+     [HT(H_USER_LINE)]),
+    ("the line stays after the list is read again", AWS, "set(markers) | set(kept) | {",
+     'set(markers) | set(kept) | set(a.get("not_evaluated") or []) | {', [HT(H_GROUP_LINE), HT(H_USER_LINE)]),
+    ("the lines of a list that was not read are dropped", AWS, "set(markers) | set(kept) | {", "set(markers) | {",
+     [HT(H_GROUP_LINE), HT(H_USER_LINE)]),
+]
+
+# The second review of slice 8a: both lists left out of one export, a list read more than once
+# before it is left out, and a user in a group the model never read beside a group it kept.
+H_BOTH = "test_user_with_both_lists_left_out_says_each_with_its_last_read_and_each_line_goes_with_its_list"
+H_NEVER = "test_user_in_a_kept_group_and_in_a_group_never_read_says_both"
+H_HELD = ' for n in user["attrs"].get("groups") or []) if g]'
+
+MUTANTS += [
+    ("a user kept from both lists says only that the user list was not read", AWS,
+     '        lines.append(USERS_KEPT.format(ts(user["last_seen"])))\n    if "GroupDetailList" not in read:',
+     '        lines.append(USERS_KEPT.format(ts(user["last_seen"])))\n    elif "GroupDetailList" not in read:',
+     [HT(H_BOTH)]),
+    ("only the first line of a kept user reaches not_evaluated", AWS, "set(markers) | set(kept) | {",
+     "set(markers) | set(list(kept)[:1]) | {", [HT(H_BOTH)]),
+    ("the line of a kept user gives the time the user was first read", AWS,
+     'USERS_KEPT.format(ts(user["last_seen"]))', 'USERS_KEPT.format(ts(user["first_seen"]))', [HT(H_BOTH)]),
+    ("the line of a kept group gives the time the groups were first read", AWS,
+     'min(g["last_seen"] for g in held)', 'min(g["first_seen"] for g in held)', [HT(H_BOTH)]),
+    ("a group the model never read counts as a kept group", AWS, H_HELD,
+     ' for n in user["attrs"].get("groups") or [])]', [HT(H_NEVER)]),
+    ("a user in a kept group says so only when every group of the user is kept", AWS, "        if held:\n",
+     '        if held and len(held) == len(user["attrs"].get("groups") or []):\n', [HT(H_NEVER)]),
+    ("only the first group of a user is looked for among the kept groups", AWS, H_HELD,
+     ' for n in (user["attrs"].get("groups") or [])[:1]) if g]', [HT(H_NEVER)]),
+]
+
+
+# --- slice 8l: what a trust admits outside the model reads the leading repo: of the ID form in any letter case ---
+
+RC_AWS = "test_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_ENTRA = "test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside"
+RC_LATER = "test_an_id_form_segment_later_in_a_subject_does_not_stand_for_the_repository_it_names"
+RC_CASES = ("capitals", "mixed-case")
+RC_ALL = [*(OT(RC_AWS, c) for c in RC_CASES), *(ET(RC_ENTRA, c) for c in RC_CASES)]
+RC_MATCH = "                m = ID_SEGMENT.match(head[:5].lower() + head[5:])\n"
+
+MUTANTS += [
+    ("the leading repo: of the ID form compared in its own letter case, in what a trust admits outside the model", ODM,
+     RC_MATCH, "                m = ID_SEGMENT.match(head)\n", RC_ALL),
+    ("only REPO: in capitals read as repo:, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match(head[:5].replace("REPO:", "repo:") + head[5:])\n',
+     [OT(RC_AWS, "mixed-case"), ET(RC_ENTRA, "mixed-case")]),
+    # The controls of the two tests.
+    ("the lower-case repo: of the ID form not read, in what a trust admits outside the model", ODM, RC_MATCH,
+     '                m = ID_SEGMENT.match("repo:" + head[5:]) if head[:5] != "repo:" else None\n', RC_ALL),
+    ("a subject in the ID form for a repository the model does not hold not listed", ODM, "                if colon:\n",
+     '                if colon and "@" not in owner:\n', RC_ALL),
+    # The review of slice 8l.
+    ("an ID form segment later in a subject read as its repository segment, in what a trust admits outside the model",
+     ODM, RC_MATCH, "                m = ID_SEGMENT.search(head[:5].lower() + head[5:])\n",
+     [OT(RC_LATER, c) for c in RC_CASES]),
+]
+
+# Slice 6h: a path finding names the entity before each line it takes from one (named() in paths.py).
+H_EACH = "test_a_line_a_path_finding_takes_from_an_entity_names_that_entity"
+H_TWO = "test_a_path_that_takes_lines_from_two_entities_names_each"
+H_SAME = "test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice"
+H_OPEN = "test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot"
+H_HOSTILE = "test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut"
+H_IAM = "test_a_line_a_path_finding_takes_from_an_iam_role_names_the_role_and_its_arn"
+H_LINE = '                notes.update(named(ent) + line for line in ent["attrs"].get("not_evaluated", []))\n'
+H_NAMED = "    return f\"{_shown(ent['attrs'].get('name'))} ({_shown(native, ID_LIMIT)[1:-1]}): \"\n"
+H_NATIVE = '    native = ent["id"].split(":", 2)[2]\n'
+H_ENDS = [ET(H_EACH, "end-deeper"), ET(H_EACH, "end-not-listed")]
+MUTANTS += [
+    ("a path finding's line from an entity does not name the entity", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", "line"),
+     [*H_ENDS, ET(H_EACH, "start-not-listed"), ET(H_TWO), ET(H_OPEN), OT(H_IAM, "plain")]),
+    ("only lines from an entity other than the path's start named (option b)", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n != nodes[0] else "") + line'),
+     [ET(H_EACH, "start-not-listed"), ET(H_TWO)]),
+    ("every line of a path named after the path's start", PATHS, H_LINE,
+     H_LINE.replace("named(ent)", "named(store.entity(nodes[0]))"), [*H_ENDS, ET(H_TWO)]),
+    ("the lines of an entity a hop requires not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '(named(ent) if n in nodes else "") + line'), [ET(H_TWO)]),
+    ("the whole entity ID before a line, not the native ID the tenant names", PATHS, H_NATIVE,
+     '    native = ent["id"]\n', [ET(H_EACH, "end-deeper"), OT(H_IAM, "plain")]),
+    ("the ID before a line neither escaped nor cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{native}"), [OT(H_IAM, "hostile-arn")]),
+    ("the ID before a line cut shorter than a role's ARN can be", PATHS, "ID_LIMIT = 700\n", "ID_LIMIT = 300\n",
+     [OT(H_IAM, "longest-arn"), OT(H_IAM, "hostile-arn")]),
+    ("the name before a line neither quoted nor escaped", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{str(ent['attrs'].get('name'))[:100]}"),
+     [ET(H_HOSTILE, "hostile"), ET(H_EACH, "end-deeper")]),
+    ("a name that is not text written as empty text, not null as on the tenant", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name') or '')}"),
+     [ET(H_EACH, "end-no-name")]),
+    ("the name before a line not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(ent['attrs'].get('name'))}", "{_shown(ent['attrs'].get('name'), 10 ** 6)}"),
+     [ET(H_HOSTILE, "long")]),
+    ("the lines slice 6g takes from a hop's list attr named too", PATHS, G_NOTE,
+     G_NOTE.replace("notes.update(prefix + str(item)", "notes.update(named(ent) + prefix + str(item)"), [ET(H_SAME)]),
+    ("an edge's lines named after its source", PATHS, '            notes.update(e["attrs"].get("not_evaluated", []))\n',
+     '            notes.update(named(store.entity(e["src"])) + n for n in e["attrs"].get("not_evaluated", []))\n',
+     [OT(H_IAM, c) for c in ("plain", "longest-arn", "hostile-arn")]),
+    ("a posture finding names its entity before each line", V2 + "posture.py",
+     '    notes += ent["attrs"].get("not_evaluated", []) if ent["type"] in NOTED else []\n',
+     '    notes += [__import__("codeguardian.v2.paths", fromlist=["named"]).named(ent) + n'
+     ' for n in ent["attrs"].get("not_evaluated", [])] if ent["type"] in NOTED else []\n',
+     [ET(H_SAME), OT(H_IAM, "plain")]),
+    ("a path finding's ID takes its notes, so a new text is a new finding", PATHS,
+     '"finding_id": finding_id(rule["id"], primary, nodes),',
+     '"finding_id": finding_id(rule["id"], primary, nodes + sorted(notes)),', [ET(H_OPEN)]),
+    # The review of slice 6h: IAM accepts " and \ in a role's path, and JSON writes each as two characters.
+    ("the ID before a line cut by its characters only, so an ARN that JSON writes longer is not cut", PATHS, H_NAMED,
+     H_NAMED.replace("{_shown(native, ID_LIMIT)[1:-1]}", "{__import__('json').dumps(native[:ID_LIMIT])[1:-1]}"),
+     [OT(H_IAM, "escaped-path"), OT(H_IAM, "hostile-arn")]),
+    ("the lines of an entity whose facts are stale not named", PATHS, H_LINE,
+     H_LINE.replace("named(ent) + line", '("" if store.is_stale(ent, now) else named(ent)) + line'),
+     [ET("test_a_stale_entity_on_a_path_still_names_itself_before_its_lines", c)
+      for c in ("a-day-later", "a-failed-snapshot")]),
+]
+
+
+# Slice 8b: no time in the data may be later than the clock by more than a margin.
+TB = "tests/test_v2_time_bounds.py"
+STORE_PY = V2 + "store.py"
+TB_MARGIN = "test_margin_is_ten_minutes_and_a_time_at_the_margin_is_not_later_than_now"
+TB_REFUSED = "test_snapshot_dated_later_than_now_is_refused_with_both_times_and_the_next_honest_one_applies"
+TB_KINDS = "test_every_collector_refuses_a_snapshot_dated_later_than_now_and_takes_one_at_the_margin"
+TB_KIND_CASES = ("ai", "aws", "entra", "github", "k8s")
+TB_NO_ENTRY = "test_refused_snapshot_dated_later_than_now_leaves_no_journal_entry_and_is_a_new_snapshot_later"
+TB_BROKEN = "test_broken_export_dated_later_than_now_does_not_mark_the_source_failed"
+TB_RECORD = "test_record_dated_later_than_now_is_skipped_and_counted_and_the_records_around_it_are_processed"
+TB_NO_CHANGE = ("test_record_with_no_model_change_dated_later_than_now_is_processed_and_a_falco_alert_opens_its"
+                "_detection")
+TB_TEXT = "test_refusal_messages_are_built_from_parsed_times_not_from_the_text_given"
+TB_SAYS = "test_model_holding_a_snapshot_dated_later_than_now_says_so_and_counts_as_not_current"
+TB_EARLY = "test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_once_the_clock_is_right"
+
+
+def BT(name, case=None):
+    return f"{TB}::{name}" + (f"[{case}]" if case else "")
+
+
+TB_EVERY_KIND = [BT(TB_KINDS, c) for c in TB_KIND_CASES]
+TB_LATER = "    return seconds_between(now, value) > FUTURE_MARGIN_SECONDS"
+TB_ADMIT = '        if not journaled and later_than_now(at, now):\n            self.store.bump("snapshot_future")'
+TB_COUNT = '            self.store.bump("snapshot_future")\n'
+TB_ERRORS = ('        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"]'
+             ' if verdict == "future"]\n')
+TB_SKIP = '        if change is not None and later_than_now(ev["time"], self.clock.now()):\n'
+TB_LAST = '        last = health["last_success"] if health else None\n'
+MUTANTS += [
+    ("a time at the margin counts as later than now", SCHEMA, TB_LATER, TB_LATER.replace(" > ", " >= "),
+     [BT(TB_MARGIN)] + TB_EVERY_KIND),
+    ("the margin is an hour", SCHEMA, "FUTURE_MARGIN_SECONDS = 600", "FUTURE_MARGIN_SECONDS = 3600",
+     [BT(TB_MARGIN)] + TB_EVERY_KIND),
+    ("no time is later than now", SCHEMA, TB_LATER, "    return False",
+     [BT(TB_MARGIN), BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_BROKEN), BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT),
+      BT(TB_SAYS), BT(TB_EARLY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is admitted", PL, TB_ADMIT, TB_ADMIT.replace("if not journaled and later_than_now(at, now):", "if False:"),
+     [BT(TB_REFUSED), BT(TB_NO_ENTRY), BT(TB_TEXT)] + TB_EVERY_KIND),
+    ("a refused snapshot dated later than now is written to the journal", PL, TB_COUNT,
+     '            self.store.add_snapshot(source, at, d, "future", now, json.dumps(content, sort_keys=True))\n' + TB_COUNT,
+     [BT(TB_REFUSED), BT(TB_NO_ENTRY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is not counted", PL, TB_COUNT, "", [BT(TB_REFUSED), BT(TB_NO_ENTRY)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is not an error of the run", PL, TB_ERRORS, "",
+     [BT(TB_REFUSED)] + TB_EVERY_KIND),
+    ("a snapshot dated later than now is also listed as a refusal", PL,
+     '        changes["refused"] = [r for r in changes["refused"] if r[1] != "future"]\n', "",
+     [BT(TB_REFUSED)] + TB_EVERY_KIND),
+    ("the refusal of a snapshot dated later than now does not name now", PL,
+     'is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"', 'is dated {at}, {FUTURE_MARGIN_TEXT}"',
+     [BT(TB_REFUSED), BT(TB_TEXT)] + TB_EVERY_KIND),
+    ("a snapshot's time is kept as the text given", PL, "        at = ts(at) if at else self.clock.now()",
+     "        at = at if at else self.clock.now()", [BT(TB_TEXT)]),
+    ("a broken export dated later than now marks the source failed", PL,
+     "                if later_than_now(at, self.clock.now()):\n                    # Its time is not one to keep",
+     "                if False:\n                    # Its time is not one to keep", [BT(TB_BROKEN)]),
+    ("a broken export dated later than now is also recorded", PL,
+     '; nothing changed)")\n                    continue\n', '; nothing changed)")\n', [BT(TB_BROKEN)]),
+    ("a broken export dated later than now is not counted", PL,
+     '                    self.store.bump("snapshot_future_failed")\n', "", [BT(TB_BROKEN)]),
+    ("a record that carries a model change and is dated later than now is processed", PL, TB_SKIP, "        if False:\n",
+     [BT(TB_RECORD), BT(TB_NO_CHANGE), BT(TB_TEXT)]),
+    ("a record that carries no model change is skipped when dated later than now", PL, TB_SKIP,
+     TB_SKIP.replace("change is not None and ", ""), [BT(TB_NO_CHANGE)]),
+    ("a record dated later than now is not counted as unparseable", PL,
+     '            self.store.bump("unparseable")\n            self.store.bump("record_future")\n',
+     '            self.store.bump("record_future")\n', [BT(TB_RECORD)]),
+    ("a record dated later than now has no counter of its own", PL, '            self.store.bump("record_future")\n', "",
+     [BT(TB_RECORD), BT(TB_NO_CHANGE)]),
+    ("the message on a record dated later than now holds the record's text", PL, "record: dated {ev['time']},",
+     "record: dated {raw.get('eventTime')},", [BT(TB_TEXT)]),
+    ("the message on a record dated later than now does not name now", PL,
+     "f\" {FUTURE_MARGIN_TEXT} ({self.clock.now()})\"}", "f\" {FUTURE_MARGIN_TEXT}\"}", [BT(TB_RECORD), BT(TB_TEXT)]),
+    ("a source whose last snapshot is dated later than now reads ok", REN,
+     '    elif later_than_now(s["last_success"], now):\n', "    elif False:\n", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("a source whose last snapshot is dated later than now counts as current", REN,
+     '" rebuilt by ingesting into a new database file."), False', '" rebuilt by ingesting into a new database file."), True',
+     [BT(TB_SAYS)]),
+    ("the line on a source dated later than now promises that the next snapshot replaces it", REN,
+     "in which case the model is", "and the next snapshot replaces it; if not, the model is", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("facts of a source whose last snapshot is dated later than now are not stale", STORE_PY,
+     '        if later_than_now(health["last_success"], now):\n            return True',
+     "        if False:\n            return True", [BT(TB_SAYS), BT(TB_EARLY)]),
+    ("an honest snapshot is admitted over a last one dated later than now", PL, TB_LAST,
+     '        last = health["last_success"] if health and not later_than_now(health["last_success"], now) else None\n',
+     [BT(TB_EARLY)]),
+    ("a broken export of an honest time marks a source failed whose last snapshot is dated later than now", PL,
+     "                if last is not None and at < last:",
+     "                if last is not None and at < last and not later_than_now(last, self.clock.now()):", [BT(TB_EARLY)]),
+]
+
+# The review of 2026-12-11: the history replays the journal whatever the clock reads; a long name in
+# a broken export cannot push the reason out of the line; a now near the end of the time range.
+TB_HISTORY = "test_history_of_a_model_dated_later_than_the_clock_replays_every_snapshot_it_holds"
+TB_LONG = "test_a_long_name_in_a_broken_export_cannot_push_the_reason_out_of_the_line"
+TB_END = "test_a_clock_near_the_end_of_the_time_range_is_no_error"
+TB_KEPT = "test_a_kept_fact_of_a_source_whose_last_snapshot_is_dated_later_than_now_is_stale"
+TB_HELP = "test_ingest_help_names_the_refusal_of_a_snapshot_dated_later_than_now"
+TB_FAILED = "test_a_failed_source_whose_last_snapshot_is_dated_later_than_now_reads_as_failed"
+TB_HELD = "test_a_held_change_record_dated_later_than_now_sent_again_is_skipped_as_such_not_as_a_duplicate"
+TB_COUNTED = "test_a_skipped_record_dated_later_than_now_stays_counted_when_it_ends_the_feed"
+TB_CUT_FUTURE = '{str(exc)[:ERROR_LIMIT]} ({self._future(name, at)}; nothing changed)'
+TB_CUT_OLDER = '{str(exc)[:ERROR_LIMIT]} (older than the last applied snapshot of {name};'
+MUTANTS += [
+    ("the history replays the journal through the clock's gate", HIST,
+     "            pipe.apply_snapshot(payload, at, journaled=True)", "            pipe.apply_snapshot(payload, at)",
+     [BT(TB_HISTORY)]),
+    ("the clock's gate refuses a journaled snapshot", PL, "        if not journaled and later_than_now(at, now):",
+     "        if later_than_now(at, now):", [BT(TB_HISTORY)]),
+    ("a broken export dated later than now shows the collector's words uncut", PL, TB_CUT_FUTURE,
+     TB_CUT_FUTURE.replace("str(exc)[:ERROR_LIMIT]", "exc"), [BT(TB_LONG, "future")]),
+    ("a broken export older than the last snapshot shows the collector's words uncut", PL, TB_CUT_OLDER,
+     TB_CUT_OLDER.replace("str(exc)[:ERROR_LIMIT]", "exc"), [BT(TB_LONG, "older")]),
+    ("the collector's words are cut at the line's own limit", PL, "ERROR_LIMIT = 300", "ERROR_LIMIT = 1000",
+     [BT(TB_LONG, "future"), BT(TB_LONG, "older")]),
+    ("a broken export dated later than now does not show the collector's words", PL, TB_CUT_FUTURE,
+     TB_CUT_FUTURE.replace("{str(exc)[:ERROR_LIMIT]} ", ""), [BT(TB_LONG, "future")]),
+    ("a broken export older than the last snapshot does not show the collector's words", PL, TB_CUT_OLDER,
+     TB_CUT_OLDER.replace("{str(exc)[:ERROR_LIMIT]} ", ""), [BT(TB_LONG, "older")]),
+    ("the margin is added to now, which overflows near the end of the time range", SCHEMA, TB_LATER,
+     "    return value > shift(now, FUTURE_MARGIN_SECONDS)", [BT(TB_END)]),
+    ("a fact's own time is compared with the clock, not its source's last snapshot", STORE_PY,
+     '        if later_than_now(health["last_success"], now):\n            return True',
+     '        if later_than_now(fact["last_seen"], now):\n            return True', [BT(TB_KEPT)]),
+    ("ingest --help does not name the refusal of a snapshot dated later than now", CLI,
+     '" and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"\n'
+     '                " nothing")', '" and 4 before 3")', [BT(TB_HELP)]),
+    ("a failed source whose last snapshot is dated later than now reads NOT CURRENT", REN,
+     '    elif s["status"] != "ok":\n        return (f"source {name}: FAILED',
+     '    elif s["status"] != "ok" and not later_than_now(s["last_success"] or "", now):\n'
+     '        return (f"source {name}: FAILED', [BT(TB_FAILED)]),
+    ("a held change record dated later than now sent again is a duplicate", PL, TB_SKIP,
+     '        if change is not None and later_than_now(ev["time"], self.clock.now())'
+     ' and not self.store.has_event(ev["event_id"]):\n', [BT(TB_HELD)]),
+    ("a skipped record dated later than now is not committed", PL,
+     '            self.store.bump("record_future")\n            self.store.commit()\n',
+     '            self.store.bump("record_future")\n', [BT(TB_COUNTED)]),
+]
+
+# Slice 8c: one database holds one estate (tests/test_v2_estate.py).
+EST = "tests/test_v2_estate.py"
+SCHEMA = V2 + "schema.py"
+
+
+def ES(name, *cases):
+    return [f"{EST}::{name}[{c}]" for c in cases] or [f"{EST}::{name}"]
+
+
+ES_REFUSED = "test_newer_snapshot_of_another_estate_is_refused_with_exit_4_and_changes_nothing"
+ES_UNREAD = "test_snapshot_of_another_estate_is_refused_before_its_files_are_read"
+ES_CASE = "test_owner_or_tenant_in_another_letter_case_is_the_same_estate"
+ES_UNNAMED = "test_snapshot_that_names_no_estate_is_applied_with_a_line_that_it_was_not_checked"
+ES_NEXT = "test_model_that_holds_no_estate_takes_it_from_the_next_applied_snapshot_only"
+ES_HOSTILE = "test_hostile_estate_name_in_a_refused_manifest_forges_no_line_and_is_cut"
+ES_HELD = "test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_shown"
+ES_TWO = "test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_other"
+ES_KINDS = ("aws", "k8s", "github", "entra")
+ES_HOSTILE_CASES = ("k8s-cluster", "github-owner", "aws-account-id", "entra-tenant-id")
+ES_UNNAMED_CASES = ("aws-account-id-null", "aws-account-id-not-text", "aws-manifest-without-the-key",
+                    "aws-files-one-by-one", "k8s-file", "github-file", "entra-file")
+ES_NOT_CHECKED = "        if identity is None or held is None:\n            return None\n"
+ES_SKIP = "        loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]\n"
+ES_SET = "            if held is None and named is not None:\n"
+ES_GIVEN = "        identities = identities or {}\n"
+ES_SHOWN = "        if estate is not None:\n"
+ES_MORE = '        refused += changes["refused"]\n'
+MUTANTS += [
+    ("a snapshot of another estate is not refused", PL, ES_NOT_CHECKED, "        if True:\n            return None\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_UNREAD) + ES(ES_CASE, "k8s-cluster-is-not", "aws-account-is-compared-whole")
+     + ES(ES_NEXT) + ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD) + ES(ES_TWO)),
+    ("the files of another estate's snapshot are read, and applied, though it is listed as refused", PL, ES_SKIP,
+     "        loaders = list(loaders)\n", ES(ES_REFUSED, *ES_KINDS) + ES(ES_UNREAD)),
+    ("ingest does not pass on the cluster a k8s manifest names", CLI, '{"k8s": "cluster", ', '{"k8s": "none", ',
+     ES(ES_REFUSED, "k8s") + ES(ES_CASE, "k8s-cluster-is-not") + ES(ES_HOSTILE, "k8s-cluster")),
+    ("ingest does not pass on the owner a GitHub manifest names", CLI, ' "github": "owner", ', ' "github": "none", ',
+     ES(ES_REFUSED, "github") + ES(ES_CASE, "github-owner") + ES(ES_HOSTILE, "github-owner")),
+    ("ingest does not pass on the tenant an Entra ID manifest names", CLI, ' "entra": "tenant_id"}[kind]',
+     ' "entra": "none"}[kind]', ES(ES_REFUSED, "entra") + ES(ES_CASE, "entra-tenant") + ES(ES_HOSTILE, "entra-tenant-id")),
+    ("ingest does not pass on the account an AWS manifest names", CLI, ' "aws": "account_id", ', ' "aws": "none", ',
+     ES(ES_REFUSED, "aws") + ES(ES_CASE, "aws-account-is-compared-whole")
+     + ES(ES_HOSTILE, "aws-account-id")),
+    ("a GitHub owner is compared with regard to letter case", SCHEMA,
+     'ESTATE_ANY_CASE = ("github.state", "entra.state")', 'ESTATE_ANY_CASE = ("entra.state",)',
+     ES(ES_CASE, "github-owner")),
+    ("an Entra ID tenant is compared with regard to letter case", SCHEMA,
+     'ESTATE_ANY_CASE = ("github.state", "entra.state")', 'ESTATE_ANY_CASE = ("github.state",)',
+     ES(ES_CASE, "entra-tenant")),
+    ("the estate the model holds is compared as it is spelled, the snapshot's in small letters", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower() == held if",
+     ES(ES_CASE, "github-owner-held-in-capitals", "entra-tenant-held-in-capitals")),
+    ("the snapshot's estate is compared as it is spelled, the model's in small letters", PL,
+     "same = identity.lower() == held.lower() if", "same = identity == held.lower() if",
+     ES(ES_CASE, "github-owner", "entra-tenant")),
+    ("the estate is added after the full stop of a source line that ends in one", V2 + "render.py",
+     'lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts)', 'lines[-1] = lines[-1] + "; " + "; ".join(parts)',
+     ES(ES_UNREAD)),
+    ("an older snapshot of another estate is read and journalled as older", PL, ES_SKIP,
+     ES_SKIP.replace("for e in estate}]", "for e in estate}\n                   or at < ((self.store.source(name)"
+                                          " or {}).get(\"last_success\") or \"\")]"),
+     ES(ES_REFUSED, *ES_KINDS)),
+    ("every kind of estate is compared without regard to letter case", PL,
+     "if source in ESTATE_ANY_CASE else identity == held", "if True else identity == held",
+     ES(ES_CASE, "k8s-cluster-is-not")),
+    ("an estate whose name starts with the one held counts as the same", PL,
+     "if source in ESTATE_ANY_CASE else identity == held",
+     "if source in ESTATE_ANY_CASE else identity.startswith(held)", ES(ES_CASE, "aws-account-is-compared-whole")),
+    ("a snapshot that names no estate is refused by a model that holds one", PL, ES_NOT_CHECKED,
+     "        if held is None:\n            return None\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
+    ("no line for an applied snapshot that names no estate", PL,
+     "            elif held is not None and named is None:\n", "            elif False:\n",
+     ES(ES_UNNAMED, *ES_UNNAMED_CASES) + ES(ES_HELD)),
+    ("ingest does not print the line of a snapshot that was not checked", CLI,
+     '            print(f"note: {name}: {line}")\n', "            pass\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
+    ("an account_id that is not text is taken as the estate", CLI,
+     "    return named if isinstance(named, str) else None\n", "    return named\n",
+     ES(ES_UNNAMED, "aws-account-id-not-text")),
+    ("the model never takes an estate", PL, ES_SET, "            if False:\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_NEXT)),
+    ("a later snapshot replaces the estate the model holds with its own spelling", PL, ES_SET,
+     "            if named is not None:\n", ES(ES_CASE, "github-owner", "entra-tenant")),
+    ("the estate is set when a snapshot is given, before it is applied, refused or failed", PL, ES_GIVEN,
+     ES_GIVEN + "        for n, i in identities.items():\n"
+                '            if i is not None and self.store.setting(f"identity:{n}") is None:\n'
+                '                self.store.set_setting(f"identity:{n}", i)\n', ES(ES_NEXT)),
+    ("the refused snapshot's estate is not escaped or cut in the refusal", PL,
+     'f"is of {kind} {term(identity, ESTATE_LIMIT)}, but', 'f"is of {kind} {identity}, but',
+     ES(ES_HOSTILE, *ES_HOSTILE_CASES)),
+    ("the estate the model holds is not escaped or cut in the refusal", PL,
+     'f" {term(held, ESTATE_LIMIT)}; one database', 'f" {held}; one database', ES(ES_HELD)),
+    ("the estate the model holds is not escaped or cut in the line of a snapshot not checked", PL,
+     'this database holds, {term(held, ESTATE_LIMIT)}"', 'this database holds, {held}"', ES(ES_HELD)),
+    ("the estate the model holds is not escaped or cut in its source line", V2 + "render.py",
+     '{safe(estate, ESTATE_LIMIT)}")', '{estate}")', ES(ES_HELD)),
+    ("an estate's name is shown up to 5000 characters", SCHEMA, "ESTATE_LIMIT = 100\n", "ESTATE_LIMIT = 5000\n",
+     ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD)),
+    ("the source line never names the estate the model holds", V2 + "render.py", ES_SHOWN, "        if False:\n",
+     ES(ES_NEXT) + ES(ES_HELD)),
+    ("the source line of a model that holds no estate names one", V2 + "render.py", ES_SHOWN, "        if True:\n",
+     ES(ES_NEXT)),
+    ("one refusal for the estate stops the other collectors of the same pipeline call", PL, ES_SKIP,
+     "        loaders = [] if estate else loaders\n", ES(ES_TWO)),
+    ("ingest stops at the first export that is refused", CLI, ES_MORE,
+     ES_MORE + '        if changes["refused"]:\n            break\n', ES(ES_TWO)),
+]
+
+# The review of slice 8c: an export of another estate whose files do not match its manifest, the
+# exit status of a refusal for the estate, a refusal line with names that are not printable, and
+# a held name that ends in full stops.
+ES_BROKEN = "test_export_of_another_estate_whose_files_do_not_match_its_manifest_is_refused_for_its_estate"
+ES_BROKEN_CASES = ("file-missing", "file-changed", "time-not-valid")
+ES_EXIT = "test_refusal_for_the_estate_exits_4_before_an_older_snapshot_and_2_before_it"
+ES_PRINTABLE = "test_refusal_names_both_estates_and_its_advice_when_no_character_of_either_name_is_printable"
+ES_DOTS = "test_held_estate_whose_name_ends_in_full_stops_keeps_them_on_its_source_line"
+ES_INGEST_HELP = "test_ingest_help_names_every_code_ingest_exits_with"
+ES_BROKEN_REFUSED = '            if reason is not None:\n                refused.append((source, "estate", reason))\n'
+ES_HEADER = '        raise CollectorError(f"{what}: {MANIFEST[kind]} is not a {FORMAT} {kind} manifest")\n'
+ES_PARTS = ('        parts = []\n        estate = store.setting(f"identity:{name}")\n        if estate is not None:\n'
+            '            parts.append(f"holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}")\n'
+            '        unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []\n'
+            '        if unread:\n            parts.append(f"not evaluated: {_list(unread)}")\n        if parts:\n'
+            '            lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts) + "."\n')
+ES_PARTS_BEFORE = ('        estate = store.setting(f"identity:{name}")\n        if estate is not None:\n'
+                   '            lines[-1] = lines[-1].rstrip(".") + f"; holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}."\n'
+                   '        unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []\n'
+                   '        if unread:\n'
+                   '            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."\n')
+ES_HELP_4 = '" snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"'
+ES_HELP_ORDER = '" cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"'
+MUTANTS += [
+    ("an export whose manifest names another estate, and whose files do not match it, fails the source held",
+     MANIFESTS, "        exc.manifest = m\n", "        pass\n", ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("ingest marks a source failed though the manifest of its broken export names another estate", CLI,
+     ES_BROKEN_REFUSED, ES_BROKEN_REFUSED.replace("if reason is not None:", "if False:"),
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a broken export is refused for its estate whatever estate it names", CLI, ES_BROKEN_REFUSED,
+     ES_BROKEN_REFUSED.replace("if reason is not None:",
+                               'if reason is not None or getattr(exc, "manifest", None) is not None:'),
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a manifest that is not one of its kind names the estate its export is held to", MANIFESTS, ES_HEADER,
+     ES_HEADER.replace("        raise CollectorError(", "        exc = CollectorError(")
+     + "        exc.manifest = m if isinstance(m, dict) else {}\n        raise exc\n",
+     ES(ES_BROKEN, *ES_BROKEN_CASES)),
+    ("a refusal for the estate exits 3", CLI, "        return ESTATE_EXIT\n", "        return 3\n",
+     ES(ES_REFUSED, *ES_KINDS) + ES(ES_EXIT)),
+    ("a refusal of an older snapshot in the same run comes before one for the estate", CLI,
+     '    if not noted and any(verdict == "estate" for _, verdict, _ in refused):',
+     '    if not noted and refused and all(verdict == "estate" for _, verdict, _ in refused):', ES(ES_EXIT)),
+    ("a refusal for the estate comes before a source that is not current", CLI,
+     '    if not noted and any(verdict == "estate"', '    if any(verdict == "estate"', ES(ES_EXIT)),
+    ("ingest cuts a refusal's reason at 500 characters", CLI, "{term(reason, REFUSAL_LIMIT)}", "{term(reason)}",
+     ES(ES_PRINTABLE)),
+    ("ingest prints a refusal's reason up to 500 characters", CLI, "REFUSAL_LIMIT = 2000\n", "REFUSAL_LIMIT = 500\n",
+     ES(ES_PRINTABLE)),
+    ("the estate and the unread list each go on the line after its last full stop is taken off", V2 + "render.py",
+     ES_PARTS, ES_PARTS_BEFORE, ES(ES_DOTS)),
+    ("ingest's help gives no exit status 4", CLI, ES_HELP_4, ES_HELP_4.replace(", 4 a snapshot", ", a snapshot"),
+     [T(ES_INGEST_HELP, SOURCES)]),
+    ("ingest's help does not say which of 2, 4 and 3 comes first", CLI, ES_HELP_ORDER,
+     ES_HELP_ORDER.replace(" 2 comes before 4,", ""), [T(ES_INGEST_HELP, SOURCES)]),
+]
+
+MUTANTS += [
+    ("a cluster or an account compared with the spaces at its ends taken off", PL,
+     "else identity == held", "else identity.strip() == held.strip()",
+     ES(ES_CASE, "k8s-cluster-with-a-space-is-not")),
+    ("an owner or a tenant compared with the spaces at its ends taken off", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().strip() == held.lower().strip() if",
+     ES(ES_CASE, "github-owner-with-a-space-is-not")),
+    ("an owner or a tenant that begins with the one held is the same", PL,
+     "same = identity.lower() == held.lower() if", "same = identity.lower().startswith(held.lower()) if",
+     ES(ES_CASE, "github-owner-that-begins-with-the-one-held-is-not")),
+    ("no estate is held, and no snapshot noted as not checked, when another collector of the call fails", PL,
+     'changes["unchecked"] = self._hold_estates(changes["applied"], identities)',
+     'changes["unchecked"] = [] if errors else self._hold_estates(changes["applied"], identities)',
+     ES("test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fails")),
+]
+
+# Slice 8d: what a scheduler reads from the exit status and the files of each verb.
+XC = "tests/test_v2_exit_codes.py"
+STORE = V2 + "store.py"
+X_VERBS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune")
+X_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
+X_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
+             "k8s", "ai", "github", "entra")
+X_STRICT = ("never-run", "failed", "stale", "conflict", "later-than-now")
+X_SIX = "test_the_verbs_that_only_read_are_the_six_that_write_nothing"
+X_MISSING = "test_a_read_verb_refuses_a_db_that_does_not_exist_and_creates_none"
+X_EMPTY = "test_a_read_verb_reads_an_empty_file_as_a_model_with_nothing_in_it"
+X_MEMORY = "test_a_read_verb_refuses_a_model_in_memory_and_a_write_verb_takes_it_as_before"
+X_ESCAPED = "test_a_refused_db_path_cannot_forge_a_line_or_send_a_control_code"
+X_CREATES = "test_a_write_verb_still_creates_the_db_owner_only"
+X_STORE = "test_store_refuses_a_link_and_opens_a_file_or_a_new_path_owner_only"
+X_LINK = "test_every_verb_refuses_a_link_at_db_and_leaves_its_target"
+X_STRICT_2 = "test_findings_strict_exits_2_when_a_source_is_not_current"
+X_STRICT_0 = "test_findings_strict_exits_0_when_every_source_is_current"
+X_EXPLAIN = "test_explain_failed_model_call_is_no_explanation_and_exits_2"
+X_NO_SOURCE = "test_ingest_with_no_source_is_refused_and_creates_no_db"
+X_ONE_SOURCE = "test_ingest_with_any_one_source_option_is_not_refused_as_having_none"
+X_HELP = "test_every_v2_verb_help_states_its_exit_status"
+X_READ_LINE = 'READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")\n'
+X_OPTIONS_LINES = ('SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets",'
+                   ' "aws_tags",\n                  "k8s", "ai", "github", "entra")\n')
+X_STRICT_LINE = ("        return 2 if a.strict and any(render.not_current(store, name, now) for name in render.COLLECTORS)"
+                 " else 0\n")
+X_ASK_REFUSAL = '            print(f"codeguardian ask: error: {exc}", file=sys.stderr)\n            return 2\n'
+# verb -> the words its epilog starts with, as cli.py holds them
+X_EPILOGS = {
+    "ingest": 'p.epilog = ("exit status: 0 every snapshot', "watch": '"exit status: 0 the input was read',
+    "findings": '"exit status: 0 the findings were printed', "incidents": '"exit status: 0 the incidents were printed',
+    "plan": '"exit status: 0 the plan was printed', "explain": '"exit status: 0 an explanation was printed',
+    "ask": 'epilog="exit status: 0 an answer from', "reach": 'epilog="exit status: 0 allowed',
+    "bench": '"exit status: 0 the replay ran', "prune": '("exit status: 0 the journal was pruned',
+}
+
+
+def XT(name, case=None):
+    return f"{XC}::{name}" + (f"[{case}]" if case else "")
+
+
+def _tuple_without(lines, name, value):
+    """The source of a tuple of strings with one value left out."""
+    head, body = lines.split(" = (", 1)
+    assert name == head
+    values = [v for v in body.replace("\n", " ").rstrip(") ").replace('"', "").replace(",", " ").split() if v != value]
+    return f"{name} = (" + ", ".join(f'"{v}"' for v in values) + ")\n"
+
+
+MUTANTS += [
+    (f"{verb} creates the database it was asked to read", CLI, X_READ_LINE,
+     _tuple_without(X_READ_LINE, "READ_ONLY", verb),
+     [XT(X_SIX), XT(X_MISSING, verb)] + ([XT(X_EMPTY, verb)] if verb in ("findings", "incidents") else []))
+    for verb in X_READ
+] + [
+    ("every verb may create the database", CLI, "        return Store(path, create=cmd not in READ_ONLY)",
+     "        return Store(path, create=True)",
+     [XT(X_MISSING, v) for v in X_READ] + [XT(X_EMPTY, "findings"), XT(X_EMPTY, "incidents"), XT(X_ESCAPED)]),
+    ("a reader's missing file is not refused by the store", STORE,
+     "            except FileNotFoundError:\n                if create:\n",
+     "            except FileNotFoundError:\n                if True:\n",
+     [XT(X_STORE)] + [XT(X_MISSING, v) for v in X_READ]),
+    ("a writer's missing directory is refused as a reader's missing file", STORE,
+     "            except FileNotFoundError:\n                if create:\n",
+     "            except FileNotFoundError:\n                if False:\n", [XT(X_STORE)]),
+    ("a read verb reads a model in memory", CLI, '        if cmd in READ_ONLY and path == ":memory:":',
+     "        if False:", [XT(X_MEMORY)]),
+    ("a refused --db path printed raw", CLI, '        raise StoreError(f"--db {exc}: {term(path)}") from None',
+     '        raise StoreError(f"--db {exc}: {path}") from None', [XT(X_ESCAPED)]),
+    ("ask exits 1 on a refused --db path", CLI, X_ASK_REFUSAL, X_ASK_REFUSAL.replace("return 2", "return 1"),
+     [XT(X_MISSING, "ask"), XT(X_LINK, "ask"), XT(X_ESCAPED)]),
+    ("ask's refused --db path leaves as the other verbs' does", CLI,
+     '        if a.cmd == "ask":  # for ask, 1 is not a status: its refusals exit 2',
+     "        if False:", [XT(X_MISSING, "ask"), XT(X_LINK, "ask"), XT(X_ESCAPED)]),
+    ("a refused --db path escapes as an error", CLI,
+     "            return 2\n        raise SystemExit(str(exc)) from None\n", "            return 2\n        raise\n",
+     [XT(X_MISSING, v) for v in ("findings", "incidents", "plan", "explain")]
+     + [XT(X_LINK, v) for v in ("ingest", "watch", "findings", "incidents", "plan", "explain")]
+     + [XT(X_EMPTY, "findings"), XT(X_EMPTY, "incidents"), XT(X_MEMORY), XT(X_ESCAPED)]),
+    ("bench's refused --db path escapes as an error", CLI,
+     "included\n        raise SystemExit(str(exc)) from None\n", "included\n        raise\n", [XT(X_LINK, "bench")]),
+    ("ingest does not create the database", CLI, X_READ_LINE,
+     X_READ_LINE.replace('("findings"', '("ingest", "findings"'), [XT(X_CREATES, "ingest"), XT(X_MEMORY)]),
+    ("watch does not create the database", CLI, X_READ_LINE,
+     X_READ_LINE.replace('("findings"', '("watch", "findings"'), [XT(X_CREATES, "watch")]),
+    ("bench does not create the database", CLI, '        store = _open("bench", db)', '        store = _open("reach", db)',
+     [XT(X_CREATES, "bench")]),
+    ("the store follows a link", STORE, "os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT", "os.O_RDWR | (os.O_CREAT",
+     [XT(X_STORE)] + [XT(X_LINK, v) for v in X_VERBS] + [XT(X_ESCAPED)]),
+    ("a link leaves the store as the system's error", STORE,
+     "                if exc.errno != errno.ELOOP:\n                    raise\n", "                raise\n",
+     [XT(X_STORE)] + [XT(X_LINK, v) for v in X_VERBS]),
+    ("every failure to open is refused as a link", STORE, "                if exc.errno != errno.ELOOP:",
+     "                if False:", [XT(X_STORE)]),
+    ("--strict ignored", CLI, X_STRICT_LINE, X_STRICT_LINE.replace("return 2 if", "return 0 if"),
+     [XT(X_STRICT_2, c) for c in X_STRICT] + [XT(X_STRICT_0)]),
+    ("findings exits 2 without --strict", CLI, X_STRICT_LINE, X_STRICT_LINE.replace("a.strict and any(", "any("),
+     [XT(X_STRICT_2, c) for c in X_STRICT]),
+    ("--strict exits 2 whatever the sources say", CLI, X_STRICT_LINE,
+     "        return 2 if a.strict else 0\n", [XT(X_STRICT_0)]),
+    ("--strict reads the source's last run only, not a conflict", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("any(render.not_current(store, name, now)",
+                           "any(not render.source_status(name, store.source(name), now)[1]"),
+     [XT(X_STRICT_2, "conflict")]),
+    ("--strict reads the first collector only", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("render.COLLECTORS)", "render.COLLECTORS[:1])"), [XT(X_STRICT_2, c) for c in X_STRICT]),
+    ("explain's failed model call escapes as an error", CLI,
+     "            except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read\n",
+     "            except ZeroDivisionError as exc:  # as for ask: a failed model call, or an answer that cannot be read\n",
+     [XT(X_EXPLAIN)]),
+    ("explain's failed model call exits 0", CLI,
+     "                return 2\n            sys.stdout.write(render.explanation(result))",
+     "                return 0\n            sys.stdout.write(render.explanation(result))", [XT(X_EXPLAIN)]),
+    ("explain's failed model call's error not escaped", CLI,
+     "{render.term(type(exc).__name__)}: {render.term(exc)}", "{type(exc).__name__}: {exc}", [XT(X_EXPLAIN)]),
+    ("ingest with no source runs", CLI,
+     '    if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):', "    if False:",
+     [XT(X_NO_SOURCE)] + [XT(X_ONE_SOURCE, o) for o in X_OPTIONS]),
+] + [
+    (f"ingest with --{option.replace('_', '-')} alone refused as having no source", CLI, X_OPTIONS_LINES,
+     _tuple_without(X_OPTIONS_LINES, "SOURCE_OPTIONS", option),
+     [XT(X_ONE_SOURCE, option), XT(X_NO_SOURCE)] + ([XT(X_CREATES, "ingest")] if option == "ai" else []))
+    for option in X_OPTIONS
+] + [
+    (f"{verb} --help does not state its exit status", CLI, words, words.replace("exit status: 0", "exits: 0"),
+     [XT(X_HELP, verb)])
+    for verb, words in X_EPILOGS.items()
+] + [
+    ("findings --help does not say what --strict exits with", CLI, "2 with --strict a source is not",
+     "2 a source is not", [XT(X_HELP, "findings")]),
+    ("explain --help does not name the status of a failed model call", CLI, '2 no explanation (the model"',
+     '2 nothing (the model"', [XT(X_HELP, "explain")]),
+]
+
+# The review of slice 8d: a --db path that the store cannot open as a model is refused in one line, and
+# ask's help names the refusals it exits 2 with.
+X_NOT_OPENED = "test_a_db_path_that_cannot_be_opened_as_a_model_is_refused_in_one_line"
+X_NOT_OPENED_CASES = ("directory", "no-such-directory", "not-a-database")
+X_ASK_HELP = "test_ask_help_names_each_refusal_it_exits_2_with"
+X_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as exc:\n"
+X_NOT_OPENED_LINE = '        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None\n'
+MUTANTS += [
+    ("a --db path the store cannot open leaves as a traceback", CLI, X_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as exc:\n", [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("a file at --db that is not SQLite leaves as SQLite's error", CLI, X_NOT_OPENED_EXCEPT,
+     "    except OSError as exc:\n", [XT(X_NOT_OPENED, "not-a-database")]),
+    ("a directory at --db, or a directory that is not there, leaves as the system's error", CLI,
+     X_NOT_OPENED_EXCEPT, "    except sqlite3.DatabaseError as exc:\n",
+     [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("a --db path the store cannot open is printed raw", CLI, X_NOT_OPENED_LINE,
+     X_NOT_OPENED_LINE.replace("{term(path)}", "{path}"), [XT(X_NOT_OPENED, c) for c in X_NOT_OPENED_CASES]),
+    ("the reason a --db path cannot be opened is the system's whole message, the path in it unescaped", CLI,
+     "        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)\n",
+     "        why = str(exc)\n", [XT(X_NOT_OPENED, "directory"), XT(X_NOT_OPENED, "no-such-directory")]),
+    ("ask's help does not name the refusals it exits 2 with", CLI,
+     '" the query filters on), or the options were refused (the --db path, or"', '" the query filters on)"',
+     [XT(X_ASK_HELP)]),
+]
+
+# The review of slice 8d: --strict reads each collector, and the reason of slice 8b that its help did not name.
+X_EACH = "test_findings_strict_reads_every_collector"
+X_COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
+X_LATER = '" rebuilt by ingesting into a new database file."), False'
+MUTANTS += [
+    (f"--strict leaves {name} out", CLI, X_STRICT_LINE,
+     X_STRICT_LINE.replace("for name in render.COLLECTORS)", f"for name in render.COLLECTORS if name != {name!r})"),
+     [XT(X_EACH, name)])
+    for name in X_COLLECTORS
+] + [
+    ("--strict reads a source whose last snapshot is dated later than now as current", REN, X_LATER,
+     X_LATER.replace("), False", "), True"), [XT(X_STRICT_2, "later-than-now")]),
+    ("findings --help does not name a source dated later than now", CLI,
+     '" was refused as a conflict, or its last snapshot is dated later than now), or the command line was"',
+     '" was refused as a conflict), or the command line was"', [XT(X_HELP, "findings")]),
+]
+
+# The review of slice 8d: watch refuses an input it cannot read in one line, and its help says so.
+X_WATCH_INPUT = "test_watch_refuses_an_input_it_cannot_read_in_one_line"
+X_WATCH_CASES = ("directory", "missing")
+X_WATCH_LINE = '        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)\n'
+MUTANTS += [
+    ("watch's input that cannot be read leaves as a traceback", CLI,
+     "    except OSError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     "    except ZeroDivisionError as exc:  # the input could not be opened or read: one line, not a traceback\n",
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read exits 0", CLI,
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 1\n',
+     '        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)\n        return 0\n',
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read is named raw", CLI, X_WATCH_LINE, X_WATCH_LINE.replace("{term(a.input)}", "{a.input}"),
+     [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("watch's input that cannot be read gives the system's whole message", CLI, X_WATCH_LINE,
+     X_WATCH_LINE.replace("{term(exc.strerror or exc)}", "{term(exc)}"), [XT(X_WATCH_INPUT, c) for c in X_WATCH_CASES]),
+    ("an empty source option counts as a source", CLI, "not any(getattr(a, option) for option in SOURCE_OPTIONS)",
+     "not any(getattr(a, option) is not None for option in SOURCE_OPTIONS)",
+     [XT("test_ingest_with_only_empty_source_options_is_refused_as_having_none")]),
+    ("watch --help names 1 for the --db path only", CLI,
+     '" that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"\n'
+     '                " be read, 2 the command line was not understood")',
+     '" that was skipped is named on stderr), 1 the --db path was refused, 2 the command line was not"\n'
+     '                " understood")', [XT(X_WATCH_INPUT, "missing")]),
+]
+
+# Slice 8e: what explain sends, to whom, and what it says first.
+EG = "tests/test_v2_egress.py"
+EXPL = V2 + "explain.py"
+EG_REFUSED = "test_explain_without_a_provider_is_refused_and_sends_nothing"
+EG_WIRE = "test_explain_hands_the_provider_exactly_the_input_and_says_so_first"
+EG_OTHER = "test_the_notice_is_of_the_input_handed_over_not_of_another"
+EG_RECORDED = "test_recorded_hands_nothing_to_a_provider_and_prints_no_notice"
+EG_OLLAMA = "test_ollama_prints_the_notice_unless_its_host_is_this_machine"
+EG_HOSTILE = "test_a_hostile_value_cannot_close_the_data_block_or_put_a_tag_in_it"
+EG_READS_BACK = "test_the_data_block_reads_back_to_the_data_and_the_catalog_is_as_it_was"
+EG_ANNOTATION = "test_the_last_applied_annotation_is_not_stored_and_not_sent"
+EG_KEPT = "test_every_other_label_and_annotation_is_kept_and_the_model_is_the_same_without_it"
+EG_HERE = ("not-set", "localhost", "ipv4-loopback", "ipv6-loopback")
+EG_AWAY = ("private-address", "another-host", "localhost-in-a-longer-name", "localhost-as-the-user", "no-scheme",
+           "link-local-address", "a-name-that-ends-in-localhost", "ipv6-another-host", "user-and-password",
+           "control-characters")
+EG_PLANTS = ("name", "label-key", "label-value", "event-attr", "finding-note")
+EG_OBJECTS = ("pod", "namespace", "service-account", "service", "network-policy")
+EG_BEFORE = "    if before:\n        before(user)\n    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n"
+EG_ESCAPE = '"timeline": events}, indent=1, sort_keys=True).replace("<", "\\\\u003c")'
+EG_KEEP = '            "annotations": {k: v for k, v in (md.get("annotations") or {}).items() if k != LAST_APPLIED}}\n'
+# The review of 2026-12-12: a proxy on the way to a local Ollama; whom the notice names; a model that
+# holds the last-applied annotation from before; the two other kinds whose labels the collector keeps.
+EG_ROUTE = "test_ollama_on_this_machine_through_a_proxy_counts_as_leaving_and_the_notice_names_the_proxy"
+EG_THROUGH = ("http-proxy", "lower-case-proxy-with-a-password", "another-host-through-a-proxy")
+EG_DIRECT = ("no-proxy-for-localhost", "a-proxy-for-https-only")
+EG_HELD = "test_a_model_that_holds_the_last_applied_annotation_does_not_send_it"
+EG_NONE = '            to += f", through the proxy {_where(proxy)}"\n'
+EG_FULL = '{"labels": dict(md.get("labels") or {}), "annotations": dict(md.get("annotations") or {})})'
+EG_SVC = '"selector": selector, "internet_facing": facing, "ports": ports}, _labels(md))'
+EG_NP = 'ent(entity_id("network_policy", native), "network_policy", attrs, _labels(md))'
+
+
+def XT(name, case=None):
+    return f"{EG}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The provider is named by the person, never picked.
+    ("explain with no provider goes on to one", CLI, '    if a.cmd == "explain" and a.provider is None:\n',
+     "    if False:\n", [XT(EG_REFUSED)]),
+    ("explain takes anthropic when no provider is given", CLI,
+     '    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"],\n                   help="required.',
+     '    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"], default="anthropic",\n'
+     '                   help="required.', [XT(EG_REFUSED)]),
+    ("the model is opened before explain refuses a missing provider", CLI,
+     '        print(NO_PROVIDER, file=sys.stderr)\n        return 2\n',
+     '        print(NO_PROVIDER, file=sys.stderr)\n        _setup(a)\n        return 2\n', [XT(EG_REFUSED)]),
+    ("the refusal does not say that recorded sends nothing", CLI,
+     "recorded (replays a saved answer;\"\n               \" nothing leaves this machine), ollama",
+     "recorded (replays a saved answer),\"\n               \" ollama", [XT(EG_REFUSED)]),
+    ("ask no longer takes anthropic when no provider is given", CLI,
+     '    p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])\n',
+     '    p.add_argument("--provider", default="ollama", choices=["anthropic", "ollama", "recorded"])\n',
+     [XT(EG_REFUSED)]),
+    # The notice: before the call, and of the input handed over.
+    ("the notice printed after the provider has the input", EXPL, EG_BEFORE,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n    if before:\n        before(user)\n",
+     [XT(EG_WIRE), XT(EG_OTHER), XT(EG_OLLAMA, "another-host")]),
+    ("the notice counts an input built a second time, not the one handed over", EXPL, "        before(user)\n",
+     "        before(build_input(store, incident))\n", [XT(EG_OTHER)]),
+    ("the provider gets an input built a second time, not the one the notice counted", EXPL,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n",
+     "    raw, meta = provider.complete_json(SYSTEM, build_input(store, incident), SCHEMA)\n", [XT(EG_OTHER)]),
+    ("the notice counts the entities as the findings", EXPL, '    return {"findings": len(data["findings"]),',
+     '    return {"findings": len(data["entities"]),', [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the findings as the entities", EXPL, '"entities": len(data["entities"]),',
+     '"entities": len(data["findings"]),', [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the entities as the timeline events", EXPL, '"timeline": len(data["timeline"]),',
+     '"timeline": len(data["entities"]),', [XT(EG_OTHER)]),
+    ("the notice gives the size of the data block, not of the input", EXPL, '"bytes": len(user.encode("utf-8"))}',
+     '"bytes": len(user.split(DATA_OPEN, 1)[1].split(DATA_CLOSE, 1)[0].encode("utf-8"))}',
+     [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the notice counts the store, not the input", CLI, "        n = sent(user)\n",
+     '        n = {"findings": 8, "entities": 7, "timeline": 7, "bytes": len(user.encode("utf-8"))}\n',
+     [XT(EG_OTHER)]),
+    ("the notice does not name the provider", CLI, "to the provider {term(to)}:", "to the provider:",
+     [XT(EG_WIRE), XT(EG_OLLAMA, "private-address")]),
+    ("the notice goes to stdout", CLI, "bytes in all\", file=sys.stderr, flush=True)", "bytes in all\", flush=True)",
+     [XT(EG_WIRE)]),
+    ("no notice for a provider that is neither recorded nor ollama", CLI,
+     "        return _loopback(host) and _proxy(host) is None\n    return False\n",
+     "        return _loopback(host) and _proxy(host) is None\n    return True\n", [XT(EG_WIRE), XT(EG_OTHER)]),
+    ("the provider is handed more than the input that was built and counted", EXPL,
+     "    raw, meta = provider.complete_json(SYSTEM, user, SCHEMA)\n",
+     '    raw, meta = provider.complete_json(SYSTEM, user + "\\n", SCHEMA)\n', [XT(EG_WIRE)]),
+    # recorded sends nothing.
+    ("a recorded answer counts as leaving the machine", CLI, '    if name == "recorded":\n        return True\n',
+     '    if name == "recorded":\n        return False\n', [XT(EG_RECORDED)]),
+    ("recorded goes to the real providers", CLI,
+     '            if a.provider == "recorded":\n                return RecordedProvider(a.answer)\n', "",
+     [XT(EG_RECORDED)]),
+    # Ollama: here only when its host is a loopback address.
+    ("every Ollama host counts as this machine", CLI,
+     "        return _loopback(host) and _proxy(host) is None\n", "        return True\n",
+     [XT(EG_OLLAMA, c) for c in EG_AWAY] + [XT(EG_ROUTE, c) for c in EG_THROUGH]),
+    ("no Ollama host counts as this machine", CLI,
+     "        return _loopback(host) and _proxy(host) is None\n", "        return False\n",
+     [XT(EG_OLLAMA, c) for c in EG_HERE] + [XT(EG_ROUTE, c) for c in EG_DIRECT]),
+    ("a private address counts as this machine", CLI, "ipaddress.ip_address(host).is_loopback",
+     "ipaddress.ip_address(host).is_private", [XT(EG_OLLAMA, "private-address")]),
+    ("an Ollama host with localhost anywhere in it counts as this machine", CLI,
+     '        return host == "localhost" or ipaddress', '        return "localhost" in url or ipaddress',
+     [XT(EG_OLLAMA, "localhost-in-a-longer-name"), XT(EG_OLLAMA, "localhost-as-the-user")]),
+    ("an Ollama host that starts with localhost counts as this machine", CLI,
+     '        return host == "localhost" or ipaddress', '        return host.startswith("localhost") or ipaddress',
+     [XT(EG_OLLAMA, "localhost-in-a-longer-name")]),
+    ("the name localhost does not count as this machine", CLI,
+     '        return host == "localhost" or ipaddress', "        return ipaddress",
+     [XT(EG_OLLAMA, "not-set"), XT(EG_OLLAMA, "localhost")]),
+    ("an Ollama host that cannot be read counts as this machine", CLI,
+     "    except (TypeError, ValueError):\n        return False\n", "    except (TypeError, ValueError):\n        return True\n",
+     [XT(EG_OLLAMA, "another-host"), XT(EG_OLLAMA, "no-scheme")]),
+    # No value can close the data block.
+    ("a < in the data is sent as it is", EXPL, EG_ESCAPE, '"timeline": events}, indent=1, sort_keys=True)',
+     [XT(EG_HOSTILE, c) for c in EG_PLANTS]),
+    ("a < in the data is sent as an HTML entity, which is another value", EXPL, EG_ESCAPE,
+     EG_ESCAPE.replace("\\\\u003c", "&lt;"), [XT(EG_HOSTILE, c) for c in EG_PLANTS] + [XT(EG_READS_BACK)]),
+    ("only the first < in the data is written another way", EXPL, EG_ESCAPE,
+     EG_ESCAPE.replace('"\\\\u003c")', '"\\\\u003c", 1)'), [XT(EG_HOSTILE, c) for c in EG_PLANTS]),
+    ("the catalog is written on one line", EXPL, "json.dumps(catalog, indent=1)", "json.dumps(catalog)",
+     [XT(EG_READS_BACK), XT(EG_HOSTILE, "name")]),
+    ("the catalog's tags are written another way too", EXPL,
+     '        + "\\n</action_catalog>\\n\\nReturn JSON',
+     '        + "\\n\\\\u003c/action_catalog>\\n\\nReturn JSON', [XT(EG_READS_BACK)]),
+    # The copy of the whole object is not stored.
+    ("the last-applied annotation is kept", K8S, EG_KEEP,
+     '            "annotations": dict(md.get("annotations") or {})}\n',
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file, so
+     # the collector's own drop is seen only where it is given a file unscrubbed.
+     ["tests/test_v2_journal_size.py::test_a_file_journaled_before_the_scrub_puts_no_dropped_value_in_the_model"]),
+    ("every annotation is dropped", K8S, EG_KEEP, '            "annotations": {}}\n',
+     [XT(EG_ANNOTATION, c) for c in EG_OBJECTS] + [XT(EG_KEPT)]),
+    ("every annotation of kubectl is dropped", K8S, EG_KEEP,
+     EG_KEEP.replace("if k != LAST_APPLIED", 'if not k.startswith("kubectl.")'), [XT(EG_ANNOTATION, c) for c in EG_OBJECTS]),
+]
+
+MUTANTS += [
+    # A proxy on the way: urllib sends a request for a loopback host to it unless no_proxy exempts the host.
+    ("a proxy on the way to a loopback Ollama is not counted", CLI,
+     "        return _loopback(host) and _proxy(host) is None\n", "        return _loopback(host)\n",
+     [XT(EG_ROUTE, "http-proxy"), XT(EG_ROUTE, "lower-case-proxy-with-a-password")]),
+    ("no_proxy is not read", CLI, "    if not proxy or (request.host and urllib.request.proxy_bypass(request.host)):\n",
+     "    if not proxy:\n", [XT(EG_ROUTE, "no-proxy-for-localhost")]),
+    ("a proxy for another scheme counts", CLI, "    proxy = urllib.request.getproxies().get(request.type)\n",
+     "    proxy = next(iter(urllib.request.getproxies().values()), None)\n", [XT(EG_ROUTE, "a-proxy-for-https-only")]),
+    # Whom the notice names.
+    ("the notice does not name the proxy", CLI, EG_NONE, "            pass\n",
+     [XT(EG_ROUTE, "http-proxy"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("the notice names the proxy with its user name and password", CLI, EG_NONE,
+     EG_NONE.replace("{_where(proxy)}", "{proxy}"), [XT(EG_ROUTE, "lower-case-proxy-with-a-password")]),
+    ("the notice does not name the Ollama host", CLI, '        to = f"ollama at {_where(host)}"\n',
+     '        to = "ollama"\n', [XT(EG_OLLAMA, "another-host"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("the notice names the Ollama host with its user name and password", CLI, '        to = f"ollama at {_where(host)}"\n',
+     '        to = f"ollama at {host}"\n', [XT(EG_OLLAMA, "user-and-password")]),
+    ("the notice leaves out the port", CLI, '    return host if port is None else f"{host}:{port}"\n',
+     "    return host\n", [XT(EG_OLLAMA, "private-address"), XT(EG_ROUTE, "http-proxy")]),
+    ("an IPv6 host is not put in brackets", CLI, '    host = f"[{host}]" if ":" in host else host\n', "",
+     [XT(EG_OLLAMA, "ipv6-another-host")]),
+    ("a host with no scheme cannot be read", CLI, 'urlsplit(url if "//" in url else "//" + url)', "urlsplit(url)",
+     [XT(EG_OLLAMA, "no-scheme"), XT(EG_ROUTE, "another-host-through-a-proxy")]),
+    ("whom the notice names is not escaped", CLI, "to the provider {term(to)}:", "to the provider {to}:",
+     [XT(EG_OLLAMA, "control-characters")]),
+    ("a notice that cannot be written does not stop the call", EXPL, "    if before:\n        before(user)\n",
+     "    if before:\n        try:\n            before(user)\n        except Exception:\n            pass\n",
+     [XT("test_a_notice_that_cannot_be_written_stops_the_call")]),
+    # Here is a loopback host and nothing else.
+    ("a link-local address counts as this machine", CLI, "ipaddress.ip_address(host).is_loopback",
+     "(ipaddress.ip_address(host).is_loopback or ipaddress.ip_address(host).is_link_local)",
+     [XT(EG_OLLAMA, "link-local-address")]),
+    ("a name that ends in localhost counts as this machine", CLI, '        return host == "localhost" or ipaddress',
+     '        return str(host).endswith("localhost") or ipaddress', [XT(EG_OLLAMA, "a-name-that-ends-in-localhost")]),
+    # A model that holds the copy from before the collector dropped it.
+    ("a model that holds the last-applied annotation sends it", EXPL, '"labels": _labels(e["labels"])})',
+     '"labels": e["labels"]})', [XT(EG_HELD)]),
+    ("every annotation of an entity that holds the copy is left out", EXPL,
+     '    return {**labels, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '    return {**labels, "annotations": {}}\n', [XT(EG_HELD)]),
+    ("the labels of an entity that holds the copy are left out", EXPL,
+     '    return {**labels, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '    return {"annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n', [XT(EG_HELD)]),
+    # The two other kinds whose labels the collector keeps.
+    ("a Service keeps the last-applied annotation", K8S, EG_SVC, EG_SVC.replace("_labels(md))", EG_FULL),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[service]"]),
+    ("a NetworkPolicy keeps the last-applied annotation", K8S, EG_NP, EG_NP.replace("_labels(md))", EG_FULL),
+     # Since slice 8g the journal scrubs the annotation before the collector reads a new file.
+     ["tests/test_v2_journal_size.py::test_a_row_journaled_before_the_scrub_puts_no_last_applied_annotation_of_a"
+      "_service_or_policy_in_the_model[network-policy]"]),
+]
+
+# Slice 8f: the store records the version of its layout, and each journal row the tool's version.
+SV = "tests/test_v2_schema_version.py"
+SV_WATCH = "test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row"
+SV_ROW = "test_a_new_journal_row_names_the_tool_version_and_a_migrated_one_says_not_known"
+SV_WRITERS = "test_every_verb_that_writes_brings_an_older_model_up_to_date"
+SV_READERS = "test_a_verb_that_only_reads_refuses_an_older_model_and_leaves_its_bytes"
+SV_EARLY = "test_a_model_from_before_the_journal_is_refused_by_a_reader_and_given_its_tables_by_a_writer"
+SV_NEWER = "test_every_verb_refuses_a_model_of_a_newer_version_and_leaves_its_bytes"
+SV_FAILS = "test_a_migration_that_fails_midway_leaves_the_file_as_it_was"
+SV_TWICE = "test_bringing_a_model_up_to_date_twice_changes_nothing_the_second_time"
+SV_NEW = "test_a_new_database_is_at_this_version_and_its_journal_has_the_column"
+SV_OTHER = "test_a_file_that_is_no_model_is_treated_as_before_and_never_as_an_older_one"
+SV_LACKS = "test_a_file_at_this_version_that_lacks_a_table_of_the_model_is_given_the_layout"
+SV_DUMP = "test_a_dump_of_a_model_of_this_version_is_brought_up_to_date_and_keeps_what_its_rows_say"
+SV_RACE = "test_a_writer_that_waited_while_another_brought_the_model_up_to_date_opens_it"
+SV_PACKAGE = "test_the_tool_version_a_journal_row_names_is_the_package_version"
+SV_LACKS_CASES = ("no-model", "model-without-a-table")
+SV_DUMP_CASES = ("this-version", "migrated")
+SV_WRITE = ("ingest", "watch", "bench", "prune")
+SV_READ = ("findings", "incidents", "plan", "explain", "ask", "reach")
+SV_CASES = ("new-file", "empty-file", "empty-file-read", "in-memory")
+SV_SCRIPT = '        return (JOURNAL_TO_1 if journal else "") + SCHEMA + f"PRAGMA user_version={SCHEMA_VERSION};\\n"\n'
+SV_BEGIN = '            self.db.execute("BEGIN IMMEDIATE")\n'
+SV_RUN = '                self.db.execute(statement)\n'
+SV_AGAIN = ("        if self._steps(write) is None:\n            return\n        try:\n" + SV_BEGIN
+            + "            steps = self._steps(write)  # another writer may have changed the file since the first read\n")
+SV_CURRENT = "        if version == SCHEMA_VERSION and tables >= MODEL_TABLES:\n"
+SV_KIND = '        older = version < SCHEMA_VERSION and "entities" in tables\n'
+SV_JOURNAL = '        journal = older and "snapshots" in tables and "tool_version" not in {\n'
+SV_HAS = (' and "tool_version" not in {\n'
+          '            r[1] for r in self.db.execute("PRAGMA table_info(snapshots)")}\n')
+SV_OLDER = '        if older and not write:\n'
+SV_INSERT = ('        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",\n'
+             "                        (source, at, digest, status, received_at, content, TOOL_VERSION))")
+
+
+def VT(name, case=None):
+    return f"{SV}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # A new database is at this version.
+    ("the version is not set when the layout is written", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace(' + f"PRAGMA user_version={SCHEMA_VERSION};\\n"', ""),
+     [VT(SV_NEW, c) for c in SV_CASES] + [VT(SV_WATCH), VT(SV_WRITERS, "watch"), VT(SV_TWICE)]),
+    ("the journal of a new database has no column for the tool's version", STORE,
+     'content TEXT NOT NULL, """ + WRITTEN_BY + """,\n', "content TEXT NOT NULL,\n",
+     [VT(SV_NEW, c) for c in SV_CASES]),
+    # A newer model is refused, with both numbers, before anything is written.
+    ("a model of a newer version is opened as this one", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if False:\n", [VT(SV_NEWER, v) for v in sorted(SV_WRITE + SV_READ)]),
+    ("only a model two versions newer is refused", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if version > SCHEMA_VERSION + 1:\n", [VT(SV_NEWER, "findings"), VT(SV_NEWER, "ingest")]),
+    ("a newer model is refused only for a reader", STORE, "        if version > SCHEMA_VERSION:\n",
+     "        if version > SCHEMA_VERSION and not write:\n", [VT(SV_NEWER, v) for v in SV_WRITE]),
+    ("the refusal of a newer model does not give its version", STORE,
+     "(its schema version is {version}, and\"\n                             f\" this tool reads version {SCHEMA_VERSION}), so it is not read",
+     "(this tool reads version {SCHEMA_VERSION}), so it is not read", [VT(SV_NEWER, "findings")]),
+    ("the journal mode is set before the version is read", STORE,
+     "        self.db.row_factory = sqlite3.Row\n        try:\n",
+     '        self.db.row_factory = sqlite3.Row\n        self.db.execute("PRAGMA journal_mode=DELETE")\n        try:\n',
+     [VT(SV_NEWER, "findings"), VT(SV_READERS, "findings")]),
+    # An older model: a writer brings it up to date, a reader does not.
+    ("an older model is stamped with this version and not changed", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace('(JOURNAL_TO_1 if journal else "") + ', ""),
+     [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a writer opens an older model as it is", STORE, SV_CURRENT,
+     SV_CURRENT.replace(":\n", ' or write and version == 0 and "entities" in tables:\n'),
+     [VT(SV_WATCH), VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a reader brings an older model up to date", STORE, SV_OLDER, "        if False:\n",
+     [VT(SV_READERS, v) for v in SV_READ] + [VT(SV_EARLY), VT(SV_OTHER)]),
+    ("a reader opens an older model as it is", STORE, SV_OLDER,
+     "        if older and not write:\n            return\n        if False:\n",
+     [VT(SV_READERS, v) for v in SV_READ]),
+    ("a writer is refused an older model too", STORE, SV_OLDER, "        if older:\n",
+     [VT(SV_WATCH), VT(SV_WRITERS, "bench"), VT(SV_FAILS)]),
+    ("an older model is known by its journal, which the first ones did not have", STORE,
+     SV_KIND, SV_KIND.replace('"entities"', '"snapshots"'), [VT(SV_EARLY), VT(SV_OTHER)]),
+    ("a file of something else is refused for a reader as an older model", STORE,
+     SV_KIND, SV_KIND.replace('"entities" in tables', "bool(tables)"), [VT(SV_OTHER)]),
+    ("the journal's column is added to a table of a file that is no model", STORE, SV_JOURNAL,
+     SV_JOURNAL.replace("older and ", ""), [VT(SV_OTHER)]),
+    ("the journal's column is added to a model that has no journal", STORE, SV_JOURNAL,
+     SV_JOURNAL.replace('"snapshots" in tables and ', ""), [VT(SV_EARLY)]),
+    ("the journal's column is added to every file", STORE, SV_SCRIPT,
+     SV_SCRIPT.replace("JOURNAL_TO_1 if journal else \"\"", "JOURNAL_TO_1"),
+     [VT(SV_EARLY), VT(SV_OTHER)] + [VT(SV_NEW, c) for c in SV_CASES]),
+    ("a model at this version is brought up to date again", STORE, SV_CURRENT,
+     "        if False:\n", [VT(SV_TWICE)]),
+    # Review of 8f: a file at this version that lacks a table of the model is given the layout.
+    ("a file at this version is taken for a whole model", STORE, SV_CURRENT,
+     "        if version == SCHEMA_VERSION:\n", [VT(SV_LACKS, c) for c in SV_LACKS_CASES]),
+    ("the model's index counts as one of its tables", STORE,
+     'MODEL_TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\\w+)", SCHEMA))',
+     'MODEL_TABLES = frozenset(re.findall(r"CREATE (?:TABLE|INDEX) IF NOT EXISTS (\\w+)", SCHEMA))',
+     [VT(SV_TWICE), VT(SV_LACKS, "model-without-a-table")]),
+    ("a model at this version that lacks a table is refused to a reader as an older one", STORE,
+     SV_KIND, SV_KIND.replace("version < SCHEMA_VERSION and ", ""), [VT(SV_LACKS, "model-without-a-table")]),
+    # Review of 8f: a journal that has the column (a dump does not keep user_version) keeps it.
+    ("the column is added to a journal that has it", STORE, SV_HAS, "\n",
+     [VT(SV_DUMP, c) for c in SV_DUMP_CASES]),
+    # Review of 8f: what the transaction does is read again under the write lock.
+    ("what the migration does is not read again under the lock", STORE, SV_AGAIN,
+     "        steps = self._steps(write)\n        if steps is None:\n            return\n        try:\n" + SV_BEGIN,
+     [VT(SV_RACE)]),
+    ("the migration does not take the write lock first", STORE, SV_BEGIN, SV_BEGIN.replace(" IMMEDIATE", ""),
+     [VT(SV_RACE)]),
+    ("a store does not wait while another writer holds the lock", STORE, "        self.db = sqlite3.connect(path)\n",
+     "        self.db = sqlite3.connect(path, timeout=0)\n", [VT(SV_RACE)]),
+    # All of it or none, and no traceback.
+    ("the migration is not one transaction", STORE, SV_BEGIN, "", [VT(SV_FAILS)]),
+    ("the migration commits after its first step", STORE, SV_RUN,
+     SV_RUN + "                if statement.startswith(\"ALTER\"):\n                    self.db.commit()\n",
+     [VT(SV_FAILS)]),
+    ("a refused file is left open, with what was done to it not yet undone", STORE,
+     "        except StoreError:\n            self.db.close()\n            raise\n",
+     "        except StoreError:\n            raise\n", [VT(SV_FAILS)]),
+    ("a migration that fails is SQLite's error, not a refusal", STORE,
+     "        except sqlite3.Error as exc:  # the caller", "        except sqlite3.IntegrityError as exc:  # the caller",
+     [VT(SV_FAILS)]),
+    # What a journal row says of the tool that wrote it.
+    ("a migrated journal row is given this tool's version", STORE,
+     "WRITTEN_BY = f\"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'\"",
+     "WRITTEN_BY = f\"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION}'\"",
+     [VT(SV_WATCH), VT(SV_ROW), VT(SV_EARLY)] + [VT(SV_WRITERS, v) for v in SV_WRITE]),
+    ("a new journal row does not name the tool's version", STORE, SV_INSERT,
+     '        self.db.execute("INSERT OR IGNORE INTO snapshots (source, at, digest, status, received_at, content)"\n'
+     '                        " VALUES (?,?,?,?,?,?)", (source, at, digest, status, received_at, content))',
+     [VT(SV_ROW)] + [VT(SV_WRITERS, v) for v in SV_WRITE] + [VT(SV_NEW, c) for c in SV_CASES]),
+    ("a new journal row says its version is not known", STORE, "received_at, content, TOOL_VERSION))",
+     "received_at, content, TOOL_VERSION_NOT_KNOWN))", [VT(SV_ROW)]),
+    ("the tool's version is the words for not known", SCHEMA, 'TOOL_VERSION = "0.1.0"\n',
+     'TOOL_VERSION = "not known"\n', [VT(SV_ROW)]),
+    # Since slice 8i the package's version is read from TOOL_VERSION, so a new value of the constant
+    # is the package's too: the version that can differ is one pyproject.toml writes itself.
+    ("the tool's version is not the package's", "pyproject.toml", 'dynamic = ["version"]\n', 'version = "0.1.1"\n',
+     [VT(SV_PACKAGE)]),
+]
+
+# Slice 8k: a wildcard in a Resource takes in the "/", so the Resource is held against the bucket's
+# ARN and against the ARN of each of its objects.
+W_TABLE = "test_resource_pattern_reaches_a_bucket_and_its_objects_as_iam_reads_its_wildcards"
+W_FAULT = "test_wildcard_in_or_after_a_bucket_name_reaches_the_objects_it_takes_in"
+W_ORACLE = "test_scopes_of_random_short_resources_are_those_found_by_trying_every_key"
+W_FIXTURES = "test_every_scope_the_fixtures_produce_is_what_it_was_before_slice_8k"
+W_WHOLE = "    whole = _glob(resource, name, False)\n"
+W_SOME = "    some = any(i < n for i in places)\n"
+W_HELD = "    held = [i for i in places if wild <= i <= star]\n"
+W_EVERY = '    every = bool(held) and all(n - k in places for k in range(1, resource.count("?", max(held))))\n'
+W_PLACES = '    _scan(resource, name + "/", False, places)\n'
+W_FIELDS = '        if not all(_glob(field, part, False) for field, part in zip(fields, S3_PREFIX.split(":")[:5])):\n'
+W_LAST = "        resource, name = fields[5], bucket\n"
+
+MUTANTS += [
+    # The three answers: the bucket, every object, some object.
+    ("the bucket's own ARN is not held against the Resource", POL, W_WHOLE, "    whole = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES), HT(H_SCOPE)]),
+    ("every object read as some", POL, W_EVERY, "    every = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("some objects read as none", POL, W_SOME, "    some = False\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("the bucket and every object given as two scopes", POL,
+     '    if whole and every:\n        return ("bucket-and-objects",)\n    return', "    return",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(H_SCOPE)]),
+    ('the shortcut for "*" gone, so it reaches a bucket only if the name has no line break', POL,
+     '    if resource == "*":\n        return ("bucket-and-objects",)\n', "", [HT(W_TABLE)]),
+    # The wildcards and the "/".
+    ('a * does not take a "/"', POL, '                    nxt[i] = nxt[i] or c != "\\n"\n',
+     '                    nxt[i] = nxt[i] or c not in "\\n/"\n', [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE)]),
+    ('a ? does not take a "/"', POL, '(p == "?" and c != "\\n")', '(p == "?" and c not in "\\n/")',
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    # Some object: what is left of the pattern after the bucket and the "/".
+    ("a key of no character counted as an object", POL, W_SOME, "    some = bool(places)\n", [HT(W_TABLE), HT(W_ORACLE)]),
+    ("every place of the pattern taken as open after the bucket", POL,
+     "        places.update(i for i in range(n + 1) if at[i])\n", "        places.update(range(n + 1))\n",
+     [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("the key matched without letter case", POL, W_PLACES, W_PLACES.replace("False", "True"), [HT(W_TABLE), HT(H_TABLE)]),
+    # Every object.
+    ("every object, from a place where part of a key is still named", POL, W_HELD,
+     "    held = [i for i in places if i <= star]\n", [HT(W_TABLE), HT(W_FAULT), HT(W_ORACLE), HT(W_FIXTURES)]),
+    ("every object, from a place with no * left", POL, W_HELD, "    held = [i for i in places if wild <= i]\n",
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    ("a key shorter than the ? left taken as matched", POL, W_EVERY, "    every = bool(held)\n", [HT(W_TABLE)]),
+    ("a key shorter than the ? left never matched by ? alone", POL, W_EVERY, W_EVERY.replace("n - k in places", "False"),
+     [HT(W_TABLE), HT(W_ORACLE)]),
+    ("the ? left counted from the first place that holds, not the last", POL, W_EVERY,
+     W_EVERY.replace("max(held)", "min(held)"), [HT(W_TABLE)]),
+    # The fields before the name.
+    ("a Resource of another service reaches the bucket", POL, W_FIELDS, W_FIELDS.replace("zip(fields,", "zip(fields[:2],"),
+     [HT(W_TABLE), HT(W_ORACLE), HT(H_SCOPE)]),
+    ("a field before the name matched without letter case", POL, W_FIELDS,
+     W_FIELDS.replace("_glob(field, part, False)", "_glob(field, part, True)"), [HT(W_TABLE)]),
+    ('a ":" in a key counted as the end of a field', POL, '    fields = resource.split(":", 5)\n',
+     '    fields = resource.split(":")\n', [HT(W_TABLE)]),
+    ("a Resource of fewer fields reaches nothing", POL, W_LAST, W_LAST + "    else:\n        return ()\n",
+     [HT(W_TABLE), HT(W_ORACLE), HT(H_SCOPE), HT(H_BOUND)]),
+    # What resolve keeps.
+    ("only the first scope of a Resource kept", POL, '                    g["scopes"].update(scope)\n',
+     '                    g["scopes"].add(scope[0])\n', [HT(W_FAULT)]),
+    ("a bucket the Resource does not reach given a grant of no scope", POL,
+     "                    if not scope:\n", "                    if scope is None:\n", [HT(W_FAULT), HT(W_FIXTURES)]),
+    # The cost.
+    ("each place found by a scan of its own from the start of the pattern", POL, W_PLACES,
+     '    places.update(i for i in range(n + 1) if _scan(resource[:i], name + "/", False)[0])\n', [HT(H_BOUND)]),
+]
+
+# The review of slice 8k: the first field of a Resource of six fields is held to "arn" as the
+# other four are; no test held it.
+MUTANTS += [
+    ('a Resource whose first field is not "arn" reaches the bucket', POL, W_FIELDS,
+     W_FIELDS.replace('zip(fields, S3_PREFIX.split(":")[:5])', 'zip(fields[1:], S3_PREFIX.split(":")[1:5])'),
+     [HT(W_TABLE)]),
+]
+
+# Slice 8m: a "*" that ends a field before an S3 name may reach past the colon; the role or user
+# that holds such a Resource is marked, naming the policy and the Resource.
+AM = "tests/test_v2_arn_field_mark.py"
+M_TABLE = "test_resource_is_marked_exactly_when_a_star_ending_a_field_reaches_objects_the_fields_do_not"
+M_ORACLE = "test_marking_agrees_with_a_wide_and_a_field_reading_of_random_resources"
+M_ALLOW = "test_allow_statement_on_s3_with_a_marked_resource_gives_one_line_and_reads_the_grant_as_before"
+M_ORDER = "test_one_line_for_each_marked_resource_of_each_policy_in_a_fixed_order"
+M_HOSTILE = "test_hostile_resource_and_policy_name_are_quoted_and_cut_so_the_words_after_them_are_shown"
+M_BOUND = "test_many_marked_resources_give_a_bounded_number_of_lines_in_bounded_steps"
+M_ESTATE = "test_marked_resource_marks_each_role_and_user_that_holds_it_and_opens_the_finding_on_it"
+M_KEPT = "test_kept_policy_keeps_its_line_and_a_policy_changed_to_another_form_drops_it"
+M_FIX = "test_no_resource_written_in_the_fixtures_is_marked_so_no_output_of_them_changes"
+M_FEW = "    if len(parts) < 6:\n        return False\n"
+M_STAR = '        star = part.find("*", len(part.rstrip("*?")))\n'
+M_HEAD = "        if star >= 0 and _glob(part[:star + 1], want, False):\n"
+M_BEFORE = "        if not _glob(part, want, False):\n            return False\n"
+M_NONE = "    else:\n        return False\n    name = parts[5]\n"
+M_LEAD = '    lead = name[:len(name) - len(name.lstrip("*?"))]\n'
+M_EVERY = '    return not ("*" in lead and all(_glob(part, want, False) for part, want in zip(parts, head)))\n'
+M_PAST = "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(r))\n"
+M_LINES = "        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])\n"
+M_MORE = "            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))\n"
+M_QUOTE = "    return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]\n"
+
+
+def MT(name, case=None):
+    return f"{AM}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # Which Resources are marked.
+    ("no Resource is marked", POL, M_FEW, "    if True:\n        return False\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_ORDER), MT(M_HOSTILE), MT(M_BOUND), MT(M_ESTATE), MT(M_KEPT),
+      MT(M_FIX)]),
+    ('a Resource of fewer than five ":" with a "*" is marked, though it is read whole', POL, M_FEW,
+     '    if len(parts) < 6:\n        return "*" in resource\n', [MT(M_TABLE), MT(M_FIX)]),
+    ("a Resource with no wildcard ending a field before the name is marked", POL, M_NONE, "    name = parts[5]\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_FIX)]),
+    ('a "*" anywhere in a field read as expanding past the colon', POL, M_STAR, '        star = part.find("*")\n',
+     [MT(M_TABLE), MT(M_ORACLE)]),
+    ('a "?" that ends a field read as expanding past the colon', POL, M_STAR,
+     '        star = max(part.find("*", len(part.rstrip("*?"))), part.rfind("?"))\n', [MT(M_TABLE)]),
+    ('a field that ends in "*?" read as not ending in a "*"', POL, M_STAR,
+     '        star = part.find("*", len(part.rstrip("*")))\n', [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the part of the field before the "*" not held to the start of the ARN', POL, M_HEAD,
+     "        if star >= 0:\n", [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the field that ends in "*" held to its field whole', POL, M_HEAD,
+     "        if star >= 0 and _glob(part, want, False):\n", [MT(M_TABLE), MT(M_ORACLE)]),
+    ('the fields before the "*" not held to the ARN', POL, M_BEFORE, "", [MT(M_TABLE), MT(M_ORACLE)]),
+    ("a name part that reaches every object it could reach past the colon marked all the same", POL, M_EVERY,
+     "    return True\n", [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW)]),
+    ('a name part that starts with "*" left unmarked when a field fails one by one', POL, M_EVERY,
+     '    return not "*" in lead\n', [MT(M_TABLE), MT(M_ORACLE)]),
+    ('a name part with a "*" anywhere left unmarked', POL, M_LEAD, "    lead = name\n",
+     [MT(M_TABLE), MT(M_ORACLE), MT(M_ALLOW), MT(M_ESTATE), MT(M_KEPT)]),
+    ('a name part that starts with "?" left unmarked', POL, M_EVERY, M_EVERY.replace('"*" in lead', "lead"),
+     [MT(M_TABLE), MT(M_ORACLE)]),
+    # Which statements give a line.
+    ("a Resource marked only when it reaches a bucket field by field", POL, M_PAST,
+     M_PAST.replace("_past_colon(r))", "_past_colon(r) and any(_bucket_scope(r, b) for b in buckets))"),
+     [MT(M_ALLOW), MT(M_BOUND)]),
+    ("a Deny statement's Resource marked", POL, "                deny_refs.append(where)\n",
+     "                deny_refs.append(where)\n"
+     '                past.setdefault(ref, set()).update(r for r in _list(st.get("Resource")) if _past_colon(r))\n',
+     [MT(M_ALLOW)]),
+    ("a NotResource statement's Resources marked", POL,
+     '                markers.add(f"{where}: NotAction/NotResource not evaluated")\n',
+     '                markers.add(f"{where}: NotAction/NotResource not evaluated")\n'
+     '                past.setdefault(ref, set()).update(r for r in _list(st.get("NotResource")) if _past_colon(r))\n',
+     [MT(M_ALLOW)]),
+    ("a statement of no S3 action marked", POL, "            s3_actions = [a for a in actions if _could_be_s3(a)]\n",
+     M_PAST + "            s3_actions = [a for a in actions if _could_be_s3(a)]\n", [MT(M_ALLOW)]),
+    ("every line names the first policy", POL, M_PAST, M_PAST.replace("past.setdefault(ref,", "past.setdefault(\"inline:p\","),
+     [MT(M_ORDER), MT(M_ESTATE)]),
+    # The line.
+    ("the Resource written as it is", POL, M_LINES, M_LINES.replace("_quoted(r)", "r"), [MT(M_ALLOW), MT(M_HOSTILE)]),
+    ("the policy written as it is", POL, M_LINES, M_LINES.replace("_quoted(ref)", "ref"),
+     [MT(M_ALLOW), MT(M_HOSTILE), MT(M_ESTATE)]),
+    ("a value not cut", POL, M_QUOTE, "    return repr(value)\n", [MT(M_HOSTILE)]),
+    ("a value cut only before its escapes are written", POL, M_QUOTE, "    return repr(value[:VALUE_LIMIT])\n",
+     [MT(M_HOSTILE)]),
+    ("the line says other buckets, not any bucket", POL, ' it may reach in any bucket by a', ' it may reach in other buckets by a',
+     [MT(M_ALLOW)]),
+    # The bound.
+    ("no limit to the lines of a policy", POL, M_LINES, M_LINES.replace("found[:PAST_COLON_LINES]", "found"), [MT(M_BOUND)]),
+    ("the Resources past the limit not counted", POL, "        if len(found) > PAST_COLON_LINES:\n",
+     "        if False:\n", [MT(M_BOUND)]),
+    ("a count line at the limit itself", POL, "        if len(found) > PAST_COLON_LINES:\n",
+     "        if len(found) >= PAST_COLON_LINES:\n", [MT(M_BOUND)]),
+    ("the count of every Resource, not of the rest", POL, M_MORE, M_MORE.replace("len(found) - PAST_COLON_LINES", "len(found)"),
+     [MT(M_BOUND)]),
+    ("the last Resources given lines, not the first", POL, "        found = sorted(found)\n",
+     "        found = sorted(found, reverse=True)\n", [MT(M_BOUND)]),
+    ("each Resource scanned whole, against itself", POL, M_HEAD,
+     M_HEAD.replace("_glob(part[:star + 1], want, False)", "_glob(part[:star + 1], want, False) and _glob(resource, resource, False)"),
+     [MT(M_BOUND)]),
+    # Through the collector.
+    ("a group's attached policies not read for its members", AWS,
+     '        for arn in g["attrs"].get("attached_policies") or []:\n', "        for arn in []:\n", [MT(M_ESTATE)]),
+    ("a role's or user's marks kept from its last read", AWS,
+     '    markers = sorted(set(markers) | set(kept) | {m["text"] for m in a.get("change_markers") or []})\n',
+     '    markers = sorted(set(markers) | set(kept) | set(a.get("not_evaluated") or [])'
+     ' | {m["text"] for m in a.get("change_markers") or []})\n', [MT(M_KEPT), MT(M_ESTATE)]),
+    ("a role's attached policies not read", AWS, '    for arn in a.get("attached_policies", []):\n',
+     "    for arn in []:\n", [MT(M_ESTATE)]),
+    ("a group's inline policies not read for its members", AWS,
+     '        pols += [(f"group:{name}:inline:{n}", d) for n, d in sorted((g["attrs"].get("inline_policies") or {}).items())]\n',
+     "        pass\n", [MT(M_ESTATE)]),
+    ("a marked principal's admin_wildcard read as known", SCHEMA,
+     'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")\n', 'UNREAD_POLICIES = ("unknown_policy_documents",)\n',
+     [MT(M_ESTATE)]),
+    ("a kept user not read again", AWS, '        users = [u["id"] for u in store.entities("iam_user", SOURCE)]\n',
+     "        users = []\n", [MT(M_KEPT)]),
+]
+
+# The review of slice 8m: the letter case of the fields, a policy of several statements, and the cut
+# at 200 characters had no test.
+MUTANTS += [
+    ('a field before the "*" held to the ARN in any letter case', POL, M_BEFORE, M_BEFORE.replace("False)", "True)"),
+     [MT(M_TABLE)]),
+    ('the start of the field that ends in "*" held to the ARN in any letter case', POL, M_HEAD,
+     M_HEAD.replace("want, False)", "want, True)"), [MT(M_TABLE)]),
+    ("the fields of a name part that reaches every key held to the ARN in any letter case", POL, M_EVERY,
+     M_EVERY.replace("want, False)", "want, True)"), [MT(M_TABLE)]),
+    ("a statement's Resources put in place of those an earlier statement of the policy marked", POL, M_PAST,
+     "            past[ref] = {r for r in resources if _past_colon(r)}\n", [MT(M_ORDER)]),
+    ("values cut at 100 characters", POL, "VALUE_LIMIT = 200\n", "VALUE_LIMIT = 100\n", [MT(M_HOSTILE)]),
+    ("a value cut only after repr writes it", POL, M_QUOTE, "    return repr(value)[:VALUE_LIMIT + 2]\n", [MT(M_HOSTILE)]),
+]
+# Slice 8g: what the journal keeps, what reads it, and how prune bounds it.
+JS = "tests/test_v2_journal_size.py"
+PRUNE = V2 + "prune.py"
+SYNTH = V2 + "synth.py"
+HIST_PY = V2 + "history.py"
+RENDER_PY = V2 + "render.py"
+J_READ = "test_a_read_verb_reads_no_journal_content_nor_the_column_after_it"
+J_STMT = "test_findings_runs_the_same_statements_however_long_the_journal"
+J_PRUNE = "test_prune_removes_the_content_before_a_time_but_the_last_of_each_source"
+J_HIST = "test_history_after_prune_is_the_whole_history_from_the_start_on"
+J_LATE = "test_a_snapshot_sent_after_prune_is_ordered_as_before"
+J_START = "test_a_pruned_history_shows_the_status_at_its_start_not_the_changes_before"
+J_REFUSE = "test_prune_refuses_what_ingest_refuses_and_changes_nothing"
+J_RAW = "test_a_raw_kubectl_file_leaves_no_value_the_collector_drops_in_the_database_file"
+J_EXPORT = "test_the_journal_keeps_what_the_export_keeps_and_the_model_is_the_same"
+J_EARLIER = "test_a_file_journaled_before_the_scrub_is_known_when_sent_again"
+J_EARLIER_OLDER = "test_a_file_journaled_before_the_scrub_and_sent_after_a_newer_one_adds_no_row"
+J_RECORDS = "test_history_after_prune_replays_the_change_records_kept_whole"
+J_STREAM = "test_the_history_reads_each_snapshot_when_it_applies_it"
+J_SCRUB = "test_prune_scrubs_the_rows_written_before_and_the_file_no_longer_holds_the_value"
+J_ZERO = "test_a_value_pruned_is_overwritten_where_it_lay_and_gone_once_vacuum_runs"
+J_SYNTH = "test_the_synthetic_estate_is_the_same_for_a_seed_and_changes_a_little_each_day"
+J_BOUND = "test_prune_bounds_the_file_and_findings_reads_the_same"
+J_READERS = ("ask", "findings", "reach")
+J_COLS = '        cols = "source, at, digest, status, received_at" + (", tool_version" if written_by else "")\n'
+J_REMOVE = ('    remove = [r for r in rows if before is not None and r["at"] < before and r["size"] and id(r) not in kept]\n')
+J_OPEN = "        store = Store(a.db, create=False, write=not a.dry_run, missing=PRUNE_MISSING)\n"
+J_SCRUB_ENV = '                            if isinstance(e, dict) and "value" in e and e["value"] != REMOVED:\n'
+
+
+def JT(name, case=None):
+    return f"{JS}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The read verbs read neither the content nor the column after it.
+    ("the journal is read whole on every read", STORE, J_COLS, '        cols = "*"\n', [JT(J_READ, v) for v in J_READERS]),
+    ("the journal's tool_version is read on every read", STORE,
+     "    def snapshots(self, statuses=None, written_by=False):\n",
+     "    def snapshots(self, statuses=None, written_by=True):\n", [JT(J_READ, v) for v in J_READERS]),
+    ("findings rebuilds the history every time", CLI, "        if a.history:\n", "        if True:\n",
+     [JT(J_READ, "findings"), JT(J_STMT)]),
+    # prune: what it removes and keeps.
+    ("prune removes nothing", PRUNE, J_REMOVE, "    remove = []\n", [JT(J_PRUNE), JT(J_BOUND)]),
+    ("prune keeps no snapshot to start the history from", PRUNE, "    kept = {id(r) for r in base.values()}\n",
+     "    kept = set()\n", [JT(J_PRUNE), JT(J_HIST), JT(J_RECORDS)]),
+    ("prune starts the history from the first snapshot before the time", PRUNE,
+     '                base[r["source"]] = r\n', '                base.setdefault(r["source"], r)\n', [JT(J_PRUNE)]),
+    ("a snapshot refused as older is not one the history starts from", PRUNE,
+     'REPLAYED = ("applied", "older")', 'REPLAYED = ("applied",)', [JT(J_PRUNE)]),
+    ("prune does not record where the history starts", PRUNE,
+     '        if p["new_start"] is not None and p["new_start"] != p["start"]:\n', "        if False:\n",
+     [JT(J_PRUNE), JT(J_HIST)]),
+    ("an earlier prune's start moved back by a prune at an earlier time", PRUNE,
+     '"new_start": max(s for s in (start, before) if s is not None) if (start or before) else None}',
+     '"new_start": before}', [JT(J_PRUNE)]),
+    ("the file is not made smaller", PRUNE, '    if db.execute("PRAGMA freelist_count").fetchone()[0]:\n',
+     "    if False:\n", [JT(J_PRUNE), JT(J_BOUND), JT(J_ZERO)]),
+    ("what prune removes is left in the file's free pages", PRUNE, '    db.execute("PRAGMA secure_delete=ON")\n',
+     '    db.execute("PRAGMA secure_delete=OFF")\n', [JT(J_ZERO)]),
+    # The history after prune.
+    ("a pruned row is replayed", STORE, "    return [dict(r) for r in self.db.execute(q, [*statuses, PRUNED])]",
+     '    return [dict(r) for r in self.db.execute(q, [*statuses, "none"])]', [JT(J_HIST), JT(J_LATE), JT(J_STREAM)]),
+    ("the history reads every snapshot before it replays any", HIST_PY,
+     '        groups.setdefault(s["at"], {})[s["source"]] = s["digest"]\n',
+     '        groups.setdefault(s["at"], {})[s["source"]] = s["digest"]\n'
+     '        store.snapshot_content(s["source"], s["at"], s["digest"])\n', [JT(J_STREAM)]),
+    ("the history shows the changes before its start", HIST_PY, "        if start is not None and at < start:\n",
+     "        if False:\n", [JT(J_HIST), JT(J_START), JT(J_RECORDS)]),
+    ("a finding resolved before the start shows as open at it", HIST_PY, '        if change != "resolved":\n',
+     "        if True:\n", [JT(J_START)]),
+    ("findings --history does not say the journal was pruned", RENDER_PY,
+     "        start = store.setting(JOURNAL_START)\n        if start is not None:\n",
+     "        start = None\n        if start is not None:\n", [JT(J_HIST)]),
+    ("an older snapshot before the start reads as used for the history", RENDER_PY,
+     '    if s["status"] == "older" and start is not None and s["at"] < start:\n', "    if False:\n", [JT(J_LATE)]),
+    # prune is a verb that writes, under the rules of ingest.
+    ("a dry run prunes", CLI, "        if a.dry_run:\n            for line", "        if False:\n            for line",
+     [JT(J_PRUNE), JT(J_SCRUB)]),
+    ("a dry run brings an older model up to date", CLI, J_OPEN, J_OPEN.replace("write=not a.dry_run", "write=True"),
+     [JT(J_REFUSE, "dry-run-older")]),
+    ("prune creates the database", CLI, J_OPEN, J_OPEN.replace("create=False", "create=True"),
+     [JT(J_REFUSE, "missing")]),
+    ("prune takes a model in memory", CLI, '        if a.db == ":memory:":\n            raise StoreError(PRUNE_MISSING)\n',
+     "        if False:\n            raise StoreError(PRUNE_MISSING)\n", [JT(J_REFUSE, "in-memory")]),
+    ("prune takes a time later than now", CLI, "        if later_than_now(before, now):\n", "        if False:\n",
+     [JT(J_REFUSE, "later-than-now")]),
+    ("a --before that is not a time escapes as an error", CLI,
+     "        except (TypeError, ValueError):\n            raise SystemExit(f\"--before",
+     "        except TypeError:\n            raise SystemExit(f\"--before", [JT(J_REFUSE, "not-a-time")]),
+    ("a model another command holds escapes as an error", CLI,
+     "        except sqlite3.OperationalError as exc:  # another command holds the write lock\n",
+     "        except KeyError as exc:  # another command holds the write lock\n", [JT(J_REFUSE, "locked")]),
+    # The journal keeps no value the collector drops.
+    ("the last-applied annotation is journaled", K8S, "        if isinstance(ann, dict) and LAST_APPLIED in ann:\n",
+     "        if False:\n", [JT(J_RAW, "annotation"), JT(J_EXPORT)]),
+    ("a container's env value is journaled", K8S, J_SCRUB_ENV, "                            if False:\n",
+     [JT(J_RAW, "env"), JT(J_EXPORT)]),
+    ("the export's own mark counted as a value taken out", K8S, J_SCRUB_ENV,
+     J_SCRUB_ENV.replace(' and e["value"] != REMOVED', ""), [JT(J_EXPORT)]),
+    ("the scrub drops every annotation", K8S,
+     '            item["metadata"] = {**md, "annotations": {k: v for k, v in ann.items() if k != LAST_APPLIED}}\n',
+     '            item["metadata"] = {**md, "annotations": {}}\n', [JT(J_EXPORT)]),
+    ("an init container's env value is journaled", K8S,
+     'CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")',
+     'CONTAINER_GROUPS = ("containers",)', [JT(J_EXPORT)]),
+    ("the journal holds the input unscrubbed", PL,
+     '        return {"data": k8s_collector.scrub(data)[0] if scrub else data, "cluster": cluster',
+     '        return {"data": data, "cluster": cluster', [JT(J_RAW, "annotation"), JT(J_RAW, "env"), JT(J_EXPORT)]),
+    # A file journaled before the scrub is still known by its digest.
+    ("the digest a file had before the scrub is not looked for", PL,
+     "        earlier = {name: earlier_digests(name, data, self.cluster, self.outside) for name, data in loaded.items()}\n",
+     "        earlier = {}\n", [JT(J_EARLIER), JT(J_SCRUB), JT(J_EARLIER_OLDER)]),
+    ("a row is matched by the scrubbed digest only", PL, "        same = {d, *earlier}\n", "        same = {d}\n",
+     [JT(J_EARLIER)]),
+    ("a file known by its earlier digest is journaled again under the scrubbed one", PL,
+     '        d = next((e["digest"] for e in same_time if e["digest"] in same), d)\n', "", [JT(J_EARLIER_OLDER)]),
+    ("no earlier digest is given for a file the scrub changed", PL,
+     "    if source != k8s_collector.SOURCE or not k8s_collector.scrub(data)[1]:\n", "    if True:\n", [JT(J_EARLIER)]),
+    # prune scrubs the rows written before.
+    ("prune scrubs no row", PRUNE, "            if removed:\n                scrub.append((r, removed))\n",
+     "            if False:\n                scrub.append((r, removed))\n", [JT(J_SCRUB)]),
+    ("prune does not say a scrubbed row keeps the digest of the file as sent", PRUNE,
+     '        out.append("each keeps its digest,', '        out.count("each keeps its digest,', [JT(J_SCRUB)]),
+    ("prune counts a row to scrub and leaves it", PRUNE,
+     '            store.set_snapshot_content(r["source"], r["at"], r["digest"], _scrubbed(store, r)[0])\n',
+     "            pass\n", [JT(J_SCRUB)]),
+    # The synthetic estate.
+    ("the estate is of another size", SYNTH, 'SIZES = {"roles": 2000, "repositories": 500, "pods": 5000,',
+     'SIZES = {"roles": 2000, "repositories": 500, "pods": 500,', [JT(J_SYNTH)]),
+    ("every pod is replaced every day", SYNTH, "        generation = _epoch(i, day, 50)\n", "        generation = day\n",
+     [JT(J_SYNTH)]),
+    ("no user changes", SYNTH, '"accountEnabled": _epoch(u, day, 200) % 2 == 0', '"accountEnabled": True', [JT(J_SYNTH)]),
+    ("the seed is not used", SYNTH, '    rng = random.Random(f"{rng_seed}:role:{i}:{version}")\n',
+     '    rng = random.Random(f"role:{i}:{version}")\n', [JT(J_SYNTH)]),
+]
+
+# The merges before the review of slice 8g: prune refuses a --db path it cannot open in one line,
+# as the review of slice 8d made every other verb do (its test names every verb).
+J_NOT_OPENED_EXCEPT = "    except (OSError, sqlite3.DatabaseError) as err:"
+J_NOT_OPENED_LINE = '        raise SystemExit(f"--db cannot be opened as a model ({term(why)}): {term(a.db)}") from None\n'
+# XT names the egress file by now (slice 8e), so the nodes of the exit-code file are written out.
+J_NOT_OPENED = [f"{XC}::{X_NOT_OPENED}[{c}]" for c in ("directory", "not-a-database")]
+MUTANTS += [
+    ("prune leaves a --db path it cannot open as a traceback", CLI, J_NOT_OPENED_EXCEPT,
+     "    except ZeroDivisionError as err:", J_NOT_OPENED),
+    ("prune prints a --db path it cannot open raw", CLI, J_NOT_OPENED_LINE,
+     J_NOT_OPENED_LINE.replace("{term(a.db)}", "{a.db}"), J_NOT_OPENED),
+    ("prune's reason for a --db path it cannot open is the system's whole message", CLI,
+     "        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)\n", "        why = str(err)\n",
+     J_NOT_OPENED[:1]),
+]
+
+# The review of slice 8g: an object of a kind the collector does not read (a Secret, a ConfigMap, a
+# workload's pod template) was journaled whole, so a raw file put its values in the database file.
+J_KINDS = "test_an_object_of_a_kind_the_collector_does_not_read_is_not_journaled"
+J_SHAPES = "test_the_scrub_keeps_a_part_of_another_shape_as_it_is"
+J_CONFLICT_BASE = "test_prune_starts_the_history_from_an_applied_snapshot_never_from_a_conflict"
+J_KIND_SKIP = '        if item.get("kind") not in READ_KINDS:\n            removed += 1\n            continue\n'
+MUTANTS += [
+    ("an object of a kind the collector does not read is journaled", K8S, J_KIND_SKIP, "", [JT(J_KINDS)]),
+    ("an object left out of the journal is not counted, so prune leaves it in a row written before", K8S,
+     "            removed += 1\n            continue\n", "            continue\n", [JT(J_KINDS)]),
+    ("a namespace is left out of the journal", K8S, "READ_KINDS = KINDS + (NAMESPACE,)", "READ_KINDS = KINDS",
+     [JT(J_KINDS)]),
+    # Two controls of the slice that no test held.
+    ("a change at the start of a pruned history is shown as open at it, without its cause", HIST_PY,
+     "        if start is not None and at < start:\n", "        if start is not None and at <= start:\n",
+     [JT(J_START)]),
+    ("a snapshot refused as a conflict can be the one the history starts from", PRUNE,
+     '            if r["at"] < before and r["status"] in REPLAYED:\n', '            if r["at"] < before:\n',
+     [JT(J_CONFLICT_BASE)]),
+    ("an ephemeral container's env value is journaled", K8S,
+     'CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")',
+     'CONTAINER_GROUPS = ("containers", "initContainers")', [JT(J_EXPORT)]),
+    ("an object's spec that is not an object stops the scrub", K8S,
+     '        spec = item.get("spec")\n        if isinstance(spec, dict):\n',
+     '        spec = item.get("spec")\n        if spec is not None:\n', [JT(J_SHAPES)]),
+    ("the scrub makes a list of a container's env that is a string", K8S,
+     '                    if isinstance(c, dict) and isinstance(c.get("env"), list):\n',
+     '                    if isinstance(c, dict) and c.get("env"):\n', [JT(J_SHAPES)]),
+    # prune's --now that is not a time ended in a traceback, where its --before is refused in one line.
+    ("prune's --now that is not a time ends in a traceback", CLI,
+     "    except (TypeError, ValueError):  # as --before: one line, and nothing changed\n",
+     "    except ZeroDivisionError:\n", [JT(J_REFUSE, "now-not-a-time")]),
+    ("prune's --now that is not a time is printed raw", CLI,
+     '        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None\n',
+     '        raise SystemExit(f"--now {a.now} is not an RFC 3339 time; nothing was changed") from None\n',
+     [JT(J_REFUSE, "now-not-a-time")]),
+]
+
+# Slice 8i: the package installs and runs on its own. The test that builds and installs the wheel
+# needs the build backend, which the mutation run does not have, so it is skipped here and has no
+# mutant; the CI package job runs it. Mutants of the package data, the extra, the export command,
+# the version, the install hint and bench's check each make it fail when it runs with the backend.
+PK = "tests/test_v2_packaging.py"
+PK_BUILD = "test_the_built_wheel_installs_outside_the_repo_without_anthropic_and_finds_the_known_finding"
+PK_SOURCE = "test_the_package_version_is_read_from_tool_version_and_nowhere_else"
+PK_FLAG = "test_version_flag_prints_the_tool_version_and_a_verb_is_still_required"
+PK_DATA = "test_every_data_file_in_the_package_is_package_data_and_the_rules_are_read_from_the_package"
+PK_EXTRA = "test_anthropic_is_an_optional_extra_pinned_as_the_lock_pins_it"
+PK_IMPORTS = "test_every_module_imports_and_ingest_and_findings_run_without_anthropic"
+PK_HINT = "test_ask_and_explain_with_anthropic_missing_say_how_to_install_it"
+PK_BENCH = "test_bench_without_its_fixture_says_where_to_point_it_and_writes_nothing"
+PK_CI = "test_ci_package_job_is_pinned_least_privilege_hash_locked_and_runs_the_install_test"
+PYPROJECT = "pyproject.toml"
+CI_YML = ".github/workflows/ci.yml"
+PK_GLOB = '"codeguardian.v2" = ["rules/*.toml"]\n'
+PK_NAME_CHECK = '                if exc.name != "anthropic":\n                    raise\n'
+
+
+def PT(name):
+    return f"{PK}::{name}"
+
+
+MUTANTS += [
+    # One version.
+    ("the package version written in pyproject.toml", PYPROJECT, 'dynamic = ["version"]\n', 'version = "0.2.0"\n',
+     [PT(PK_SOURCE)]),
+    ("the package version read from another constant", PYPROJECT, 'version = {attr = "codeguardian.v2.schema.TOOL_VERSION"}',
+     'version = {attr = "codeguardian.v2.schema.TOOL_VERSION_NOT_KNOWN"}', [PT(PK_SOURCE)]),
+    ("codeguardian.__version__ a second literal that differs", "src/codeguardian/__init__.py",
+     "from .v2.schema import TOOL_VERSION as __version__  # noqa: F401\n", '__version__ = "0.2.0"\n',
+     [PT(PK_SOURCE), PT(PK_FLAG)]),
+    ("no --version flag", "src/codeguardian/cli.py",
+     '    ap.add_argument("--version", action="version", version=f"codeguardian {__version__}")\n', "",
+     [PT(PK_FLAG)]),
+    # The rule files are package data.
+    ("only one rule file declared as package data", PYPROJECT, PK_GLOB, '"codeguardian.v2" = ["rules/posture.toml"]\n',
+     [PT(PK_DATA)]),
+    ("no package data", PYPROJECT, "[tool.setuptools.package-data]\n" + PK_GLOB, "", [PT(PK_DATA)]),
+    ("the rules read from the source tree, not the package", RULES,
+     'RULES_DIR = Path(__file__).parent / "rules"\n', 'RULES_DIR = Path(__file__).parents[3] / "src/codeguardian/v2/rules"\n',
+     [PT(PK_DATA)]),
+    # anthropic is an extra.
+    ("anthropic a dependency of every install", PYPROJECT, "dependencies = []\n", 'dependencies = ["anthropic==2.3.0"]\n',
+     [PT(PK_EXTRA)]),
+    ("the extra pinned otherwise than the lock", PYPROJECT, 'anthropic = ["anthropic==2.3.0"]\n',
+     'anthropic = ["anthropic>=2"]\n', [PT(PK_EXTRA)]),
+    ("anthropic imported when the providers module is", "src/codeguardian/providers.py", "import urllib.request\n",
+     "import urllib.request\n\nimport anthropic  # noqa: F401\n", [PT(PK_IMPORTS)]),
+    ("anthropic imported when explain is", V2 + "explain.py", "from . import respond\n",
+     "import anthropic  # noqa: F401\n\nfrom . import respond\n", [PT(PK_IMPORTS)]),
+    ("a missing anthropic shown as the bare import error", CLI, "                raise NotInstalled(NO_ANTHROPIC) from None\n",
+     "                raise\n", [PT(PK_HINT)]),
+    ("any missing module called a missing anthropic", CLI, PK_NAME_CHECK, "", [PT(PK_HINT)]),
+    # bench and its fixture.
+    ("bench runs on without its fixture", CLI, "    if missing:\n        from .render import term\n",
+     "    if False:\n        from .render import term\n", [PT(PK_BENCH)]),
+    ("bench does not check the Kubernetes file", CLI, '"aws/s3-tags.json", "k8s/state.json",', '"aws/s3-tags.json",',
+     [PT(PK_BENCH)]),
+    ("bench's default fixture one directory too high", CLI,
+     'FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"\n',
+     'FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "chain"\n', [PT(PK_BENCH)]),
+    # The CI job.
+    ("the build backend downloaded without its hash", CI_YML,
+     "pip download --quiet --require-hashes --no-deps", "pip download --quiet --no-deps", [PT(PK_CI)]),
+    ("the package job may write to the repository", CI_YML,
+     "    timeout-minutes: 15\n    permissions:\n      contents: read\n",
+     "    timeout-minutes: 15\n    permissions:\n      contents: write\n", [PT(PK_CI)]),
+    ("the package job's checkout by tag", CI_YML,
+     "      contents: read\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+     "      contents: read\n    steps:\n      - uses: actions/checkout@v7 # v7.0.1\n", [PT(PK_CI)]),
+    ("the package job does not name the wheelhouse", CI_YML, "          CODEGUARDIAN_WHEELHOUSE: ${{ runner.temp }}",
+     "          WHEELHOUSE: ${{ runner.temp }}", [PT(PK_CI)]),
+    ("the build backend locked without a hash", "requirements-build.lock",
+     "setuptools==80.9.0 \\\n    --hash=sha256:", "setuptools==80.9.0 \\\n    --hash=md5:", [PT(PK_CI)]),
+    ("a setuptools floor that cannot read the licence field", PYPROJECT, 'requires = ["setuptools>=77"]',
+     'requires = ["setuptools>=75"]', [PT(PK_CI)]),
+    ("the package accepts a Python older than CI runs", PYPROJECT, 'requires-python = ">=3.12"\n',
+     'requires-python = ">=3.11"\n', [PT(PK_CI)]),
+    ("the package job builds on a newer Python than the floor", CI_YML,
+     '      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n        with:\n'
+     '          python-version: "3.12"\n      - run: pip install --quiet --require-hashes -r requirements-dev.lock\n'
+     '      - name: Download',
+     '      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n        with:\n'
+     '          python-version: "3.13"\n      - run: pip install --quiet --require-hashes -r requirements-dev.lock\n'
+     '      - name: Download', [PT(PK_CI)]),
+]
+
+# The review of slice 8i: four controls of the slice that no test held.
+MUTANTS += [
+    ("bench prints the --fixtures path raw", CLI, "no chain fixture at {term(fx)} (missing", "no chain fixture at {fx} (missing",
+     [PT(PK_BENCH)]),
+    ("bench takes a directory in a fixture file's place as the file", CLI,
+     "    missing = [name for name in BENCH_FILES if not (fx / name).is_file()]\n",
+     "    missing = [name for name in BENCH_FILES if not (fx / name).exists()]\n", [PT(PK_BENCH)]),
+    ("bench makes its temporary directory before it checks the fixture", CLI,
+     "    fx = Path(a.fixtures) if a.fixtures else FIXTURES\n",
+     '    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")\n'
+     "    fx = Path(a.fixtures) if a.fixtures else FIXTURES\n", [PT(PK_BENCH)]),
+    ("--version prints a literal of today's version", "src/codeguardian/cli.py",
+     'version=f"codeguardian {__version__}")', 'version="codeguardian 0.1.0")', [PT(PK_FLAG)]),
+]
+
+# Slice 8h: findings and ingest print JSON for programs, ingest --stale-after sets a source's
+# refresh period, and an export that could not read some parts exits 5.
+MO = "tests/test_v2_machine_output.py"
+MACH = V2 + "machine.py"
+RENDER = V2 + "render.py"
+EXPORT_MAIN = "src/codeguardian/export/__main__.py"
+MO_PARITY = "test_the_text_of_findings_can_be_rebuilt_from_the_json_alone"
+MO_SHOWS = "test_each_fixture_model_shows_the_marks_it_is_built_for"
+MO_EVERY = "test_every_note_of_a_gap_in_the_fixtures_is_under_a_mark_of_a_gap"
+MO_MARK = "test_a_note_goes_under_the_mark_its_words_give"
+MO_HOSTILE = "test_hostile_text_stays_inside_one_ascii_document_and_whole"
+MO_STATES = "test_a_source_that_is_not_current_is_never_current_in_the_json"
+MO_CURRENT = "test_the_json_of_a_model_with_every_source_current_says_so_and_exits_0_strict"
+MO_VERSION = "test_the_document_is_versioned_sorted_and_the_same_each_time"
+MO_TEXT = "test_default_format_is_the_text_as_before"
+MO_OPENED = "test_ingest_lists_the_findings_it_opened_and_a_second_ingest_lists_none"
+MO_RESOLVED = "test_ingest_lists_the_findings_it_resolved_and_marks_one_reopened"
+MO_FAILED = "test_a_failed_source_lists_no_finding_and_its_json_says_failed"
+MO_SOURCES = "test_ingest_json_names_each_source_applied_unchanged_refused_or_failed"
+MO_REFUSED = "test_ingest_json_refused_options_print_no_document"
+MO_PERIOD = "test_stale_after_sets_the_period_findings_reads_on_both_sides_of_it"
+MO_MINUTES = "test_a_period_that_is_not_whole_hours_is_shown_in_minutes"
+MO_MARKS_PERIOD = "test_stale_marks_on_findings_use_the_period_the_model_keeps"
+MO_CLOUDTRAIL = "test_cloudtrail_facts_follow_the_aws_period_and_a_bad_kept_value_reads_as_stale"
+MO_BAD = "test_stale_after_refuses_a_source_or_duration_it_does_not_know_with_exit_2"
+MO_TWICE = "test_stale_after_naming_one_source_twice_is_refused_with_exit_2"
+MO_KEEPS_NONE = "test_a_refused_command_keeps_no_period_and_no_option_sets_none"
+MO_EXPORT = "test_export_with_a_part_not_read_exits_5_and_its_manifest_names_it"
+MO_EXPORT_HELP = "test_export_help_names_the_status_of_parts_not_read_for_the_kinds_that_have_them"
+MO_GH_EXPORT = "test_github_export_read_whole_exits_0_and_with_one_part_not_read_exits_5"
+MO_HELP = "test_findings_and_ingest_help_name_the_json_format"
+MO_ASK_PERIOD = "test_ask_reach_and_strict_read_the_period_the_model_keeps"
+MO_DUMPS = "test_dumps_escapes_markup_and_every_character_outside_ascii_and_reads_back_the_same"
+MO_MODELS = ("full", "degraded", "stale", "kept", "hostile")
+MO_FLAGS = ("plain", "open", "resolved", "history")
+MO_WORDS = ('    NOT_EVALUATED_WORDS = ("not evaluated", "not known", "not read", "could not be read", "not in the data",\n'
+            '                       "not in the model", "does not hold", "not listed", "deeper than")\n')[4:]
+MO_RANGE = "    if not STALE_AFTER_MIN_SECONDS <= seconds <= STALE_AFTER_MAX_SECONDS:\n"
+MO_DURATION = 'DURATION = re.compile(r"([0-9]{1,7})([smhd])")\n'
+MO_UNITS = 'UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}\n'
+MO_KEPT_FIRST = ('    if any(w in words for w in KEPT_WORDS):\n        return "kept"\n'
+                 '    if any(w in words for w in NOT_EVALUATED_WORDS):\n        return "not_evaluated"\n')
+MO_SET = '        store.set_setting(f"refresh:{name}", str(seconds))\n'
+MO_EPILOG = '        p.epilog = EXIT_STATUS + (NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")\n'
+
+
+def MT(name, case=None):
+    return f"{MO}::{name}" + (f"[{case}]" if case else "")
+
+
+def MO_P(models=MO_MODELS, flags=MO_FLAGS):
+    return [MT(MO_PARITY, f"{m}-{f}") for m in models for f in flags]
+
+
+def _without(word):
+    return MO_WORDS.replace(f'"{word}", ', "").replace(f', "{word}"', "")
+
+
+MUTANTS += [
+    # findings --format json: each value the text is made from is in the document.
+    ("a source's last good run left out of the JSON", MACH, '"last_success": s and s["last_success"]',
+     '"last_success": None', MO_P()),
+    ("a failed source's error left out of the JSON", MACH, '"error": s and s["error"]', '"error": None',
+     MO_P(("degraded", "hostile")) + [MT(MO_HOSTILE)]),
+    ("the lists a source could not read left out of the JSON", MACH,
+     '"not_evaluated": json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else [],',
+     '"not_evaluated": [],', MO_P(("full", "kept", "hostile"))),
+    ("the estate a source holds left out of the JSON", MACH, '"estate": store.setting(f"identity:{name}")',
+     '"estate": None', MO_P(("full", "hostile")) + [MT(MO_SHOWS, "full"), MT(MO_SHOWS, "hostile"), MT(MO_HOSTILE)]),
+    ("a finding's notes left out of the JSON", MACH, '{**{k: f[k] for k in FINDING_FIELDS}, "marks"',
+     '{**{k: f[k] for k in FINDING_FIELDS}, "notes": [], "marks"',
+     # The stale model has no resolved finding, so its --status resolved case has no note to lose.
+     MO_P(("full", "kept")) + MO_P(("stale",), ("plain", "open", "history"))
+     + [MT(MO_SHOWS, m) for m in ("full", "stale", "kept", "hostile")]),
+    ("the status filter ignored in the JSON", MACH, "                     for f in store.findings(status=status)],\n",
+     # Only full and kept hold a resolved finding, so only they tell open from all.
+     "                     for f in store.findings()],\n",
+     MO_P(("full", "kept"), ("open", "resolved")) + MO_P(("stale",), ("resolved",))),
+    ("records held undecided left out of the JSON", MACH,
+     '"held": [{"rule_id": r, "records": n} for r, n in sorted(held.items())],', '"held": [],',
+     MO_P(("degraded",)) + [MT(MO_SHOWS, "degraded")]),
+    ("IAM change records that wait for their role left out of the JSON", MACH,
+     '    changes["model_change_role_not_in_model"] = len(store.model_changes(status="pending"))\n',
+     '    changes["model_change_role_not_in_model"] = 0\n', MO_P(("degraded",)) + [MT(MO_SHOWS, "degraded")]),
+    ("events with no actor left out of the JSON", MACH, '"events_actor_null": int(counts.get("events_actor_null", 0)),',
+     '"events_actor_null": 0,', MO_P(("full", "kept"))),
+    ("refused snapshots left out of the JSON", MACH, 'for s in store.snapshots(statuses=("older", "conflict"))]',
+     'for s in store.snapshots(statuses=())]', MO_P(("stale",)) + [MT(MO_SHOWS, "stale")]),
+    ("a snapshot refused as older left out of the JSON", MACH, 'for s in store.snapshots(statuses=("older", "conflict"))]',
+     'for s in store.snapshots(statuses=("conflict",))]', MO_P(("stale",))),
+    ("the history left out of the JSON", MACH, "    if history is not None:\n        doc[\"history\"]",
+     "    if False:\n        doc[\"history\"]", MO_P(flags=("history",))),
+    ("the action of a record in the history left out of the JSON", MACH,
+     '"action": ev["action"] if ev else None}', '"action": None}', MO_P(("full", "kept"), ("history",))),
+    ("the generation time is not the time findings read the model at", MACH,
+     '"schema": FINDINGS_SCHEMA, "tool_version": TOOL_VERSION, "generated_at": now,',
+     '"schema": FINDINGS_SCHEMA, "tool_version": TOOL_VERSION, "generated_at": None,', [MT(MO_VERSION)]),
+    ("a field of the Finding contract left out of the JSON", MACH, '"path", "events", "first_seen"',
+     '"path", "first_seen"', [MT(MO_VERSION), MT(MO_PARITY, "full-plain")]),
+    ("the document's keys not sorted", MACH, "    text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=2)\n",
+     "    text = json.dumps(doc, ensure_ascii=True, indent=2)\n", [MT(MO_VERSION)]),
+    ("characters outside ASCII written as they are", MACH,
+     "    text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=2)\n",
+     "    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, indent=2)\n",
+     [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a < written as it is", MACH, r'text.replace("<", "\\u003c")', "text", [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a > written as it is", MACH, r'.replace(">", "\\u003e")', "", [MT(MO_HOSTILE), MT(MO_DUMPS)]),
+    ("a & written as it is", MACH, r'.replace("&", "\\u0026")', "", [MT(MO_DUMPS)]),
+    ("the schema's name is another version", SCHEMA, 'FINDINGS_SCHEMA = "codeguardian.findings/1"\n',
+     'FINDINGS_SCHEMA = "codeguardian.findings/2"\n', [MT(MO_VERSION)]),
+    ("findings prints JSON without --format json", CLI, '        if a.format == "json":\n            from .machine import dumps',
+     '        if a.format != "xml":\n            from .machine import dumps', [MT(MO_TEXT)]),
+    ("findings --help does not name the schema", CLI, 'help="json: one codeguardian.findings/1 document on stdout,',
+     'help="json: one document on stdout,', [MT(MO_HELP)]),
+    # The state of each source, and whether all are current.
+    ("a source that never ran called current", RENDER, '    if s is None:\n        return "never_run"\n',
+     '    if s is None:\n        return "current"\n', [MT(MO_STATES, "never-run")]),
+    ("a failed source called current", RENDER, '    if s["status"] != "ok":\n        return "failed"\n',
+     '    if False:\n        return "failed"\n', [MT(MO_STATES, "failed")]),
+    ("a source dated later than now called current", RENDER,
+     '    if later_than_now(s["last_success"], now):\n        return "later_than_now"\n',
+     '    if False:\n        return "later_than_now"\n', [MT(MO_STATES, "later-than-now")]),
+    ("a source past its period called current", RENDER,
+     '    return "stale" if seconds_between(s["last_success"], now) > period else "current"\n',
+     '    return "current"\n', [MT(MO_STATES, "stale"), MT(MO_SHOWS, "stale"), MT(MO_PERIOD)]),
+    ("a source with a conflict called current", MACH, '    if state == "current" and held:\n',
+     "    if False:\n", [MT(MO_STATES, "conflict")]),
+    ("every source called current", MACH, '"sources_current": all(s["current"] for s in sources),',
+     '"sources_current": True,', [MT(MO_STATES, c) for c in ("never-run", "failed", "stale", "conflict",
+                                                              "later-than-now")] + [MT(MO_CURRENT)]),
+    # The marks of a finding's notes.
+    ("every mark of every finding empty", MACH, '"marks": marks(f["notes"])', '"marks": marks([])',
+     [MT(MO_SHOWS, m) for m in ("full", "stale", "kept", "hostile")] + [MT(MO_EVERY), MT(MO_HOSTILE)]),
+    ("a stale note not marked stale", MACH, '    if note.startswith(STALE_PREFIX):\n',
+     "    if False:\n", [MT(MO_MARK, "stale"), MT(MO_SHOWS, "stale"), MT(MO_EVERY)]),
+    ("a note that names stale anywhere marked stale", MACH, '    if note.startswith(STALE_PREFIX):\n',
+     "    if STALE_PREFIX in note:\n", [MT(MO_MARK, "stale-later")]),
+    ("a value kept from an earlier read not marked kept", MACH,
+     'KEPT_WORDS = ("kept from an earlier read", "the model keeps")\n', 'KEPT_WORDS = ("the model keeps",)\n',
+     [MT(MO_MARK, "kept-upper"), MT(MO_EVERY)]),
+    ("a list the model keeps not marked kept", MACH,
+     'KEPT_WORDS = ("kept from an earlier read", "the model keeps")\n', 'KEPT_WORDS = ("kept from an earlier read",)\n',
+     [MT(MO_MARK, "keeps"), MT(MO_SHOWS, "hostile"), MT(MO_EVERY)]),
+    ("the words of a note read in their letter case", MACH, "    words = note.lower()\n", "    words = note\n",
+     [MT(MO_MARK, "kept-upper")]),
+    ("not evaluated read before kept", MACH, MO_KEPT_FIRST,
+     MO_KEPT_FIRST.split('"kept"\n')[1] + MO_KEPT_FIRST.split('"kept"\n')[0] + '"kept"\n',
+     [MT(MO_MARK, "keeps"), MT(MO_SHOWS, "hostile"), MT(MO_EVERY)]),
+] + [
+    (f'a note that says "{word}" not marked not evaluated', MACH, MO_WORDS, _without(word), [MT(MO_MARK, case)])
+    for word, case in (("not evaluated", "not-evaluated"), ("not known", "not-known"), ("not read", "not-read"),
+                       ("could not be read", "could-not-be-read"), ("not in the data", "not-in-the-data"),
+                       ("not in the model", "not-in-the-model"), ("does not hold", "does-not-hold"),
+                       ("not listed", "not-listed"), ("deeper than", "deeper"))
+] + [
+    ("a note no word places marked not evaluated", MACH, '    return "other"\n', '    return "not_evaluated"\n',
+     [MT(MO_MARK, "fact"), MT(MO_MARK, "stale-later"), MT(MO_EVERY)]),
+    # ingest lists the findings it opened and resolved.
+    ("ingest lists no finding in text", MACH, "        for line in recorder.lines() + _period_lines(set_periods):\n",
+     "        for line in _period_lines(set_periods):\n", [MT(MO_OPENED), MT(MO_RESOLVED)]),
+    ("ingest lists no finding it resolved", MACH, '                + [f"resolved: {fid}" for fid in resolved])\n',
+     "                )\n", [MT(MO_RESOLVED)]),
+    ("a reopened finding not named so", MACH, '            reopened += [fid for fid in c.get("opened", []) if fid in j["known"]]\n',
+     "            reopened += []\n", [MT(MO_RESOLVED)]),
+    ("the findings the model held before a job not read", MACH,
+     '            known = {f["finding_id"] for f in store.findings()}\n', "            known = set()\n", [MT(MO_RESOLVED)]),
+    ("a failed source called applied in ingest's JSON", MACH,
+     '                    out[name] = {"result": "failed", "reason": j["error"]}\n',
+     '                    out[name] = {"result": "applied", "reason": None}\n', [MT(MO_FAILED)]),
+    ("a snapshot already in the model called applied in ingest's JSON", MACH,
+     '                    out[name] = {"result": "unchanged", "reason": None}\n',
+     '                    out[name] = {"result": "applied", "reason": None}\n', [MT(MO_SOURCES)]),
+    ("why a snapshot was refused left out of ingest's JSON", MACH, '"verdict": refused[name][0]}', '"verdict": None}',
+     [MT(MO_SOURCES)]),
+    ("an export whose manifest could not be read left out of ingest's JSON", MACH,
+     "            if getattr(a, option) and not any(", "            if False and not any(", [MT(MO_SOURCES)]),
+    ("ingest's text lines left out of its JSON", MACH, '"lines": out.getvalue().splitlines()', '"lines": []',
+     [MT(MO_SOURCES)]),
+    ("ingest's JSON says every source is current", MACH, '"current": not held, "not_current": held,',
+     '"current": True, "not_current": [],', [MT(MO_FAILED)]),
+    ("ingest's JSON gives exit status 0", MACH, '"generated_at": now, "exit_status": code,',
+     '"generated_at": now, "exit_status": 0,', [MT(MO_FAILED)]),
+    ("ingest --format json keeps stderr to itself", MACH,
+     "    sys.stderr.write(err.getvalue())\n    opened, resolved, reopened = recorder.ids()\n",
+     "    opened, resolved, reopened = recorder.ids()\n", [MT(MO_FAILED), MT(MO_SOURCES)]),
+    ("refused options print a document", MACH,
+     "        sys.stderr.write(out.getvalue() + err.getvalue())\n        raise\n", "        code = 1\n", [MT(MO_REFUSED)]),
+    # --stale-after: the period the model keeps, on both sides of it.
+    ("--stale-after not kept in the model", MACH, MO_SET, "        pass\n",
+     [MT(MO_PERIOD), MT(MO_TWICE), MT(MO_KEEPS_NONE), MT(MO_MARKS_PERIOD), MT(MO_BAD, "60m"), MT(MO_BAD, "30d")]),
+    ("--stale-after kept even when the command is refused", MACH, MO_SET, MO_SET + "        store.commit()\n",
+     [MT(MO_KEEPS_NONE)]),
+    ("the period the model keeps not read", STORE, '        kept = self.setting(f"refresh:{collector}")\n',
+     "        kept = None\n",
+     [MT(MO_PERIOD), MT(MO_MINUTES), MT(MO_MARKS_PERIOD), MT(MO_CLOUDTRAIL), MT(MO_ASK_PERIOD)]),
+    ("a fact's staleness read with the default period", STORE, "        period = self.refresh_period(collector)\n",
+     "        period = REFRESH_SECONDS.get(collector)\n", [MT(MO_MARKS_PERIOD), MT(MO_CLOUDTRAIL)]),
+    ("a CloudTrail fact read with a period of its own", STORE, "        period = self.refresh_period(collector)\n",
+     "        period = self.refresh_period(source)\n", [MT(MO_CLOUDTRAIL)]),
+    ("a kept period that is no number read as the default", STORE,
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else REFRESH_SECONDS.get(collector)\n",
+     [MT(MO_CLOUDTRAIL)]),
+    ("a kept period in other digits read as a number", STORE,
+     "        period = int(kept) if kept.isascii() and kept.isdigit() else 0\n",
+     "        period = int(kept) if kept.isdigit() else 0\n", [MT(MO_CLOUDTRAIL)]),
+    ("not_current reads the default period", RENDER,
+     "    line, current = source_status(source, s, now, store.refresh_period(source))\n",
+     "    line, current = source_status(source, s, now)\n", [MT(MO_PERIOD), MT(MO_ASK_PERIOD)]),
+    ("the sources' lines read the default period", RENDER,
+     '        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])\n',
+     '        lines.append("- " + source_status(name, s, now)[0])\n', [MT(MO_PERIOD), MT(MO_MINUTES)]),
+    ("source_status ignores the period it is given", RENDER,
+     "    period = REFRESH_SECONDS[name] if period is None else period\n", "    period = REFRESH_SECONDS[name]\n",
+     [MT(MO_PERIOD), MT(MO_MINUTES)]),
+    ("a period that is not whole hours shown in seconds", RENDER, '    for unit, size in (("h", 3600), ("min", 60)):\n',
+     '    for unit, size in (("h", 3600),):\n', [MT(MO_MINUTES)]),
+    ("ingest's JSON does not name the periods it set", MACH, '"refresh_set": set_periods,', '"refresh_set": {},',
+     [MT(MO_MINUTES)]),
+    ("ingest does not say it set a period", MACH, "        for line in recorder.lines() + _period_lines(set_periods):\n",
+     "        for line in recorder.lines():\n", [MT(MO_PERIOD)]),
+    # --stale-after: what it refuses, with exit 2.
+    ("a period shorter than an hour taken", MACH, MO_RANGE,
+     MO_RANGE.replace("STALE_AFTER_MIN_SECONDS <=", "0 <="), [MT(MO_BAD, "59m")]),
+    ("a period of one hour refused", MACH, MO_RANGE, MO_RANGE.replace("MIN_SECONDS <=", "MIN_SECONDS <"),
+     [MT(MO_BAD, "60m")]),
+    ("a period longer than 30 days taken", MACH, MO_RANGE, MO_RANGE.replace(" <= STALE_AFTER_MAX_SECONDS", ""),
+     [MT(MO_BAD, "31d"), MT(MO_BAD, "721h")]),
+    ("a period of 30 days refused", MACH, MO_RANGE, MO_RANGE.replace("<= STALE_AFTER_MAX", "< STALE_AFTER_MAX"),
+     [MT(MO_BAD, "30d")]),
+    ("aws.cloudtrail taken as a source", MACH, "    if name not in render.COLLECTORS:\n",
+     '    if name not in render.COLLECTORS + ("aws.cloudtrail",):\n', [MT(MO_BAD, "cloudtrail")]),
+    ("the start of a source's name taken for it", MACH, "    if name not in render.COLLECTORS:\n",
+     "    if not any(c.startswith(name) for c in render.COLLECTORS):\n", [MT(MO_BAD, "prefix")]),
+    ("a refused source name printed unescaped", MACH, 'f"{render.term(name, 100)} is not a source;',
+     'f"{name} is not a source;', [MT(MO_BAD, "hostile-name")]),
+    ("an empty duration read", MACH, "    if m is None:\n", "    if m is None and value:\n",
+     [MT(MO_BAD, "no-equals"), MT(MO_BAD, "empty")]),
+    ("a duration with a point read", MACH, MO_DURATION, MO_DURATION.replace("[0-9]", "[0-9.]"), [MT(MO_BAD, "fraction")]),
+    # With the unit's length too, so 2w is read as 14 days, not a crash on a unit with no length.
+    ("weeks taken as a unit", MACH, MO_DURATION + MO_UNITS,
+     MO_DURATION.replace("[smhd]", "[smhdw]") + MO_UNITS.replace("}", ', "w": 604800}'), [MT(MO_BAD, "weeks")]),
+    ("a unit in capitals taken", MACH, "    m = DURATION.fullmatch(value)\n", "    m = DURATION.fullmatch(value.lower())\n",
+     [MT(MO_BAD, "upper")]),
+    ("digits of other scripts taken", MACH, MO_DURATION, MO_DURATION.replace("[0-9]", "\\d"), [MT(MO_BAD, "arabic-digit")]),
+    ("a negative duration read", MACH, MO_DURATION, MO_DURATION.replace("([0-9]", "(-?[0-9]"), [MT(MO_BAD, "negative")]),
+    ("a duration of eight digits read", MACH, MO_DURATION, MO_DURATION.replace("{1,7}", "{1,8}"),
+     [MT(MO_BAD, "eight-digits")]),
+    ("a source named twice takes the last period", MACH, "        if name in out:\n            return None",
+     "        if False:\n            return None", [MT(MO_TWICE)]),
+    ("ingest goes on when a source is named twice", CLI, "        if wrong:  # before the model is opened",
+     "        if False:  # before the model is opened", [MT(MO_TWICE)]),
+    # The export: a part not read exits 5.
+    ("an export with a part not read exits 0", EXPORT_MAIN, '    return NOT_ALL_READ if m.get("not_evaluated") else 0\n',
+     "    return 0\n", [MT(MO_EXPORT)]),
+    ("an export with a part not read exits 3, which ingest gives a refusal", EXPORT_MAIN, "NOT_ALL_READ = 5\n",
+     "NOT_ALL_READ = 3\n", [MT(MO_EXPORT)]),
+    ("a GitHub repository read whole listed as not read, so its export exits 5", EXPORT,
+     '        if bad:\n            not_evaluated[e["repository"]["full_name"]] = bad\n',
+     '        not_evaluated[e["repository"]["full_name"]] = bad\n', [MT(MO_GH_EXPORT)]),
+    ("the help of k8s and falco names a status they never give", EXPORT_MAIN, MO_EPILOG,
+     MO_EPILOG.replace('if kind in ("aws", "github", "entra")', "if True"),
+     [MT(MO_EXPORT_HELP, "k8s"), MT(MO_EXPORT_HELP, "falco")]),
+    ("a refused ingest leaves its uncommitted period, and a lock, behind", CLI,
+     "            store.db.rollback()\n            raise\n", "            raise\n",
+     [MT("test_a_refused_command_keeps_no_period_and_no_option_sets_none")]),
+    ("the help of aws, github and entra does not name exit 5", EXPORT_MAIN, MO_EPILOG,
+     MO_EPILOG.replace('if kind in ("aws", "github", "entra")', "if False"),
+     [MT(MO_EXPORT_HELP, k) for k in ("aws", "github", "entra")]),
+]
+
+# The review of slice 8h: what the merges of the earlier reviews changed under the slice, and a
+# kept period outside the bounds of --stale-after.
+MO_NO_VERB = "test_the_status_of_an_export_with_parts_not_read_is_one_no_verb_of_version_2_gives"
+MO_ESTATE = "test_ingest_json_names_a_broken_export_of_another_estate_refused_not_failed"
+MO_BOUNDS = "test_a_kept_period_outside_the_bounds_of_the_option_reads_as_stale_never_as_current"
+MO_FULL_STOP = "test_the_text_of_a_source_whose_estate_ends_in_a_full_stop_can_be_rebuilt_from_the_json"
+MO_INTERRUPT = "test_an_interrupted_ingest_in_json_writes_what_it_printed_to_stderr_and_no_document"
+MO_BOUND = "        return period if STALE_AFTER_MIN_SECONDS <= period <= STALE_AFTER_MAX_SECONDS else 0\n"
+MUTANTS += [
+    ("an export with a part not read exits 4, which ingest gives a snapshot of another estate", EXPORT_MAIN,
+     "NOT_ALL_READ = 5\n", "NOT_ALL_READ = 4\n", [MT(MO_NO_VERB)]),
+    ("ingest's JSON calls a broken export of another estate failed", MACH,
+     "                result, verdict, reason = self.manifests.get(name) or (\n",
+     "                result, verdict, reason = None or (\n", [MT(MO_ESTATE)]),
+    ("ingest does not pass on a refusal for the estate made before any job", CLI,
+     '                    outcomes[source] = ("refused", "estate", reason)\n', "                    pass\n",
+     [MT(MO_ESTATE)]),
+    ("ingest does not pass on why an export whose manifest could not be read failed", CLI,
+     '                outcomes[source] = ("failed", None, str(exc))\n', '                outcomes[source] = ("failed", None, None)\n',
+     [MT(MO_ESTATE)]),
+    ("a kept period longer than 30 days read as given", STORE, MO_BOUND,
+     MO_BOUND.replace(" <= STALE_AFTER_MAX_SECONDS", ""), [MT(MO_BOUNDS)]),
+    ("a kept period shorter than an hour read as given", STORE, MO_BOUND,
+     MO_BOUND.replace("STALE_AFTER_MIN_SECONDS <= ", ""), [MT(MO_BOUNDS)]),
+    ("a kept period of 30 days read as 0", STORE, MO_BOUND, MO_BOUND.replace("<= STALE_AFTER_MAX", "< STALE_AFTER_MAX"),
+     [MT(MO_BOUNDS)]),
+    ("a kept period of one hour read as 0", STORE, MO_BOUND, MO_BOUND.replace("MIN_SECONDS <=", "MIN_SECONDS <"),
+     [MT(MO_BOUNDS)]),
+    ("the full stop that ends an estate's name left out of the JSON", MACH,
+     '"estate": store.setting(f"identity:{name}")', '"estate": (store.setting(f"identity:{name}") or "").rstrip(".") or None',
+     [MT(MO_FULL_STOP)]),
+    ("an interrupted ingest in JSON drops what it printed", MACH, "    except BaseException:\n", "    except Exception:\n",
+     [MT(MO_INTERRUPT)]),
+    ("a refused duration printed unescaped", MACH, 'f"{render.term(value, 100)} is not a duration;',
+     'f"{value} is not a duration;', [MT(MO_BAD, "hostile-duration")]),
+]
+
+# Slice 8j: the operator guide, the README's first commands, the links of the documents, the
+# license, the changelog and the security policy, each read against the code it describes.
+DOCS = "tests/test_v2_docs.py"
+GUIDE = "docs/operator-guide.md"
+EXPORT_PKG = "src/codeguardian/export/__init__.py"
+DOC_STATUSES = "test_the_guide_gives_each_command_exactly_the_exit_statuses_its_help_names"
+DOC_CALLS = "test_the_guide_lists_every_call_each_export_may_make_and_only_those"
+DOC_RULES = "test_the_guide_lists_every_rule_with_its_kind_severity_and_title"
+DOC_SOURCES = "test_the_guide_gives_each_source_its_estate_and_default_refresh_period"
+DOC_SCHEDULE = "test_the_guides_schedule_script_ingests_what_it_may_and_exits_as_the_guide_says"
+DOC_README = "test_the_readmes_first_commands_print_what_the_readme_says"
+DOC_LINKS = "test_every_relative_link_of_the_documents_names_a_file_and_heading_that_exist"
+DOC_PACKAGE = "test_the_license_changelog_and_security_policy_agree_with_the_package"
+DOC_GH_ROW = "| `gh api repos/{owner}/{repo}/environments?per_page=100&page={n}` | environments |\n"
+DOC_GH_LAST = '    rf"repos/{_LOGIN}/{_REPO}/environments\\?{_PAGE}",\n))'
+DOC_RT_ROW = "| `DET-RT-003` | detection | medium | A runtime alert of priority Warning or higher names no pod |\n"
+DOC_GH_RULE = 'id = "POST-GH-002"\nversion = 1\nkind = "posture"\nseverity = "high"\n'
+DOC_CHECK = 'late = [s for s in doc["sources"] if s["name"] in sys.argv[2:] and not s["current"]]'
+DOC_ESTATE = '    4) echo "ingest: an export is of another estate than $DB holds" >&2; exit 4 ;;\n'
+
+
+def DT(name, case=None):
+    return f"{DOCS}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    # The exit statuses: the guide's table against the help of every verb and export kind.
+    ("the guide gives ingest's status 4 to 3", GUIDE, "| `codeguardian ingest` | 4 | a snapshot was refused because",
+     "| `codeguardian ingest` | 3 | a snapshot was refused because", [DT(DOC_STATUSES)]),
+    ("the guide gives the AWS export 4 where it exits 5", GUIDE, "| `codeguardian-export aws` | 5 |",
+     "| `codeguardian-export aws` | 4 |", [DT(DOC_STATUSES)]),
+    ("reach's help no longer names 3, which the guide gives", CLI, ", 3 no answer (a pod or", "; no answer (a pod or",
+     [DT(DOC_STATUSES)]),
+    ("the Falco export's help names 5, which the guide does not give it", EXPORT_MAIN,
+     '(NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra") else "")',
+     '(NOT_ALL_READ_TEXT if kind in ("aws", "github", "entra", "falco") else "")', [DT(DOC_STATUSES)]),
+    # The calls each export may make: the guide's tables against the read-only lists.
+    ("the guide leaves out a GitHub call", GUIDE, DOC_GH_ROW, "", [DT(DOC_CALLS)]),
+    ("the export may make a GitHub call the guide does not list", EXPORT_PKG, DOC_GH_LAST,
+     DOC_GH_LAST.replace("\n))", '\n    rf"repos/{_LOGIN}/{_REPO}/collaborators\\?{_PAGE}",\n))'), [DT(DOC_CALLS)]),
+    ("the export may run an AWS command the guide does not list", EXPORT_PKG,
+     '    ("aws", "s3api", "get-bucket-tagging"),\n',
+     '    ("aws", "s3api", "get-bucket-tagging"),\n    ("aws", "s3api", "get-bucket-policy"),\n', [DT(DOC_CALLS)]),
+    ("the guide lists a Graph call the export refuses", GUIDE, "| `organization?$select=id,displayName` |",
+     "| `organization?$select=id,displayName,tenantType` |", [DT(DOC_CALLS)]),
+    ("the export may make a Graph call the guide does not list", EXPORT_PKG,
+     '"applications/{}/federatedIdentityCredentials")', '"applications/{}/federatedIdentityCredentials", "users/{}/memberOf")',
+     [DT(DOC_CALLS)]),
+    ("the guide leaves out the Falco log call", GUIDE, "| `kubectl logs --namespace", "| `kubectl-logs --namespace",
+     [DT(DOC_CALLS)]),
+    # The rules and the sources.
+    ("the guide gives a rule another severity", GUIDE, "| `POST-K8S-001` | posture | high |",
+     "| `POST-K8S-001` | posture | medium |", [DT(DOC_RULES)]),
+    ("the guide leaves out a rule", GUIDE, DOC_RT_ROW, "", [DT(DOC_RULES)]),
+    ("a rule's severity changes and the guide does not", V2 + "rules/posture.toml", DOC_GH_RULE,
+     DOC_GH_RULE.replace('"high"', '"medium"'), [DT(DOC_RULES)]),
+    ("the README counts the path rules wrong", "README.md", "23 posture, 12 path and 6 detection rules",
+     "23 posture, 11 path and 6 detection rules", [DT(DOC_RULES)]),
+    ("the changelog counts the rules wrong", "CHANGELOG.md", "- 41 rules: 23 posture", "- 40 rules: 23 posture",
+     [DT(DOC_RULES)]),
+    ("the Kubernetes source's period changes and the guide does not", SCHEMA, '    "k8s.state": 3600,\n',
+     '    "k8s.state": 7200,\n', [DT(DOC_SOURCES)]),
+    ("the guide gives the Kubernetes source another period", GUIDE, "| `k8s.state` | Kubernetes cluster | 1 h |",
+     "| `k8s.state` | Kubernetes cluster | 2 h |", [DT(DOC_SOURCES)]),
+    # The schedule script, one mutant for each case.
+    ("the schedule's check counts a source the site does not export", GUIDE, DOC_CHECK,
+     'late = [s for s in doc["sources"] if not s["current"]]', [DT(DOC_SCHEDULE, "all-read")]),
+    ("the schedule does not ingest an AWS export with a part not read", GUIDE,
+     '  0|5) set -- "$@" --aws-export "$OUT/aws" ;;', '  0) set -- "$@" --aws-export "$OUT/aws" ;;',
+     [DT(DOC_SCHEDULE, "aws-part-not-read")]),
+    ("the schedule passes over a failed Kubernetes export", GUIDE, '  *) fail=1; echo "k8s: the export failed',
+     '  *) echo "k8s: the export failed', [DT(DOC_SCHEDULE, "k8s-fails-later")]),
+    ("the schedule does not stop with 4 for another estate", GUIDE, DOC_ESTATE, "",
+     [DT(DOC_SCHEDULE, "another-cluster")]),
+    # The README's first commands, the links, and the package's license and version.
+    ("the README's findings command without --strict", "README.md", '--strict; echo "exit $?"', '; echo "exit $?"',
+     [DT(DOC_README)]),
+    ("the README names a rule that is not open", "README.md", "`POST-K8S-001` on a privileged pod",
+     "`POST-K8S-002` on a privileged pod", [DT(DOC_README)]),
+    ("a README link to a heading the guide does not have", "README.md", "(docs/operator-guide.md#least-privilege)",
+     "(docs/operator-guide.md#least-privileges)", [DT(DOC_LINKS)]),
+    ("a link to a file that is not there", "SECURITY.md", "[operator guide](docs/operator-guide.md)",
+     "[operator guide](docs/operator.md)", [DT(DOC_LINKS)]),
+    ("the changelog's version is not the package's", "CHANGELOG.md", "## 0.1.0 (not tagged)", "## 0.2.0 (not tagged)",
+     [DT(DOC_PACKAGE)]),
+    ("the security policy takes no report for the package's version", "SECURITY.md", "| `0.1.0` | yes |",
+     "| `0.1.0` | no |", [DT(DOC_PACKAGE)]),
+    ("the license names another holder", "LICENSE", "Copyright (c) 2026 Joseph Eniola", "Copyright (c) 2026 the authors",
+     [DT(DOC_PACKAGE)]),
+]
+
+# The review of slice 8j: the guide's backup command, the verbs a --now that is not a time stops
+# with a traceback, the meaning of each status, the time bounds, three cases of the schedule
+# script, and the README's count and status.
+DOC_MEANINGS = "test_the_guide_gives_each_status_the_meaning_its_help_gives"
+DOC_BOUNDS = "test_the_guides_time_bounds_are_the_codes"
+DOC_BACKUP = "test_the_guides_backup_command_copies_the_model_and_creates_none"
+DOC_NOW = "test_the_guide_names_each_verb_that_a_now_not_a_time_stops_with_a_traceback"
+DOC_BACKUP_NEW = ("python3 -c \"import pathlib, sqlite3, sys; src = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute()"
+                  ".as_uri() + '?mode=rw', uri=True); src.backup(sqlite3.connect(sys.argv[2]))\" model.db backup.db")
+DOC_BACKUP_OLD = ("python3 -c \"import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))\""
+                  " model.db backup.db")
+DOC_REACH = "| `codeguardian reach` | 1 | denied |\n| `codeguardian reach` | 2 | not evaluated |\n"
+DOC_INGEST_3 = "| `codeguardian ingest` | 3 | a snapshot was refused, such as one older than the last one applied |\n"
+DOC_INGEST_4 = ("| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this"
+                " database holds |\n")
+
+MUTANTS += [
+    ("the guide's backup command creates the model it is to copy", GUIDE, DOC_BACKUP_NEW, DOC_BACKUP_OLD,
+     [DT(DOC_BACKUP)]),
+    ("the known limits leave plan and explain out of the verbs a bad --now stops", GUIDE,
+     "`incidents`,\n  `plan`, `explain` and `ask` with a Python traceback", "`incidents` and\n  `ask` with a Python traceback",
+     [DT(DOC_NOW)]),
+    ("the guide swaps the meanings of reach's 1 and 2", GUIDE, DOC_REACH,
+     "| `codeguardian reach` | 1 | not evaluated |\n| `codeguardian reach` | 2 | denied |\n", [DT(DOC_MEANINGS)]),
+    ("the guide gives ingest's 4 the meaning of its 3", GUIDE, DOC_INGEST_4,
+     DOC_INGEST_3.replace("| 3 |", "| 4 |"), [DT(DOC_MEANINGS)]),
+    ("reach's help gives 1 and 2 the other meaning", CLI, '"exit status: 0 allowed, 1 denied, 2 not evaluated, 3 no',
+     '"exit status: 0 allowed, 1 not evaluated, 2 denied, 3 no', [DT(DOC_MEANINGS)]),
+    ("the guide gives the margin for a later time as 60 minutes", GUIDE, "  10 minutes later than the clock is refused",
+     "  60 minutes later than the clock is refused", [DT(DOC_BOUNDS)]),
+    ("the margin for a later time changes and the guide does not", SCHEMA, "FUTURE_MARGIN_SECONDS = 600\n",
+     "FUTURE_MARGIN_SECONDS = 1200\n", [DT(DOC_BOUNDS)]),
+    ("the schedule script without its umask", GUIDE, "umask 077\nfail=0\n", "fail=0\n",
+     [DT(DOC_SCHEDULE, "all-read")]),
+    ("the schedule's check never finds a source that is not current", GUIDE, DOC_CHECK, "late = []",
+     [DT(DOC_SCHEDULE, "a-source-goes-stale")]),
+    ("an ingest that the schedule ran and that failed does not fail the run", GUIDE,
+     '    *) fail=1; echo "ingest: see $OUT/ingest.json" >&2 ;;', '    *) echo "ingest: see $OUT/ingest.json" >&2 ;;',
+     [DT(DOC_SCHEDULE, "ingest-refuses-an-older-export")]),
+    ("the README gives the first command another count", "README.md", "The first command opens 4 findings",
+     "The first command opens 3 findings", [DT(DOC_README)]),
+]
+
+# Slice 6i: an owner of an application or service principal whose privileged roles are not known
+# opens PATH-ENTRA-004, beside PATH-ENTRA-001, and its notes give the marks in roles_unread
+# (PATH_NOTE_ATTRS, with an entry for each type the hop can enter).
+I_CASE = "test_an_owner_of_an_application_whose_roles_are_not_known_opens_path_entra_004"
+I_NOT_LISTED = "test_an_owner_of_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_004"
+I_SP = "test_an_owner_of_a_service_principal_whose_roles_are_not_known_opens_path_entra_004"
+I_SP_CASES = ("role-definition-not-listed", "deeper-than-5-levels", "kept-membership")
+I_ROLE_HELD = ("test_an_owned_application_or_service_principal_that_holds_a_role_opens_path_entra_001_and_never_"
+               "path_entra_004")
+I_OWNER_HELD = "test_an_owner_that_holds_a_privileged_role_opens_neither_rule"
+I_OWNER_SP = "test_an_owner_that_is_a_service_principal_opens_path_entra_004"
+I_OWNER_UNKNOWN = "test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_001_does"
+I_SAME = "test_findings_other_than_path_entra_004_are_the_same_with_and_without_the_slice"
+I_RULE = 'id = "PATH-ENTRA-004"\nversion = 1\nkind = "path"\nseverity = "high"\n'
+I_START = 'start = [\n  "entra_user",\n  "service_principal",\n]\n'
+I_START_WHERE = 'start_where = [\n  { attr = "privileged_roles", op = "empty" },\n]\n'
+I_TO = 'to = [\n  "entra_application",\n  "service_principal",\n]\n'
+I_WHERE = 'where = [\n  { attr = "privileged_roles", op = "empty" },\n  { attr = "roles_unread", op = "nonempty" },\n]\n'
+I_SP_NOTE = ('    ("service_principal", "roles_unread"): "the service principal\'s privileged roles are not known;'
+             ' roles_unread names ",\n')
+I_ROW = ("| `PATH-ENTRA-004` | path | high | A principal that holds no privileged Entra ID role owns an application or"
+         " service principal whose privileged roles are not known |\n")
+
+
+def I_SKIPS(mark):
+    """PATH-ENTRA-004's hop with one more condition: roles_unread is not [mark]."""
+    return I_WHERE[:-2] + f'  {{ attr = "roles_unread", op = "ne", value = ["{mark}"] }},\n]\n'
+
+
+MUTANTS += [
+    ("PATH-ENTRA-004 as critical as PATH-ENTRA-001", ENT_PATHS, I_RULE, I_RULE.replace('"high"', '"critical"'),
+     [ET(I_CASE)]),
+    ("PATH-ENTRA-004 opens on what holds a privileged role", ENT_PATHS, I_WHERE,
+     'where = [\n  { attr = "roles_unread", op = "nonempty" },\n]\n', [ET(I_ROLE_HELD), ET(I_SAME)]),
+    ("PATH-ENTRA-004 opens on a list read whole", ENT_PATHS, I_WHERE,
+     'where = [\n  { attr = "privileged_roles", op = "empty" },\n]\n',
+     [ET(I_CASE), ET(I_NOT_LISTED), ET(I_SP, "role-definition-not-listed"), ET(D_FINDINGS)]),
+    ("PATH-ENTRA-004 tests no owner's roles", ENT_PATHS, I_START_WHERE, "", [ET(I_OWNER_HELD), ET(I_OWNER_SP)]),
+    ("PATH-ENTRA-004 skips an owner whose own roles are not known, which PATH-ENTRA-001 does not", ENT_PATHS,
+     I_START_WHERE, I_START_WHERE[:-2] + '  { attr = "roles_unread", op = "empty" },\n]\n', [ET(I_OWNER_UNKNOWN)]),
+    ("only a user owns in PATH-ENTRA-004", ENT_PATHS, I_START, 'start = "entra_user"\n', [ET(I_OWNER_SP)]),
+    ("PATH-ENTRA-004 enters no service principal", ENT_PATHS, I_TO, 'to = "entra_application"\n',
+     [ET(I_SP, c) for c in I_SP_CASES]),
+    ("PATH-ENTRA-004 enters no application", ENT_PATHS, I_TO, 'to = "service_principal"\n',
+     [ET(I_CASE), ET(I_NOT_LISTED), ET(I_OWNER_SP), ET(I_OWNER_UNKNOWN)]),
+    ("PATH-ENTRA-004 skips what has only the mark of a role definition not listed", ENT_PATHS, I_WHERE,
+     I_SKIPS("role definition not listed"), [ET(I_SP, "role-definition-not-listed"), ET(I_NOT_LISTED)]),
+    ("PATH-ENTRA-004 skips what has only the mark of groups past five levels", ENT_PATHS, I_WHERE,
+     I_SKIPS("deeper than 5 levels"), [ET(I_SP, "deeper-than-5-levels")]),
+    ("PATH-ENTRA-004 skips what has only the mark of a kept membership", ENT_PATHS, I_WHERE,
+     I_SKIPS("kept membership"), [ET(I_SP, "kept-membership")]),
+    ("PATH-ENTRA-004 skips an application whose only mark is an unjoined service principal", ENT_PATHS, I_WHERE,
+     I_SKIPS("unjoined service principal"), [ET(I_CASE), ET(I_OWNER_SP), ET(I_OWNER_UNKNOWN)]),
+    ("a path finding does not name the marks in a service principal's roles_unread", SCHEMA, I_SP_NOTE, "",
+     [ET(I_SP, c) for c in I_SP_CASES] + [ET(G_ANY_HOP)]),
+    ("a service principal's marks named in the application's words", SCHEMA, I_SP_NOTE,
+     I_SP_NOTE.replace("the service principal's", "the application's"), [ET(I_SP, c) for c in I_SP_CASES]),
+    ("the service principal's words keyed on privileged_roles, which PATH-ENTRA-001's hop tests", SCHEMA, I_SP_NOTE,
+     I_SP_NOTE.replace('"roles_unread"):', '"privileged_roles"):'), [ET(I_SAME), ET(I_SP, "role-definition-not-listed")]),
+    ("the guide leaves out PATH-ENTRA-004", GUIDE, I_ROW, "", [DT(DOC_RULES)]),
+    # The review of slice 6i: a count with a digit before it held the right count as a substring.
+    ("the README counts 141 rules", "README.md", "- 41 rules in TOML", "- 141 rules in TOML", [DT(DOC_RULES)]),
+    ("the changelog counts 141 rules", "CHANGELOG.md", "- 41 rules: 23 posture", "- 141 rules: 23 posture",
+     [DT(DOC_RULES)]),
+    ("the README counts 123 posture rules", "README.md", "23 posture, 12 path and 6 detection rules",
+     "123 posture, 12 path and 6 detection rules", [DT(DOC_RULES)]),
+]
+
+# Slice 6j: a posture finding whose rule cannot be evaluated, because an attr its "where" tests is
+# not known on the entity (ask.unknown), stays open with one note of fixed words and attr names;
+# its last_seen stays, ingest counts it neither opened nor resolved, and nothing opens on it.
+SO = "tests/test_v2_stays_open.py"
+POSTURE = V2 + "posture.py"
+SO_007 = "test_post_entra_007_stays_open_with_a_note_while_whether_the_credential_is_dead_is_not_known"
+SO_007_CASES = ("the-repositorys-subject-form-not-read", "the-credentials-not-read")
+SO_006 = "test_post_entra_006_stays_open_with_a_note_while_the_credentials_are_not_read"
+SO_IAM = "test_post_iam_001_stays_open_with_a_note_while_a_policy_document_is_not_in_the_model"
+SO_DEPLOY = "test_post_deploy_001_stays_open_with_a_note_while_the_trust_policy_is_not_read"
+SO_GH = "test_post_gh_001_stays_open_with_a_note_while_the_default_branchs_checks_are_not_evaluated"
+SO_KEPT_VALUE = "test_a_value_the_github_collector_keeps_from_its_last_read_keeps_the_finding_open_as_it_matches"
+SO_TABLE = "test_the_table_holds_every_posture_rule_on_an_attr_in_unknown_attrs"
+SO_EACH = "test_each_posture_rule_on_an_attr_not_known_keeps_its_open_finding_with_a_note"
+SO_DECIDES = "test_a_known_attr_that_fails_decides_the_rule_beside_one_not_known"
+SO_GONE = "test_an_entity_that_is_gone_resolves_a_kept_finding"
+SO_NEVER = "test_a_finding_never_open_does_not_open_while_its_attr_is_not_known"
+SO_SECOND = "test_a_second_snapshot_with_the_attr_still_not_known_adds_no_second_note"
+SO_BEFORE = "test_a_model_written_before_the_slice_keeps_a_finding_resolved_this_way_until_the_rule_matches"
+SO_COUNTS = "test_ingest_counts_a_kept_finding_as_neither_opened_nor_resolved"
+SO_SHOWN = "test_findings_history_and_json_show_the_note_as_any_note"
+SO_WORDS = "test_the_note_is_fixed_words_and_attr_names_whatever_the_names_hold"
+SO_DIARY = "test_the_diary_commands_keep_post_entra_007_open_while_the_subject_form_is_not_read"
+# rule -> the line of UNKNOWN_ATTRS that makes the attr its case tests not known
+SO_RULES = {
+    "POST-IAM-001": '    ("iam_role", "admin_wildcard"): UNREAD_POLICIES,\n',
+    "POST-IAM-004": '    ("iam_user", "admin_wildcard"): UNREAD_POLICIES,\n',
+    "POST-DEPLOY-001": '    ("iam_role", "github_trust_outside"): None,\n',
+    "POST-DEPLOY-002": '    ("iam_role", "github_trust_dead"): None,\n',
+    "POST-GH-001": '    ("repository", "default_branch_checks"): NOT_EVALUATED,\n',
+    "POST-GH-003": '    ("repository", "actions_can_approve_pull_requests"): None,\n',
+    "POST-GH-004": '    ("repository", "default_workflow_permissions"): None,\n',
+    "POST-ENTRA-001": '    ("service_principal", "privileged_roles"): None,\n',
+    "POST-ENTRA-002": '    ("entra_user", "privileged_roles"): None,\n',
+    "POST-ENTRA-003": '    ("entra_tenant", "mfa_tenant_wide"): NOT_EVALUATED,\n',
+    "POST-ENTRA-004": '    ("entra_application", "long_lived_secrets"): None,\n',
+    "POST-ENTRA-006": '    ("entra_application", "github_trust_outside"): None,\n',
+    "POST-ENTRA-007": '    ("entra_application", "github_trust_dead"): None,\n',
+}
+SO_UNREAD = '    return unknown({"find": rule["entity"], "where": rule["where"]}, ent["attrs"]) or []\n'
+SO_KEEP = '        kept = posture.kept(old, unread)\n        if kept["notes"] != old["notes"]:\n            self.store.put_finding(kept)\n'
+SO_NOT_OPEN = '        if not old or old["status"] != "open":\n            return\n'
+SO_RESOLVE = '        if not unread:\n            self._resolve(old, at, changes)\n            return\n'
+SO_MATCH = '        if f:\n            self._open(f, at, changes)\n            return\n'
+SO_STRIP = '        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]\n'
+SO_OLD_NOTES = '    notes = {n for n in finding["notes"] if not KEPT_NOTE.match(n)}\n'
+SO_REGEX = ('KEPT_NOTE = re.compile(r"not evaluated: [a-z0-9_]+(?:, [a-z0-9_]+)* not known in the model" + re.escape(KEPT_OPEN)'
+            ' + r"\\Z")')
+# The older tests that showed the finding resolved, and show it kept now.
+SO_OLDER = [ET(DC_GOES), *(ET(R_MFA_WHAT, c) for c in ("a-policy-of-a-form-not-read",
+                                                      "security-defaults-of-a-form-not-read-and-conditional-access-not-read",
+                                                      "security-defaults-not-read-and-a-policy-of-a-form-not-read")),
+            HT(H_GROUPS), HT(H_GROUP_LINE), HT(H_BOTH)]
+
+
+def SOT(name, case=None):
+    return f"{SO}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("a posture finding resolves while its attr is not known, as before slice 6j", POSTURE, SO_UNREAD, "    return []\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH),
+      *(SOT(SO_EACH, r) for r in SO_RULES), SOT(SO_DECIDES), SOT(SO_SECOND), SOT(SO_SHOWN), SOT(SO_WORDS), SOT(SO_DIARY),
+      *SO_OLDER]),
+    ("a known condition that fails does not decide a rule beside one not known", ASKS,
+     '    if all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     '    if held or all(c["attr"] in held or R.check(c, attrs) for c in q["where"]):',
+     [SOT(SO_DECIDES), SOT(SO_EACH, "POST-ENTRA-002")]),
+    ("an entity that is gone is read as the model last held it", PL,
+     '        ent = self.store.entity(eid)\n        f = posture.evaluate(',
+     '        ent = self.store.entity(eid, include_deleted=True)\n        f = posture.evaluate(', [SOT(SO_GONE)]),
+    ("a finding that is not open is kept open while its attr is not known", PL, SO_NOT_OPEN,
+     '        if not old:\n            return\n        old = {**old, "status": "open"}\n', [SOT(SO_NEVER), SOT(SO_BEFORE)]),
+    ("a kept finding is never written", PL, SO_KEEP, "", [SOT(SO_007, c) for c in SO_007_CASES] + [SOT(SO_SHOWN)]),
+    ("a kept finding's last_seen moves", PL, SO_KEEP,
+     SO_KEEP.replace("posture.kept(old, unread)", '{**posture.kept(old, unread), "last_seen": at}'),
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH)]),
+    ("a kept finding counts as opened", PL, SO_KEEP, SO_KEEP + '            changes["opened"].append(kept["finding_id"])\n',
+     [SOT(SO_COUNTS), SOT(SO_EACH, "POST-GH-001")]),
+    ("a kept finding counts as resolved", PL, SO_KEEP, SO_KEEP + '            changes["resolved"].append(kept["finding_id"])\n',
+     [SOT(SO_COUNTS), SOT(SO_007, "the-credentials-not-read")]),
+    ("a finding whose rule is evaluated and does not match stays open", PL, SO_RESOLVE, "        if not unread:\n            return\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_IAM), SOT(SO_DEPLOY), SOT(SO_GH), SOT(SO_DECIDES),
+      SOT(SO_EACH, "POST-IAM-004")]),
+    ("a rule that matches a kept value reads as not evaluated", PL, SO_MATCH,
+     SO_MATCH.replace("        if f:\n", "        if f and not posture.unread(rule, ent):\n"), [SOT(SO_KEPT_VALUE)]),
+    ("a resolved finding keeps the note that says it is kept open", PL, SO_STRIP, '        notes = f["notes"]\n',
+     [SOT(SO_EACH, "POST-ENTRA-007")]),
+    ("a kept finding loses the notes of its last match", POSTURE, SO_OLD_NOTES, "    notes = set()\n",
+     [*(SOT(SO_007, c) for c in SO_007_CASES), SOT(SO_006), SOT(SO_DEPLOY)]),
+    ("a second note is added when what is not known changes", POSTURE, SO_OLD_NOTES,
+     '    notes = set(finding["notes"])\n', [SOT(SO_SECOND)]),
+    ("the note joins the attrs with and", POSTURE, "{', '.join(attrs)}", "{' and '.join(attrs)}", [SOT(SO_SECOND)]),
+    ("the note's pattern takes any text for an attr", POSTURE, SO_REGEX, SO_REGEX.replace("[a-z0-9_]+(?:, [a-z0-9_]+)*", ".+"),
+     [SOT(SO_WORDS)]),
+    ("the note's pattern takes text after the note", POSTURE, SO_REGEX, SO_REGEX.replace(' + r"\\Z"', ""),
+     [SOT(SO_WORDS)]),
+    ("a posture rule on an attr that can be not known has no row in the table", V2 + "rules/posture.toml",
+     'where = [{ attr = "tags_error", op = "nonempty" }]', 'where = [{ attr = "sensitive", op = "ne", value = false }]',
+     [SOT(SO_TABLE)]),
+    ("the subject form not read reads as a form that admits the credential, so the finding resolves", ODM,
+     "            if not form_known(a):\n                return None\n", "",
+     [SOT(SO_007, "the-repositorys-subject-form-not-read")]),
+    ("credentials not read list no dead one, so the finding resolves", FED,
+     "    if credentials is None:\n        return None\n    read = [", "    if credentials is None:\n        return []\n    read = [",
+     [SOT(SO_007, "the-credentials-not-read")]),
+    *((f"{r}'s attr read as known when it is not, so its finding resolves", SCHEMA, line, "", [SOT(SO_EACH, r)])
+      for r, line in SO_RULES.items()),
+]
+
+# The review of slice 6j: a kept finding keeps the lines of its last match that say "not evaluated",
+# in the order posture.evaluate sorts notes; the note names the attrs in the order ask names them;
+# and three lines that grant nothing (a Deny statement, a permissions boundary, an S3 Resource past
+# the colon) keep POST-IAM-001 open after the grant of every action goes, a limit the guide names.
+SO_GRANTS = "test_a_line_that_grants_nothing_keeps_post_iam_001_open_after_the_grant_of_every_action_goes"
+SO_ORDER = "test_the_note_names_the_attrs_in_the_order_ask_names_them"
+SO_KEPT_RETURN = '    return {**finding, "notes": sorted(notes | {kept_note(attrs)})}'
+
+MUTANTS += [
+    ("a kept finding drops each note of its last match that says not evaluated", POSTURE, SO_OLD_NOTES,
+     '    notes = {n for n in finding["notes"] if "not evaluated" not in n}\n', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("a kept finding's note goes after the notes of its last match", POSTURE, SO_KEPT_RETURN,
+     '    return {**finding, "notes": sorted(notes) + [kept_note(attrs)]}', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("the note names the attrs in the order of the alphabet", POSTURE, "{', '.join(attrs)} not known",
+     "{', '.join(sorted(attrs))} not known", [SOT(SO_ORDER)]),
+    ("a Deny statement leaves no line on the role", POL,
+     '        markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))\n', "        pass\n",
+     [SOT(SO_GRANTS, "a-deny-statement")]),
+    ("a permissions boundary leaves no line on the role", POL, '        markers.add("permissions boundary not evaluated")\n',
+     "        pass\n", [SOT(SO_GRANTS, "a-permissions-boundary")]),
+    ("an S3 Resource past the colon leaves no line on the role", POL, M_LINES, "        pass\n",
+     [SOT(SO_GRANTS, "an-s3-resource-past-the-colon")]),
+]
+
+# Slice 6k: an IAM role's trust that no token of its repository can match. The check is slice 6e's,
+# moved to oidc.py (the DC_ mutants above now mutate it there); dead_trust hands it the values of a
+# role's GitHub trust; the link step writes the list on the role, and POST-DEPLOY-002 reads it.
+DK = "tests/test_v2_dead_trust.py"
+DK_FORMS = "test_a_value_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_deploy_002_and_makes_no_edge"
+DK_FORM_CASES = ("the-id-form-for-a-repository-that-uses-the-name-form", "the-id-form-in-another-letter-case-for-the-name-form",
+                 "the-id-form-with-ids-that-are-not-the-repositorys", "the-name-form-for-a-repository-that-uses-the-id-form",
+                 "the-name-form-in-another-letter-case-for-the-id-form")
+DK_FIXTURE = "test_the_fixture_holds_no_dead_value"
+DK_OWN_CASE = "test_a_value_in_the_repositorys_own_form_in_another_letter_case_is_not_listed"
+DK_WILD = "test_a_stringlike_value_with_a_wildcard_after_the_repository_segment_is_listed"
+DK_WILD_CASES = ("a-question-mark-in-the-branch", "any-branch", "any-workflow", "other-ids-and-any-workflow")
+DK_IN_SEG = "test_a_wildcard_in_the_repository_segment_opens_none_with_github_or_without"
+DK_SEVERAL = "test_a_statement_lists_each_dead_value_also_beside_a_value_that_admits"
+DK_NOT_THIS = "test_a_deny_no_condition_on_sub_and_an_operator_not_read_are_not_this_checks"
+DK_NOT_CASES = ("a-deny-statement", "a-for-any-value-operator", "a-statement-with-no-condition-on-sub",
+                "an-operator-slice-4-does-not-read")
+DK_OUTSIDE = "test_a_value_for_a_repository_the_model_does_not_hold_opens_post_deploy_001_and_not_this_finding"
+DK_OUT_CASES = ("a-name-that-only-starts-with-the-repositorys", "a-repository-the-model-does-not-hold",
+                "the-id-form-of-another-owner-with-the-same-name")
+DK_TRUST_UNREAD = "test_a_trust_policy_not_read_gives_not_known_and_ask_marks_the_row_and_exits_2"
+DK_NO_GITHUB = "test_with_no_github_snapshot_a_value_that_could_be_dead_is_not_known_and_ask_exits_2"
+DK_FORM_UNREAD = "test_a_repository_whose_subject_form_was_not_read_makes_the_list_not_known"
+DK_OLD = "test_a_model_written_before_slice_6k_reads_as_not_known_until_the_next_snapshot"
+DK_RESOLVE = "test_the_finding_resolves_when_the_trust_changes_and_when_the_repositorys_form_does"
+DK_KEPT = "test_an_open_finding_stays_open_with_a_note_while_its_answer_is_not_known"
+DK_HOSTILE = "test_hostile_text_in_a_statement_id_or_a_value_forges_no_line"
+DK_ONE = "test_the_check_is_slice_6es_and_the_entra_side_calls_it"
+DK_DIARY = "test_the_diary_export_holds_one_dead_value_and_its_commands_answer_as_the_diary_says"
+# The review of slice 6k.
+DK_GROUPS = "test_each_condition_on_sub_of_a_statement_is_checked"
+DK_NOTED = "test_a_dead_value_beside_a_condition_that_is_not_evaluated_is_listed"
+DK_PLACE = "test_a_statement_is_named_by_its_place_in_the_trust_policy"
+DK_CUT = "test_a_value_and_a_sid_are_cut_at_200_characters_then_quoted"
+DK_STAR = "test_a_stringequals_value_reads_a_star_as_a_character_so_it_may_be_dead"
+DK_RETURN = '    return dead(entries, repos, accounts, "take the role")\n'
+DK_SKIP = '        if st["groups"] is None:\n            continue\n'
+DK_SID = "        sid = f\" ({quoted(st['sid'])})\" if \"sid\" in st else \"\"\n"
+DK_ENTRY = ("            entries += [(f\"trust statement {st['statement']}{sid} holds the {op} value {quoted(v)}, which\",\n"
+            "                         Subject(op, v)) for v in values]\n")
+DK_WRITE = '"github_trust_outside": outside,\n                                                 "github_trust_dead": dead}):\n'
+DK_WRITE_UNREAD = '"github_trust_outside": None,\n                                                     "github_trust_dead": dead}):\n'
+DK_RULE = 'id = "POST-DEPLOY-002"\nversion = 1\nkind = "posture"\nseverity = "low"'
+DK_WHERE = 'entity = "iam_role"\nwhere = [{ attr = "github_trust_dead", op = "nonempty" }]'
+DK_KEEP_SID = '        sid = {"sid": st["Sid"]} if isinstance(st.get("Sid"), str) else {}\n'
+DK_ROW = ("| `POST-DEPLOY-002` | posture | low | An IAM role's trust holds a GitHub subject that no token of the repository it"
+          " names can match, so it admits no workflow today and a change of that repository's subject form would open it |\n")
+
+
+def DKT(name, case=None):
+    return f"{DK}::{name}" + (f"[{case}]" if case else "")
+
+
+# Every test of the file that a role with no dead value listed fails, and slice 4's two that read it.
+DK_LISTED = [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), *(DKT(DK_WILD, c) for c in DK_WILD_CASES), DKT(DK_SEVERAL),
+             *(DKT(DK_NOT_THIS, c) for c in DK_NOT_CASES), *(DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES), DKT(DK_OWN_CASE),
+             DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD), DKT(DK_OLD), DKT(DK_RESOLVE), DKT(DK_KEPT), DKT(DK_HOSTILE),
+             DKT(DK_DIARY), OT(OD_ID_FORM), OT(OD_NAME_FORM), DKT(DK_GROUPS), DKT(DK_NOTED), DKT(DK_PLACE),
+             DKT(DK_CUT)]
+
+MUTANTS += [
+    # oidc.py: what the role side hands the check.
+    ("a role's trust is not checked", ODM, DK_RETURN, "    return []\n", DK_LISTED + [DKT(DK_ONE)]),
+    ("a dead value's words say sign in", ODM, DK_RETURN, DK_RETURN.replace("take the role", "sign in"),
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_HOSTILE), DKT(DK_ONE)]),
+    ("a trust policy not read lists no dead value", ODM, "    if trust is None:\n        return None\n    entries = []\n",
+     "    if trust is None:\n        return []\n    entries = []\n", [DKT(DK_TRUST_UNREAD), DKT(DK_KEPT)]),
+    ("a statement with no condition on sub is checked", ODM, DK_SKIP, "",
+     [DKT(DK_NOT_THIS, c) for c in DK_NOT_CASES if c != "a-deny-statement"]),
+    ("only the first value of a condition is checked", ODM, DK_ENTRY, DK_ENTRY.replace("for v in values]", "for v in values[:1]]"),
+     [DKT(DK_SEVERAL), *(DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES if c != "the-id-form-of-another-owner-with-the-same-name")]),
+    ("only the first statement is checked", ODM, '    for st in trust:\n        if st["groups"] is None:\n            continue\n        # read_trust',
+     '    for st in trust[:1]:\n        if st["groups"] is None:\n            continue\n        # read_trust', [DKT(DK_SEVERAL)]),
+    ("a StringLike value read as StringEquals", ODM, DK_ENTRY, DK_ENTRY.replace("Subject(op, v)", 'Subject("StringEquals", v)'),
+     [DKT(DK_IN_SEG, "a-question-mark-in-the-name")]),
+    ("the Sid is not named", ODM, DK_SID, '        sid = ""\n',
+     [DKT(DK_SEVERAL), DKT(DK_NO_GITHUB), DKT(DK_HOSTILE), DKT(DK_DIARY)]),
+    ("the Sid is not cut", ODM, DK_SID, DK_SID.replace("{quoted(st['sid'])}", "{st['sid']!r}"), [DKT(DK_HOSTILE)]),
+    ("the value is not cut", ODM, DK_ENTRY, DK_ENTRY.replace("{quoted(v)}", "{v!r}"), [DKT(DK_HOSTILE)]),
+    ("a statement's Sid is not kept", ODM, DK_KEEP_SID, "        sid = {}\n",
+     [DKT(DK_SEVERAL), DKT(DK_NO_GITHUB), DKT(DK_HOSTILE), DKT(DK_DIARY)]),
+    ("a Sid that is not text is kept", ODM, DK_KEEP_SID, '        sid = {"sid": st["Sid"]} if "Sid" in st else {}\n',
+     [DKT(DK_SEVERAL)]),
+    # oidc.py: which values may be dead, before the model is read.
+    ("a value with a wildcard in its repository segment is read past the wildcard", ODM,
+     "    owner, slash, rest = named_head(subject)[len(", "    owner, slash, rest = subject.value[len(",
+     [DKT(DK_IN_SEG, c) for c in ("a-question-mark-in-the-name", "a-wildcard-in-the-ids", "a-wildcard-in-the-owner")]),
+    ("a value with no colon after the name may be dead", ODM, "    return bool(owner and slash and name and colon)\n",
+     "    return bool(owner and slash and name)\n",
+     [DKT(DK_IN_SEG, c) for c in ("a-name-a-wildcard-ends", "a-wildcard-before-the-colon")]),
+    ("a value with no name may be dead", ODM, "    return bool(owner and slash and name and colon)\n",
+     "    return bool(owner and slash)\n", [DKT(DK_IN_SEG, "the-owners-repositories")]),
+    ("the text before the first wildcard is read as the whole value", ODM,
+     "    return subject.value if k is None else subject.value[:k]\n", "    return subject.value\n",
+     [DKT(DK_IN_SEG, c) for c in ("a-question-mark-in-the-name", "a-wildcard-in-the-ids", "a-wildcard-in-the-owner")]),
+    # The pipeline, the schema, the rule and the guide.
+    ("which values are dead is not written", PL, DK_WRITE, '"github_trust_outside": outside}):\n',
+     [DKT(DK_FIXTURE), DKT(DK_OLD)]),
+    ("which values are dead is written as none", PL, DK_WRITE, DK_WRITE.replace(": dead}", ": []}"),
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_RESOLVE), DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD)]),
+    ("a role whose trust policy was not read keeps no word of its dead values", PL, DK_WRITE_UNREAD,
+     '"github_trust_outside": None}):\n', [DKT(DK_TRUST_UNREAD), DKT(DK_KEPT)]),
+    ("a filter on dead values does not rest on GitHub", SCHEMA, '    ("iam_role", "github_trust_dead"): ("github.state",),\n',
+     "", [DKT(DK_NO_GITHUB)]),
+    ("a role's dead values read as known when they are not", SCHEMA, '    ("iam_role", "github_trust_dead"): None,\n', "",
+     [DKT(DK_TRUST_UNREAD), DKT(DK_NO_GITHUB), DKT(DK_FORM_UNREAD), DKT(DK_OLD), DKT(DK_KEPT)]),
+    ("a finding does not say which value is dead", SCHEMA, '    ("iam_role", "github_trust_dead"): "its ",\n', "",
+     [*(DKT(DK_FORMS, c) for c in DK_FORM_CASES), DKT(DK_SEVERAL), DKT(DK_KEPT)]),
+    ("the role's list is not an attr a rule may name", SCHEMA, '"github_trust_outside", "github_trust_dead")),',
+     '"github_trust_outside")),', [DKT(DK_FIXTURE)]),
+    ("POST-DEPLOY-002 fires on a role with no dead value", V2 + "rules/posture.toml", DK_WHERE,
+     DK_WHERE.replace('"nonempty"', '"empty"'), [DKT(DK_FIXTURE), *(DKT(DK_FORMS, c) for c in DK_FORM_CASES)]),
+    ("POST-DEPLOY-002 above low", V2 + "rules/posture.toml", DK_RULE, DK_RULE.replace('"low"', '"medium"'),
+     [DKT(DK_FORMS, c) for c in DK_FORM_CASES]),
+    ("the Entra side hands its subjects as StringLike", FED, 'oidc.Subject("StringEquals", c["subject"]))\n',
+     'oidc.Subject("StringLike", c["subject"]))\n', [DKT(DK_ONE)]),
+    ("the guide leaves out POST-DEPLOY-002", GUIDE, DK_ROW, "", [DT(DOC_RULES)]),
+]
+
+# Slice 6e's mutants of the check, which is in oidc.py now, fail the role's tests too.
+DK_SHARED = {
+    "no dead credential is listed": DK_LISTED,
+    "a credential is listed for a repository it does not name": [DKT(DK_OUTSIDE, c) for c in DK_OUT_CASES] + [DKT(DK_FIXTURE)],
+    "a name that only starts with a repository's is read as its name": [
+        DKT(DK_OUTSIDE, "a-name-that-only-starts-with-the-repositorys")],
+    "the ID form read by the repository's name alone, not its owner": [
+        DKT(DK_OUTSIDE, "the-id-form-of-another-owner-with-the-same-name")],
+    "a subject in the repository's form in another letter case is listed": [DKT(DK_OWN_CASE)],
+    "dead credentials read with no GitHub state": [DKT(DK_NO_GITHUB)],
+    "an application with no credential that could be dead reads as not known with no GitHub state": [
+        DKT(DK_IN_SEG, c) for c in ("a-name-a-wildcard-ends", "a-question-mark-in-the-name", "a-wildcard-before-the-colon",
+                                    "a-wildcard-in-the-ids", "a-wildcard-in-the-owner", "the-owners-repositories")],
+    "a repository whose subject form was not read reads as one that admits the credential": [
+        DKT(DK_FORM_UNREAD), DKT(DK_KEPT)],
+    "a dead credential beside one whose repository's form was not read is listed": [DKT(DK_FORM_UNREAD)],
+    "the form a repository uses is named as the other one": [DKT(DK_FORMS, c) for c in DK_FORM_CASES],
+    "a subject in the ID form names no repository": [
+        *(DKT(DK_FORMS, c) for c in DK_FORM_CASES if c.startswith("the-id-form")), DKT(DK_WILD, "other-ids-and-any-workflow")],
+    "only the first dead credential of an application listed": [DKT(DK_SEVERAL)],
+    "a quoted value cut before repr only": [DKT(DK_HOSTILE)],
+}
+assert all(sum(m[0] == n for m in MUTANTS) == 1 for n in DK_SHARED)
+MUTANTS[:] = [(n, f, o, w, t + DK_SHARED.get(n, [])) for n, f, o, w, t in MUTANTS]
+
+# The review of slice 6k: five controls that no test held.
+DK_LOOP = "        for op, values in st[\"groups\"]:\n            entries += [(f\"trust statement {st['statement']}{sid}"
+DK_STATEMENTS = "    for st in trust:\n        if st[\"groups\"] is None:\n            continue\n        # read_trust keeps a Sid only when it is text.\n"
+DK_HEAD = "    k = None if subject.literal else _first_wildcard(subject.value)\n    return subject.value if k is None"
+MUTANTS += [
+    ("only the first condition on sub of a statement is checked", ODM, DK_LOOP,
+     DK_LOOP.replace('in st["groups"]:', 'in st["groups"][:1]:'), [DKT(DK_GROUPS)]),
+    ("a statement with a condition that is not evaluated is not checked", ODM, DK_STATEMENTS,
+     DK_STATEMENTS.replace('if st["groups"] is None:', 'if st["groups"] is None or st["not_evaluated"]:'), [DKT(DK_NOTED)]),
+    ("a statement is numbered among the GitHub statements, not in the policy", ODM, DK_STATEMENTS,
+     DK_STATEMENTS.replace("for st in trust:", "for i, st in enumerate(trust):") + '        st = {**st, "statement": i}\n',
+     [DKT(DK_PLACE)]),
+    ("a role's value is cut at 100 characters", ODM, DK_ENTRY, DK_ENTRY.replace("{quoted(v)}", "{quoted(v, 100)}"),
+     [DKT(DK_CUT)]),
+    ("a statement's Sid is cut at 100 characters", ODM, DK_SID, DK_SID.replace("{quoted(st['sid'])}", "{quoted(st['sid'], 100)}"),
+     [DKT(DK_CUT)]),
+    ("a StringEquals value's * is read as a wildcard", ODM, DK_HEAD,
+     DK_HEAD.replace("k = None if subject.literal else _first_wildcard", "k = _first_wildcard"), [DKT(DK_STAR)]),
+]
+
+# Slice 6l: while a role-holding group's members are not known and the model holds none of them,
+# every other principal names the mark, and each application through its service principals.
+UG = "tests/test_v2_unread_group.py"
+UG_FIXTURE = "test_the_fixture_is_the_slice_5_export_with_two_changes"
+UG_EVERY = "test_every_principal_but_the_group_names_the_mark_while_its_members_are_not_known"
+UG_KEPT = "test_a_member_kept_from_an_earlier_read_marks_no_one_else"
+UG_CRIT = "test_only_a_group_that_holds_a_role_or_whose_own_list_may_not_be_whole_marks"
+UG_SELF = "test_the_group_itself_is_not_marked_and_two_such_groups_mark_each_other"
+UG_APPS = "test_an_application_takes_the_mark_from_its_service_principals_only"
+UG_003 = "test_path_entra_003_opens_on_each_deploy_path_to_an_application_that_holds_no_role"
+UG_004 = "test_path_entra_004_opens_from_an_owner_to_what_it_owns_that_holds_no_role"
+UG_ASK = "test_ask_marks_each_empty_list_and_a_list_that_names_a_role_is_known_to_nonempty"
+UG_TENANT = "test_the_tenant_names_the_group_and_post_entra_005_carries_the_line"
+UG_HOSTILE = "test_a_hostile_group_name_cannot_forge_a_line_or_cut_the_words_of_the_tenant_line"
+UG_GOES = "test_the_mark_goes_when_a_later_snapshot_reads_the_members_and_an_older_one_changes_nothing"
+UG_KEPT_OPEN = "test_an_open_posture_finding_stays_open_while_the_mark_leaves_its_answer_not_known"
+UG_MARKING = ("holds-a-privileged-role", "own-list-past-five-levels", "holds-a-role-whose-definition-is-not-listed",
+              "holds-a-role-through-a-group")
+UG_WRITE = '            attrs[eid]["roles_unread"] = sorted({*attrs[eid]["roles_unread"], UNREAD_GROUP})\n'
+UG_WHO = '        if kinds[eid.split(":", 2)[2]] != "entra_application" and any(g != eid for g in unread_groups):\n'
+UG_WHICH = ('    unread_groups = [gid for gid, _ in groups if gid in kept and gid not in with_member\n'
+            '                     and (attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])]\n')
+UG_WITH = '    with_member = {g for eid in attrs for g in parents.get(eid, ())}\n'
+UG_LINE = '        tenant_notes.append(f"group {names[gid]}: its members could not be read and the model holds none from an"\n'
+UG_SHORT = "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)\n"
+UG_FX = "fixtures/entra/export-unread-group.json"
+
+
+def UGT(name, case=None):
+    return f"{UG}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("no principal names the unread-group mark", ENC, UG_WRITE, "            pass\n",
+     [UGT(UG_EVERY), UGT(UG_KEPT, "the-only-member-kept-is-gone"), UGT(UG_KEPT, "a-first-read-before"),
+      UGT(UG_KEPT, "an-earlier-read-of-no-member"),
+      *(UGT(UG_CRIT, c) for c in UG_MARKING), UGT(UG_SELF), UGT(UG_APPS), UGT(UG_003), UGT(UG_004), UGT(UG_ASK),
+      UGT(UG_GOES), UGT(UG_KEPT_OPEN), ET(R_GROUP_NOTE), ET(V_APPS_NOTE), ET(S_NEST, "own-roles-not-known"),
+      ET(S_KEPT_GROUP)]),
+    ("a member kept from an earlier read does not stop the mark", ENC, UG_WHICH,
+     UG_WHICH.replace(" and gid not in with_member", ""), [UGT(UG_KEPT, "a-member-kept"), UGT(UG_TENANT), UGT(UG_GOES)]),
+    ("a kept member the snapshot no longer holds stops the mark", ENC, UG_WITH,
+     "    with_member = {g for gs in parents.values() for g in gs}\n", [UGT(UG_KEPT, "the-only-member-kept-is-gone")]),
+    ("a group's own marks do not make it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'attrs[gid]["privileged_roles"]'),
+     [UGT(UG_CRIT, "own-list-past-five-levels"), UGT(UG_CRIT, "holds-a-role-whose-definition-is-not-listed")]),
+    ("a group's privileged roles do not make it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'attrs[gid]["roles_unread"]'),
+     [UGT(UG_EVERY), UGT(UG_CRIT, "holds-a-privileged-role"), UGT(UG_SELF), UGT(UG_003)]),
+    ("a group that holds no role and has no mark marks everyone", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])', 'True'),
+     [UGT(UG_CRIT, "holds-no-role"), UGT(UG_CRIT, "holds-a-role-at-another-scope")]),
+    ("a group whose members were read marks everyone", ENC, UG_WHICH, UG_WHICH.replace("if gid in kept and ", "if "),
+     [UGT(UG_CRIT, "holds-a-role-and-its-members-were-read")]),
+    ("the group marks itself", ENC, UG_WHO, UG_WHO.replace("any(g != eid for g in unread_groups)", "unread_groups"),
+     [UGT(UG_EVERY), UGT(UG_SELF)]),
+    ("an application is marked whatever its service principals", ENC, UG_WHO,
+     UG_WHO.replace('kinds[eid.split(":", 2)[2]] != "entra_application" and ', ""), [UGT(UG_APPS)]),
+    ("the unread-group mark is not one that may leave a list short", SCHEMA, UG_SHORT,
+     "SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)\n",
+     [UGT(UG_ASK), UGT(UG_KEPT_OPEN), ET(R_GROUP_NOTE), ET(S_NEST, "own-roles-not-known")]),
+    ("the tenant does not name the group", ENC, UG_LINE, "        (f\"group {names[gid]}: its members could not be read and the model holds none from an\"\n",
+     [UGT(UG_TENANT), UGT(UG_HOSTILE), *(UGT(UG_CRIT, c) for c in UG_MARKING)]),
+    ("the tenant names the group by its raw name", ENC, UG_LINE, UG_LINE.replace("{names[gid]}", "{attrs[gid]['name']}"),
+     [UGT(UG_TENANT), UGT(UG_HOSTILE)]),
+    ("the fixture's members answer another error", UG_FX, '"Code": "Authorization_RequestDenied"',
+     '"Code": "Request_ResourceNotFound"', [UGT(UG_FIXTURE)]),
+]
+
+# The review of slice 6l: a second such group counts by what was read before any mark is
+# written, the tenant names each group, a service principal that joins no application passes
+# the mark to every application by slice 5c's rule, a kept membership is a mark of the group's
+# own, the mark is added to the marks a principal had, and a role held through a group counts.
+UG_SECOND = "test_a_second_group_whose_members_could_not_be_read_counts_by_what_was_read_and_each_is_named"
+UG_LOOSE = "test_a_service_principal_that_joins_no_application_takes_the_mark_to_every_application"
+UG_KEPT_OWN = "test_a_kept_membership_counts_as_a_mark_of_the_group_and_a_principal_keeps_every_mark_it_had"
+UG_EACH = "    for gid in unread_groups:\n"
+
+MUTANTS += [
+    ("a group that holds no role counts once another such group counts", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"])',
+                      '(attrs[gid]["privileged_roles"] or attrs[gid]["roles_unread"] or any(k != gid and k in kept'
+                      ' and k not in with_member and (attrs[k]["privileged_roles"] or attrs[k]["roles_unread"])'
+                      ' for k, _ in groups))'), [UGT(UG_SECOND, "holds-none")]),
+    ("the tenant names only the first such group", ENC, UG_EACH, "    for gid in unread_groups[:1]:\n",
+     [UGT(UG_SECOND, "holds-a-role")]),
+    ("a service principal that joins no application does not pass on the unread-group mark", ENC, C_ANY,
+     C_ANY.replace('attrs[s]["roles_unread"]', 'set(attrs[s]["roles_unread"]) - {UNREAD_GROUP}'), [UGT(UG_LOOSE)]),
+    ("a service principal that joins no application leaves every application not known whatever it holds", ENC,
+     C_ANY, "if loose:", [UGT(UG_LOOSE)]),
+    ("the unread-group mark takes the place of a principal's other marks", ENC, UG_WRITE,
+     '            attrs[eid]["roles_unread"] = [UNREAD_GROUP]\n', [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("a principal with a kept membership does not take the unread-group mark", ENC, UG_WHO,
+     UG_WHO.replace("any(g != eid", 'KEPT_MEMBERSHIP not in attrs[eid]["roles_unread"] and any(g != eid'),
+     [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("a group whose only mark is a kept membership does not count", ENC, UG_WHICH,
+     UG_WHICH.replace('attrs[gid]["roles_unread"])', 'set(attrs[gid]["roles_unread"]) - {KEPT_MEMBERSHIP})'),
+     [UGT(UG_KEPT_OWN, "own-list-rests-on-a-kept-membership")]),
+    ("no member kept from an earlier read stops the mark", ENC, UG_WITH, "    with_member = set()\n",
+     [UGT(UG_KEPT_OWN, "a-member-kept")]),
+    ("only a role assigned to the group itself makes it a role-holding group", ENC, UG_WHICH,
+     UG_WHICH.replace('(attrs[gid]["privileged_roles"] or', '(direct.get(gid) or'),
+     [UGT(UG_CRIT, "holds-a-role-through-a-group")]),
+]
+
+# Slice 9a: an MCP server over stdio answers from the model read-only, as the command line does.
+MC = "tests/test_v2_mcp.py"
+MCS = V2 + "mcp.py"
+MC_LIST = "test_list_findings_is_findings_strict_on_every_model"
+MC_LIST_ARGS = "test_list_findings_takes_the_status_and_the_history_as_findings_does"
+MC_GET = "test_get_finding_is_the_entry_findings_gives_by_id_or_a_unique_prefix"
+MC_SOURCES = "test_source_status_is_the_sources_findings_gives"
+MC_REACH = "test_reach_is_the_commands_answer"
+MC_ASK = "test_ask_is_the_commands_answer_to_the_same_query"
+MC_STALE = "test_a_stale_and_a_never_run_source_make_every_result_not_an_answer"
+MC_HOSTILE = "test_a_hostile_name_cannot_forge_a_line_or_a_field_or_read_as_an_instruction"
+MC_MALFORMED = "test_a_malformed_request_is_an_error_and_the_next_is_answered"
+MC_OVERSIZED = "test_an_oversized_request_is_refused_whole_and_one_at_the_limit_is_read"
+MC_UNKNOWN = "test_a_tool_that_does_not_exist_or_arguments_it_does_not_take_are_refused"
+MC_NO_WRITE = "test_no_tool_writes_to_the_model_file"
+MC_REFUSED = "test_a_db_path_that_is_not_a_model_is_refused_and_nothing_is_created"
+MC_INIT = "test_initialize_negotiates_a_version_and_comes_before_every_tool"
+MC_MODULE = "test_the_server_runs_as_a_module_and_writes_only_messages"
+MC_GUIDE = "test_the_guide_gives_the_servers_exit_statuses_and_tools"
+MC_FIFO = "test_a_fifo_is_refused_at_once_not_waited_on"
+MC_SWAP = "test_a_file_swapped_for_another_while_it_is_opened_is_refused"
+MC_ONE_READ = "test_each_call_reads_one_state_of_the_model_and_rechecks_its_version"
+MC_FAILS = "test_a_tool_that_fails_is_no_answer_and_the_next_request_is_answered"
+MC_NAN = "test_a_result_that_json_cannot_write_is_an_internal_error"
+MC_CLOSED = "test_a_client_that_closes_its_end_ends_the_server_with_status_0"
+MC_CLOSED_PROCESS = "test_a_client_that_closes_its_read_end_ends_the_process_with_status_0_and_nothing_on_stderr"
+MC_FAR = "test_a_line_far_over_the_limit_or_cut_off_by_the_end_of_the_input_is_skipped_whole"
+MC_BLANK = "test_a_blank_line_is_not_a_request"
+MC_FLUSH = "test_each_reply_is_flushed_before_the_next_request_is_read"
+MC_TOOL_LIST = "test_the_tool_list_gives_each_argument_a_schema_and_ask_the_query_language"
+MC_CLUSTER = "test_the_servers_cluster_is_the_one_reach_names_pods_in"
+MC_INTERRUPT = "test_an_interrupt_ends_the_server_with_status_0_after_the_replies_it_wrote"
+MC_REACH_CASES = ("allowed", "denied", "pod-not-in-model", "not-a-pod-reference")
+MC_ASK_CASES = ("current", "refused", "cannot-match", "never-ran", "fails-as-it-runs")
+MC_FLAGS = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK"
+MC_STRICT = "        return 2 if any(render.not_current(self.store, n, now) for n in render.COLLECTORS) else 0\n"
+MC_IS_ERROR = '"isError": code not in TOOLS[name]["answers"]}'
+MC_VERSION = '"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]'
+MC_PARSE = "        except (ValueError, RecursionError):"
+MC_ESCAPE = '    text = text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026")\n'
+
+
+def MCT(name, case=None):
+    return f"{MC}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("the server opens the model read-write", MCS, ' + "?mode=ro", uri=True)', ' + "", uri=True)', [MCT(MC_NO_WRITE)]),
+    ("a call may write: query_only is not set", MCS, '        db.execute("PRAGMA query_only=1")\n', "", [MCT(MC_NO_WRITE)]),
+    ("the server's reach and ask open --db as a command does", CLI,
+     '    store = a.model if getattr(a, "model", None) is not None else _open(a.cmd, a.db)\n',
+     "    store = _open(a.cmd, a.db)\n", [MCT(MC_NO_WRITE)]),
+    ("the server follows a link", MCS, MC_FLAGS, "os.O_RDONLY | os.O_NONBLOCK", [MCT(MC_REFUSED, "link")]),
+    ("a FIFO is waited on", MCS, MC_FLAGS, "os.O_RDONLY | os.O_NOFOLLOW", [MCT(MC_FIFO)]),
+    ("a directory or a FIFO is opened as a model", MCS, "    if not stat.S_ISREG(first.st_mode):\n", "    if False:\n",
+     [MCT(MC_REFUSED, "directory"), MCT(MC_FIFO)]),
+    ("another error opening the path is called a link", MCS, "        if exc.errno != errno.ELOOP:\n",
+     "        if False:\n", [MCT(MC_REFUSED, "under-a-file")]),
+    ("a missing file is named as another error", MCS, "        raise StoreError(READER_MISSING) from None\n",
+     "        raise StoreError('cannot be opened as a model') from None\n", [MCT(MC_REFUSED, "missing")]),
+    ("a file swapped while it is opened is read", MCS,
+     "        if (now.st_dev, now.st_ino) != (first.st_dev, first.st_ino):\n", "        if False:\n", [MCT(MC_SWAP)]),
+    ("a file with no model is served", MCS, "    if steps is not None:\n", "    if False:\n", [MCT(MC_REFUSED, "empty")]),
+    ("an older model is read as one a writer may bring up to date", MCS, "store._steps(False)", "store._steps(True)",
+     [MCT(MC_REFUSED, "older")]),
+    ("the schema version is not read", MCS, "        steps = store._steps(False)\n", "        steps = None\n",
+     [MCT(MC_REFUSED, "newer"), MCT(MC_ONE_READ)]),
+    ("a file that is not SQLite ends in a traceback", MCS,
+     '    except sqlite3.DatabaseError as exc:\n        raise StoreError(f"cannot be opened as a model ({term(exc)})")'
+     ' from None\n', "    except KeyError:\n        raise\n", [MCT(MC_REFUSED, "not-sqlite")]),
+    ("a request of any size is read", MCS, "                if len(body) > MAX_REQUEST:\n", "                if False:\n",
+     [MCT(MC_OVERSIZED)]),
+    ("a request at the limit is refused", MCS, "if len(body) > MAX_REQUEST:", "if len(body) >= MAX_REQUEST:",
+     [MCT(MC_OVERSIZED)]),
+    ("the rest of an oversized line is read as a request", MCS, "                    while not whole:  # skip",
+     "                    while False:  # skip", [MCT(MC_OVERSIZED)]),
+    ("a line that is not JSON stops the server", MCS, MC_PARSE, "        except RecursionError:",
+     [MCT(MC_MALFORMED, "not-json"), MCT(MC_MALFORMED, "not-utf8")]),
+    ("JSON nested too deep stops the server", MCS, MC_PARSE, "        except ValueError:", [MCT(MC_MALFORMED, "too-deep")]),
+    ("an empty batch gets no reply", MCS, "            if not msg:\n", "            if False:\n",
+     [MCT(MC_MALFORMED, "empty-batch")]),
+    ("a batch is not answered", MCS, "            return replies or None\n", "            return None\n", [MCT(MC_INIT)]),
+    ("a message that is not an object stops the server", MCS, "        if not isinstance(msg, dict):\n",
+     "        if False:\n", [MCT(MC_MALFORMED, "not-an-object")]),
+    ("an id of true is taken for an integer", MCS, "(isinstance(mid, bool) or not isinstance(mid, (str, int)))",
+     "(not isinstance(mid, (str, int)))", [MCT(MC_MALFORMED, "id-not-a-string-or-integer")]),
+    ("jsonrpc is not checked", MCS, '        if msg.get("jsonrpc") != "2.0":\n', "        if False:\n",
+     [MCT(MC_MALFORMED, "no-jsonrpc")]),
+    ("a method that is not a string is not refused as a request", MCS, "        if not isinstance(method, str):\n",
+     "        if False:\n", [MCT(MC_MALFORMED, "method-not-a-string")]),
+    ("params that are not an object are taken", MCS, "        if not isinstance(params, dict):\n", "        if False:\n",
+     [MCT(MC_MALFORMED, "params-not-an-object")]),
+    ("an unknown method is called an invalid request", MCS, "return _error(mid, METHOD_NOT_FOUND, f\"method not found",
+     "return _error(mid, INVALID_REQUEST, f\"method not found", [MCT(MC_MALFORMED, "no-such-method")]),
+    ("a notification is answered", MCS, "        if not has_id:\n            return None  # a notification",
+     "        if False:\n            return None  # a notification", [MCT(MC_INIT)]),
+    ("a response from the client is answered", MCS,
+     '        if method is None and has_id and ("result" in msg or "error" in msg):\n', "        if False:\n", [MCT(MC_INIT)]),
+    ("a tool is listed before initialize", MCS, "        if not self.ready:\n", "        if False:\n", [MCT(MC_INIT)]),
+    ("initialize is taken twice", MCS, "            if self.ready:\n", "            if False:\n", [MCT(MC_INIT)]),
+    ("a version the server does not speak is echoed", MCS, MC_VERSION, '"protocolVersion": asked', [MCT(MC_INIT)]),
+    ("the newest version is given whatever the client asks", MCS, MC_VERSION,
+     '"protocolVersion": PROTOCOL_VERSIONS[0]', [MCT(MC_INIT)]),
+    ("initialize without a version is taken", MCS, "            if not isinstance(asked, str):\n",
+     "            if False:\n", [MCT(MC_INIT)]),
+    ("a tool that does not exist is run", MCS, "            if not isinstance(name, str) or name not in TOOLS:\n",
+     "            if not isinstance(name, str):\n", [MCT(MC_UNKNOWN)]),
+    ("arguments that are not an object are read", MCS, "    if not isinstance(args, dict):\n", "    if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("an argument the tool does not take is not refused", MCS, '        if key not in schema["properties"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a required argument may be left out", MCS, "        if key not in args:\n", "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("an argument of the wrong type is taken", MCS, "        if not fits:\n", "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("true is taken for a port", MCS, '"integer": isinstance(value, int) and not isinstance(value, bool),',
+     '"integer": isinstance(value, int),', [MCT(MC_UNKNOWN)]),
+    ("a value outside the list is taken", MCS, '        if "enum" in spec and value not in spec["enum"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a port outside 1 to 65535 is taken", MCS,
+     '        if "minimum" in spec and not spec["minimum"] <= value <= spec["maximum"]:\n', "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("a finding ID of any form is taken", MCS,
+     '        if "pattern" in spec and not re.fullmatch(spec["pattern"], value):\n', "        if False:\n",
+     [MCT(MC_UNKNOWN)]),
+    ("a pod name of any length is taken", MCS, '        if "maxLength" in spec and len(value) > spec["maxLength"]:\n',
+     "        if False:\n", [MCT(MC_UNKNOWN)]),
+    ("a call with no arguments is refused", MCS, "    args = {} if args is None else args\n", "", [MCT(MC_UNKNOWN)]),
+    ("isError is never set", MCS, MC_IS_ERROR, '"isError": False}',
+     [MCT(MC_LIST, "degraded"), MCT(MC_STALE), MCT(MC_SOURCES), *(MCT(MC_REACH, c) for c in MC_REACH_CASES[2:]),
+      *(MCT(MC_ASK, c) for c in MC_ASK_CASES[1:])]),
+    ("isError is set for every status but 0", MCS, MC_IS_ERROR, '"isError": code != 0}', [MCT(MC_REACH, "denied")]),
+    ("reach's denied is not an answer", MCS, '"answers": (0, 1)},', '"answers": (0,)},', [MCT(MC_REACH, "denied")]),
+    ("the server's tools give 0 whatever the sources", MCS, MC_STRICT, "        return 0\n",
+     [*(MCT(MC_LIST, m) for m in ("degraded", "stale", "hostile")), MCT(MC_SOURCES), MCT(MC_STALE)]),
+    ("the server's tools give 2 whatever the sources", MCS, MC_STRICT, "        return 2\n",
+     [MCT(MC_LIST, "full"), MCT(MC_LIST, "kept"), MCT(MC_SOURCES), MCT(MC_GET)]),
+    ("the server's tools read the first source only", MCS, "for n in render.COLLECTORS) else 0",
+     "for n in render.COLLECTORS[:1]) else 0", [MCT(MC_LIST, "stale")]),
+    ("list_findings leaves out the status", MCS, '        status = args.get("status")\n', "        status = None\n",
+     [MCT(MC_LIST_ARGS)]),
+    ("list_findings leaves out the history", MCS,
+     '        hist = history(self.store, self.rules, now) if args.get("history") else None\n', "        hist = None\n",
+     [MCT(MC_LIST_ARGS)]),
+    ("get_finding takes the first of many", MCS, "        if len(hits) != 1:\n", "        if not hits:\n",
+     [MCT(MC_GET)]),
+    ("get_finding needs the whole ID", MCS, 'if f["finding_id"].startswith(ref)]', 'if f["finding_id"] == ref]',
+     [MCT(MC_GET)]),
+    ("get_finding's no match is an answer", MCS, "            return 1, data\n", "            return 0, data\n",
+     [MCT(MC_GET)]),
+    ("source_status says its sources are current whatever they are", MCS,
+     '"sources_current": all(s["current"] for s in sources)}', '"sources_current": True}', [MCT(MC_SOURCES)]),
+    ("reach asks over UDP by default", MCS, 'protocol=args.get("protocol", "TCP")', 'protocol=args.get("protocol", "UDP")',
+     [MCT(MC_REACH, "allowed"), MCT(MC_REACH, "denied")]),
+    ("reach and ask give no lines", MCS, '            doc["lines"] = lines\n', "            pass\n",
+     [*(MCT(MC_REACH, c) for c in MC_REACH_CASES), *(MCT(MC_ASK, c) for c in MC_ASK_CASES)]),
+    ("reach says its source is current whatever it is", MCS,
+     '"sources_current": not render.not_current(self.store, rests[0], now)}', '"sources_current": True}',
+     [MCT(MC_STALE)]),
+    ("the server's ask calls a model", CLI, '            if a.provider == "query":', "            if False:",
+     [MCT(MC_ASK, "current")]),
+    ("the server's ask runs another query than the client's", MCS, '        return {"query": self.query, "note": ""}',
+     '        return {"query": None, "note": ""}', [MCT(MC_ASK, c) for c in ("current", "cannot-match", "never-ran")]),
+    ("the server's ask says no one wrote the query", MCS, '{"served_by": "the MCP client"}', '{"served_by": None}',
+     [MCT(MC_ASK, "current")]),
+    ("a refused query ends the call with no answer", MCS, "        except Exception:  # refused, or failed as it ran",
+     "        except KeyError:  # refused, or failed as it ran", [MCT(MC_ASK, "refused")]),
+    ("a query that fails as it runs loses the command's status", MCS,
+     "        except Exception:  # refused, or failed as it ran", "        except ValueError:  # refused, or failed as it ran",
+     [MCT(MC_ASK, "fails-as-it-runs")]),
+    ("ask says its sources are current whatever they are", MCS,
+     '"sources_current": not any(render.not_current(self.store, n, now) for n in rests)}', '"sources_current": True}',
+     [MCT(MC_ASK, "never-ran"), MCT(MC_STALE)]),
+    ("the text is not marked as data", MCS, '"text": "\\n".join([DATA_LINE, *lines, *errors])',
+     '"text": "\\n".join([*lines, *errors])', [MCT(MC_LIST, "full"), MCT(MC_HOSTILE)]),
+    ("a message holds characters outside ASCII", MCS, "sort_keys=True, ensure_ascii=True, allow_nan=False",
+     "sort_keys=True, ensure_ascii=False, allow_nan=False", [MCT(MC_HOSTILE)]),
+    ("a message holds <, > and &", MCS, MC_ESCAPE, "", [MCT(MC_HOSTILE)]),
+    ("a value JSON cannot write is written", MCS, "allow_nan=False", "allow_nan=True", [MCT(MC_NAN)]),
+    ("a batch's reply that JSON cannot write stops the server", MCS,
+     '    text = "[" + ",".join(_json(m) for m in msg) + "]" if isinstance(msg, list) else _json(msg)\n',
+     "    text = _json(msg)\n", [MCT(MC_NAN)]),
+    ("a client that closes its end ends the server with a traceback", MCS,
+     "        except (KeyboardInterrupt, BrokenPipeError):", "        except KeyboardInterrupt:", [MCT(MC_CLOSED)]),
+    ("a tool that fails stops the server", MCS, "        except (Exception, SystemExit) as exc:  # no answer",
+     "        except SystemExit as exc:  # no answer", [MCT(MC_FAILS)]),
+    ("a failed tool's error is not escaped", MCS, 'err.write(f"no answer: {term(type(exc).__name__)}: {term(exc)}\\n")',
+     'err.write(f"no answer: {term(type(exc).__name__)}: {exc}\\n")', [MCT(MC_FAILS)]),
+    ("a call is not one read of the model", MCS, '            db.execute("BEGIN")\n', "", [MCT(MC_ONE_READ)]),
+    ("the read is left open after a call", MCS, "            db.rollback()\n", "            pass\n", [MCT(MC_ONE_READ)]),
+    ("the version is not checked again at each call", MCS, "                check(self.store)\n", "",
+     [MCT(MC_ONE_READ)]),
+    ("a model refused at a call is named as a failure", MCS, "            if isinstance(exc, StoreError):\n",
+     "            if False:\n", [MCT(MC_ONE_READ)]),
+    ("a client that closes its read end makes the process exit 120", MCS, "            os.dup2(devnull, stream.fileno())\n",
+     "            pass\n", [MCT(MC_CLOSED_PROCESS)]),
+    ("the server does not let go of its output when it ends", MCS, "        let_go(sys.stdout)\n", "",
+     [MCT(MC_CLOSED_PROCESS)]),
+    ("an oversized last line with no newline is skipped for ever", MCS,
+     "                        if not part:\n                            break\n", "", [MCT(MC_FAR)]),
+    ("only one more chunk of an oversized line is skipped", MCS, '                        whole = part.endswith(b"\\n")\n',
+     "                        whole = True\n", [MCT(MC_FAR)]),
+    ("a blank line is answered as a request", MCS, "                if not body.strip():\n                    continue\n", "",
+     [MCT(MC_BLANK)]),
+    ("a reply waits in the buffer until the input ends", MCS,
+     "                    writer.write(encode(reply))\n                    writer.flush()\n",
+     "                    writer.write(encode(reply))\n", [MCT(MC_FLUSH)]),
+    ("tools/list gives ask's query no schema", MCS,
+     '        if name == "ask":\n            schema["properties"] = {"query": _query_schema()}\n', "", [MCT(MC_TOOL_LIST)]),
+    ("tools/list changes the table the arguments are checked against", MCS, '        schema = dict(t["inputSchema"])\n',
+     '        schema = t["inputSchema"]\n', [MCT(MC_TOOL_LIST)]),
+    ("the server's --cluster is not given to the command", MCS, "now=self.now, cluster=self.cluster, model=self.store",
+     "now=self.now, cluster=None, model=self.store", [MCT(MC_CLUSTER)]),
+    ("a message with a result and no id is ignored, not refused", MCS, "if method is None and has_id and (",
+     "if method is None and (", [MCT(MC_MALFORMED, "result-without-an-id")]),
+    ("a finding ID with a newline at its end is taken", MCS, 'not re.fullmatch(spec["pattern"], value)',
+     'not re.match(spec["pattern"], value)', [MCT(MC_UNKNOWN)]),
+    ("a tool's annotations say it may destroy", MCS, '"destructiveHint": False', '"destructiveHint": True',
+     [MCT(MC_TOOL_LIST)]),
+    ("initialize gives no instructions", MCS, '                "instructions": INSTRUCTIONS}}\n', "                }}\n",
+     [MCT(MC_TOOL_LIST)]),
+    ("an interrupt ends the server with a traceback", MCS, "        except (KeyboardInterrupt, BrokenPipeError):",
+     "        except BrokenPipeError:", [MCT(MC_INTERRUPT)]),
+    ("a --now that is not a time starts the server", MCS, "            FixedClock(a.now)\n", "            pass\n",
+     [MCT(MC_MODULE)]),
+    ("the server's help gives another status", MCS, '" nothing was read, 2 the command line',
+     '" nothing was read, 3 the command line', [MCT(MC_GUIDE)]),
+    ("the guide leaves out a tool", "docs/operator-guide.md", "| `source_status` |", "| `sources` |", [MCT(MC_GUIDE)]),
+]
+
+# Slice 9c: forward appends each change of a finding or a source to an NDJSON file a SIEM tails,
+# and can push the same lines to an HTTP collector.
+FW = "tests/test_v2_forward.py"
+FWS = V2 + "forward.py"
+FW_LINES = "test_opened_changed_and_resolved_each_give_one_line_and_a_second_run_with_no_change_gives_none"
+FW_SOURCE = "test_a_source_that_fails_goes_stale_or_never_ran_gives_its_line"
+FW_HOSTILE = "test_a_hostile_name_cannot_break_a_line_or_forge_a_field"
+FW_CRASH = "test_a_crash_between_two_lines_leaves_whole_lines_and_the_next_run_writes_the_rest"
+FW_PART = "test_a_line_written_in_part_is_taken_back_and_the_next_run_writes_it"
+FW_MODE = "test_the_file_is_mode_0600_and_only_appended"
+FW_REFUSED = "test_a_file_that_is_not_one_forward_writes_is_refused_and_left_as_it_is"
+FW_PUSH = "test_the_push_sends_exactly_the_lines_of_the_file"
+FW_FAILS = "test_a_refused_push_a_timeout_and_a_redirect_exit_3_and_change_nothing_in_the_model"
+FW_TLS = "test_tls_is_checked_no_redirect_is_followed_and_the_token_goes_to_this_machine_or_over_https"
+FW_TOKEN = "test_the_token_comes_from_the_environment_and_is_never_shown"
+FW_RECORD = "test_the_push_record_follows_the_file_and_a_record_that_cannot_be_read_is_refused"
+FW_GUIDE = "test_the_guide_names_each_field_of_a_line"
+FW_EMPTY = "test_an_empty_push_url_is_refused_and_not_read_as_no_push"
+FW_MODEL = "test_what_the_model_could_not_evaluate_gives_a_line_when_it_changes"
+FW_REFUSED_SNAPSHOT = "test_a_refused_snapshot_gives_a_model_line"
+FW_SLOW = "test_a_collector_that_answers_a_byte_at_a_time_is_cut_off_at_the_timeout_and_the_file_is_let_go"
+FW_SECONDS = "test_the_push_timeout_is_a_whole_number_of_seconds_from_1_to_300"
+FW_UNRECORDED = "test_a_push_whose_place_cannot_be_recorded_exits_3_and_the_next_run_sends_again"
+FW_BATCH = "test_a_push_that_fails_after_some_batches_records_the_end_of_the_last_batch_taken"
+FW_PROXY = "test_the_notice_names_the_proxy_the_push_goes_through"
+FW_FIRST = "test_a_finding_resolved_before_the_first_run_gets_a_resolved_line"
+FW_BROKEN = "test_an_error_inside_the_push_is_a_failed_push_and_never_one_taken"
+
+
+def FWT(name, case=None):
+    return f"{FW}::{name}" + (f"[{case}]" if case else "")
+
+
+MUTANTS += [
+    ("forward reads nothing of what the file holds", FWS, "            last[(kind, line[KEYS[kind]])] = line\n",
+     "            pass\n", [FWT(FW_LINES), FWT(FW_CRASH)]),
+    ("a finding that changed gives no line", FWS,
+     "_differs(previous, f, FINDING_COMPARED)\n        if changed == []:",
+     "_differs(previous, f, FINDING_COMPARED)\n        if previous is not None:", [FWT(FW_LINES)]),
+    ("last_seen alone is a change", FWS, 'if f != "last_seen")', 'if f != "last_seen_")', [FWT(FW_LINES)]),
+    ("opened and resolved are swapped", FWS, 'change = "opened" if f["status"] == "open" else "resolved"',
+     'change = "resolved" if f["status"] == "open" else "opened"', [FWT(FW_LINES)]),
+    ("a finding that resolved reads as changed", FWS,
+     'if previous is not None and previous.get("status") == f["status"]:', "if previous is not None:",
+     [FWT(FW_LINES)]),
+    ("a source whose state changed gives no line", FWS,
+     "_differs(previous, s, SOURCE_COMPARED)\n        if changed == []:",
+     "_differs(previous, s, SOURCE_COMPARED)\n        if previous is not None:", [FWT(FW_SOURCE)]),
+    ("a source's state is not compared", FWS, 'SOURCE_COMPARED = ("state", "error", "not_evaluated")',
+     'SOURCE_COMPARED = ("error", "not_evaluated")', [FWT(FW_SOURCE)]),
+    ("a finding's line says every source is current", FWS, '"sources_current": not not_current,',
+     '"sources_current": True,', [FWT(FW_SOURCE)]),
+    ("a line is written in UTF-8", FWS,
+     'ensure_ascii=True, separators=(",", ":"), allow_nan=False)\n    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("ascii")',
+     'ensure_ascii=False, separators=(",", ":"), allow_nan=False)\n    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("utf-8", "surrogatepass")',
+     [FWT(FW_HOSTILE)]),
+    ("markup is written raw", FWS,
+     '    return (text.replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026") + "\\n").encode("ascii")',
+     '    return (text + "\\n").encode("ascii")', [FWT(FW_HOSTILE)]),
+    ("a line is written in two calls", FWS, "        written = os.write(fd, data)\n",
+     "        written = os.write(fd, data[:1]) + os.write(fd, data[1:])\n", [FWT(FW_CRASH)]),
+    ("a line written in part is kept", FWS, "    if written != len(data):\n        os.ftruncate(fd, size)\n",
+     "    if written != len(data):\n", [FWT(FW_PART)]),
+    ("a file whose last line has no newline is appended to", FWS, '            if not raw.endswith(b"\\n"):',
+     "            if False:", [FWT(FW_REFUSED)]),
+    ("a line forward does not write is taken", FWS, 'line.get("schema") != FORWARD_SCHEMA', "False",
+     [FWT(FW_REFUSED)]),
+    ("a link at --out is followed", FWS, "os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_CREAT | os.O_NONBLOCK",
+     [FWT(FW_REFUSED)]),
+    ("a FIFO at --out is written", FWS, "        if not stat.S_ISREG(os.fstat(fd).st_mode):\n            raise Refused(\"is not a file\")",
+     "        if False:\n            raise Refused(\"is not a file\")", [FWT(FW_REFUSED)]),
+    ("a file another forward holds is written", FWS, "            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+     "            pass\n", [FWT(FW_REFUSED)]),
+    ("the model is opened to write", FWS, "        store = open_model(a.db)\n",
+     '        store = __import__("codeguardian.v2.store", fromlist=["Store"]).Store(a.db)\n', [FWT(FW_REFUSED)]),
+    ("an older file keeps its mode", FWS, "        os.fchmod(fd, 0o600)\n", "        pass\n", [FWT(FW_MODE)]),
+    ("a refused file is made 0600", FWS, "            last = read_out(fd)\n",
+     "            narrow(fd)\n            last = read_out(fd)\n", [FWT(FW_REFUSED)]),
+    ("the push sends the whole file each time", FWS, "            start = read_pushed(rec, fd) if a.push is not None else None",
+     "            start = 0 if a.push is not None else None", [FWT(FW_PUSH), FWT(FW_RECORD)]),
+    ("where the collector's copy ends is not recorded", FWS, "            write_pushed(a.out, fd, upto)\n",
+     "            pass\n", [FWT(FW_PUSH), FWT(FW_RECORD)]),
+    ("a status the collector refused with is taken", FWS,
+     '        return f"the collector answered {exc.code} {term(exc.reason, 200)}"', "        return None",
+     [FWT(FW_FAILS, "refused")]),
+    ("a redirect is followed", FWS, "build_opener(_NoRedirect(), urllib.request.HTTPSHandler(",
+     "build_opener(urllib.request.HTTPSHandler(", [FWT(FW_FAILS, "redirect"), FWT(FW_TLS)]),
+    ("the push waits for ever", FWS, "    worker.join(timeout)\n", "    worker.join()\n", [FWT(FW_SLOW)]),
+    ("a push that did not end in time reads as taken", FWS,
+     '    if worker.is_alive() or not answer:\n        return f"the collector did not answer within {timeout} s"',
+     "    if worker.is_alive() or not answer:\n        return None", [FWT(FW_FAILS, "timeout"), FWT(FW_SLOW)]),
+    ("TLS is not checked", FWS, "    context = ssl.create_default_context()\n",
+     "    context = ssl._create_unverified_context()\n", [FWT(FW_TLS)]),
+    ("the token goes over http to any host", FWS, 'if parts.scheme == "http" and not _loopback(url):',
+     'if parts.scheme == "http" and False:', [FWT(FW_TLS)]),
+    ("a user name or password in the URL is taken", FWS,
+     "    if parts.username is not None or parts.password is not None:", "    if False:", [FWT(FW_TLS)]),
+    ("the push goes without a token", FWS, "    if not value:\n", "    if False:\n", [FWT(FW_TOKEN)]),
+    ("a token with a space or a newline is taken", FWS,
+     '    if not (value.isascii() and value.isprintable()) or " " in value:', "    if False:", [FWT(FW_TOKEN)]),
+    ("the notice names the URL whole", FWS, "    to = _where(url)\n", "    to = url\n", [FWT(FW_PUSH)]),
+    ("nothing is said before the push", FWS, "    notice(a.push, n, end - start)\n", "", [FWT(FW_PUSH)]),
+    ("one POST carries every line", FWS, "            if batch and sum(map(len, batch)) + len(line) > BATCH_BYTES:",
+     "            if False:", [FWT(FW_PUSH)]),
+    ("a push record of another file is taken", FWS,
+     '    if (rec["device"], rec["inode"]) != (st.st_dev, st.st_ino):\n        return 0\n',
+     '    if False:\n        return 0\n', [FWT(FW_RECORD)]),
+    ("a push record inside a line or past the end is taken", FWS,
+     '    if offset > st.st_size or (offset and os.pread(fd, 1, offset - 1) != b"\\n"):', "    if False:",
+     [FWT(FW_RECORD)]),
+    ("a push record that cannot be read sends the whole file", FWS,
+     "    if not ok:\n        raise Refused(", "    if not ok:\n        return None\n        raise Refused(",
+     [FWT(FW_RECORD)]),
+    ("http through a proxy is taken", FWS, '    if parts.scheme == "http" and _proxy(url):',
+     "    if False:", [FWT(FW_TLS)]),
+    ("a push record is read after the file is made", FWS,
+     "            rec = load_pushed(a.out) if a.push is not None else None\n            fd = open_out(a.out)\n",
+     "            fd = open_out(a.out)\n            rec = load_pushed(a.out) if a.push is not None else None\n", [FWT(FW_RECORD)]),
+    ("a --now that is not a time reaches forward", FWS, '    p.add_argument("--now", type=_time, help=',
+     '    p.add_argument("--now", help=', [f"{DOCS}::{DOC_NOW}"]),
+    ("forward's help gives another status for a failed push", FWS, "2 the command line was not understood, 3 the push",
+     "2 the command line was not understood, 4 the push", [f"{DOCS}::{DOC_STATUSES}"]),
+    ("the guide puts a field on the other line", "docs/operator-guide.md", "| `estate_kind` | source |",
+     "| `estate_kind` | finding |", [FWT(FW_GUIDE)]),
+    # The review of 2026-12-13: faults.
+    ("an empty --push reads as no push", FWS, "        value = (check_url(a.push) and token()) if a.push is not None else None",
+     "        value = (check_url(a.push) and token()) if a.push else None", [FWT(FW_EMPTY)]),
+    ("a line whose type is a list stops forward", FWS, "            if (not isinstance(kind, str) or kind not in KEYS",
+     "            if (kind not in KEYS", [FWT(FW_REFUSED)]),
+    ("a line nested too deep stops forward", FWS, "            except (ValueError, RecursionError):\n                line = None",
+     "            except ValueError:\n                line = None", [FWT(FW_REFUSED)]),
+    ("a push record nested too deep stops forward", FWS, "    except (ValueError, TypeError, KeyError, RecursionError):",
+     "    except (ValueError, TypeError, KeyError):", [FWT(FW_RECORD)]),
+    ("what the model could not evaluate gives no line", FWS, "    if changed != []:\n        out.append({**model,",
+     "    if False:\n        out.append({**model,", [FWT(FW_MODEL), FWT(FW_REFUSED_SNAPSHOT)]),
+    ("the model's line is written on every run", FWS, "        changed = _differs(previous, model, MODEL_COMPARED)",
+     "        changed = list(MODEL_COMPARED)", [FWT(FW_MODEL), FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a model with nothing held gives a line", FWS, "        changed = None if not _empty(model) else []",
+     "        changed = None", [FWT(FW_MODEL)]),
+    ("a refused snapshot is not compared", FWS,
+     'MODEL_COMPARED = ("events_actor_null", "held", "model_changes", "snapshots_refused")',
+     'MODEL_COMPARED = ("events_actor_null", "held", "model_changes")', [FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a refused snapshot reads as nothing not evaluated", FWS,
+     '            and not model["snapshots_refused"])', "            )", [FWT(FW_REFUSED_SNAPSHOT)]),
+    ("a host that cannot be looked up is taken", FWS, '        host.encode("idna")\n    except UnicodeError:',
+     "        pass\n    except UnicodeError:", [FWT(FW_TLS)]),
+    ("an error inside the push reads as taken", FWS,
+     '            answer.append(f"the collector could not be reached ({term(type(exc).__name__)})")',
+     "            answer.append(None)", [FWT(FW_BROKEN)]),
+    # The review of 2026-12-13: controls with no test.
+    ("--push-timeout has no upper bound", FWS, "    if value is None or not TIMEOUT_MIN <= value <= TIMEOUT_MAX:",
+     "    if value is None or not TIMEOUT_MIN <= value:", [FWT(FW_SECONDS)]),
+    ("a URL with a space is taken", FWS, "any(not c.isprintable() or c.isspace() for c in url)",
+     "any(not c.isprintable() for c in url)", [FWT(FW_TLS)]),
+    ("a line with the schema and no key is read", FWS,
+     "                    or not isinstance(line.get(KEYS[kind]), str)):", "                    ):", [FWT(FW_REFUSED)]),
+    ("a push whose place cannot be recorded exits 0", FWS,
+     '            print(f"push failed: the collector took {sent} lines, but where its copy ends could not be recorded"',
+     '            return 0\n            print(f"push failed: the collector took {sent} lines, but where its copy ends could'
+     ' not be recorded"', [FWT(FW_UNRECORDED)]),
+    ("each batch records the end of the file", FWS, '                yield b"".join(batch), at\n                batch = []',
+     '                yield b"".join(batch), end\n                batch = []', [FWT(FW_BATCH)]),
+    ("a finding's line names only the sources that never ran", FWS,
+     'not_current = [s["name"] for s in doc["sources"] if not s["current"]]',
+     'not_current = [s["name"] for s in doc["sources"] if s["state"] == "never_run"]', [FWT(FW_SOURCE)]),
+    ("a negative offset in the push record is taken", FWS, 'all(type(rec[k]) is int and rec[k] >= 0',
+     "all(type(rec[k]) is int", [FWT(FW_RECORD)]),
+    ("the notice leaves out the proxy", FWS, '    if proxy:\n        to += f", through the proxy {_where(proxy)}"',
+     '    if False:\n        to += f", through the proxy {_where(proxy)}"', [FWT(FW_PROXY)]),
+    ("a finding resolved before the first line reads as opened", FWS,
+     '            change = "opened" if f["status"] == "open" else "resolved"',
+     '            change = "opened" if f["status"] == "open" or previous is None else "resolved"', [FWT(FW_FIRST)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -4831,15 +8169,19 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
-    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco test, and every
-    ask test since slice 2c."""
+    order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward test,
+    and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
                        (NET, lambda n: True), (SHADOW, lambda n: True), (ORDER, lambda n: True),
                        (ASK, lambda n: n not in ASK_BEFORE_2C), (USERS, lambda n: True),
                        (SOURCES, lambda n: True), (GH, lambda n: True), (UNK, lambda n: True),
                        (TR, lambda n: True), (OD, lambda n: True), (ENT, lambda n: True),
-                       (FA, lambda n: True)):
+                       (FA, lambda n: True), (HD, lambda n: True), (TB, lambda n: True), (EST, lambda n: True), (XC, lambda n: True), (EG, lambda n: True),
+                       (SV, lambda n: True), (AM, lambda n: True), (JS, lambda n: True), (PK, lambda n: n != PK_BUILD), (MO, lambda n: True),
+                       (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
+                       (MC, lambda n: True), (FW, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -4865,9 +8207,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -4900,7 +8242,8 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID and Falco tests, all covered")
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP and forward tests,"
+          " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
         return 1

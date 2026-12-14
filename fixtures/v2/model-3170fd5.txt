@@ -1,0 +1,19 @@
+model-3170fd5.sqlite is a model written by the tool as it was at commit 3170fd5 (main, before
+the store recorded a schema version). It is read by tests/test_v2_schema_version.py, which
+copies it before use and never writes to it.
+
+It was made from a new, empty directory holding that commit's tree (git archive 3170fd5 |
+tar -x -C DIR), with DIR as the working directory, PYTHONPATH=src and Python 3.12:
+
+python -m codeguardian ingest --db model.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z --aws-iam fixtures/chain/aws/iam.json --aws-buckets fixtures/chain/aws/s3-buckets.json --aws-tags fixtures/chain/aws/s3-tags.json --k8s fixtures/chain/k8s/state.json --ai fixtures/chain/ai/inventory.json
+python -m codeguardian watch --db model.db --now 2026-11-14T10:30:00Z --input fixtures/chain/events/chain.ndjson
+
+model.db was then copied here under this name (*.db is ignored by git). The ingest gives the
+model its three journal rows; the watch gives it events, change records and incidents, so
+that every table but `held` holds rows.
+
+model-3170fd5.findings.txt is the standard output of that same tree, run next:
+
+python -m codeguardian findings --db model.db --now 2026-11-14T10:30:00Z
+
+sha256 of model-3170fd5.sqlite: a82d7873e683be6b5c49a8461f698ea8fb20b186f2d4c381b15a14d51c12c3b3

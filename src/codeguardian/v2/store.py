@@ -5,13 +5,32 @@ A fact is never deleted because nobody looked. It is marked deleted only when a 
 snapshot from its own collector no longer lists it, or when an event says it was removed.
 Staleness is worked out on read from the source's last good run and refresh period, so a
 collector that stops working makes its facts stale without any write.
+
+The file records the version of its layout in SQLite's user_version. A file of a newer version
+is refused, as its layout is not known here. A file of an older one is brought to this version
+in one transaction by a verb that writes, and refused by a verb that only reads. What the
+transaction does is decided again once it holds the write lock, as another writer may have
+brought the file up to date in between.
 """
 
+import errno
 import json
 import os
+import re
 import sqlite3
 
-from .schema import ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, edge_id, seconds_between
+from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, STALE_AFTER_MAX_SECONDS, STALE_AFTER_MIN_SECONDS,
+                     TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id, later_than_now, seconds_between)
+
+# The version of the layout below. A file written before the store recorded one holds 0.
+#   1: each journal row (snapshots) names the version of the tool that wrote it.
+SCHEMA_VERSION = 1
+WRITTEN_BY = f"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'"
+# Version 0 to 1, for a model whose journal lacks the column: its rows were written by a tool that
+# did not say which version it was. A journal that has it (a model of version 1 copied by a dump,
+# which does not keep user_version) keeps what its rows say. A table the model lacks is made by
+# SCHEMA, at this version.
+JOURNAL_TO_1 = f"ALTER TABLE snapshots ADD COLUMN {WRITTEN_BY};\n"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entities (
@@ -46,15 +65,37 @@ CREATE TABLE IF NOT EXISTS sources (
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS snapshots (
   source TEXT NOT NULL, at TEXT NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL,
-  received_at TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (source, at, digest));
+  received_at TEXT NOT NULL, content TEXT NOT NULL, """ + WRITTEN_BY + """,
+  PRIMARY KEY (source, at, digest));
 CREATE TABLE IF NOT EXISTS model_changes (
   event_id TEXT PRIMARY KEY, time TEXT NOT NULL, change TEXT NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS held (
   event_id TEXT NOT NULL, rule_id TEXT NOT NULL, hints TEXT NOT NULL, PRIMARY KEY (event_id, rule_id));
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+# The tables a file at this version holds. A file whose user_version says this version and that
+# lacks one is no model, or not a whole one: it is given the layout, as every file was before the
+# version was recorded.
+MODEL_TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
+
+
+def _statements(script):
+    """The statements of a script, one at a time, so that they run inside a transaction this
+    connection opened (executescript would commit it first)."""
+    out, part = [], ""
+    for line in script.splitlines(keepends=True):
+        part += line
+        if sqlite3.complete_statement(part):
+            out.append(part)
+            part = ""
+    return out
 
 _J = json.dumps
+# What a journal row's content holds once prune has removed it. A snapshot's own content is
+# never empty: it is a JSON object. The time before which prune removed content is the
+# setting JOURNAL_START.
+PRUNED = ""
+JOURNAL_START = "journal_pruned_before"
 
 
 def _row(row, json_fields):
@@ -73,17 +114,82 @@ FINDING_JSON = ("entities", "path", "events", "frameworks", "notes")
 INCIDENT_JSON = ("finding_ids", "entities")
 
 
+READER_MISSING = "does not exist, and reading a model creates none"
+
+
+class StoreError(Exception):
+    """The path is not one the store opens. The message goes after the name of the path."""
+
+
 class Store:
-    def __init__(self, path=":memory:"):
+    def __init__(self, path=":memory:", create=True, write=None, missing=READER_MISSING):
+        """write: whether an older model may be brought up to date; by default, as create.
+        missing: the words for a path with no file, when create is False."""
         if str(path) != ":memory:":
             # The model holds the same real data as the export files, so it gets their mode.
-            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-            os.chmod(path, 0o600)
+            # Like the export, the store does not follow a link: the mode is set on the file
+            # that was opened, never on a link's target. A reader passes create=False.
+            try:
+                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if create else 0), 0o600)
+            except FileNotFoundError:
+                if create:
+                    raise
+                raise StoreError(missing) from None
+            except OSError as exc:
+                if exc.errno != errno.ELOOP:
+                    raise
+                raise StoreError("is a symbolic link, which the store does not follow") from None
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        try:
+            self._layout(create if write is None else write)
+        except StoreError:
+            self.db.close()
+            raise
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
-        self.db.executescript(SCHEMA)
+
+    def _layout(self, write):
+        """Leave the file at SCHEMA_VERSION, or refuse it before anything is written to it. A
+        file with no model in it is given the layout, by a reader too, and no table it holds is
+        changed. A model of version 0 (every one written before the version was recorded holds
+        entities) is brought up to date only when write is true. The change is one transaction:
+        all of it or none. What it does is read again under the write lock."""
+        if self._steps(write) is None:
+            return
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            steps = self._steps(write)  # another writer may have changed the file since the first read
+            for statement in _statements(steps or ""):
+                self.db.execute(statement)
+            self.db.commit()
+        except sqlite3.Error as exc:  # the caller closes the connection, which rolls the transaction back
+            raise StoreError(f"could not be brought to schema version {SCHEMA_VERSION}"
+                             f" ({type(exc).__name__}); nothing in it was changed") from None
+
+    def _steps(self, write):
+        """The statements that bring the file to SCHEMA_VERSION, None when it is there, or
+        StoreError when this verb does not use it."""
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise StoreError(f"was written by a newer version of the tool (its schema version is {version}, and"
+                             f" this tool reads version {SCHEMA_VERSION}), so it is not read")
+        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if version == SCHEMA_VERSION and tables >= MODEL_TABLES:
+            return None
+        older = version < SCHEMA_VERSION and "entities" in tables
+        if older and not write:
+            raise StoreError(f"was written by an older version of the tool (its schema version is {version}, and"
+                             f" this tool reads version {SCHEMA_VERSION}), and a verb that only reads does not"
+                             " change it; run ingest or watch on it once to bring it up to date (watch with an"
+                             " empty --input changes nothing else)")
+        journal = older and "snapshots" in tables and "tool_version" not in {
+            r[1] for r in self.db.execute("PRAGMA table_info(snapshots)")}
+        return (JOURNAL_TO_1 if journal else "") + SCHEMA + f"PRAGMA user_version={SCHEMA_VERSION};\n"
 
     def commit(self):
         self.db.commit()
@@ -225,14 +331,28 @@ class Store:
         within the refresh period. Stale facts still count as present: not having looked
         must never read as safe."""
         source = fact["source"]
-        period = REFRESH_SECONDS.get(source)
         if source in ("builtin", "link"):
             return False
         collector = "aws.state" if source == "aws.cloudtrail" else source
         health = self.source(collector)
         if health is None or health["status"] != "ok":
             return True
+        if later_than_now(health["last_success"], now):
+            return True  # its last snapshot is dated later than now: when its facts held is not known
+        # A fact written by an event is confirmed by the next AWS snapshot, so it takes that period.
+        period = self.refresh_period(collector)
         return period is not None and seconds_between(fact["last_seen"], now) > period
+
+    def refresh_period(self, collector):
+        """Seconds after which a collector's facts are stale: the period `ingest --stale-after`
+        kept in the model, else the default. A kept value that the option could not have set
+        (the file was edited by hand) gives 0, so the facts read as stale, never as current: one
+        that is not a whole number of seconds, or one outside the periods the option allows."""
+        kept = self.setting(f"refresh:{collector}")
+        if kept is None:
+            return REFRESH_SECONDS.get(collector)
+        period = int(kept) if kept.isascii() and kept.isdigit() else 0
+        return period if STALE_AFTER_MIN_SECONDS <= period <= STALE_AFTER_MAX_SECONDS else 0
 
     # --- events --------------------------------------------------------------------------
 
@@ -311,12 +431,49 @@ class Store:
         return [dict(r) for r in rows]
 
     def add_snapshot(self, source, at, digest, status, received_at, content):
-        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?)",
-                        (source, at, digest, status, received_at, content))
+        self.db.execute("INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?,?)",
+                        (source, at, digest, status, received_at, content, TOOL_VERSION))
 
-    def snapshots(self, statuses=None):
-        rows = [dict(r) for r in self.db.execute("SELECT * FROM snapshots ORDER BY at, source, digest")]
-        return [r for r in rows if statuses is None or r["status"] in statuses]
+    def snapshots(self, statuses=None, written_by=False):
+        """The journal's rows, without their content, which only a replay reads (snapshots_to_replay).
+        The content is a whole snapshot, so a read of every row's would grow with the journal.
+        tool_version comes after the content in each row, and SQLite reaches it by walking the
+        content's pages, so it is read only when asked for. The status is chosen in SQL."""
+        cols = "source, at, digest, status, received_at" + (", tool_version" if written_by else "")
+        q, args = f"SELECT {cols} FROM snapshots", []
+        if statuses is not None:
+            q, args = q + f" WHERE status IN ({','.join('?' * len(statuses))})", list(statuses)
+        return [dict(r) for r in self.db.execute(q + " ORDER BY at, source, digest", args)]
+
+    def snapshots_to_replay(self, statuses):
+        """The journal's rows of these statuses that still hold their content, without it: a replay
+        reads each row's content when it applies it (snapshot_content), so that a year of snapshots
+        need not fit in memory. A row whose content prune removed holds PRUNED."""
+        q = (f"SELECT source, at, digest FROM snapshots WHERE status IN ({','.join('?' * len(statuses))})"
+             " AND content != ? ORDER BY at, source, digest")
+        return [dict(r) for r in self.db.execute(q, [*statuses, PRUNED])]
+
+    def snapshot_sizes(self):
+        """Every journal row with the bytes of its content. octet_length gives them from the row's
+        header, without reading the content; length counts characters, so it reads all of it, and
+        is used only where SQLite is older than 3.43, which has no octet_length."""
+        q = "SELECT source, at, digest, status, {}(content) AS size FROM snapshots ORDER BY at, source, digest"
+        try:
+            rows = self.db.execute(q.format("octet_length")).fetchall()
+        except sqlite3.OperationalError:
+            rows = self.db.execute(q.format("length")).fetchall()
+        return [dict(r) for r in rows]
+
+    def snapshot_content(self, source, at, digest):
+        r = self.db.execute("SELECT content FROM snapshots WHERE source=? AND at=? AND digest=?",
+                            (source, at, digest)).fetchone()
+        return r["content"] if r else None
+
+    def set_snapshot_content(self, source, at, digest, content):
+        """Change only a row's content: its digest stays the one the snapshot was taken in with,
+        so the same input sent again is still known by it."""
+        self.db.execute("UPDATE snapshots SET content=? WHERE source=? AND at=? AND digest=?",
+                        (content, source, at, digest))
 
     def add_model_change(self, event_id, time, change, status):
         self.db.execute("INSERT OR IGNORE INTO model_changes VALUES (?,?,?,?)",

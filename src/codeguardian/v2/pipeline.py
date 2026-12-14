@@ -11,12 +11,25 @@ Records arrive out of order, so each input is ordered by the time in its data:
   changes nothing, even one that was applied before a newer one came. The last one
   applied, sent again, is a no-op. Other content at the time of a snapshot already
   taken is refused and marked.
+- A snapshot whose export names another estate (AWS account, cluster, GitHub owner, Entra ID
+  tenant) than the one the model holds for its collector is refused before it is read, and
+  changes nothing: one model holds one estate.
 - An IAM change record older than the snapshot that last confirmed its role is history;
   one for a role the model does not hold yet waits for a snapshot that brings the role.
 - A detection that cannot be evaluated yet is held, and decided after the next snapshot.
 
-Every snapshot and change record is kept in a journal, refused ones included, so the
-history of each finding can be rebuilt in data time (history.py).
+No time in the data may be later than the clock by more than a margin (schema.py,
+FUTURE_MARGIN_SECONDS). Such a snapshot is refused, and such a record is skipped when it
+carries a model change, since either would stay newer than every honest input after it. A
+record that carries none (an alert, an audit record) is processed whatever its time: a
+detection dropped is worse than one dated wrongly. A model whose last snapshot of a collector
+is dated later than the clock is reported as not current and is not changed.
+
+Every snapshot and change record is kept in a journal, refused ones included (but for a
+snapshot dated later than the clock, which is only counted), so the history of each finding
+can be rebuilt in data time (history.py). A snapshot is journaled, and its digest taken, after
+a Kubernetes input is scrubbed of values the collector never reads (snapshot_content). `prune`
+removes the content that only the history before a time needs (prune.py).
 """
 
 import hashlib
@@ -33,20 +46,38 @@ from .collectors import github as github_collector
 from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
-from .schema import NOT_EVALUATED, entity_id, finding_id, ts
+from .render import term
+from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, finding_id,
+                     later_than_now, ts)
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
+# A collector's own words can quote a name from its file. Where a reason follows them, they are
+# cut first, so that the reason still shows in the one line ingest prints for a run (cut at 1000).
+ERROR_LIMIT = 300
 # The collectors whose facts a deploys_to edge joins.
 DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
 
 
-def snapshot_content(source, data, cluster, outside):
+def snapshot_content(source, data, cluster, outside, scrub=True):
     """What a snapshot is, for comparing two of them and replaying one: the collector's
-    input, plus the settings that change what the k8s collector writes."""
+    input, plus the settings that change what the k8s collector writes. A Kubernetes input is
+    scrubbed first (k8s.scrub): the journal keeps this content, and its digest is taken of it,
+    so neither holds a value the collector drops (a digest of a document whose other parts the
+    journal holds would let a short secret be guessed). scrub=False gives the content as the
+    journal kept it before slice 8g."""
     if source == k8s_collector.SOURCE:
-        return {"data": data, "cluster": cluster, "outside": list(outside)}
+        return {"data": k8s_collector.scrub(data)[0] if scrub else data, "cluster": cluster, "outside": list(outside)}
     return {"data": data}
+
+
+def earlier_digests(source, data, cluster, outside):
+    """The digest the same input had before slice 8g scrubbed it, when the scrub changed it. A
+    journal row written then holds that digest, so a file sent again must still be known by it:
+    as the same snapshot, not as another one at that time."""
+    if source != k8s_collector.SOURCE or not k8s_collector.scrub(data)[1]:
+        return ()
+    return (digest(snapshot_content(source, data, cluster, outside, scrub=False)),)
 
 
 def digest(content):
@@ -73,14 +104,47 @@ class Pipeline:
 
     # --- snapshots -----------------------------------------------------------------------
 
-    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None):
+    def _other_estate(self, source, identity):
+        """Why a snapshot is of another estate than the one the model holds for its collector,
+        or None. A snapshot that names no estate, or a model that holds none, is not checked."""
+        held = self.store.setting(f"identity:{source}")
+        if identity is None or held is None:
+            return None
+        same = identity.lower() == held.lower() if source in ESTATE_ANY_CASE else identity == held
+        if same:
+            return None
+        kind = ESTATE[source]
+        return (f"is of {kind} {term(identity, ESTATE_LIMIT)}, but this database holds {kind}"
+                f" {term(held, ESTATE_LIMIT)}; one database holds one estate, so another estate goes into"
+                " another database file (--db)")
+
+    def _hold_estates(self, applied, identities):
+        """After snapshots were applied: the first one of a collector that names its estate sets
+        the one the model holds. Returns a line for each applied to a model that holds an estate
+        without naming one, so that nothing checked it."""
+        unchecked = []
+        for name in applied:
+            held, named = self.store.setting(f"identity:{name}"), identities.get(name)
+            if held is None and named is not None:
+                self.store.set_setting(f"identity:{name}", named)
+            elif held is not None and named is None:
+                unchecked.append((name, f"this snapshot names no {ESTATE[name]}, so it could not be checked against"
+                                        f" the {ESTATE[name]} this database holds, {term(held, ESTATE_LIMIT)}"))
+        return unchecked
+
+    def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None, identities=None):
         """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github and entra
-        are paths.
+        are paths. identities = source -> the estate its export names, for the ones that name one.
+
+        A snapshot of another estate than the model holds is refused before its files are read,
+        so it changes nothing, whether or not they are whole: it is not journalled, and its
+        source is neither swept nor marked failed.
 
         A collector that fails is recorded as failed, so its facts read as stale, and the
         others still run. The errors are raised together at the end, with the changes on
         the exception. Returns opened and resolved finding IDs, and the sources whose
-        snapshot was refused (with the reason), was already applied, or was applied now.
+        snapshot was refused (with the reason), was already applied, or was applied now, and
+        of the applied ones those that no estate could be checked for (with a line).
         """
         at = ts(at) if at else self.clock.now()
         loaded, errors = {}, []
@@ -95,51 +159,93 @@ class Pipeline:
             loaders.append((github_collector.SOURCE, lambda: github_collector.load(github)))
         if entra is not None:
             loaders.append((entra_collector.SOURCE, lambda: entra_collector.load(entra)))
+        identities = identities or {}
+        estate = [(name, "estate", reason) for name, _ in loaders
+                  if (reason := self._other_estate(name, identities.get(name))) is not None]
+        loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]
         marked = False
         for name, load in loaders:
             try:
                 loaded[name] = load()
             except CollectorError as exc:
+                if later_than_now(at, self.clock.now()):
+                    # Its time is not one to keep: a failure recorded at it would outlast
+                    # every honest snapshot after it.
+                    self.store.bump("snapshot_future_failed")
+                    errors.append(f"{str(exc)[:ERROR_LIMIT]} ({self._future(name, at)}; nothing changed)")
+                    continue
                 last = (self.store.source(name) or {}).get("last_success")
                 if last is not None and at < last:
                     # Older than the last good snapshot: it could not change the model, so
                     # its failure does not make the newer facts stale either.
                     self.store.bump("snapshot_older_failed")
-                    errors.append(f"{exc} (older than the last applied snapshot of {name}; nothing changed)")
+                    errors.append(f"{str(exc)[:ERROR_LIMIT]} (older than the last applied snapshot of {name};"
+                                  " nothing changed)")
                 else:
                     self.store.record_source(name, False, at, str(exc))
                     errors.append(str(exc))
                     marked = True
         contents = {name: snapshot_content(name, data, self.cluster, self.outside) for name, data in loaded.items()}
+        earlier = {name: earlier_digests(name, data, self.cluster, self.outside) for name, data in loaded.items()}
         # A failed collector makes its facts stale, which the rules' notes must show.
-        changes = self.apply_snapshot(contents, at, reevaluate=marked)
+        changes = self.apply_snapshot(contents, at, reevaluate=marked, earlier=earlier)
+        changes["refused"] = estate + changes["refused"]
+        changes["unchecked"] = self._hold_estates(changes["applied"], identities)
         self.store.commit()
+        # A snapshot dated later than now is an error of this run, not a refusal a script may
+        # pass over. The source is not marked failed: the model's facts are as good as before.
+        errors += [f"{name}: {reason}" for name, verdict, reason in changes["refused"] if verdict == "future"]
+        changes["refused"] = [r for r in changes["refused"] if r[1] != "future"]
         if errors:
             exc = CollectorError("; ".join(errors))
             exc.changes, exc.marked_stale = changes, marked
             raise exc
         return changes
 
-    def _admit(self, source, at, content):
-        """Whether a snapshot may change the model: apply, unchanged, older or conflict.
+    def _future(self, source, at):
+        """The words for a snapshot dated later than now. Both times are normalised ones."""
+        return f"the snapshot of {source} is dated {at}, {FUTURE_MARGIN_TEXT} ({self.clock.now()})"
+
+    def _admit(self, source, at, content, earlier=(), journaled=False):
+        """Whether a snapshot may change the model: apply, unchanged, older, conflict or future.
 
         A repeat is the last snapshot applied, sent again. A snapshot applied before a newer
         one is older now and is refused like any older one, though the journal holds its
         exact content: the model no longer holds it, so "unchanged" would tell a script its
         old export is current. The journal keeps one entry per snapshot (source, time and
         digest), so that refusal adds none, and every other snapshot that is not a repeat
-        goes into it."""
+        goes into it.
+
+        A snapshot dated later than now is refused before anything else and is not journaled,
+        only counted: it says nothing of what held at its time, so it is no conflict with
+        another snapshot at that time, and the same snapshot sent again once the clock has
+        reached it is a new snapshot.
+
+        earlier: other digests the same input is known by in the journal (earlier_digests).
+
+        A last applied snapshot that is itself dated later than now (the clock reads early, or
+        the model was written before this check) still orders the others: an honest snapshot
+        older than it is refused as older, and nothing is rewritten. The history replays such
+        a snapshot as the model holds it (journaled)."""
         d = digest(content)
+        now = self.clock.now()
+        if not journaled and later_than_now(at, now):
+            self.store.bump("snapshot_future")
+            return "future", self._future(source, at) + "; refused"
+        same = {d, *earlier}
         same_time = self.store.snapshot_entries(source, at)
+        # A row written before slice 8g knows this input by its earlier digest: the journal keeps
+        # that row's key, so a refusal adds no second row for the same snapshot.
+        d = next((e["digest"] for e in same_time if e["digest"] in same), d)
         health = self.store.source(source)
         last = health["last_success"] if health else None
-        if at == last and any(e["digest"] == d and e["status"] == "applied" for e in same_time):
+        if at == last and any(e["digest"] in same and e["status"] == "applied" for e in same_time):
             self.store.bump("snapshot_unchanged")
             return "unchanged", None
         # A snapshot refused before is refused again for the same reason: it is not in the
         # model, so it must not read as a repeat of one that is.
-        others = [e for e in same_time if e["digest"] != d]
-        if any(e["digest"] == d and e["status"] == "applied" for e in same_time):
+        others = [e for e in same_time if e["digest"] not in same]
+        if any(e["digest"] in same and e["status"] == "applied" for e in same_time):
             # Applied before a newer one came, so older now, even when another snapshot
             # was refused at its time: the journal already holds it, and the model a newer one.
             others = []
@@ -151,19 +257,23 @@ class Pipeline:
             verdict, reason = "older", f"is older than the last applied snapshot of {source}, taken at {last}"
         else:
             verdict, reason = "applied", None
-        self.store.add_snapshot(source, at, d, verdict, self.clock.now(), json.dumps(content, sort_keys=True))
+        self.store.add_snapshot(source, at, d, verdict, now, json.dumps(content, sort_keys=True))
         if verdict != "applied":
             self.store.bump(f"snapshot_{verdict}")
         return verdict, reason
 
-    def apply_snapshot(self, contents, at, reevaluate=False):
-        """Apply snapshot contents (source -> snapshot_content) taken at one time."""
+    def apply_snapshot(self, contents, at, reevaluate=False, earlier=None, journaled=False):
+        """Apply snapshot contents (source -> snapshot_content) taken at one time. earlier:
+        source -> the other digests its input is known by (earlier_digests). journaled
+        means they come from the journal (history.py): each was admitted when it arrived, so
+        the clock does not refuse one again, whatever the clock reads now."""
         changes = {"opened": [], "resolved": [], "refused": [], "unchanged": [], "applied": []}
         admitted = changes["applied"]
         for name in SNAPSHOT_ORDER:
             if name not in contents:
                 continue
-            verdict, reason = self._admit(name, at, contents[name])
+            verdict, reason = self._admit(name, at, contents[name], (earlier or {}).get(name, ()),
+                                          journaled)
             if verdict == "applied":
                 admitted.append(name)
             elif verdict == "unchanged":
@@ -289,10 +399,14 @@ class Pipeline:
         Each role also lists what its GitHub trust admits that the model does not hold; while
         the model holds no GitHub account, that list is not known (None). A role whose trust
         policy could not be read (github_trust None) keeps the edges its last readable trust
-        gave, marked, and what it admits outside the model is not known.
+        gave, marked, and what it admits outside the model is not known. Its github_trust_dead
+        lists the subject values that no token of the repository they name can match (slice 6k),
+        and is None while that is not known.
 
         An Entra ID application is linked the same way from its federated credentials
         (federation.py, slice 6): its github_trust is None while the credentials are not read.
+        Its github_trust_dead lists the credentials that no token of the repository they name
+        can match (slice 6e), and is None while that is not known.
         An edge to an application is as new as the newest of `at` and the Entra ID collector's
         last snapshot. The caller's `at` is already the newest of this snapshot and the AWS and
         GitHub collectors' last ones."""
@@ -303,6 +417,8 @@ class Pipeline:
         accounts = {a["attrs"]["name"].lower() for a in self.store.entities("github_account")}
         for role in self.store.entities("iam_role"):
             trust = role["attrs"].get("github_trust")
+            # Which of its trust's subject values no token of the repository they name can match (slice 6k).
+            dead = oidc.dead_trust(trust, [r["attrs"] for r in repos], accounts)
             if trust is None:
                 for e in self.store.edges(role["id"], "deploys_to", "in"):
                     if self.store.entity(e["src"]) is None:
@@ -312,7 +428,8 @@ class Pipeline:
                     keep.add(xid)
                     if changed:
                         delta.edge("deploys_to")
-                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None}):
+                if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": None,
+                                                     "github_trust_dead": dead}):
                     delta.entity(role["id"], "iam_role")
                 continue
             for repo in repos:
@@ -324,11 +441,14 @@ class Pipeline:
                 if changed:
                     delta.edge("deploys_to")
             outside = oidc.outside(trust, [r["attrs"] for r in repos], accounts) if accounts or not trust else None
-            if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside}):
+            if self.store.set_attrs(role["id"], {**role["attrs"], "github_trust_outside": outside,
+                                                 "github_trust_dead": dead}):
                 delta.entity(role["id"], "iam_role")
         entra_at = self._link_time(at, (entra_collector.SOURCE,))
         for app in self.store.entities("entra_application"):
             trust = app["attrs"].get("github_trust")
+            # Which of its credentials no token of the repository they name can match (slice 6e).
+            dead = federation.dead(app["attrs"].get("federated_credentials"), [r["attrs"] for r in repos], accounts)
             if trust is None:
                 admits = [(e["src"], federation.unread(e["attrs"], app["attrs"].get("name")))
                           for e in self.store.edges(app["id"], "deploys_to", "in") if self.store.entity(e["src"])]
@@ -346,7 +466,9 @@ class Pipeline:
                 keep.add(xid)
                 if changed:
                     delta.edge("deploys_to")
-            if self.store.set_attrs(app["id"], {**app["attrs"], "github_trust_outside": outside}):
+            linked = {**app["attrs"], "github_trust_outside": outside}
+            linked["github_trust_dead"] = dead
+            if self.store.set_attrs(app["id"], linked):
                 delta.entity(app["id"], "entra_application")
         for e in self.store.edges(etype="deploys_to"):
             if e["source"] == "link" and e["id"] not in keep and self.store.delete_edge(e["id"], at):
@@ -382,14 +504,26 @@ class Pipeline:
         return changes
 
     def _posture(self, rule, eid, at, changes):
+        """A posture finding opens when its rule matches the entity, and resolves when the rule
+        is evaluated and does not match, or the entity is gone. While an attr the rule tests is
+        not known (slice 6j), an open one stays open, with a note, and its last_seen stays the
+        last time the rule matched: neither opened nor resolved. Nothing opens on an attr not known."""
         self.evals[rule["id"]] += 1
-        f = posture.evaluate(self.store, rule, self.store.entity(eid), self.clock.now())
+        ent = self.store.entity(eid)
+        f = posture.evaluate(self.store, rule, ent, self.clock.now())
         if f:
             self._open(f, at, changes)
-        else:
-            old = self.store.finding(finding_id(rule["id"], eid, []))
-            if old and old["status"] == "open":
-                self._resolve(old, at, changes)
+            return
+        old = self.store.finding(finding_id(rule["id"], eid, []))
+        if not old or old["status"] != "open":
+            return
+        unread = posture.unread(rule, ent)
+        if not unread:
+            self._resolve(old, at, changes)
+            return
+        kept = posture.kept(old, unread)
+        if kept["notes"] != old["notes"]:
+            self.store.put_finding(kept)
 
     def _path(self, rule, at, changes):
         self.evals[rule["id"]] += 1
@@ -434,7 +568,9 @@ class Pipeline:
         return f, was_open
 
     def _resolve(self, f, at, changes):
-        self.store.put_finding({**f, "status": "resolved", "last_seen": max(at, f["last_seen"])})
+        # A resolved finding is not kept open: the note of slice 6j that says so goes.
+        notes = [n for n in f["notes"] if not posture.KEPT_NOTE.match(n)]
+        self.store.put_finding({**f, "status": "resolved", "notes": notes, "last_seen": max(at, f["last_seen"])})
         changes["resolved"].append(f["finding_id"])
         if self.recorder is not None:
             self.recorder.append((f["finding_id"], at, "resolved", self.cause))
@@ -528,6 +664,15 @@ class Pipeline:
             self.store.bump("unparseable")
             self.store.commit()
             return {"status": "unparseable", "error": str(exc)}
+        if change is not None and later_than_now(ev["time"], self.clock.now()):
+            # A record that carries a model change is skipped as one that cannot be read: applied,
+            # it would stay newer than every snapshot after it. A record that carries none is
+            # processed as any other. The time in the message is the parsed one, not the record's text.
+            self.store.bump("unparseable")
+            self.store.bump("record_future")
+            self.store.commit()
+            return {"status": "unparseable", "error": f"{ev['source']} record: dated {ev['time']},"
+                                                      f" {FUTURE_MARGIN_TEXT} ({self.clock.now()})"}
         if self.store.has_event(ev["event_id"]):
             self.store.bump("duplicates")
             return {"status": "duplicate", "event_id": ev["event_id"]}

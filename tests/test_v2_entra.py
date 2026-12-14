@@ -17,17 +17,19 @@ import pytest
 
 from codeguardian import export
 from codeguardian.cli import main as cli
-from codeguardian.export.__main__ import main as export_main
+from codeguardian.export.__main__ import NOT_ALL_READ, main as export_main
+from codeguardian.v2 import paths as path_rules
 from codeguardian.v2 import render
 from codeguardian.v2.collectors import CollectorError
 from codeguardian.v2.collectors import entra as entra_collector
 from codeguardian.v2.pipeline import Pipeline
-from codeguardian.v2.rules import load_rules
+from codeguardian.v2.rules import load_rules, validate
 from codeguardian.v2.ask import MEMBER_TYPES
 from codeguardian.v2.ask import run as ask_run
 from codeguardian.v2.ask import sources as ask_sources
 from codeguardian.v2.schema import (DEEPER, EDGE_MEANINGS, ENTITY_TYPES, KEPT_ATTRS, KEPT_MEMBERSHIP, NOT_LISTED, ROLES_ATTRS,
-                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, FixedClock, edge_sources)
+                                    SHORT_ATTRS, UNJOINED, UNKNOWN_ATTRS, UNREAD_GROUP, FixedClock, edge_sources,
+                                    not_known)
 from codeguardian.v2.store import Store
 from test_v2_export import FAKE
 from v2_helpers import ENTRA, GITHUB, NOW, SNAPSHOT_AT, decisions
@@ -678,8 +680,8 @@ def test_owner_list_that_could_not_be_read_keeps_the_last_owners_and_shows(tmp_p
     assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == [note]
     assert f"\"deploy-bot\" ({G('d1')}): {note}" in notes(store, "POST-ENTRA-005", TENANT)
     assert (BOB, DEPLOY_APP) in paths(store)
-    assert note in [n for f in store.findings(status="open", rule_id="PATH-ENTRA-001") if f["path"][-1] == DEPLOY_APP
-                    for n in f["notes"]]
+    assert named_line("deploy-bot", "d1", note) in [n for f in store.findings(status="open", rule_id="PATH-ENTRA-001")
+                                                    if f["path"][-1] == DEPLOY_APP for n in f["notes"]]
 
 
 @pytest.mark.parametrize("member,note", [
@@ -1056,7 +1058,7 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_credential_value(tmp_
     fake_az(az_plan(data))
     out = tmp_path / "out"
     capsys.readouterr()
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     assert capsys.readouterr().err == (f"members of group {G('c2')} not read: Authorization_RequestDenied; it will show"
                                        " as not evaluated\n")
     _only_listed_gets(fake_az.log())
@@ -1134,7 +1136,7 @@ def test_next_link_to_another_host_or_path_is_not_followed(tmp_path, fake_az, ca
     link = NEXT_LINKS[name]
     plan[az(members)] = page([ref("user", "b1")], link.format(path=members) if isinstance(link, str) else link)
     fake_az(plan)
-    assert run_export(tmp_path / "out") == 0
+    assert run_export(tmp_path / "out") == NOT_ALL_READ
     ran = fake_az.log()
     _only_listed_gets(ran)
     assert sum(members in argv[5] for argv in ran) == 1
@@ -1186,7 +1188,7 @@ def test_failed_call_about_one_object_or_policy_is_not_evaluated_and_the_export_
                       "wrong-shape": {"stdout": "[]"}}[answer]
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     written = json.loads((out / "entra.json").read_text())
     value = {"members": lambda: group(written, "tier0-admins")["members"],
              "service-principal-members": lambda: group(written, "tier0-admins")["members"],
@@ -1217,7 +1219,7 @@ def test_an_error_answer_keeps_only_a_code_of_the_listed_form_and_a_short_messag
                              f'"message":"{"x" * 4000}"}}}})\n'}
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     error = group(json.loads((out / "entra.json").read_text()), "tier0-admins")["members"]["Error"]
     assert error["Code"] == "Failed" and len(error["Message"]) == 300
 
@@ -1345,7 +1347,7 @@ def test_export_keeps_no_credential_of_another_form_and_no_member_without_a_guid
     plan[az(CAST.format(G("c1")))] = page([{"id": "../groups"}])
     fake_az(plan)
     out = tmp_path / "out"
-    assert run_export(out) == 0
+    assert run_export(out) == NOT_ALL_READ
     text = (out / "entra.json").read_text()
     assert "plain-secret-text" not in text and KEY_TEXT not in text and "../users" not in text and "../groups" not in text
     written = json.loads(text)
@@ -1362,7 +1364,9 @@ def exported(tmp_path, fake_az, plan, name="out", now=SNAPSHOT_AT):
     """The file an export writes against a fake az that replays plan."""
     fake_az(plan)
     out = tmp_path / name
-    assert export_main(["entra", "--out", str(out), "--now", now]) == 0
+    code = export_main(["entra", "--out", str(out), "--now", now])
+    # Slice 8h: an export with a part not read exits NOT_ALL_READ, one read whole 0.
+    assert code == (NOT_ALL_READ if json.loads((out / "entra-manifest.json").read_text())["not_evaluated"] else 0)
     _only_listed_gets(fake_az.log())
     return out / "entra.json"
 
@@ -1631,10 +1635,11 @@ def marked(store, query):
 def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_and_exits_2(tmp_path, capsys):
     # The first case of the entry of 2026-12-05: the 403 export alone. The members of tier0-admins,
     # which holds a privileged role, could not be read, so ci-runner, a member the model has never
-    # read, lists as holding none.
+    # read, holds none that was read. Since slice 6l every other principal names the group's mark,
+    # so each empty list is marked too.
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA_403, SNAPSHOT_AT)), SP_EMPTY)
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
-    assert rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert lines == [TIER0_NOTE, ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")] and code == 2
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     # Control: the same query on the full export alone gives no note and exits 0.
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), name="full"), SP_EMPTY)
     assert lines == [] and code == 0 and rows == [ask_row(HELPDESK_SP)]
@@ -1713,10 +1718,13 @@ def test_each_principal_names_why_its_roles_may_not_be_whole_and_a_later_read_re
         return {e: store.entity(e)["attrs"]["roles_unread"] for e in every}
 
     # docs-sync's service principal holds Application Administrator and joins no application, so
-    # the two applications that hold a role may hold it too (slice 5c).
-    unjoined = {DEPLOY_APP: [UNJOINED], REPORTS_APP: [UNJOINED]}
+    # the two applications that hold a role may hold it too (slice 5c). docs-sync's application,
+    # whose own appId could not be read, holds none it can be joined to: not known, and since
+    # slice 6d it names why.
+    unjoined = {DEPLOY_APP: [UNJOINED], REPORTS_APP: [UNJOINED], DOCS_APP: [UNJOINED]}
     store, pipe = built(tmp_path, more)
     assert marks() == {**dict.fromkeys(every, []), **unjoined}
+    assert store.entity(DOCS_APP)["attrs"]["privileged_roles"] is None
     assert [store.entity(g)["attrs"]["members_unread"] for g in (TIER0, STAFF)] == [False, False]
     data = fx()
     more(data)
@@ -1804,7 +1812,12 @@ def test_only_an_answer_that_could_not_be_read_keeps_not_required(tmp_path, case
         assert KEPT_LINE.format(what) in notes(store, "POST-ENTRA-003", TENANT)
     else:
         assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not evaluated", False)
-        assert kept == [] and opened(store, "POST-ENTRA-003") == []
+        # The answer is not known, so the open finding stays open with slice 6j's note (before
+        # slice 6j it resolved); nothing is kept from an earlier read.
+        assert kept == [] and opened(store, "POST-ENTRA-003") == [TENANT]
+        assert notes(store, "POST-ENTRA-003", TENANT) == [
+            "not evaluated: mfa_tenant_wide not known in the model; the finding is kept open from the last time the"
+            " rule could be evaluated"]
 
 
 def _other_tenant(data):
@@ -1842,7 +1855,8 @@ def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_
     data = json.loads(ENTRA_403.read_text())
     group(data, "tier0-admins")["group"]["displayName"] = name
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
-    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert code == 2 and lines[1:] == [ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")]
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     head = "note: the members of the group "
     tail = (f" ({G('c1')}) could not be read in the last snapshot, and it holds {PAA}, so the answer may leave out who"
             " holds them through it")
@@ -1963,12 +1977,13 @@ def test_ask_names_a_role_holding_group_whose_members_could_not_be_read_to_a_que
     # The 403 export alone, with an application for ci-runner. ci-runner may hold its role
     # through tier0-admins, whose members could not be read, so its application may too: a
     # query for applications that hold no privileged role names the group and exits 2, as the
-    # same query for service principals does.
+    # same query for service principals does. Since slice 6l the application takes the group's
+    # mark from its service principal, so its row is marked too.
     data = json.loads(ENTRA_403.read_text())
     _ci_runner_app(data)
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), APP_EMPTY)
-    assert rows == [ask_row(f"entra:entra_application:{G('d4')}")]
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    assert rows == [ask_row(f"entra:entra_application:{G('d4')}", "privileged_roles")]
+    assert lines == [TIER0_NOTE, ASK_COUNTS, held_line(1, "entra_application", "privileged_roles")] and code == 2
     # Control: the full export with the same application, read whole: no note, exit 0, and the
     # application holds ci-runner's role, so no application holds none.
     data = fx()
@@ -2438,14 +2453,18 @@ def _nest_holds(data):
 # case -> (the export, the note lines before ASK_COUNTS, the rows, the line on marked rows or None)
 NEST_CASES = {
     # A chain of seven groups: nest-1's own list is empty past five levels, so not known, and its
-    # members are a 403, so ci-runner, which the model has never read as its member, lists as
-    # holding none.
-    "own-roles-not-known": (_nest_unread(7), [NEST1_NOTE], [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+    # members are a 403, so ci-runner, which the model has never read as its member, holds none
+    # that was read. Since slice 6l every other principal names the group's mark, so each empty
+    # list is marked.
+    "own-roles-not-known": (_nest_unread(7), [NEST1_NOTE],
+                            [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")],
+                            held_line(2, "service_principal", "privileged_roles")),
     # nest-1 names a role past five levels: its list may be short, and the note names the role it
     # is known to hold, as the rework built it.
     "own-roles-may-be-short": (_nest_holds, [NEST1_NOTE.split(", and whether")[0] + f", and it holds {AA}, so the"
                                              " answer may leave out who holds them through it"],
-                               [ask_row(CI_SP), ask_row(HELPDESK_SP)], None),
+                               [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")],
+                               held_line(2, "service_principal", "privileged_roles")),
     # Controls: nest-1's members read; and all-staff, whose members could not be read and whose
     # list was read whole and is empty.
     "members-read": (lambda d: _chain(d, 7), [], [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP)],
@@ -2481,10 +2500,14 @@ def test_a_group_whose_roles_rest_on_a_kept_membership_is_named_as_not_known(tmp
     db = entra_db(tmp_path, (data, SNAPSHOT_AT), (later, LATER))
     code, lines, _ = ask_entra(tmp_path, capsys, db, {"find": "entra_group"})
     assert lines == [TIER0_NOTE, NEST1_NOTE, ASK_COUNTS] and code == 2
-    # Control: a first read with the same 403s keeps nothing, so nest-1's own list (empty) is whole.
-    code, lines, _ = ask_entra(tmp_path, capsys, entra_db(tmp_path, (later, SNAPSHOT_AT), name="first"),
-                               {"find": "entra_group"})
-    assert lines == [TIER0_NOTE, ASK_COUNTS] and code == 2
+    assert Store(db).entity(NEST1)["attrs"]["roles_unread"] == [KEPT_MEMBERSHIP]
+    # Control: a first read with the same 403s keeps nothing, so nest-1's own list (empty) rests
+    # on no kept membership. Since slice 6l the model holding none of tier0-admins' members marks
+    # it as every other principal is marked, so ask names nest-1 for that mark.
+    first = entra_db(tmp_path, (later, SNAPSHOT_AT), name="first")
+    code, lines, _ = ask_entra(tmp_path, capsys, first, {"find": "entra_group"})
+    assert lines == [TIER0_NOTE, NEST1_NOTE, ASK_COUNTS] and code == 2
+    assert Store(first).entity(NEST1)["attrs"]["roles_unread"] == [UNREAD_GROUP]
 
 
 @pytest.mark.parametrize("name", [HOSTILE, "\x9b" * 2000, "x" * 2000], ids=["hostile", "escapes", "long"])
@@ -2494,7 +2517,8 @@ def test_hostile_or_long_group_name_cannot_forge_a_line_or_cut_the_words_of_the_
     _nest_unread(7)(data)
     group(data, "nest-1")["group"]["displayName"] = name
     code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), SP_EMPTY)
-    assert code == 2 and lines[1:] == [ASK_COUNTS] and rows == [ask_row(CI_SP), ask_row(HELPDESK_SP)]
+    assert code == 2 and lines[1:] == [ASK_COUNTS, held_line(2, "service_principal", "privileged_roles")]
+    assert rows == [ask_row(CI_SP, "privileged_roles"), ask_row(HELPDESK_SP, "privileged_roles")]
     head = "note: the members of the group "
     tail = (f" ({G('c10')}) could not be read in the last snapshot, and whether it holds a privileged role is not"
             " known, so the answer may leave out who holds a role through it")
@@ -2616,11 +2640,13 @@ OWN_UNREAD = {
 
 
 @pytest.mark.parametrize("case", list(OWN_UNREAD))
-def test_an_application_whose_own_app_id_could_not_be_read_never_takes_the_unjoined_mark(tmp_path, case):
+def test_an_application_whose_own_app_id_could_not_be_read_takes_the_unjoined_mark_only_beside_none(tmp_path, case):
+    # It holds no role by a join, so it never takes the mark beside a role (slice 5c). Since slice
+    # 6d it takes the mark beside None, which says why its list is not known.
     change, roles = OWN_UNREAD[case]
     store, _ = built(tmp_path, change)
     attrs = store.entity(UNUSED_APP)["attrs"]
-    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, [])
+    assert (attrs["privileged_roles"], attrs["roles_unread"]) == (roles, [UNJOINED] if roles is None else [])
     assert marked(store, APP_EMPTY)[UNUSED_APP] == (["privileged_roles"] if roles is None else [])
     # deploy-bot holds a role through its own service principal, and ci-runner joins no application.
     assert store.entity(DEPLOY_APP)["attrs"]["roles_unread"] == ([UNJOINED] if roles is None else [])
@@ -3068,10 +3094,19 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     store, pipe = built(tmp_path, edit("/"))
     with_mark = found(store)
     assert roles_unread(store, BOB) == roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
-    # The same assignments at another scope give no mark, and the same findings and notes.
+    # The same assignments at another scope give no mark and no line, and the same findings. Since slice
+    # 6f their notes differ by the lines that say why bob and deploy-bot's service principal may hold a
+    # role, and by nothing else. Since slice 6h bob's paths name him before his line.
     other, _ = built(tmp_path, edit(f"/{G('d3')}"))
     assert not any(e["attrs"].get("roles_unread") for e in other.entities())
-    assert found(other) == with_mark
+    bob_line, sp_line = f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}", f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}"
+    added = {(f[2], f[3]): sorted(set(json.loads(f[5])) - set(json.loads(g[5]))) for f, g in zip(with_mark, found(other))}
+    assert {k: v for k, v in added.items() if v} == {
+        ("PATH-ENTRA-001", DEPLOY_APP): [bob_line], ("PATH-ENTRA-001", CI_SP): [bob_line],
+        ("POST-ENTRA-001", DEPLOY_SP): [NL_OWN_LINE], ("POST-ENTRA-003", TENANT): [bob_line, sp_line],
+        ("POST-ENTRA-005", TENANT): [bob_line, sp_line]}
+    lines = {NL_OWN_LINE, bob_line, sp_line}
+    assert [(*f[:5], json.dumps([n for n in json.loads(f[5]) if n not in lines])) for f in with_mark] == found(other)
     # The mark taken out by hand, and every rule run again.
     for e in store.entities():
         if e["attrs"].get("roles_unread"):
@@ -3082,6 +3117,53 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     assert [n for n in notes(store, "POST-ENTRA-005", TENANT) if "role definition" in n] == [
         unlisted_note(G("b2")), unlisted_note(G("f1"))]
     assert (BOB, DEPLOY_APP) in paths(store)
+
+
+# --- review of slice 6c: two controls with no test -------------------------------------------------
+
+def test_an_assignment_not_listed_marks_its_principal_whatever_the_case_of_its_id(tmp_path):
+    # The collector reads every ID in lower case. An assignment not listed whose principalId is in
+    # upper case marks the principal, as one in lower case does.
+    def upper(scope):
+        return lambda data: data["role_assignments"].append(
+            {"principalId": G("f4").upper(), "roleDefinitionId": UNLISTED_ID, "directoryScopeId": scope})
+    store, _ = built(tmp_path, upper("/"))
+    assert G("f4").upper() != G("f4") and roles_unread(store, CI_SP) == [NOT_LISTED]
+    # Control: the same assignment at the scope of one application marks nobody.
+    store, _ = built(tmp_path, upper(f"/{G('d3')}"))
+    assert not any(e["attrs"].get("roles_unread") for e in store.entities())
+
+
+STAFF_NOTE = NOT_KNOWN_NOTE.format("all-staff", G("c2"))
+USERS_EMPTY_ASK = {**USERS_EMPTY, "related": []}
+
+
+def test_a_group_whose_members_could_not_be_read_keeps_its_not_listed_mark_and_carries_it(tmp_path, capsys):
+    # all-staff's members were read in the first snapshot and could not be read in the second,
+    # which also holds an assignment to it, at the tenant scope, of a definition not listed.
+    def later(assigned):
+        data = fx()
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c2")(data)
+        return data
+    db = entra_db(tmp_path, (fx(), SNAPSHOT_AT), (later(True), LATER))
+    store = Store(db)
+    assert roles_unread(store, STAFF) == [NOT_LISTED]
+    # bob, a member the model keeps, holds the mark beside the kept membership.
+    assert roles_unread(store, BOB) == [KEPT_MEMBERSHIP, NOT_LISTED]
+    store.close()
+    # Whether all-staff holds a privileged role is not known, so ask names it.
+    code, lines, _ = ask_entra(tmp_path, capsys, db, USERS_EMPTY_ASK)
+    assert code == 2 and STAFF_NOTE in lines
+    # Control: the same two snapshots without the assignment. all-staff holds no role, and ask
+    # does not name it; bob is still marked for the kept membership.
+    db = entra_db(tmp_path, (fx(), SNAPSHOT_AT), (later(False), LATER), name="assigned-not")
+    store = Store(db)
+    assert roles_unread(store, STAFF) == [] and roles_unread(store, BOB) == [KEPT_MEMBERSHIP]
+    store.close()
+    code, lines, _ = ask_entra(tmp_path, capsys, db, USERS_EMPTY_ASK)
+    assert code == 2 and STAFF_NOTE not in lines
 
 
 # --- slice 6: the trust from a GitHub Actions workflow to an application ---------------------------
@@ -3175,6 +3257,10 @@ SUBJECTS = {
                                  True),
     "environment-that-does-not-exist": (f"{PAY_SUB}:environment:nowhere", GH_PAY, "open",
                                         [("environment", "nowhere", "open")], True),
+    # Review of slice 6: a star is text in an environment's name too, not a wildcard and not a
+    # name git refuses. payments-api has no environment of that name.
+    "environment-named-with-a-star": (f"{PAY_SUB}:environment:prod*", GH_PAY, "open",
+                                      [("environment", "prod*", "open")], True),
     # Entra ID matches case-sensitively; whether GitHub writes the claim in this case is not read.
     "another-letter-case": (f"repo:Example-Org/web-frontend:ref:refs/heads/main", GH_WEB, "not evaluated",
                             [("branch", "main", "not evaluated")], True),
@@ -3451,7 +3537,7 @@ def test_credentials_that_could_not_be_read_keep_the_edges_they_last_gave_not_ev
     assert kept["subjects"] == before["subjects"]
     # The path stays open, and says what was not read of the application and why its gate is not known.
     (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-002") if f["path"][1] == DEPLOY_APP]
-    assert f["notes"] == [*attrs["not_evaluated"], note]
+    assert f["notes"] == [*(named_line("deploy-bot", "d1", n) for n in attrs["not_evaluated"]), note]
     # The other applications are read as before.
     assert deploys(store)[(GH_PAY, REPORTS_APP)]["gate"] == "closed" and (GH_DOCS, DOCS_APP) in deploy_paths(store)
     # Control: a later list that was read and holds no credential removes the edge and the path.
@@ -3635,3 +3721,1629 @@ def test_run_refuses_a_federated_credentials_call_that_is_not_the_listed_form(fa
         with pytest.raises(export.ExportError, match="fake: no recorded output"):
             export.run(["az", "rest", "--method", "get", "--url", url, "--output", "json"])
     assert len(fake_az.log()) == 2
+
+
+# --- review of slice 6: a filter on github_trust ------------------------------------------------------
+
+TRUST_HELD = {"find": "entra_application", "where": [{"attr": "github_trust", "op": "nonempty"}]}
+TRUST_NONE = {"find": "entra_application", "where": [{"attr": "github_trust", "op": "empty"}]}
+
+
+def test_a_filter_on_github_trust_marks_an_application_whose_credentials_were_not_read(tmp_path, capsys):
+    # deploy-bot's credentials could not be read, so whether it has a GitHub trust is not known:
+    # neither filter may drop it or list it as a plain row.
+    data = fx()
+    app(data, "deploy-bot")["federated_credentials"] = error()
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    for query in (TRUST_HELD, TRUST_NONE):
+        code, lines, rows = ask_entra(tmp_path, capsys, db, query)
+        assert code == 2 and held_line(1, "entra_application", "github_trust") in lines
+        assert ask_row(DEPLOY_APP, "github_trust") in rows and ask_row(DEPLOY_APP) not in rows
+    # A v2 file holds no credentials, so no application's trust is known.
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (ENTRA_V2, SNAPSHOT_AT), name="v2"), TRUST_HELD)
+    assert code == 2 and held_line(3, "entra_application", "github_trust") in lines
+    assert sorted(rows) == sorted(ask_row(a, "github_trust") for a in ROLE_APPS)
+    # Control: the credentials read. Each application of the fixture has a GitHub credential.
+    db = entra_db(tmp_path, (ENTRA, SNAPSHOT_AT), name="read")
+    code, lines, rows = ask_entra(tmp_path, capsys, db, TRUST_HELD)
+    assert code == 0 and lines == [] and sorted(rows) == sorted(ask_row(a) for a in ROLE_APPS)
+    code, lines, rows = ask_entra(tmp_path, capsys, db, TRUST_NONE)
+    assert code == 0 and lines == [] and rows == ["- no rows"]
+
+
+# --- slice 6d: an application whose roles are not known names why in roles_unread ------------------
+
+UNJOINED_APP_EXPORT = ENTRA.parent / "export-unjoined-app.json"
+APP_MARKS_EMPTY = mark_query("entra_application", "roles_unread", "empty")
+APP_MARKS_HELD = mark_query("entra_application", "roles_unread", "nonempty")
+EVERY_APP = (*ROLE_APPS, UNUSED_APP)
+
+
+def _review_6b(data):
+    """The 6b review's case: the appId of ci-runner, which holds Privileged Authentication
+    Administrator, could not be read, and unused-app is an application no service principal joins."""
+    _unjoined("ci-runner")(data)
+    _unused_app(data)
+
+
+def app_roles(store, eid):
+    attrs = store.entity(eid)["attrs"]
+    return attrs["privileged_roles"], attrs["roles_unread"]
+
+
+def test_an_application_whose_roles_are_not_known_names_why_and_a_filter_on_the_mark_reads_it(tmp_path, capsys):
+    data = fx()
+    _review_6b(data)
+    assert json.loads(UNJOINED_APP_EXPORT.read_text()) == data
+    db = entra_db(tmp_path, (UNJOINED_APP_EXPORT, SNAPSHOT_AT))
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    store.close()
+    # Every application carries the mark, so none has an empty one.
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_HELD)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+    # The roles themselves are not known, as before the slice.
+    assert ask_entra(tmp_path, capsys, db, APP_EMPTY) == (
+        2, [held_line(1, "entra_application", "privileged_roles")], [ask_row(UNUSED_APP, "privileged_roles")])
+    # Control: every service principal joined. unused-app holds no role and its list is whole, so
+    # each query reads it as before the slice.
+    data = fx()
+    _unused_app(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), name="joined")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], [])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_HELD) == (0, [], ["- no rows"])
+    assert ask_entra(tmp_path, capsys, db, APP_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+
+
+def test_an_application_that_holds_a_role_beside_an_unjoined_service_principal_reads_as_slice_5c_left_it(tmp_path):
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_APP_EXPORT, at=SNAPSHOT_AT)
+    assert [app_roles(store, a) for a in ROLE_APPS] == [
+        ([AA], [UNJOINED]), (["Cloud Application Administrator"], [UNJOINED]), ([AA], [UNJOINED])]
+    assert marked(store, APPS_ONE_ROLE) == {a: ["privileged_roles"] for a in EVERY_APP}
+    assert marked(store, APP_ROLES) == {**{a: [] for a in ROLE_APPS}, UNUSED_APP: ["privileged_roles"]}
+    # Control: ci-runner's appId read. Each list is whole, and eq reads it.
+    store, _ = built(tmp_path, _unused_app)
+    assert [app_roles(store, a) for a in ROLE_APPS] == [
+        ([AA], []), (["Cloud Application Administrator"], []), ([AA], [])]
+    assert marked(store, APPS_ONE_ROLE) == {DEPLOY_APP: [], DOCS_APP: []}
+
+
+def test_findings_are_the_same_with_and_without_the_mark_on_an_application_whose_roles_are_not_known(tmp_path):
+    # bob, who holds no privileged role, owns unused-app too, so PATH-ENTRA-001 reaches it.
+    data = fx()
+    _review_6b(data)
+    app(data, "unused-app")["owners"] = [ref("user", "b2")]
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+
+    # Slice 6i's PATH-ENTRA-004 reads the mark: it is the one finding the mark changes, and it is left out here.
+    def found():
+        return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                       json.dumps(f["notes"])) for f in store.findings() if f["rule_id"] != "PATH-ENTRA-004")
+
+    with_mark = found()
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    # The mark adds no line: neither the application nor the tenant names it.
+    assert store.entity(UNUSED_APP)["attrs"]["not_evaluated"] == []
+    assert not any("unused-app" in n for f in store.findings() for n in f["notes"])
+    # With the mark, PATH-ENTRA-004 opens on bob's path to unused-app (slice 6i).
+    assert [f["path"] for f in store.findings(status="open", rule_id="PATH-ENTRA-004")] == [[BOB, UNUSED_APP]]
+    # The model as the code before the slice wrote it: the mark empty.
+    store.set_attrs(UNUSED_APP, {**store.entity(UNUSED_APP)["attrs"], "roles_unread": []})
+    pipe.evaluate_all(SNAPSHOT_AT)
+    assert found() == with_mark and len(with_mark) == 10
+    # Without the mark PATH-ENTRA-004 cannot tell unused-app's None from a list read whole, so it resolves until
+    # the next snapshot writes the mark, as slice 6g's PATH-ENTRA-003 does.
+    assert [f["status"] for f in store.findings(rule_id="PATH-ENTRA-004")] == ["resolved"]
+    # Control: bob's path to deploy-bot, whose list names a role, is open with the mark and without it;
+    # none reaches unused-app, whose roles are not known.
+    assert (BOB, DEPLOY_APP) in paths(store) and (BOB, UNUSED_APP) not in paths(store)
+
+
+def test_a_model_written_before_the_slice_is_the_next_snapshots_to_correct(tmp_path, capsys):
+    db = entra_db(tmp_path, (UNJOINED_APP_EXPORT, SNAPSHOT_AT))
+    # The mark empty, as the code before the slice wrote it: ask lists the row plain until the next
+    # snapshot, and the same snapshot sent again changes nothing.
+    store = Store(db)
+    store.set_attrs(UNUSED_APP, {**store.entity(UNUSED_APP)["attrs"], "roles_unread": []})
+    store.commit()
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+    ingest = ["ingest", "--db", db, "--now", NOW, "--entra", str(UNJOINED_APP_EXPORT)]
+    assert cli([*ingest, "--at", SNAPSHOT_AT]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], [ask_row(UNUSED_APP)])
+    assert cli([*ingest, "--at", LATER]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # The mark missing: slice 6b marks the row until the next snapshot writes it.
+    without_mark(db, UNUSED_APP, "roles_unread")
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (
+        2, [held_line(1, "entra_application", "roles_unread")], [ask_row(UNUSED_APP, "roles_unread")])
+    assert cli([*ingest, "--at", "2026-11-14T10:05:00Z"]) == 0
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: a next snapshot that reads ci-runner's appId writes an empty mark, and the row is plain.
+    data = fx()
+    _unused_app(data)
+    path = tmp_path / "joined.json"
+    path.write_text(json.dumps(data))
+    assert cli(["ingest", "--db", db, "--now", NOW, "--at", "2026-11-14T10:10:00Z", "--entra", str(path)]) == 0
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+
+
+# Review of slice 6d. The slice's tests hold no application that holds no role beside an unjoined
+# service principal and has marks of its own, or a service principal of its own, and none where the
+# unjoined service principal has a mark but no role. The mark goes beside the marks of the
+# application's own service principals in each case, as it does beside a role (slice 5c).
+
+def _unused_sp(data):
+    """unused-app with a service principal of its own, unused-sp, which holds no role."""
+    _unused_app(data)
+    data["service_principals"].append({"service_principal": {
+        "id": G("f9"), "appId": G("e9"), "displayName": "unused-sp", "servicePrincipalType": "Application",
+        "accountEnabled": True}, "owners": []})
+
+
+def _unused_sp_deep(data):
+    """unused-sp at the bottom of a chain of six groups to tier0-admins, in place of ci-runner, which is
+    back in tier0-admins: the walk stops before it finds a role."""
+    _unused_sp(data)
+    _chain(data, 6)
+    group(data, "nest-1")["members"] = [ref("servicePrincipal", "f9")]
+    group(data, "tier0-admins")["members"].append(ref("servicePrincipal", "f4"))
+
+
+# case -> (the change to the full export, the marks of unused-sp, which unused-app takes)
+OWN_SP_CASES = {
+    "its-own-service-principal-past-five-levels": (_unused_sp_deep, [DEEPER]),
+    "its-own-service-principal-with-no-mark": (_unused_sp, []),
+}
+
+
+@pytest.mark.parametrize("case", list(OWN_SP_CASES))
+def test_the_unjoined_mark_goes_beside_the_marks_of_an_application_that_holds_no_role(tmp_path, capsys, case):
+    edit, own = OWN_SP_CASES[case]
+    data = fx()
+    edit(data)
+    _unjoined("ci-runner")(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT))
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == (None, sorted([*own, UNJOINED]))
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: ci-runner's appId read. unused-app holds no role, and its marks are those of unused-sp alone.
+    data = fx()
+    edit(data)
+    db = entra_db(tmp_path, (data, SNAPSHOT_AT), name="joined")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], own)
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and (ask_row(UNUSED_APP) in rows) is (own == [])
+
+
+def test_an_unjoined_service_principal_with_a_mark_and_no_role_names_it_on_an_application_that_holds_none(
+        tmp_path, capsys):
+    # ci-runner, whose appId could not be read, holds no role it read, but its membership of all-staff
+    # is kept from the first read, so its list is not current: unused-app may hold more than none.
+    first = fx()
+    _member_of_all_staff_only(first)
+    _unused_app(first)
+    later = copy.deepcopy(first)
+    group(later, "all-staff")["members"] = error()
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), (later, LATER))
+    store = Store(db)
+    assert app_roles(store, CI_SP) == ([], [KEPT_MEMBERSHIP])
+    assert app_roles(store, UNUSED_APP) == (None, [UNJOINED])
+    store.close()
+    assert ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY) == (0, [], ["- no rows"])
+    # Control: the first read alone. ci-runner's list was read whole and is empty, so it adds no mark.
+    db = entra_db(tmp_path, (first, SNAPSHOT_AT), name="first")
+    store = Store(db)
+    assert app_roles(store, UNUSED_APP) == ([], [])
+    store.close()
+    code, lines, rows = ask_entra(tmp_path, capsys, db, APP_MARKS_EMPTY)
+    assert (code, lines) == (0, []) and sorted(rows) == sorted(ask_row(a) for a in EVERY_APP)
+
+
+# --- slice 6f: a principal with a role whose definition is not listed says so in not_evaluated -----
+
+NL_OWN_LINE = "it holds a role whose definition the snapshot does not list"
+NOT_LISTED_EXPORT = ENTRA.parent / "export-not-listed.json"
+
+
+def nl_member_line(name, tail):
+    return f"its membership of the group \"{name}\" ({G(tail)}), which holds such a role"
+
+
+def nl_lines(store):
+    """Every not_evaluated line of slice 6f in the model, as (entity, line), the tenant's included."""
+    return sorted((e["id"], n) for e in store.entities() for n in e["attrs"].get("not_evaluated", [])
+                  if NL_OWN_LINE in n or "which holds such a role" in n)
+
+
+def nl_found(store):
+    return sorted((f["finding_id"], f["status"], f["rule_id"], f["primary_entity"], json.dumps(f["path"]),
+                   json.dumps(f["notes"])) for f in store.findings())
+
+
+def test_a_path_from_an_owner_with_a_role_definition_not_listed_notes_that_it_may_hold_a_role(tmp_path):
+    # The review of slice 6c: bob holds no listed role and one assignment, at the tenant scope, of a
+    # role definition the snapshot does not list. He owns deploy-bot and ci-runner.
+    # The README's fixture is the export with that one assignment.
+    data = fx()
+    _not_listed("b2")(data)
+    assert json.loads(NOT_LISTED_EXPORT.read_text()) == data
+    store, pipe = model()
+    pipe.snapshot(entra=NOT_LISTED_EXPORT, at=SNAPSHOT_AT)
+    assert roles_unread(store, BOB) == [NOT_LISTED] and store.entity(BOB)["attrs"]["not_evaluated"] == [NL_OWN_LINE]
+    assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+    assert named_line("Bob", "b2", NL_OWN_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    assert named_line("Bob", "b2", NL_OWN_LINE) in notes(store, "PATH-ENTRA-001", CI_SP)
+    # The tenant names the assignment, as before, and bob's line under his name.
+    t = notes(store, "POST-ENTRA-005", TENANT)
+    assert unlisted_note(G("b2")) in t and f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}" in t
+    assert nl_lines(store) == sorted([(BOB, NL_OWN_LINE), (TENANT, f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}")])
+    # A later snapshot lists the definition, which is not a privileged one: the line goes, from bob, his
+    # paths and the tenant, and the paths stay open.
+    data = fx()
+    _not_listed("b2", listed=True)(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert roles_unread(store, BOB) == [] and nl_lines(store) == []
+    assert not any(NL_OWN_LINE in n for n in notes(store, "PATH-ENTRA-001", DEPLOY_APP))
+    assert not any(NL_OWN_LINE in n for n in notes(store, "PATH-ENTRA-001", CI_SP))
+    # Control: the same assignment at the scope of one application adds no line, and the path opens.
+    other, _ = built(tmp_path, _not_listed("b2", scope=f"/{G('d3')}"))
+    assert (BOB, DEPLOY_APP) in paths(other) and nl_lines(other) == []
+    # Control: with the definition listed, the findings and their notes are those of the export without
+    # the assignment.
+    listed, _ = built(tmp_path, _not_listed("b2", listed=True))
+    plain, _ = built(tmp_path)
+    assert nl_lines(listed) == [] and nl_found(listed) == nl_found(plain)
+
+
+def _staff_in_tier0(data):
+    group(data, "tier0-admins")["members"].append(ref("group", "c2"))
+
+
+def _bob_in_tier0(data):
+    group(data, "tier0-admins")["members"].append(ref("user", "b2"))
+
+
+STAFF_LINE, TIER0_LINE = nl_member_line("all-staff", "c2"), nl_member_line("tier0-admins", "c1")
+# case -> (the changes to the export, each assignment not listed, the lines each principal holds)
+NL_GROUP_CASES = {
+    # bob, dave and erin are members of all-staff; bob owns deploy-bot and ci-runner.
+    "a-member": ((), ("c2",), {STAFF: [NL_OWN_LINE], BOB: [STAFF_LINE], DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # all-staff is a member of tier0-admins, which holds the assignment: bob's line names tier0-admins.
+    "a-member-of-a-group-inside-it": (
+        (_staff_in_tier0,), ("c1",), {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE], CI_SP: [TIER0_LINE],
+                                      STAFF: [TIER0_LINE], BOB: [TIER0_LINE], DAVE: [TIER0_LINE], ERIN: [TIER0_LINE]}),
+    # bob is a member of both groups, and each holds an assignment: one line for each.
+    "a-member-of-two-groups": (
+        (_bob_in_tier0,), ("c1", "c2"), {TIER0: [NL_OWN_LINE], STAFF: [NL_OWN_LINE], ALICE: [TIER0_LINE],
+                                         CI_SP: [TIER0_LINE], BOB: sorted([STAFF_LINE, TIER0_LINE]),
+                                         DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: bob has an assignment of his own as well as all-staff's. He holds both lines.
+    "its-own-and-a-group": ((), ("b2", "c2"), {STAFF: [NL_OWN_LINE], BOB: sorted([NL_OWN_LINE, STAFF_LINE]),
+                                               DAVE: [STAFF_LINE], ERIN: [STAFF_LINE]}),
+    # Review of slice 6f: ci-runner reaches tier0-admins through five nested groups, six levels, past the
+    # walk. It holds the deeper line and no line of this slice; each nested group is within five levels.
+    "a-group-past-five-levels": (
+        (lambda data: _chain(data, 6),), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE],
+         **{f"entra:entra_group:{G(f'c{n}0')}": [TIER0_LINE] for n in range(1, 6)}}),
+    # Review of slice 6f: bob is a member of tier0-admins and of all-staff, which is inside it. The walk
+    # reaches tier0-admins at two levels from bob, and he holds its line once.
+    "a-member-twice": (
+        (_staff_in_tier0, _bob_in_tier0), ("c1",),
+        {TIER0: [NL_OWN_LINE], ALICE: [TIER0_LINE], CI_SP: [TIER0_LINE], STAFF: [TIER0_LINE], BOB: [TIER0_LINE],
+         DAVE: [TIER0_LINE], ERIN: [TIER0_LINE]}),
+}
+
+
+@pytest.mark.parametrize("case", list(NL_GROUP_CASES))
+def test_a_member_of_a_group_with_a_role_definition_not_listed_names_the_group(tmp_path, case):
+    changes, tails, want = NL_GROUP_CASES[case]
+
+    def edit(listed):
+        def apply(data):
+            for change in changes:
+                change(data)
+            for tail in tails:
+                _not_listed(tail)(data)
+            if listed:
+                data["role_definitions"].append(dict(UNLISTED_DEF))
+        return apply
+
+    store, _ = built(tmp_path, edit(False))
+    got = {}
+    for eid, line in nl_lines(store):
+        got.setdefault(eid, []).append(line)
+    # The tenant names each line under its principal's name.
+    assert got.pop(TENANT) == sorted(f"{json.dumps(store.entity(e)['attrs']['name'])} ({e.rsplit(':', 1)[1]}): {line}"
+                                     for e, lines in want.items() for line in lines)
+    assert got == want
+    # A path finding from a member carries its line: bob owns deploy-bot and ci-runner, and in the first
+    # case holds no role.
+    if case == "a-member":
+        assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+        assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+        assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", CI_SP)
+    if case == "its-own-and-a-group":
+        assert paths(store) == sorted([(BOB, DEPLOY_APP), (BOB, CI_SP)])
+        for line in (named_line("Bob", "b2", NL_OWN_LINE), named_line("Bob", "b2", STAFF_LINE)):
+            assert line in notes(store, "PATH-ENTRA-001", DEPLOY_APP) and line in notes(store, "PATH-ENTRA-001", CI_SP)
+    # The walk does not pass a group past five levels, so the mark there is the deeper one, as before.
+    if case == "a-group-past-five-levels":
+        assert roles_unread(store, CI_SP) == [DEEPER]
+    # Control: the same groups with the definition listed. Nobody holds a line.
+    store, _ = built(tmp_path, edit(True))
+    assert nl_lines(store) == []
+
+
+@pytest.mark.parametrize("case", sorted(NO_MARK))
+def test_an_assignment_not_listed_that_adds_no_mark_adds_no_line(tmp_path, case):
+    store, _ = built(tmp_path, NO_MARK[case])
+    assert nl_lines(store) == []
+    # Control: the same model with one assignment at the tenant scope to ci-runner, which gets the line.
+    def both(data):
+        NO_MARK[case](data)
+        _not_listed("f4")(data)
+    store, _ = built(tmp_path, both)
+    assert nl_lines(store) == sorted([(CI_SP, NL_OWN_LINE), (TENANT, f"\"ci-runner\" ({G('f4')}): {NL_OWN_LINE}")])
+
+
+def test_an_application_whose_service_principal_has_the_not_listed_mark_gets_no_line(tmp_path):
+    # deploy-bot's service principal holds an assignment not listed. The application takes the mark from
+    # it, so ask marks the application; it is not the start of a path, and it gets no line.
+    store, _ = built(tmp_path, _not_listed("f1"))
+    assert roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
+    assert store.entity(DEPLOY_SP)["attrs"]["not_evaluated"] == [NL_OWN_LINE]
+    assert store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] == []
+    # The tenant names the service principal's line, and none under the application, which has the same name.
+    assert nl_lines(store) == sorted([(DEPLOY_SP, NL_OWN_LINE), (TENANT, f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}")])
+    # Control: with the definition listed, neither gets a mark or a line.
+    store, _ = built(tmp_path, _not_listed("f1", listed=True))
+    assert roles_unread(store, DEPLOY_APP) == [] and nl_lines(store) == []
+
+
+@pytest.mark.parametrize("text", ["hostile", "long"])
+def test_a_hostile_group_name_in_the_not_listed_line_is_quoted_cut_and_keeps_the_words(tmp_path, text):
+    name = HOSTILE if text == "hostile" else "é" * 2000
+
+    def edit(data):
+        group(data, "all-staff")["group"]["displayName"] = name
+        _not_listed("c2")(data)
+
+    store, _ = built(tmp_path, edit)
+    shown = entra_collector._shown(name)
+    line = f"its membership of the group {shown} ({G('c2')}), which holds such a role"
+    assert shown.startswith("\"") and len(shown) <= 120
+    assert named_line("Bob", "b2", line) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # The line on each of bob's two paths ends in the collector's own words, whatever the name. Since slice
+    # 6h it names bob before it, in the words the tenant's two findings show it in: four lines.
+    assert len([n for n in lines if n.startswith("  note: \"Bob\" \\(") and "b2\\): its membership of the group \"" in n
+                and n.endswith("c2\\), which holds such a role")]) == 4
+    # Control: a plain name gives the plain line.
+    store, _ = built(tmp_path, _not_listed("c2"))
+    assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+
+
+def test_a_group_whose_members_could_not_be_read_gives_its_line_and_the_line_for_its_assignment(tmp_path):
+    # all-staff's members were read in the first snapshot and could not be read in the second, which
+    # also assigns it, at the tenant scope, a role definition not listed. The model keeps bob, dave and
+    # erin as its members: each holds the line for the kept membership and the line that names the group.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c2")(data)
+        return data
+
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(True), at=LATER, name="later.json")
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"] if "all-staff" in n) == sorted(
+            [staff_kept, STAFF_LINE]), eid
+    assert NL_OWN_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert named_line("Bob", "b2", STAFF_LINE) in notes(store, "PATH-ENTRA-001", DEPLOY_APP)
+    # Control: the same two snapshots without the assignment. The kept line stays; neither line of
+    # slice 6f is anywhere.
+    store, pipe = model()
+    snap(tmp_path, pipe, fx())
+    snap(tmp_path, pipe, later(False), at=LATER, name="later.json")
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
+# --- review of slice 6f: three controls with no test ------------------------------------------------
+
+def test_a_group_whose_members_could_not_be_read_names_the_group_it_is_in_that_holds_such_a_role(tmp_path):
+    # all-staff is a member of tier0-admins. In the second snapshot all-staff's own members could not
+    # be read, and tier0-admins has an assignment, at the tenant scope, of a role definition not listed.
+    # all-staff is a principal like any other: it holds the line that names tier0-admins. Its members,
+    # kept from the first read, hold the kept line and the same line.
+    staff_kept = f"its membership of the group \"all-staff\" ({G('c2')}) is kept from an earlier read"
+
+    def later(assigned):
+        data = fx()
+        _staff_in_tier0(data)
+        group(data, "all-staff")["members"] = error()
+        if assigned:
+            _not_listed("c1")(data)
+        return data
+
+    def two(assigned):
+        store, pipe = model()
+        first = fx()
+        _staff_in_tier0(first)
+        snap(tmp_path, pipe, first)
+        snap(tmp_path, pipe, later(assigned), at=LATER, name="later.json")
+        return store
+
+    store = two(True)
+    assert roles_unread(store, STAFF) == [NOT_LISTED]
+    assert TIER0_LINE in store.entity(STAFF)["attrs"]["not_evaluated"]
+    assert f"\"all-staff\" ({G('c2')}): {TIER0_LINE}" in tenant(store)["not_evaluated"]
+    for eid in (BOB, DAVE, ERIN):
+        assert sorted(n for n in store.entity(eid)["attrs"]["not_evaluated"]
+                      if "all-staff" in n or "tier0-admins" in n) == sorted([staff_kept, TIER0_LINE]), eid
+    # Control: the same two snapshots without the assignment. The kept line stays, and no line of
+    # slice 6f is anywhere.
+    store = two(False)
+    assert staff_kept in store.entity(BOB)["attrs"]["not_evaluated"] and nl_lines(store) == []
+
+
+# --- slice 6g: a deploy path to an application whose roles are not known is a finding ----------------
+
+ROLES_UNKNOWN_EXPORT = ENTRA.parent / "export-roles-unknown.json"
+MARK_NOTE = "the application's privileged roles are not known; roles_unread names "
+WEB_GATE = (f"the trust subject StringEquals:{WEB_SUB}:ref:refs/heads/main admits main, the default branch"
+            f" of {GH_ORG}/web-frontend, and no ruleset or branch protection requires a status check on it")
+
+
+def _no_deploy_bot_role(data):
+    """deploy-bot's service principal loses its own assignment, Application Administrator, the one
+    role deploy-bot held."""
+    data["role_assignments"].remove(assignment(data, G("f1"), APP_ADMIN))
+
+
+def _edits(*edits):
+    def edit(data):
+        for e in edits:
+            e(data)
+    return edit
+
+
+def unknown_paths(store):
+    return sorted(tuple(f["path"]) for f in store.findings(status="open", rule_id="PATH-ENTRA-003"))
+
+
+def test_a_deploy_path_to_an_application_whose_roles_are_not_known_opens_path_entra_003(tmp_path):
+    # The review of slice 6: the appId of ci-runner, which holds Privileged Authentication
+    # Administrator, could not be read, and deploy-bot's own assignment is taken out. deploy-bot holds
+    # no role that was read and may hold ci-runner's. web-frontend can sign in as it from its default
+    # branch, on which no status check is required. The README's fixture is that export.
+    data = fx()
+    _edits(_unjoined("ci-runner"), _no_deploy_bot_role)(data)
+    assert json.loads(ROLES_UNKNOWN_EXPORT.read_text()) == data
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, github=GITHUB, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    assert deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]["gate"] == "open"
+    (f,) = store.findings(status="open", rule_id="PATH-ENTRA-003")
+    assert (f["severity"], f["primary_entity"], f["path"], f["entities"]) == (
+        "high", DEPLOY_APP, [GH_WEB, DEPLOY_APP], sorted([GH_WEB, DEPLOY_APP]))
+    assert f["title"].endswith("an Entra ID application whose privileged roles are not known")
+    # The notes give the gate's reason and the mark, so the reader sees why the roles are not known.
+    assert f["notes"] == sorted([MARK_NOTE + UNJOINED, WEB_GATE])
+    # PATH-ENTRA-002 does not open on deploy-bot. It opens as before on docs-site's path to docs-app,
+    # which holds a role.
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    # Control: a later snapshot reads ci-runner's appId. deploy-bot holds [] and [], so the finding
+    # resolves and neither rule opens on it.
+    data = fx()
+    _no_deploy_bot_role(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert unknown_paths(store) == [] and deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    assert [x["status"] for x in store.findings(rule_id="PATH-ENTRA-003")] == ["resolved"]
+
+
+def test_an_application_that_holds_a_role_opens_path_entra_002_and_never_path_entra_003(tmp_path):
+    # Control: deploy-bot's own assignment put back (export-unjoined.json). Its list names a role and
+    # may be short. PATH-ENTRA-002 opens, with its notes as before, and PATH-ENTRA-003 does not.
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, github=GITHUB, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == ([AA], [UNJOINED])
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)] and unknown_paths(store) == []
+    assert notes(store, "PATH-ENTRA-002", DEPLOY_APP) == [WEB_GATE]
+    # The full export: every list is read whole.
+    store, _ = federated(tmp_path)
+    assert deploy_paths(store) == [(GH_DOCS, DOCS_APP), (GH_WEB, DEPLOY_APP)] and unknown_paths(store) == []
+
+
+def test_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_003(tmp_path):
+    # Slice 6c's mark: deploy-bot's service principal holds no listed role and one assignment, at the
+    # tenant scope, of a role definition that the snapshot does not list. deploy-bot's list is read,
+    # empty, and may be short.
+    store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1")))
+    assert app_roles(store, DEPLOY_APP) == ([], [NOT_LISTED])
+    assert unknown_paths(store) == [(GH_WEB, DEPLOY_APP)] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([MARK_NOTE + NOT_LISTED, WEB_GATE])
+    # Control: without that assignment the list is whole and empty, and neither rule opens.
+    store, _ = federated(tmp_path, _no_deploy_bot_role)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert unknown_paths(store) == [] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+
+
+def test_path_entra_003_names_every_mark_of_the_application(tmp_path):
+    # Both causes at once: deploy-bot's service principal has the not-listed mark and no role, and the
+    # appId of ci-runner could not be read.
+    store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1"), _unjoined("ci-runner")))
+    assert app_roles(store, DEPLOY_APP) == (None, [NOT_LISTED, UNJOINED])
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted(
+        [MARK_NOTE + NOT_LISTED, MARK_NOTE + UNJOINED, WEB_GATE])
+
+
+def test_path_entra_003_reads_the_deploy_gate_as_path_entra_002_does(tmp_path):
+    # deploy-bot's roles are not known, as in the review's case, and its one credential changes.
+    def case(subject):
+        edit = _edits(_unjoined("ci-runner"), _no_deploy_bot_role, creds_of("deploy-bot", cred(subject)))
+        return federated(tmp_path, edit)[0]
+
+    # A branch other than the default branch: what holds it back is not in the model, so the gate is
+    # not evaluated. Only "closed" closes the hop, so the path stays open and the edge says why, as
+    # for PATH-ENTRA-002 (slice 6).
+    store = case(f"{WEB_SUB}:ref:refs/heads/release")
+    attrs = deploys(store, DEPLOY_APP)[(GH_WEB, DEPLOY_APP)]
+    assert attrs["gate"] == "not evaluated" and len(attrs["not_evaluated"]) == 1
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([*attrs["not_evaluated"], MARK_NOTE + UNJOINED])
+    # Control: the default branch of payments-api, on which a status check is required. The gate is
+    # closed, and neither rule opens on deploy-bot.
+    store = case(f"{PAY_SUB}:ref:refs/heads/main")
+    assert deploys(store, DEPLOY_APP)[(GH_PAY, DEPLOY_APP)]["gate"] == "closed"
+    assert unknown_paths(store) == [] and all(p[1] != DEPLOY_APP for p in deploy_paths(store))
+
+
+def test_findings_other_than_path_entra_003_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    # The slice adds a rule and the notes of PATH_NOTE_ATTRS. On each export, with the GitHub fixture,
+    # every other finding and its notes are the same with both and without both. Slice 6i's PATH-ENTRA-004
+    # reads the same table and is left out on both sides: its own test compares the rest with and without it.
+    exports = {"review-case": ROLES_UNKNOWN_EXPORT, "full": ENTRA, "unjoined": UNJOINED_EXPORT,
+               "not-listed": NOT_LISTED_EXPORT}
+    later = ("PATH-ENTRA-003", "PATH-ENTRA-004")
+
+    def found(rules):
+        out = {}
+        for name, path in exports.items():
+            store = Store()
+            Pipeline(store, rules, FixedClock(NOW)).snapshot(entra=path, github=GITHUB, at=SNAPSHOT_AT)
+            out[name] = sorted((f["finding_id"], f["status"], f["rule_id"], json.dumps(f["path"]),
+                                json.dumps(f["notes"])) for f in store.findings())
+        return out
+
+    after = found(load_rules())
+    monkeypatch.setattr(path_rules, "PATH_NOTE_ATTRS", {})
+    before = found([r for r in load_rules() if r["id"] not in later])
+    assert {k: [f for f in v if f[2] not in later] for k, v in after.items()} == before
+    # What the slice adds: one finding, on the review's case.
+    assert {k: [json.loads(f[3]) for f in v if f[2] == "PATH-ENTRA-003"] for k, v in after.items()} == {
+        "review-case": [[GH_WEB, DEPLOY_APP]], "full": [], "unjoined": [], "not-listed": []}
+    # The older path findings the comparison holds: PATH-ENTRA-002 to an application with a mark, and
+    # PATH-ENTRA-001 to a service principal that holds a role.
+    assert any(f[2] == "PATH-ENTRA-002" and json.loads(f[3]) == [GH_WEB, DEPLOY_APP] for f in after["unjoined"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, CI_SP] for f in after["full"])
+
+
+def _deploy_bot_in_all_staff(data):
+    """deploy-bot's service principal is a member of all-staff, which holds no role."""
+    group(data, "all-staff")["members"].append(ref("servicePrincipal", "f1"))
+
+
+def _deploy_bot_at_depth(depth):
+    """deploy-bot's service principal reaches tier0-admins through depth - 1 nested groups."""
+    def edit(data):
+        _chain(data, depth)
+        group(data, "nest-1")["members"] = [ref("servicePrincipal", "f1")]
+    return edit
+
+
+@pytest.mark.parametrize("case", ["kept-membership", "deeper-than-5-levels"])
+def test_path_entra_003_opens_on_each_other_mark_alone_and_names_it(tmp_path, case):
+    # The two marks the tests above do not hold, each alone on deploy-bot, whose own role is taken out.
+    if case == "kept-membership":
+        edit = _edits(_no_deploy_bot_role, _deploy_bot_in_all_staff)
+        store, pipe = federated(tmp_path, edit)
+        # Control: the membership read, deploy-bot holds [] and [], and neither rule opens.
+        assert app_roles(store, DEPLOY_APP) == ([], []) and unknown_paths(store) == []
+        # A later snapshot cannot read all-staff's members, so the membership is kept, and the empty list is
+        # not known.
+        data = fx()
+        edit(data)
+        group(data, "all-staff")["members"] = error()
+        snap(tmp_path, pipe, data, at=LATER, name="later.json")
+        mark = KEPT_MEMBERSHIP
+    else:
+        # Control: tier0-admins five levels up. deploy-bot holds its role, read whole: PATH-ENTRA-002 opens.
+        store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _deploy_bot_at_depth(5)))
+        assert app_roles(store, DEPLOY_APP) == ([PAA], []) and unknown_paths(store) == []
+        assert (GH_WEB, DEPLOY_APP) in deploy_paths(store)
+        # Six levels: the walk stops before tier0-admins, so the empty list is not known.
+        store, _ = federated(tmp_path, _edits(_no_deploy_bot_role, _deploy_bot_at_depth(6)))
+        mark = DEEPER
+    assert app_roles(store, DEPLOY_APP) == ([], [mark])
+    assert unknown_paths(store) == [(GH_WEB, DEPLOY_APP)] and (GH_WEB, DEPLOY_APP) not in deploy_paths(store)
+    assert notes(store, "PATH-ENTRA-003", DEPLOY_APP) == sorted([MARK_NOTE + mark, WEB_GATE])
+
+
+def test_path_entra_003_opens_from_a_repository_whose_settings_were_partly_not_read(tmp_path):
+    # docs-site's deploy keys could not be read (the GitHub fixture), and its credential on docs-sync admits
+    # pull request workflows. With docs-sync's own assignment taken out and ci-runner's appId null, docs-sync's
+    # roles are not known. A part not read is missing data, so it must not drop the repository from the rule.
+    def no_docs_role(data):
+        data["role_assignments"].remove(assignment(data, G("f3"), APP_ADMIN))
+
+    store, _ = federated(tmp_path, _edits(_unjoined("ci-runner"), no_docs_role))
+    assert store.entity(GH_DOCS)["attrs"]["unread_parts"] == ["deploy_keys"]
+    assert app_roles(store, DOCS_APP) == (None, [UNJOINED])
+    assert (GH_DOCS, DOCS_APP) in unknown_paths(store) and (GH_DOCS, DOCS_APP) not in deploy_paths(store)
+    assert MARK_NOTE + UNJOINED in notes(store, "PATH-ENTRA-003", DOCS_APP)
+    # Control: docs-sync's own assignment kept. It holds its role, so PATH-ENTRA-002 opens from the same
+    # repository and PATH-ENTRA-003 does not.
+    store, _ = federated(tmp_path, _unjoined("ci-runner"))
+    assert (GH_DOCS, DOCS_APP) in deploy_paths(store) and (GH_DOCS, DOCS_APP) not in unknown_paths(store)
+
+
+def test_a_hop_names_the_marks_of_the_entity_it_enters_at_any_hop_and_only_for_its_type(tmp_path):
+    # PATH_NOTE_ATTRS is read on every hop of a rule, not only the last, and by the type of the entity the
+    # hop enters. No shipped rule has a second hop or tests roles_unread on another type, so two rules of
+    # the test's own show it. deploy-bot's roles are not known, as in the review's case, and ci-runner,
+    # which bob owns, holds a role whose definition the snapshot does not list.
+    store, _ = federated(tmp_path, _edits(_unjoined("ci-runner"), _no_deploy_bot_role, _not_listed("f4")))
+    base = {"version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": []}
+    owner = validate({**base, "id": "T-6G-1", "start": "repository", "hops": [
+        {"edge": "deploys_to", "dir": "out", "to": "entra_application",
+         "edge_where": [{"attr": "gate", "op": "ne", "value": "closed"}],
+         "where": [{"attr": "roles_unread", "op": "nonempty"}]},
+        {"edge": "owns", "dir": "in", "to": "entra_user"}]})
+    (f,) = path_rules.evaluate(store, owner, NOW)
+    assert f["path"] == [GH_WEB, DEPLOY_APP, BOB] and MARK_NOTE + UNJOINED in f["notes"]
+    # Control: the same table read for a service principal. Its mark is not the application's, and the
+    # finding takes no line in the application's words from it. Since slice 6i the table holds a service
+    # principal's own words, so the line is in those.
+    assert store.entity(CI_SP)["attrs"]["roles_unread"] == [NOT_LISTED]
+    owned = validate({**base, "id": "T-6G-2", "start": "entra_user", "hops": [
+        {"edge": "owns", "dir": "out", "to": "service_principal",
+         "where": [{"attr": "roles_unread", "op": "nonempty"}]}]})
+    (f,) = path_rules.evaluate(store, owned, NOW)
+    assert f["path"] == [BOB, CI_SP] and not [n for n in f["notes"] if n.startswith(MARK_NOTE)]
+    assert SP_MARK_NOTE + NOT_LISTED in f["notes"]
+
+
+# --- slice 6i: an owner of an application or service principal whose roles are not known -----------------
+
+SP_MARK_NOTE = "the service principal's privileged roles are not known; roles_unread names "
+OWNER_UNKNOWN_TITLE = ("A principal that holds no privileged Entra ID role owns an application or service principal whose"
+                       " privileged roles are not known")
+
+
+def owner_unknown_paths(store):
+    return sorted(tuple(f["path"]) for f in store.findings(status="open", rule_id="PATH-ENTRA-004"))
+
+
+def lines_of(store, name, tail, eid):
+    """The not_evaluated lines of an entity, each after its name, as a path finding takes them."""
+    return [named_line(name, tail, line) for line in store.entity(eid)["attrs"]["not_evaluated"]]
+
+
+def _ci_runner_out_of_tier0(data):
+    """ci-runner leaves tier0-admins, the one group that gives it a role."""
+    group(data, "tier0-admins")["members"] = [ref("user", "b1")]
+
+
+def test_an_owner_of_an_application_whose_roles_are_not_known_opens_path_entra_004(tmp_path):
+    # The README's fixture of slice 6g: the appId of ci-runner, which holds Privileged Authentication Administrator,
+    # could not be read, and deploy-bot's own assignment is taken out. bob, who holds no role, owns deploy-bot, which
+    # holds no role that was read and may hold ci-runner's.
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, at=SNAPSHOT_AT)
+    assert app_roles(store, BOB) == ([], []) and app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    (f,) = store.findings(status="open", rule_id="PATH-ENTRA-004")
+    assert (f["severity"], f["primary_entity"], f["path"], f["entities"], f["title"]) == (
+        "high", DEPLOY_APP, [BOB, DEPLOY_APP], sorted([BOB, DEPLOY_APP]), OWNER_UNKNOWN_TITLE)
+    # The notes give the mark, so the reader sees why the roles are not known.
+    assert f["notes"] == [MARK_NOTE + UNJOINED]
+    # PATH-ENTRA-001 does not open on that pair. It opens as before on bob's path to ci-runner, which holds a role.
+    assert paths(store) == [(BOB, CI_SP)]
+    # Control: a later snapshot reads ci-runner's appId. deploy-bot holds [] and [], so the finding resolves and
+    # neither rule opens on it.
+    data = fx()
+    _no_deploy_bot_role(data)
+    snap(tmp_path, pipe, data, at=LATER)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert owner_unknown_paths(store) == [] and paths(store) == [(BOB, CI_SP)]
+    assert [x["status"] for x in store.findings(rule_id="PATH-ENTRA-004")] == ["resolved"]
+
+
+def test_an_owner_of_an_application_with_an_empty_list_and_the_not_listed_mark_opens_path_entra_004(tmp_path):
+    # Slice 6c's mark: deploy-bot's service principal holds no listed role and one assignment, at the tenant scope,
+    # of a role definition that the snapshot does not list. deploy-bot's list is read, empty, and may be short.
+    store, _ = built(tmp_path, _edits(_no_deploy_bot_role, _not_listed("f1")))
+    assert app_roles(store, DEPLOY_APP) == ([], [NOT_LISTED])
+    assert owner_unknown_paths(store) == [(BOB, DEPLOY_APP)] and (BOB, DEPLOY_APP) not in paths(store)
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == [MARK_NOTE + NOT_LISTED]
+    # Control: without that assignment the list is whole and empty, and neither rule opens.
+    store, _ = built(tmp_path, _no_deploy_bot_role)
+    assert app_roles(store, DEPLOY_APP) == ([], [])
+    assert owner_unknown_paths(store) == [] and (BOB, DEPLOY_APP) not in paths(store)
+
+
+@pytest.mark.parametrize("case", ["role-definition-not-listed", "deeper-than-5-levels", "kept-membership"])
+def test_an_owner_of_a_service_principal_whose_roles_are_not_known_opens_path_entra_004(tmp_path, case):
+    # bob owns ci-runner, a service principal. Each case leaves ci-runner with no role that was read and one mark.
+    if case == "role-definition-not-listed":
+        # Control: out of tier0-admins and with no other assignment, ci-runner holds [] and [], and neither rule opens.
+        store, _ = built(tmp_path, _ci_runner_out_of_tier0)
+        assert app_roles(store, CI_SP) == ([], []) and owner_unknown_paths(store) == [] and paths(store) == [
+            (BOB, DEPLOY_APP)]
+        store, _ = built(tmp_path, _edits(_ci_runner_out_of_tier0, _not_listed("f4")))
+        mark = NOT_LISTED
+    elif case == "deeper-than-5-levels":
+        # Control: tier0-admins five levels up. ci-runner holds its role, read whole: PATH-ENTRA-001 opens.
+        store, _ = built(tmp_path, lambda d: _chain(d, 5))
+        assert app_roles(store, CI_SP) == ([PAA], []) and (BOB, CI_SP) in paths(store)
+        assert owner_unknown_paths(store) == []
+        # Six levels: the walk stops before tier0-admins, so the empty list is not known.
+        store, _ = built(tmp_path, lambda d: _chain(d, 6))
+        mark = DEEPER
+    else:
+        # Control: ci-runner out of tier0-admins and a member of all-staff, which holds no role. The membership is
+        # read, ci-runner holds [] and [], and neither rule opens.
+        def edit(data):
+            _ci_runner_out_of_tier0(data)
+            group(data, "all-staff")["members"].append(ref("servicePrincipal", "f4"))
+
+        store, pipe = built(tmp_path, edit)
+        assert app_roles(store, CI_SP) == ([], []) and owner_unknown_paths(store) == []
+        # A later snapshot cannot read all-staff's members, so the membership is kept, and the empty list is not
+        # known. bob's membership of all-staff is kept too, and bob still holds no role that was read.
+        data = fx()
+        edit(data)
+        group(data, "all-staff")["members"] = error()
+        snap(tmp_path, pipe, data, at=LATER, name="later.json")
+        mark = KEPT_MEMBERSHIP
+    assert app_roles(store, CI_SP) == ([], [mark])
+    assert owner_unknown_paths(store) == [(BOB, CI_SP)] and (BOB, CI_SP) not in paths(store)
+    # The notes give the mark in the service principal's own words, and ci-runner's line after its name (slice 6h).
+    want = [*lines_of(store, "Bob", "b2", BOB), *lines_of(store, "ci-runner", "f4", CI_SP), SP_MARK_NOTE + mark]
+    assert notes(store, "PATH-ENTRA-004", CI_SP) == sorted(want)
+    assert lines_of(store, "ci-runner", "f4", CI_SP) and not [n for n in want if n.startswith(MARK_NOTE)]
+
+
+def test_an_owned_application_or_service_principal_that_holds_a_role_opens_path_entra_001_and_never_path_entra_004(
+        tmp_path):
+    # Control: deploy-bot's own assignment put back (export-unjoined.json). Its list names a role and may be short.
+    store, pipe = model()
+    pipe.snapshot(entra=UNJOINED_EXPORT, at=SNAPSHOT_AT)
+    assert app_roles(store, DEPLOY_APP) == ([AA], [UNJOINED])
+    assert paths(store) == [(BOB, DEPLOY_APP), (BOB, CI_SP)] and owner_unknown_paths(store) == []
+    # A service principal whose list names a role and has a mark: ci-runner keeps tier0-admins and holds a role
+    # whose definition the snapshot does not list.
+    store, _ = built(tmp_path, _not_listed("f4"))
+    assert app_roles(store, CI_SP) == ([PAA], [NOT_LISTED])
+    assert (BOB, CI_SP) in paths(store) and owner_unknown_paths(store) == []
+    # The full export: every list is read whole.
+    store, _ = built(tmp_path)
+    assert paths(store) == [(BOB, DEPLOY_APP), (BOB, CI_SP)] and owner_unknown_paths(store) == []
+
+
+def test_an_owner_that_holds_a_privileged_role_opens_neither_rule(tmp_path):
+    # dave holds Global Administrator and owns reports-app. reports-app's service principal loses its own role and
+    # holds one whose definition the snapshot does not list, so reports-app's roles are not known.
+    def reports_not_known(data):
+        data["role_assignments"].remove(next(a for a in data["role_assignments"] if a["principalId"] == G("f2")))
+        _not_listed("f2")(data)
+
+    store, _ = built(tmp_path, reports_not_known)
+    assert app_roles(store, REPORTS_APP) == ([], [NOT_LISTED]) and app_roles(store, DAVE) == ([GLOBAL_ADMIN], [])
+    assert all(p[0] != DAVE for p in owner_unknown_paths(store) + paths(store))
+    # The review's case of slice 6g, with Global Administrator assigned to bob: neither rule opens from bob.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    data["role_assignments"].append({"principalId": G("b2"), "roleDefinitionId": GA, "directoryScopeId": "/"})
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, BOB) == ([GLOBAL_ADMIN], []) and app_roles(store, DEPLOY_APP) == (None, [UNJOINED])
+    assert all(p[0] != BOB for p in owner_unknown_paths(store) + paths(store))
+    # Control: dave's own assignment taken out. dave holds no role, and PATH-ENTRA-004 opens on dave's path.
+    store, _ = built(tmp_path, _edits(reports_not_known, lambda d: d["role_assignments"].remove(
+        assignment(d, G("b4"), GA))))
+    assert app_roles(store, DAVE) == ([], []) and (DAVE, REPORTS_APP) in owner_unknown_paths(store)
+
+
+def test_an_owner_that_is_a_service_principal_opens_path_entra_004(tmp_path):
+    # helpdesk-tool, a service principal that holds no tenant-wide role, owns deploy-bot too, in the README's fixture
+    # of slice 6g. Its line goes in the notes after its name.
+    def owned_by(tail):
+        def edit(data):
+            app(data, "deploy-bot")["owners"].append(ref("servicePrincipal", tail))
+        return edit
+
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    owned_by("f5")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, HELPDESK_SP)[0] == []
+    assert owner_unknown_paths(store) == sorted([(BOB, DEPLOY_APP), (HELPDESK_SP, DEPLOY_APP)])
+    (f,) = [f for f in store.findings(status="open", rule_id="PATH-ENTRA-004") if f["path"][0] == HELPDESK_SP]
+    assert f["notes"] == sorted([*lines_of(store, "helpdesk-tool", "f5", HELPDESK_SP), MARK_NOTE + UNJOINED])
+    # Control: docs-sync, which holds Application Administrator, owns it in helpdesk-tool's place. Neither rule opens
+    # from docs-sync.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    owned_by("f3")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, DOCS_SP) == ([AA], []) and owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert all(p[0] != DOCS_SP for p in paths(store))
+
+
+def test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_001_does(tmp_path):
+    # bob holds a role whose definition the snapshot does not list (export-not-listed.json's case), so bob's empty
+    # list is not known. PATH-ENTRA-001 reads bob as holding no role, and its findings carry bob's line after bob's
+    # name (slices 6f and 6h). PATH-ENTRA-004 reads bob the same way, on the README's fixture of slice 6g.
+    data = json.loads(ROLES_UNKNOWN_EXPORT.read_text())
+    _not_listed("b2")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    assert app_roles(store, BOB) == ([], [NOT_LISTED])
+    bob_line = named_line("Bob", "b2", NL_OWN_LINE)
+    assert paths(store) == [(BOB, CI_SP)] and bob_line in notes(store, "PATH-ENTRA-001", CI_SP)
+    assert owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == sorted([bob_line, MARK_NOTE + UNJOINED])
+    # Control: bob's list read whole. The same paths open, and neither holds a line of bob's.
+    store, pipe = model()
+    pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, at=SNAPSHOT_AT)
+    assert paths(store) == [(BOB, CI_SP)] and owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == [MARK_NOTE + UNJOINED]
+
+
+def test_findings_other_than_path_entra_004_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    # The slice adds a rule and the entry of PATH_NOTE_ATTRS for a service principal. On each export, with the GitHub
+    # fixture, every other finding and its notes are the same with both and without both: slice 6g's PATH-ENTRA-003
+    # among them.
+    sp_case = tmp_path / "sp-case.json"
+    data = fx()
+    _edits(_ci_runner_out_of_tier0, _not_listed("f4"))(data)
+    sp_case.write_text(json.dumps(data))
+    exports = {"review-case": ROLES_UNKNOWN_EXPORT, "full": ENTRA, "unjoined": UNJOINED_EXPORT,
+               "not-listed": NOT_LISTED_EXPORT, "sp-case": sp_case}
+
+    def found(rules):
+        out = {}
+        for name, path in exports.items():
+            store = Store()
+            Pipeline(store, rules, FixedClock(NOW)).snapshot(entra=path, github=GITHUB, at=SNAPSHOT_AT)
+            out[name] = sorted((f["finding_id"], f["status"], f["rule_id"], json.dumps(f["path"]),
+                                json.dumps(f["notes"])) for f in store.findings())
+        return out
+
+    after = found(load_rules())
+    monkeypatch.setattr(path_rules, "PATH_NOTE_ATTRS",
+                        {k: v for k, v in path_rules.PATH_NOTE_ATTRS.items() if k[0] != "service_principal"})
+    before = found([r for r in load_rules() if r["id"] != "PATH-ENTRA-004"])
+    assert {k: [f for f in v if f[2] != "PATH-ENTRA-004"] for k, v in after.items()} == before
+    # What the slice adds: one finding on the review's case of slice 6g, and one on the service principal's case.
+    assert {k: [json.loads(f[3]) for f in v if f[2] == "PATH-ENTRA-004"] for k, v in after.items()} == {
+        "review-case": [[BOB, DEPLOY_APP]], "full": [], "unjoined": [], "not-listed": [], "sp-case": [[BOB, CI_SP]]}
+    # The older path findings the comparison holds: slice 6g's PATH-ENTRA-003, and PATH-ENTRA-001 to an application
+    # with a mark and to a service principal that holds a role.
+    assert any(f[2] == "PATH-ENTRA-003" and json.loads(f[3]) == [GH_WEB, DEPLOY_APP] for f in after["review-case"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, DEPLOY_APP] for f in after["unjoined"])
+    assert any(f[2] == "PATH-ENTRA-001" and json.loads(f[3]) == [BOB, CI_SP] for f in after["full"])
+
+
+# --- slice 6e: a federated credential that no token of its repository can match -----------------------
+
+DEAD_EMPTY_ASK = {"find": "entra_application", "where": [{"attr": "github_trust_dead", "op": "empty"}]}
+AFTER_LATER = "2026-11-14T10:05:00Z"
+PAY_NAME, WEB_NAME = f"repo:{GH_ORG}/payments-api", f"repo:{GH_ORG}/web-frontend"
+WEB_ID = f"repo:{GH_ORG}@9001/web-frontend@7002"
+PAY_OTHER_IDS = f"repo:{GH_ORG}@9001/payments-api@7999"
+
+
+def dead_words(repo, segment, form, prefix, uses, name="test-credential"):
+    """What github_trust_dead lists for one credential."""
+    return (f"federated credential {name!r} names {GH_ORG}/{repo} as {segment!r}, in the {form} form; the tokens of that"
+            f" repository carry {prefix!r}, in the {uses} form, so no workflow can sign in with it today")
+
+
+def gh_repo(data, name):
+    return next(r for r in data["repositories"] if r["repository"]["full_name"] == f"{GH_ORG}/{name}")
+
+
+def linked(tmp_path, *credentials, github=None, at=SNAPSHOT_AT, into=None, with_github=True):
+    """A model in which deploy-bot holds these credentials, beside the GitHub fixture after an
+    edit. `into` is a model to send the snapshot to, in place of a new one."""
+    data, gh = fx(), json.loads(GITHUB.read_text())
+    creds_of("deploy-bot", *credentials)(data)
+    if github:
+        github(gh)
+    stamp = at[11:19].replace(":", "")
+    paths_ = tmp_path / f"entra-{stamp}.json", tmp_path / f"github-{stamp}.json"
+    paths_[0].write_text(json.dumps(data))
+    paths_[1].write_text(json.dumps(gh))
+    store, pipe = into or model()
+    pipe.snapshot(entra=paths_[0], github=paths_[1] if with_github else None, at=at)
+    return store, pipe
+
+
+def dead(store, application=DEPLOY_APP):
+    return store.entity(application)["attrs"]["github_trust_dead"]
+
+
+# case -> (the subject's repository segment, the repository, its ID, what the application lists,
+# the same repository's own segment)
+DEAD = {
+    "the-name-form-for-a-repository-that-uses-the-id-form": (
+        PAY_NAME, "payments-api", GH_PAY, dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID"), PAY_SUB),
+    "the-id-form-for-a-repository-that-uses-the-name-form": (
+        WEB_ID, "web-frontend", GH_WEB, dead_words("web-frontend", WEB_ID, "ID", WEB_SUB, "name"), WEB_SUB),
+    "the-id-form-with-ids-that-are-not-the-repositorys": (
+        PAY_OTHER_IDS, "payments-api", GH_PAY, dead_words("payments-api", PAY_OTHER_IDS, "ID", PAY_SUB, "ID"), PAY_SUB),
+    # The name is matched in any letter case; the ID form has no letter case to fold to.
+    "the-name-form-in-another-letter-case-for-the-id-form": (
+        f"repo:Example-Org/Payments-API", "payments-api", GH_PAY,
+        dead_words("payments-api", "repo:Example-Org/Payments-API", "name", PAY_SUB, "ID"), PAY_SUB),
+    # The review of slice 6e: the owner and the name of the ID form are read in any letter case too.
+    "the-id-form-in-another-letter-case-for-the-name-form": (
+        "repo:Example-Org@9001/Web-Frontend@7002", "web-frontend", GH_WEB,
+        dead_words("web-frontend", "repo:Example-Org@9001/Web-Frontend@7002", "ID", WEB_SUB, "name"), WEB_SUB),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DEAD))
+def test_a_credential_in_a_form_its_repositorys_tokens_do_not_carry_opens_post_entra_007_and_makes_no_edge(tmp_path, case):
+    segment, _, repo, words, own = DEAD[case]
+    store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+    assert dead(store) == [words] and deploys(store, DEPLOY_APP) == {}
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    (f,) = store.findings(status="open", rule_id="POST-ENTRA-007")
+    assert (f["severity"], f["kind"], f["notes"]) == ("low", "posture", ["its " + words])
+    # Other IDs under a name the model holds are outside the model too, as before this slice.
+    outside = case == "the-id-form-with-ids-that-are-not-the-repositorys"
+    assert bool(store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"]) is outside
+    assert opened(store, "POST-ENTRA-006") == ([DEPLOY_APP] if outside else [])
+    # No other application lists one, and no path opens through deploy-bot.
+    assert all(dead(store, a) == [] for a in (REPORTS_APP, DOCS_APP)) and deploy_paths(store) == [(GH_DOCS, DOCS_APP)]
+    # Control: the subject in the repository's own form makes the edge it made, and lists nothing.
+    store, _ = linked(tmp_path, cred(f"{own}:ref:refs/heads/main"))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(repo, DEPLOY_APP)]
+    assert opened(store, "POST-ENTRA-007") == [] and opened(store, "POST-ENTRA-006") == []
+
+
+def test_the_fixtures_hold_no_dead_credential(tmp_path):
+    # Each of the three applications of the fixture holds one credential, in its repository's own form.
+    store, _ = federated(tmp_path)
+    assert [a["attrs"]["github_trust_dead"] for a in store.entities("entra_application")] == [[]] * 3
+    assert opened(store, "POST-ENTRA-007") == []
+
+
+# case -> a credential that is not this check's, though it names payments-api in the name form
+# or admits nothing. Each is beside the control that shows the check runs.
+NOT_DEAD = {
+    "a-repository-the-model-does-not-hold": cred(f"repo:{GH_ORG}/agent-infra:ref:refs/heads/main"),
+    "no-subject": cred(None),
+    "another-issuer": cred(f"{PAY_NAME}:pull_request", issuer="https://gitlab.com"),
+    "an-enterprises-issuer": cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "/example-inc"),
+    "the-repositorys-own-form-in-another-letter-case": cred("repo:Example-Org/web-frontend:pull_request"),
+    "a-subject-that-is-not-in-the-default-form": cred(f"{PAY_NAME}:"),
+    "a-branch-name-that-git-refuses": cred(f"{WEB_SUB}:ref:refs/heads/*"),
+    "a-name-that-only-starts-with-the-repositorys": cred(f"{PAY_NAME}-old:pull_request"),
+    # The review of slice 6e: the ID form names the owner too, so another owner's payments-api is not ours.
+    "the-id-form-of-another-owner-with-the-same-name": cred("repo:other-org@9002/payments-api@7001:pull_request"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_DEAD))
+def test_a_credential_that_is_not_in_another_form_of_a_held_repository_lists_nothing(tmp_path, case):
+    store, _ = linked(tmp_path, NOT_DEAD[case])
+    assert dead(store) == [] and opened(store, "POST-ENTRA-007") == []
+    # What each opened or noted before this slice, it still does.
+    outside = case in ("a-repository-the-model-does-not-hold", "no-subject", "a-name-that-only-starts-with-the-repositorys",
+                       "a-subject-that-is-not-in-the-default-form", "the-id-form-of-another-owner-with-the-same-name")
+    assert opened(store, "POST-ENTRA-006") == ([DEPLOY_APP] if outside else [])
+    noted = case in ("no-subject", "another-issuer", "an-enterprises-issuer")
+    assert bool(store.entity(DEPLOY_APP)["attrs"]["not_evaluated"]) is noted
+    # Control: beside it, a credential of GitHub.com's issuer in the name form for payments-api is listed.
+    store, _ = linked(tmp_path, NOT_DEAD[case], cred(f"{PAY_NAME}:pull_request", name="dead"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="dead")]
+
+
+def gh_unread(name):
+    def edit(data):
+        gh_repo(data, name)["oidc_subject"] = {"Error": {"Code": "HTTP 403", "Message": "gh: Forbidden (HTTP 403)"}}
+    return edit
+
+
+def test_a_repository_whose_subject_form_was_not_read_makes_the_check_not_known_and_ask_marks_the_row(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, _ = linked(tmp_path, name_form, github=gh_unread("payments-api"))
+    # The edge reads both forms of a form not read, so the credential may work: not dead, not known.
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    assert not_known("entra_application", "github_trust_dead", store.entity(DEPLOY_APP)["attrs"])
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    # A credential that is dead, beside one whose repository's form was not read: the list may
+    # be short, so it is not written as a list.
+    both = name_form, cred(f"{WEB_SUB}:pull_request", name="web")
+    store, _ = linked(tmp_path, *both, github=gh_unread("web-frontend"))
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == []
+    # A form not read of a repository that no credential names changes nothing.
+    store, _ = linked(tmp_path, name_form, github=gh_unread("web-frontend"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    # Control: every form read.
+    store, _ = linked(tmp_path, *both)
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    rows = marked(store, DEAD_EMPTY_ASK)
+    assert DEPLOY_APP not in rows and rows[REPORTS_APP] == [] and all(v == [] for v in rows.values())
+
+
+def test_which_credentials_are_dead_is_not_known_while_github_never_ran_or_the_credentials_were_not_read(tmp_path, capsys):
+    data = fx()
+    creds_of("deploy-bot", cred(f"{PAY_NAME}:ref:refs/heads/main"))(data)
+    code, lines, rows = ask_entra(tmp_path, capsys, entra_db(tmp_path, (data, SNAPSHOT_AT)), DEAD_EMPTY_ASK)
+    # deploy-bot, reports-app and docs-sync each hold a credential that names a repository: none is known.
+    assert code == 2 and NEVER_GITHUB in lines and held_line(3, "entra_application", "github_trust_dead") in lines
+    assert all(ask_row(a, "github_trust_dead") in rows for a in ROLE_APPS)
+    store, pipe = linked(tmp_path, cred(f"{PAY_NAME}:ref:refs/heads/main"), with_github=False)
+    assert all(dead(store, a) is None for a in ROLE_APPS) and opened(store, "POST-ENTRA-007") == []
+    # The GitHub snapshot that comes later decides it, with no new Entra ID snapshot.
+    pipe.snapshot(github=GITHUB, at=LATER)
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and dead(store, REPORTS_APP) == []
+    # An application with no credential that could be dead lists none, whatever the model holds.
+    for harmless in ((), (cred(None),), (cred(f"{PAY_NAME}:pull_request", issuer="https://gitlab.com"),)):
+        store, _ = linked(tmp_path, *harmless, with_github=False)
+        assert dead(store) == []
+    # Credentials that could not be read: not known, with GitHub in the model too.
+    store, _ = federated(tmp_path, lambda d: app(d, "deploy-bot").update(federated_credentials=error()))
+    assert dead(store) is None and dead(store, REPORTS_APP) == []
+    # Control: with GitHub in the model the same credential is listed and the filter is answered.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:ref:refs/heads/main"))
+    assert dead(store) != [] and DEPLOY_APP not in marked(store, DEAD_EMPTY_ASK)
+    assert marked(store, DEAD_EMPTY_ASK)[REPORTS_APP] == []
+
+
+def test_the_finding_resolves_when_the_credential_changes_and_when_the_repositorys_form_does(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The credential is written again in the form the repository uses.
+    linked(tmp_path, cred(f"{PAY_SUB}:ref:refs/heads/main"), at=LATER, into=(store, pipe))
+    assert opened(store, "POST-ENTRA-007") == [] and dead(store) == []
+    assert [f["primary_entity"] for f in store.findings(status="resolved", rule_id="POST-ENTRA-007")] == [DEPLOY_APP]
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+
+    # The repository moves to the name form: the same credential now admits its default branch,
+    # with no change in Entra ID. That is what the finding warned of.
+    def to_name_form(data):
+        gh_repo(data, "payments-api")["oidc_subject"].update(use_immutable_subject=False, sub_claim_prefix=PAY_NAME)
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and deploys(store, DEPLOY_APP) == {}
+    linked(tmp_path, name_form, github=to_name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    # And reports-app's credential, written for the ID form, is the dead one now: its edge is gone.
+    assert opened(store, "POST-ENTRA-007") == [REPORTS_APP] and deploys(store, REPORTS_APP) == {}
+    assert dead(store, REPORTS_APP) == [dead_words("payments-api", PAY_SUB, "ID", PAY_NAME, "name", name="github-payments-main")]
+    # Control: the same later snapshots with nothing changed leave the finding open.
+    store, pipe = linked(tmp_path, name_form)
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
+# Slice 6j: the finding stays open with a note while its answer is not known; before, it resolved.
+KEPT_DEAD = ("not evaluated: github_trust_dead not known in the model; the finding is kept open from the last time the"
+             " rule could be evaluated")
+
+
+def test_an_open_finding_stays_open_with_a_note_when_its_answer_goes_not_known_and_another_finding_names_the_cause(
+        tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    words = dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")
+    # A later GitHub snapshot does not read the subject form of payments-api. Whether the
+    # credential is dead is then not known. The finding stays open with a note, as each posture
+    # finding does when its answer is not read (slice 6j), and POST-GH-005 on the repository names the cause.
+    store, pipe = linked(tmp_path, name_form)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and opened(store, "POST-GH-005") == [GH_DOCS]
+    linked(tmp_path, name_form, github=gh_unread("payments-api"), at=LATER, into=(store, pipe))
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words, KEPT_DEAD]
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    assert notes(store, "POST-GH-005", GH_PAY) == [
+        "OIDC subject settings: not read (HTTP 403); the model keeps what it last read, if anything"]
+    # The form is read again and is the same: the note goes.
+    linked(tmp_path, name_form, at=AFTER_LATER, into=(store, pipe))
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words]
+    assert opened(store, "POST-GH-005") == [GH_DOCS]
+    # A later Entra ID snapshot does not read the credentials: the same, and POST-ENTRA-005 names them.
+    store, pipe = linked(tmp_path, name_form)
+    data = fx()
+    app(data, "deploy-bot").update(federated_credentials=error())
+    snap(tmp_path, pipe, data, at=LATER, name="credentials-not-read.json")
+    assert dead(store) is None and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert notes(store, "POST-ENTRA-007", DEPLOY_APP) == ["its " + words, KEPT_DEAD]
+    (note,) = [n for f in store.findings(status="open", rule_id="POST-ENTRA-005") for n in f["notes"]]
+    assert "\"deploy-bot\"" in note and "its federated credentials: not read" in note
+    # Control: a later snapshot of each source with everything read leaves the finding open.
+    store, pipe = linked(tmp_path, name_form)
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    assert opened(store, "POST-ENTRA-005") == []
+
+
+def test_a_model_written_before_slice_6e_reads_as_not_known_until_the_next_snapshot(tmp_path):
+    name_form = cred(f"{PAY_NAME}:ref:refs/heads/main")
+    store, pipe = linked(tmp_path, name_form)
+    attrs = store.entity(DEPLOY_APP)["attrs"]
+    store.set_attrs(DEPLOY_APP, {k: v for k, v in attrs.items() if k != "github_trust_dead"})
+    assert not_known("entra_application", "github_trust_dead", store.entity(DEPLOY_APP)["attrs"])
+    assert marked(store, DEAD_EMPTY_ASK)[DEPLOY_APP] == ["github_trust_dead"]
+    # The next snapshot writes it.
+    linked(tmp_path, name_form, at=LATER, into=(store, pipe))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert DEPLOY_APP not in marked(store, DEAD_EMPTY_ASK)
+
+
+def test_hostile_text_in_a_dead_credential_forges_no_line(tmp_path):
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:{HOSTILE}", name=HOSTILE))
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    text = render.findings(store, NOW)
+    lines = text.splitlines()
+    assert "\x1b" not in text and "\x9b" not in text and "<b>" not in text
+    assert not any(line.startswith("- [resolved]") for line in lines)
+    assert sum("POST-ENTRA-007" in line for line in lines if line.startswith("- [")) == 1
+    # The name is cut, and the words after it stay in the note.
+    long = "n" * 5000
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", name=long))
+    (words,) = dead(store)
+    assert len(words) < 600 and words.endswith("so no workflow can sign in with it today")
+
+
+DEAD_EXPORT = ENTRA.parent / "export-dead.json"
+DEAD_ANSWER = ENTRA.parent / "ask-answer-dead.json"
+README_DEAD = cred(f"{PAY_NAME}:ref:refs/heads/main", name="github-payments-name-form")
+
+
+def ask_saved(capsys, db, answer):
+    capsys.readouterr()
+    code = cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer", str(answer)])
+    lines = capsys.readouterr().out.splitlines()
+    return code, [x for x in lines if x.startswith("note: ")], [x for x in lines if x.startswith("- ")]
+
+
+def test_the_readme_export_holds_one_dead_credential_and_its_commands_answer_as_the_readme_says(tmp_path, capsys):
+    data = fx()
+    app(data, "deploy-bot")["federated_credentials"].append(README_DEAD)
+    assert json.loads(DEAD_EXPORT.read_text()) == data
+    assert json.loads(DEAD_ANSWER.read_text())["query"] == {**DEAD_EMPTY_ASK, "where": [
+        {"attr": "github_trust_dead", "op": "nonempty"}], "related": [], "limit": 20}
+    db = str(tmp_path / "dead.db")
+    assert cli(["ingest", "--db", db, "--now", NOW, "--at", SNAPSHOT_AT, "--entra", str(DEAD_EXPORT),
+                "--github", str(GITHUB)]) == 0
+    store = Store(db)
+    words = dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="github-payments-name-form")
+    assert dead(store) == [words] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The credential the fixture had still makes its edge, and the dead one adds none.
+    assert list(deploys(store, DEPLOY_APP)) == [(GH_WEB, DEPLOY_APP)]
+    found = sorted((f["rule_id"], f["primary_entity"], f["notes"]) for f in store.findings(status="open"))
+    store.close()
+    assert ask_saved(capsys, db, DEAD_ANSWER) == (0, [], [ask_row(DEPLOY_APP)])
+    # Control: the export without that credential opens the same findings but this one.
+    base, _ = federated(tmp_path)
+    assert sorted((f["rule_id"], f["primary_entity"], f["notes"]) for f in base.findings(status="open")) == [
+        f for f in found if f[0] != "POST-ENTRA-007"]
+    assert len(found) == 17
+    # The Entra ID export alone: no application's answer is known, and ask exits 2.
+    code, lines, rows = ask_saved(capsys, entra_db(tmp_path, (DEAD_EXPORT, SNAPSHOT_AT)), DEAD_ANSWER)
+    assert code == 2 and NEVER_GITHUB in lines and rows == [ask_row(a, "github_trust_dead") for a in ROLE_APPS]
+
+
+# --- the review of slice 6e -------------------------------------------------------------------------
+
+# repr writes this character, which is not printable, as an escape ten characters long.
+LONG_ESCAPE = "\U000e0001"
+
+
+def test_a_subject_in_the_id_form_with_repo_in_capitals_names_its_repository_as_the_name_form_does(tmp_path):
+    # The name form read the leading repo: in any letter case; the ID form read it in lower case only, so this
+    # subject, which no token of web-frontend can match, was not listed.
+    segment = f"REPO:{GH_ORG}@9001/web-frontend@7002"
+    store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+    assert dead(store) == [dead_words("web-frontend", segment, "ID", WEB_SUB, "name")] and deploys(store, DEPLOY_APP) == {}
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # The name form in capitals, for a repository that uses the ID form, was listed before the review too.
+    store, _ = linked(tmp_path, cred(f"REPO:{GH_ORG}/payments-api:pull_request"))
+    assert dead(store) == [dead_words("payments-api", f"REPO:{GH_ORG}/payments-api", "name", PAY_SUB, "ID")]
+    # Control: the same capitals in payments-api's own form, IDs included, make the edge slice 6 gives a subject in
+    # another letter case, and list nothing.
+    store, _ = linked(tmp_path, cred(f"REPO:{GH_ORG}@9001/payments-api@7001:ref:refs/heads/main"))
+    assert dead(store) == [] and list(deploys(store, DEPLOY_APP)) == [(GH_PAY, DEPLOY_APP)]
+    assert opened(store, "POST-ENTRA-007") == []
+
+
+# The review of slice 6e, for what a trust admits outside the model: the leading repo: of the ID form, as written.
+REPO_SPELLINGS = {"capitals": "REPO:", "mixed-case": "Repo:"}
+
+
+@pytest.mark.parametrize("case", sorted(REPO_SPELLINGS))
+def test_a_subject_in_the_id_form_with_repo_in_another_letter_case_names_a_held_repository_not_one_outside(tmp_path, case):
+    def read(segment):
+        store, _ = linked(tmp_path, cred(f"{segment}:ref:refs/heads/main"))
+        return store, store.entity(DEPLOY_APP)["attrs"]["github_trust_outside"]
+
+    repo_ = REPO_SPELLINGS[case]
+    # web-frontend uses the name form: no token of it matches this subject, and the model holds it. It was listed as
+    # "example-org@9001/web-frontend@7002, a repository the GitHub model does not hold".
+    segment = f"{repo_}{GH_ORG}@9001/web-frontend@7002"
+    store, outside = read(segment)
+    assert outside == [] and opened(store, "POST-ENTRA-006") == [] and deploys(store, DEPLOY_APP) == {}
+    # The credential is still the dead one POST-ENTRA-007 names.
+    assert dead(store) == [dead_words("web-frontend", segment, "ID", WEB_SUB, "name")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # Other IDs under a name the model holds in the ID form are outside it, in the words the lower-case repo: gets.
+    for spelling in (repo_, "repo:"):
+        segment = f"{spelling}{GH_ORG}@9001/payments-api@7999"
+        store, outside = read(segment)
+        assert outside == [
+            f"{GH_ORG}/payments-api with the owner ID 9001 and the repository ID 7999, a repository the GitHub model does"
+            f" not hold: the IDs differ from those of {PAY_SUB}, so the name may have been used again"
+            f" (StringEquals:{segment}:ref:refs/heads/main)"], spelling
+        assert opened(store, "POST-ENTRA-006") == [DEPLOY_APP], spelling
+    # Control: the same subject for a repository the model does not hold is listed, and POST-ENTRA-006 opens.
+    for spelling in (repo_, "repo:"):
+        segment = f"{spelling}{GH_ORG}@9001/agent-infra@7555"
+        store, outside = read(segment)
+        assert outside == [f"{GH_ORG}@9001/agent-infra@7555, a repository the GitHub model does not hold"
+                           f" (StringEquals:{segment}:ref:refs/heads/main)"], spelling
+        assert opened(store, "POST-ENTRA-006") == [DEPLOY_APP] and opened(store, "POST-ENTRA-007") == [], spelling
+        assert notes(store, "POST-ENTRA-006", DEPLOY_APP) == [
+            f"its federated credentials admit GitHub Actions of {outside[0]}"], spelling
+    # Control: the lower-case repo: for web-frontend reads as it did.
+    store, outside = read(WEB_ID)
+    assert outside == [] and opened(store, "POST-ENTRA-006") == [] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
+def test_a_dead_credential_keeps_the_words_after_names_that_escape_long(tmp_path):
+    # A credential name and a repository name of characters that are not printable: before the review each was
+    # cut to its limit and then written by repr, ten characters for one, so the note that findings shows lost
+    # the form the repository's tokens carry and the reason.
+    long = LONG_ESCAPE * 100
+
+    def renamed(data):
+        r = gh_repo(data, "payments-api")
+        r["repository"].update(full_name=f"{GH_ORG}/{long}", name=long)
+        r["oidc_subject"]["sub_claim_prefix"] = f"repo:{GH_ORG}@9001/{long}@7001"
+    store, _ = linked(tmp_path, cred(f"repo:{GH_ORG}/{long}:pull_request", name=LONG_ESCAPE * 120), github=renamed)
+    (words,) = dead(store)
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP] and len(words) < 900
+    (line,) = [x for x in render.findings(store, NOW).splitlines() if x.startswith("  note: its federated credential ")]
+    assert line.endswith("in the ID form, so no workflow can sign in with it today")
+    # Each value is still named, cut: the credential at Entra ID's 120 characters and its quotes, the subject's
+    # segment and the repository's.
+    assert words.startswith(f"federated credential {repr(LONG_ESCAPE * 120)[:122]} names ")
+    assert f" as {repr('repo:' + GH_ORG + '/')[:-1]}{repr(LONG_ESCAPE * 10)[1:-1]}" in words
+    assert f"carry {repr('repo:' + GH_ORG + '@9001/')[:-1]}{repr(LONG_ESCAPE * 10)[1:-1]}" in words
+
+
+def test_a_dead_credential_of_githubs_issuer_with_a_slash_at_its_end_is_listed(tmp_path):
+    # Slice 6 reads GitHub's issuer with a slash at its end as GitHub's, so the check reads it too.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "/"))
+    assert dead(store) == [dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID")]
+    assert opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+    # Control: with two slashes at its end the issuer is not GitHub's; slice 6 notes it, and the check lists nothing.
+    store, _ = linked(tmp_path, cred(f"{PAY_NAME}:pull_request", issuer=ISSUER + "//"))
+    assert dead(store) == [] and opened(store, "POST-ENTRA-007") == []
+    assert any("is not the issuer of GitHub.com" in n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"])
+
+
+def test_an_application_with_two_dead_credentials_lists_both_and_its_finding_names_both(tmp_path):
+    # Each case of the slice had one dead credential, so a list that stopped at the first passed every test.
+    pay, web = (cred(f"{PAY_NAME}:pull_request", name="old-payments"),
+                cred(f"repo:{GH_ORG}@9001/web-frontend@7002:pull_request", name="old-web"))
+    words = sorted([dead_words("payments-api", PAY_NAME, "name", PAY_SUB, "ID", name="old-payments"),
+                    dead_words("web-frontend", f"repo:{GH_ORG}@9001/web-frontend@7002", "ID", WEB_SUB, "name",
+                               name="old-web")])
+    for order in ((pay, web), (web, pay)):
+        store, _ = linked(tmp_path, *order)
+        assert dead(store) == words
+        (f,) = store.findings(status="open", rule_id="POST-ENTRA-007")
+        assert f["notes"] == ["its " + w for w in words]
+    # Control: the second written in its repository's own form, the list holds the first alone.
+    store, _ = linked(tmp_path, pay, cred(f"{WEB_SUB}:pull_request", name="old-web"))
+    assert dead(store) == [words[0]] and opened(store, "POST-ENTRA-007") == [DEPLOY_APP]
+
+
+ESCAPING = {
+    "another-issuer": (cred(f"{PAY_NAME}:pull_request", name=LONG_ESCAPE * 120, issuer=LONG_ESCAPE * 200),
+                       "so who it admits was not evaluated"),
+    "other-audiences": (cred(f"{WEB_SUB}:pull_request", name=LONG_ESCAPE * 120, audiences=(LONG_ESCAPE * 200,)),
+                        "which workflows ask GitHub for a token with them was not evaluated"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ESCAPING))
+def test_a_federated_credential_note_keeps_its_reason_after_values_that_escape_long(tmp_path, case):
+    # Older than slice 6e (slice 6), and the same fault: the notes read() writes on the application.
+    credential, reason = ESCAPING[case]
+    store, _ = linked(tmp_path, credential)
+    (note,) = [n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] if n.startswith("federated credential ")]
+    assert note.endswith(reason) and len(note) < render.NOTE_LIMIT
+    lines = [x for x in render.findings(store, NOW).splitlines() if x.startswith("  note: federated credential ")]
+    assert lines and all(x.endswith(reason) for x in lines)
+    # Control: the same credential with a name of letters gives the same note after the name.
+    store, _ = linked(tmp_path, {**credential, "name": "plain"})
+    (plain,) = [n for n in store.entity(DEPLOY_APP)["attrs"]["not_evaluated"] if n.startswith("federated credential ")]
+    assert plain.split(":", 1)[1] == note.split(":", 1)[1] and plain.startswith("federated credential 'plain':")
+
+
+# --- slice 6h: a path finding names the entity before each line it takes from one -------------------
+
+DEEPER_LINE = "group membership deeper than 5 levels is not evaluated, so it may hold more roles"
+
+
+def named_line(name, tail, line):
+    """A line that a path finding takes from the Entra ID entity with this name and tail: the
+    entity first, as the tenant names a principal before its line."""
+    return f"{json.dumps(name)} ({G(tail)}): {line}"
+
+
+def _ci_runner_global_admin(data):
+    """ci-runner holds Global Administrator by an assignment of its own, so bob, who owns it and
+    holds no role, has a path to it whatever its groups give."""
+    data["role_assignments"].append({"principalId": G("f4"), "roleDefinitionId": GA, "directoryScopeId": "/"})
+
+
+def _deeper_case(data):
+    """The review of slice 6f's case: ci-runner six levels below tier0-admins, with a role of its own."""
+    _chain(data, 6)
+    _ci_runner_global_admin(data)
+
+
+# case -> (edit, the notes of the path from bob to ci-runner). bob holds no role and owns ci-runner.
+H_CASES = {
+    # The line is about ci-runner, the path's end. Before this slice it read as one about bob.
+    "end-deeper": (_deeper_case, [named_line("ci-runner", "f4", DEEPER_LINE)]),
+    # Slice 6f's line on ci-runner, from an assignment not listed of its own.
+    "end-not-listed": (_not_listed("f4"), [named_line("ci-runner", "f4", NL_OWN_LINE)]),
+    # An entity with no display name is named null, as the tenant names it.
+    "end-no-name": (_edits(_deeper_case, lambda d: sp(d, "ci-runner")["service_principal"].update(displayName=None)),
+                    [f"null ({G('f4')}): {DEEPER_LINE}"]),
+    # A line about bob, the path's start, names him too: option (a), not (b).
+    "start-not-listed": (_not_listed("b2"), [named_line("Bob", "b2", NL_OWN_LINE)]),
+}
+
+
+@pytest.mark.parametrize("case", list(H_CASES))
+def test_a_line_a_path_finding_takes_from_an_entity_names_that_entity(tmp_path, case):
+    edit, want = H_CASES[case]
+    store, _ = built(tmp_path, edit)
+    assert (BOB, CI_SP) in paths(store)
+    got = notes(store, "PATH-ENTRA-001", CI_SP)
+    assert got == want
+    # The line reads as the tenant writes it under the same entity.
+    assert set(got) <= set(tenant(store)["not_evaluated"])
+    # The entity keeps its own line as it was: no line on an entity or on the tenant changes.
+    eid = BOB if case.startswith("start") else CI_SP
+    assert [want[0].split("): ", 1)[1]] == store.entity(eid)["attrs"]["not_evaluated"]
+    # Control: the fixture alone. The same path holds no line from either entity.
+    plain, _ = built(tmp_path)
+    assert (BOB, CI_SP) in paths(plain) and notes(plain, "PATH-ENTRA-001", CI_SP) == []
+
+
+def test_a_path_that_takes_lines_from_two_entities_names_each(tmp_path):
+    # bob and ci-runner each hold an assignment not listed. Before this slice the path held the one
+    # line once, as if about one of them; now it holds it under each name.
+    store, _ = built(tmp_path, _edits(_not_listed("b2"), _not_listed("f4")))
+    want = sorted([named_line("Bob", "b2", NL_OWN_LINE), named_line("ci-runner", "f4", NL_OWN_LINE)])
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == want
+    assert set(want) <= set(tenant(store)["not_evaluated"])
+    # bob's other path, to deploy-bot, holds his line only: deploy-bot has no line.
+    assert notes(store, "PATH-ENTRA-001", DEPLOY_APP) == [named_line("Bob", "b2", NL_OWN_LINE)]
+    # An entity a hop requires gives its lines under its own name too. No shipped rule requires an
+    # entity of these types, so a rule of the test's own: from bob to the service principals he owns
+    # that are members of a group. tier0-admins holds an assignment not listed; ci-runner is in it.
+    store, _ = built(tmp_path, _not_listed("c1"))
+    base = {"version": 1, "kind": "path", "severity": "low", "title": "t", "frameworks": []}
+    rule = validate({**base, "id": "T-6H-1", "start": "entra_user", "hops": [
+        {"edge": "owns", "dir": "out", "to": "service_principal",
+         "require": [{"edge": "member_of", "dir": "out", "to": "entra_group"}]}]})
+    (f,) = [f for f in path_rules.evaluate(store, rule, NOW) if f["path"] == [BOB, CI_SP]]
+    assert f["entities"] == sorted([BOB, CI_SP, TIER0])
+    assert f["notes"] == sorted([named_line("tier0-admins", "c1", NL_OWN_LINE),
+                                 named_line("ci-runner", "f4", TIER0_LINE)])
+
+
+def _text_before_the_slice(monkeypatch):
+    """Path findings as written before slice 6h: no entity named before a line."""
+    monkeypatch.setattr(path_rules, "named", lambda ent: "")
+
+
+def _compare_with_the_text_before(store, old):
+    """Every path finding of store against the one of old: the same ID, status and path, and notes
+    that differ only by the lines its entities give, each now after the entity's name. Returns how
+    many findings took a named line and how many did not."""
+    def by_id(s):
+        return {f["finding_id"]: f for f in s.findings()}
+
+    new, before = by_id(store), by_id(old)
+    assert sorted(new) == sorted(before)
+    counts = [0, 0]
+    for fid, f in new.items():
+        g = before[fid]
+        assert (f["status"], f["path"], f["entities"], f["rule_id"]) == (g["status"], g["path"], g["entities"],
+                                                                         g["rule_id"])
+        if f["kind"] != "path":
+            assert f["notes"] == g["notes"], fid
+            continue
+        named = set()
+        raw = set()
+        for eid in f["entities"]:
+            ent = store.entity(eid)
+            if ent and ent["type"] in path_rules.NODE_NOTES:
+                lines = ent["attrs"].get("not_evaluated", [])
+                raw |= set(lines)
+                named |= {path_rules.named(ent) + line for line in lines}
+        rest = set(f["notes"]) - named
+        assert named <= set(f["notes"]) and rest <= set(g["notes"]) and set(g["notes"]) - rest <= raw, fid
+        counts[bool(named)] += 1
+        if not named:
+            assert f["notes"] == g["notes"], fid
+    return counts
+
+
+def test_findings_other_than_the_named_lines_are_the_same_with_and_without_the_slice(tmp_path, monkeypatch):
+    from v2_helpers import oidc_model, role_entry
+
+    def boundary(data):
+        role_entry(data, "web-deploy")["PermissionsBoundary"] = {
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": "arn:aws:iam::111122223333:policy/boundary"}
+
+    def creds_unread(data):
+        app(data, "deploy-bot")["federated_credentials"] = error()
+
+    builds = {
+        "not-listed-both": lambda p: built(p, _edits(_not_listed("b2"), _not_listed("f4"), _not_listed("c1"))),
+        "deeper": lambda p: built(p, _deeper_case),
+        "roles-unknown": lambda p: federated(p, _edits(_unjoined("ci-runner"), _no_deploy_bot_role)),
+        "credentials-unread": lambda p: federated(p, creds_unread),
+        "iam-boundary": lambda p: oidc_model(p, edit_iam=boundary),
+        "fixture": lambda p: federated(p),
+    }
+    totals = [0, 0]
+    for name, build in builds.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / f"{name}-old").mkdir()
+        store, _ = build(tmp_path / name)
+        _text_before_the_slice(monkeypatch)
+        old, _ = build(tmp_path / f"{name}-old")
+        monkeypatch.undo()
+        # No line on an entity or on the tenant changes, and every posture finding is the same.
+        assert [(e["id"], e["attrs"]) for e in store.entities()] == [(e["id"], e["attrs"]) for e in old.entities()]
+        assert decisions(store) == decisions(old)
+        counts = _compare_with_the_text_before(store, old)
+        totals = [totals[0] + counts[0], totals[1] + counts[1]]
+    # Both kinds were seen: path findings with no line from an entity, and path findings with one.
+    assert totals[0] > 0 and totals[1] > 0
+
+
+def test_a_finding_open_before_the_slice_keeps_its_id_and_takes_the_names_at_the_next_snapshot(tmp_path,
+                                                                                                monkeypatch):
+    from codeguardian.v2.schema import finding_id
+
+    data = fx()
+    _deeper_case(data)
+    store, pipe = model()
+    _text_before_the_slice(monkeypatch)
+    snap(tmp_path, pipe, data)
+    monkeypatch.undo()
+    (old,) = [f for f in store.findings(rule_id="PATH-ENTRA-001") if f["path"] == [BOB, CI_SP]]
+    assert old["status"] == "open" and old["notes"] == [DEEPER_LINE]
+    assert old["finding_id"] == finding_id("PATH-ENTRA-001", CI_SP, [BOB, CI_SP])
+    count = len(store.findings())
+    # The same snapshot sent again changes nothing, so the finding keeps its text until a new one.
+    snap(tmp_path, pipe, data)
+    assert store.finding(old["finding_id"])["notes"] == [DEEPER_LINE]
+    changes = snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    new = store.finding(old["finding_id"])
+    assert new["notes"] == [named_line("ci-runner", "f4", DEEPER_LINE)]
+    assert (new["status"], new["first_seen"]) == ("open", old["first_seen"]) and new["last_seen"] > old["last_seen"]
+    # No second finding opens for the same path, and the finding does not read as opened again.
+    assert len(store.findings()) == count and old["finding_id"] not in changes["opened"]
+    assert [f["finding_id"] for f in store.findings(rule_id="PATH-ENTRA-001") if f["path"] == [BOB, CI_SP]] == [
+        old["finding_id"]]
+    # Control: a model written with the slice holds the named line from the first snapshot.
+    store, _ = built(tmp_path, _deeper_case)
+    assert store.finding(old["finding_id"])["notes"] == [named_line("ci-runner", "f4", DEEPER_LINE)]
+
+
+H_NAMES = {
+    "hostile": HOSTILE,
+    # 5,000 characters, each of which JSON writes as six.
+    "long": "\x1b" + "é" * 4999,
+}
+
+
+@pytest.mark.parametrize("case", list(H_NAMES))
+def test_a_hostile_name_before_a_path_line_forges_no_line_and_is_cut(tmp_path, case):
+    name = H_NAMES[case]
+
+    def edit(data):
+        _deeper_case(data)
+        sp(data, "ci-runner")["service_principal"]["displayName"] = name
+
+    store, _ = built(tmp_path, edit)
+    shown = entra_collector._shown(name)
+    assert shown.startswith("\"") and len(shown) <= 120
+    line = f"{shown} ({G('f4')}): {DEEPER_LINE}"
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == [line] and line in tenant(store)["not_evaluated"]
+    out = render.findings(store, NOW)
+    out = out if isinstance(out, str) else "\n".join(out)
+    lines = out.splitlines()
+    assert "\x1b" not in out and "\x9b" not in out and "<b>" not in out
+    assert not any(n.startswith("- [resolved]") for n in lines)
+    assert sum(n.startswith("- [open]") for n in lines) == len(store.findings())
+    # Each line that shows it, on the path and on the tenant's findings, ends in the collector's own words,
+    # whatever the name.
+    shown_lines = [n for n in lines if "deeper than 5 levels" in n and "0000000000f4" in n]
+    assert len(shown_lines) >= 2 and all(n.startswith("  note: \"") and n.endswith("so it may hold more roles")
+                                         for n in shown_lines)
+    # The name decides nothing.
+    plain, _ = built(tmp_path, _deeper_case)
+    assert decisions(store) == decisions(plain)
+    assert notes(plain, "PATH-ENTRA-001", CI_SP) == [named_line("ci-runner", "f4", DEEPER_LINE)]
+
+
+H_STALE = ("a-day-later", "a-failed-snapshot")
+
+
+@pytest.mark.parametrize("case", H_STALE)
+def test_a_stale_entity_on_a_path_still_names_itself_before_its_lines(tmp_path, case):
+    # The review of slice 6h: an entity whose facts are stale is still passed, so its lines still name it. bob
+    # owns ci-runner, which holds an assignment not listed; the Entra ID facts go stale a day later with no
+    # snapshot, or at once when the next snapshot cannot be read.
+    data = fx()
+    _not_listed("f4")(data)
+    store, pipe = model()
+    snap(tmp_path, pipe, data)
+    line = named_line("ci-runner", "f4", NL_OWN_LINE)
+    # Control: before the facts go stale, the path holds the named line and no stale line.
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == [line]
+    if case == "a-day-later":
+        pipe.clock.set("2026-11-15T10:00:00Z")
+        pipe.evaluate_all("2026-11-15T10:00:00Z")
+    else:
+        (tmp_path / "truncated.json").write_text(json.dumps(data)[:5000])
+        with pytest.raises(CollectorError):
+            pipe.snapshot(entra=tmp_path / "truncated.json", at=LATER)
+        assert store.source("entra.state")["status"] == "failed"
+    got = notes(store, "PATH-ENTRA-001", CI_SP)
+    assert f"stale: {CI_SP} not confirmed recently" in got and f"stale: {BOB} not confirmed recently" in got
+    assert line in got and NL_OWN_LINE not in got
+    assert [n for n in got if not n.startswith("stale: ")] == [line]
+    # The entity keeps its own line as it was.
+    assert store.entity(CI_SP)["attrs"]["not_evaluated"] == [NL_OWN_LINE]

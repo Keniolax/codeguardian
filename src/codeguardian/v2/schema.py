@@ -17,7 +17,7 @@ ENTITY_TYPES = {
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
                                      "trust_subjects", "trust_error", "permissions_boundary", "policy_changes",
-                                     "change_markers", "github_trust", "github_trust_outside")),
+                                     "change_markers", "github_trust", "github_trust_outside", "github_trust_dead")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
@@ -66,7 +66,8 @@ ENTITY_TYPES = {
                                           "roles_unread", "members_unread", "not_evaluated")),
     "entra_application": ("entra", "identity", ("name", "app_id", "long_lived_secrets", "secrets_unread",
                                                 "privileged_roles", "roles_unread", "federated_credentials",
-                                                "github_trust", "github_trust_outside", "not_evaluated")),
+                                                "github_trust", "github_trust_outside", "github_trust_dead",
+                                                "not_evaluated")),
     "service_principal": ("entra", "identity", ("name", "app_id", "service_principal_type", "account_enabled",
                                                 "privileged_roles", "roles_unread", "not_evaluated")),
     "directory_role": ("entra", "identity", ("name", "template_id", "built_in", "privileged")),
@@ -214,11 +215,14 @@ TYPE_SOURCES = {
 # from. irsa_status says whether the IAM role a service account names exists and trusts
 # it, so a filter on it rests on the AWS collector as well as on the k8s one. A role's
 # github_trust_outside lists what its GitHub trust admits that the GitHub model does not
-# hold, so a filter on it rests on the GitHub collector as well as on the AWS one.
+# hold, so a filter on it rests on the GitHub collector as well as on the AWS one, and so
+# does its github_trust_dead (slice 6k).
 ATTR_SOURCES = {
     ("service_account", "irsa_status"): ("aws.state",),
+    ("entra_application", "github_trust_dead"): ("github.state",),
     ("entra_application", "github_trust_outside"): ("github.state",),
     ("iam_role", "github_trust_outside"): ("github.state",),
+    ("iam_role", "github_trust_dead"): ("github.state",),
 }
 
 # (entity type, attr) -> when the value its collector wrote means "not read", so a filter
@@ -229,8 +233,9 @@ ATTR_SOURCES = {
 # value is not known while the entity has a policy document it could not read or a part
 # it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
 # though False is known under it. A role's trust_subjects is None when its trust policy
-# could not be read (trust_error says why), and then a service account whose IRSA
-# annotation names that role has irsa_status "not evaluated". A role's github_trust_outside
+# could not be read (trust_error says why), and so is its github_trust, the GitHub part of
+# that policy. Then a service account whose IRSA annotation names that role has irsa_status
+# "not evaluated". A role's github_trust_outside
 # is None while its trust admits GitHub Actions and the model holds no GitHub account, or
 # while its trust policy could not be read. An attr whose None has a
 # meaning of its own, such as irsa_status None (no IRSA annotation), is not known only for
@@ -245,7 +250,14 @@ UNKNOWN_ATTRS = {
     ("iam_role", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_user", "admin_wildcard"): UNREAD_POLICIES,
     ("iam_role", "trust_subjects"): None,
+    ("iam_role", "github_trust"): None,
     ("iam_role", "github_trust_outside"): None,
+    # Slice 6k. Which subject values of a role's GitHub trust no token of the repository they
+    # name can match is None while the trust policy could not be read, while the model holds no
+    # GitHub account and a value could be dead, and while a repository a value names has a
+    # subject form the last snapshot did not read. A role written before the slice has no such
+    # attr, which reads as None too.
+    ("iam_role", "github_trust_dead"): None,
     ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,
@@ -299,9 +311,16 @@ UNKNOWN_ATTRS = {
     ("entra_group", "members_unread"): None,
     ("repository", "unread_parts"): None,
     # Slice 6. An application's federated credentials are None when the list could not be
-    # read, or the file was written before the export read them. What its GitHub trust admits
-    # outside the model is None then too, and while the model holds no GitHub account.
+    # read, or the file was written before the export read them, and so is its github_trust,
+    # which is read from them. What its GitHub trust admits outside the model is None then
+    # too, and while the model holds no GitHub account.
     ("entra_application", "federated_credentials"): None,
+    ("entra_application", "github_trust"): None,
+    # Slice 6e. Which of its credentials no token of the repository they name can match is None
+    # while the credentials are not read, while the model holds no GitHub account, and while a
+    # repository one of them names has a subject form the last snapshot did not read. An
+    # application written before the slice has no such attr, which reads as None too.
+    ("entra_application", "github_trust_dead"): None,
     ("entra_application", "github_trust_outside"): None,
 }
 
@@ -317,23 +336,34 @@ KEPT_ATTRS = {("entra_tenant", "mfa_tenant_wide"): "mfa_kept"}
 # names a role is known and an empty one is not. UNJOINED (slice 5c), on an application only: its
 # list names a role, and a service principal it cannot be joined to (an appId that could not be
 # read) holds a privileged role or has a mark of its own, so the application may hold more; what
-# the list names was read through its own service principals in this snapshot. NOT_LISTED
+# the list names was read through its own service principals in this snapshot. Since slice 6d
+# an application that holds none in that case names it too, beside privileged_roles None, so the
+# mark says why the list is not known. NOT_LISTED
 # (slice 6c): a role assignment at the tenant scope, to the principal or to a group the walk
 # passed, names a role definition the snapshot does not list, so the principal holds a role the
-# list cannot name; the roles it does name were read in this snapshot. SHORT_MARKS are
+# list cannot name; the roles it does name were read in this snapshot. Since slice 6f such a
+# principal also says why in its not_evaluated, as for a kept membership; an application, which
+# takes the mark from its service principals, does not. UNREAD_GROUP (slice 6l): a group that
+# holds a privileged role, or whose own list may not be whole, could not have its members read in
+# this snapshot, and the model holds none of them from an earlier read, so any principal may be
+# one; every user, group and service principal but that group names it, and each application
+# takes it from its service principals; the roles the list names were read in this snapshot, and
+# no principal gets a not_evaluated line for it (the tenant's names the group). SHORT_MARKS are
 # read alike. An entity with no roles_unread list (written before the rework) may hold kept
 # memberships, so its list is not known.
 KEPT_MEMBERSHIP = "kept membership"
 DEEPER = "deeper than 5 levels"
 UNJOINED = "unjoined service principal"
 NOT_LISTED = "role definition not listed"
-SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED)
+UNREAD_GROUP = "unread role-holding group"
+SHORT_MARKS = (DEEPER, UNJOINED, NOT_LISTED, UNREAD_GROUP)
 ROLES_ATTRS = {(t, "privileged_roles") for t in ("entra_user", "entra_group", "entra_application", "service_principal")}
 
 # A list read in this snapshot that may be short (slice 5b): it holds at least what it names,
 # and maybe more that was not read. A principal's privileged_roles that names a role and has a
-# mark of SHORT_MARKS (past five levels, since slice 5c an unjoined service principal, or since
-# slice 6c a role definition not listed) and no
+# mark of SHORT_MARKS (past five levels, since slice 5c an unjoined service principal, since
+# slice 6c a role definition not listed, or since slice 6l a role-holding group whose members
+# are not known) and no
 # KEPT_MEMBERSHIP, and an application's long_lived_secrets that names a secret while the end date
 # of another could not be read (secrets_unread; an application with no secrets_unread, written
 # before slice 5b, counts as True). An empty one is not known whatever the filter (not_known).
@@ -407,10 +437,22 @@ CHILD_PARTS = {
 # names when its rule tests that attr.
 NOTE_ATTRS = {
     ("iam_role", "github_trust_outside"): "its trust admits GitHub Actions of ",
+    ("iam_role", "github_trust_dead"): "its ",
     ("entra_application", "github_trust_outside"): "its federated credentials admit GitHub Actions of ",
+    ("entra_application", "github_trust_dead"): "its ",
     ("service_principal", "privileged_roles"): "holds the privileged role ",
     ("entra_user", "privileged_roles"): "holds the privileged role ",
     ("entra_application", "long_lived_secrets"): "it has a ",
+}
+
+# (entity type, attr) -> the words before each item of a list attr that a path finding names
+# when a hop of its rule tests that attr on the entity the hop enters (slice 6g: the marks that
+# say why an application's privileged roles are not known; slice 6i: a service principal's,
+# which PATH-ENTRA-004's hop can enter too). Kept apart from NOTE_ATTRS, whose
+# privileged_roles entries PATH-ENTRA-001's hop tests too, so no older path finding changes.
+PATH_NOTE_ATTRS = {
+    ("entra_application", "roles_unread"): "the application's privileged roles are not known; roles_unread names ",
+    ("service_principal", "roles_unread"): "the service principal's privileged roles are not known; roles_unread names ",
 }
 
 
@@ -458,6 +500,19 @@ REFRESH_SECONDS = {
     "builtin": None,
     "link": None,
 }
+
+# What pins a collector's part of the model to one estate, in words: a snapshot of another one
+# would sweep everything the first one brought. Only an export's manifest names it.
+ESTATE = {
+    "aws.state": "AWS account",
+    "k8s.state": "Kubernetes cluster",
+    "github.state": "GitHub owner",
+    "entra.state": "Entra ID tenant",
+}
+# GitHub compares logins without regard to letter case, and a GUID reads the same in either.
+ESTATE_ANY_CASE = ("github.state", "entra.state")
+# How much of an estate's name a line shows, so that the words after it are never cut off.
+ESTATE_LIMIT = 100
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 OUTCOMES = ("success", "failure", "unknown")
@@ -537,6 +592,43 @@ def shift(value, seconds):
 
 def seconds_between(a, b):
     return (parse_ts(b) - parse_ts(a)).total_seconds()
+
+
+# How far past the clock a time in the data may be and still be taken. A snapshot, or a record
+# that carries a model change, dated later than now by more than this is refused: once applied
+# it would stay newer than every honest input after it. Ten minutes covers a host whose clock is a little off (an
+# export is stamped on one machine and ingested on another), and is well under the shortest
+# refresh period (one hour), so a time taken inside the margin cannot hide a stale source.
+FUTURE_MARGIN_SECONDS = 600
+FUTURE_MARGIN_TEXT = f"more than {FUTURE_MARGIN_SECONDS // 60} minutes later than now"
+
+
+def later_than_now(value, now):
+    """Whether a normalised time (ts) is later than now by more than the margin. The two are
+    subtracted, not now shifted, so that a now near the end of the time range is no error."""
+    return seconds_between(now, value) > FUTURE_MARGIN_SECONDS
+
+
+# The version of the tool, which the store writes on each journal row. It is the one source of the
+# version: pyproject.toml reads it for the package, and codeguardian.__version__ and --version are it.
+TOOL_VERSION = "0.1.0"
+# What a journal row written before the store recorded versions holds instead: which version
+# wrote it is not known, and none is made up for it.
+TOOL_VERSION_NOT_KNOWN = "not known"
+
+# The documents `findings --format json` and `ingest --format json` print (slice 8h). The number
+# after the "/" changes when a field is removed or changes its meaning; a field added keeps it.
+FINDINGS_SCHEMA = "codeguardian.findings/1"
+INGEST_SCHEMA = "codeguardian.ingest/1"
+# The lines `forward` writes (slice 9c), one finding or source to a line.
+FORWARD_SCHEMA = "codeguardian.forward/1"
+
+# The refresh period `ingest --stale-after` may set for a collector. The shortest is the shortest
+# default (k8s.state's hour): FUTURE_MARGIN_SECONDS must stay well under every period, or a
+# snapshot dated a little later than now could hide a stale source. The longest keeps a typo
+# such as 3650d from turning staleness off without anyone seeing it.
+STALE_AFTER_MIN_SECONDS = 3600
+STALE_AFTER_MAX_SECONDS = 30 * 24 * 3600
 
 
 class FixedClock:

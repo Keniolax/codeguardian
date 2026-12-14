@@ -463,7 +463,8 @@ def test_reach_exits_3_for_a_pod_not_in_the_model(tmp_path, capsys):
         assert _reach(db, src, dst) == 3, (src, dst)
         out = capsys.readouterr()
         assert out.out == "" and "is not in the model" in out.err, (src, dst)
-    # An empty model holds no pod at all.
+    # An empty model holds no pod at all. (The file is there: reach does not create one.)
+    (tmp_path / "empty.db").write_bytes(b"")
     assert _reach(str(tmp_path / "empty.db"), "client/client-7c4b") == 3
     assert "is not in the model" in capsys.readouterr().err
     # A pod the last snapshot no longer lists is not in the model either.

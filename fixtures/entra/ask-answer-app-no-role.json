@@ -1,0 +1,1 @@
+{"query": {"find": "entra_application", "where": [{"attr": "privileged_roles", "op": "empty"}], "related": [], "limit": 20}, "note": "Hand-written answer for the offline demo: applications that hold no privileged role."}

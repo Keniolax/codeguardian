@@ -28,15 +28,26 @@ def sha256(data):
 
 
 def read(directory, kind):
-    """Returns (paths by role, manifest). Raises CollectorError if anything is off."""
+    """Returns (paths by role, manifest). Raises CollectorError if anything is off. Once the
+    manifest reads as one of this kind, the error carries it as `manifest`, so that ingest can
+    see which estate an export names though a file of it is missing or changed."""
     d = Path(directory)
     what = f"{kind} export in {d}"
     try:
         m = json.loads((d / MANIFEST[kind]).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # ValueError: not JSON, not UTF-8, or a number of more digits than Python reads.
         raise CollectorError(f"{what}: no readable {MANIFEST[kind]}: {exc}") from exc
     if not isinstance(m, dict) or m.get("format") != FORMAT or m.get("kind") != kind:
         raise CollectorError(f"{what}: {MANIFEST[kind]} is not a {FORMAT} {kind} manifest")
+    try:
+        return _checked(d, kind, m, what)
+    except CollectorError as exc:
+        exc.manifest = m
+        raise
+
+
+def _checked(d, kind, m, what):
     try:
         m["exported_at"] = ts(m["exported_at"])
     except (KeyError, TypeError, ValueError) as exc:

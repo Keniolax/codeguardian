@@ -14,13 +14,20 @@ Bucket sensitivity comes from the tag `data-classification`.
 A user's permissions are its own policies plus those of its groups. Access keys are not in
 this export, so the source line says they were not read. Any other part of the IAM export
 the collector does not read is named there too, so it cannot read as "no findings".
+
+An export without UserDetailList or GroupDetailList did not read that list, which is not an
+empty list: the users or groups the model holds stay, unconfirmed, and the source line says
+the list is not in the export. A list that is there and empty removes them. A user that was kept
+is read again against this snapshot's policies and buckets, and a user read against groups that
+were kept still holds what they give; each says so in its not_evaluated, with the time the model
+last read the list, so POST-IAM-006 is open on it until the list is read again.
 """
 
 import json
 from urllib.parse import unquote
 
 from .. import oidc, policy
-from ..schema import entity_id
+from ..schema import entity_id, ts
 from . import CollectorError, Delta, need, read_json
 
 SOURCE = "aws.state"
@@ -37,7 +44,8 @@ def decode_document(doc):
     for text in (doc, unquote(doc)):
         try:
             value = json.loads(text)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            # Not JSON, a number of more digits than Python reads, or nested too deep.
             continue
         if isinstance(value, dict):
             return value
@@ -47,8 +55,8 @@ def decode_document(doc):
 def _check_entry(key, e, pol_key, arns):
     """The parts of one role, user or group entry that apply reads. An entry listed twice,
     or two inline policies of one name, would read as one, so the last would hide the
-    first; a policy entry or boundary that is not an object would stop the collector
-    half-way. Each refuses the snapshot instead."""
+    first; a policy entry or boundary that is not an object, or tags that are not a list,
+    would stop the collector half-way. Each refuses the snapshot instead."""
     arn = e["Arn"]
     need(arn not in arns, "aws iam", f"{key} lists {arn!r} twice")
     arns.add(arn)
@@ -59,6 +67,7 @@ def _check_entry(key, e, pol_key, arns):
     need(all(isinstance(p, dict) and isinstance(p.get("PolicyArn"), str) for p in e.get("AttachedManagedPolicies") or []),
          "aws iam", f"{arn!r}: an entry of AttachedManagedPolicies is not an object with a PolicyArn")
     need(isinstance(e.get("PermissionsBoundary") or {}, dict), "aws iam", f"{arn!r}: PermissionsBoundary is not an object")
+    need(isinstance(e.get("Tags") or [], list), "aws iam", f"{arn!r}: Tags is not a list")
 
 
 def load(iam_path, buckets_path, tags_path):
@@ -81,6 +90,8 @@ def load(iam_path, buckets_path, tags_path):
         need(isinstance(p, dict) and isinstance(p.get("Arn"), str) and isinstance(p.get("PolicyVersionList"), list),
              "aws iam", "a policy entry lacks Arn or PolicyVersionList")
         need(p["Arn"] not in policies, "aws iam", f"Policies lists {p['Arn']!r} twice")
+        need(all(isinstance(v, dict) for v in p["PolicyVersionList"]), "aws iam",
+             f"{p['Arn']!r}: an entry of PolicyVersionList is not an object")
         policies.add(p["Arn"])
     # AWS leaves out a user's or group's policy list when it is empty.
     for key, name_key, pol_key in (("UserDetailList", "UserName", "UserPolicyList"),
@@ -157,6 +168,24 @@ def _users(store, entries, at, delta, seen, principals):
 # Parts of the IAM export beyond roles and policies, each with the code that reads it.
 SECTIONS = (("GroupDetailList", _groups), ("UserDetailList", _users))
 LABELS = {"UserDetailList": "IAM users", "GroupDetailList": "IAM groups"}
+SECTION_TYPES = {"UserDetailList": "iam_user", "GroupDetailList": "iam_group"}
+
+
+USERS_KEPT = "IAM users (UserDetailList) not in the export: this user was last read at {}"
+GROUPS_KEPT = "IAM groups (GroupDetailList) not in the export: the groups of this user were last read at {}"
+
+
+def kept_lines(store, uid, read):
+    """The not_evaluated lines of a user that rests on a list this export does not hold: its own
+    entry, or the groups it is in. Fixed words and the time of the snapshot that last held them."""
+    user, lines = store.entity(uid), []
+    if "UserDetailList" not in read:
+        lines.append(USERS_KEPT.format(ts(user["last_seen"])))
+    if "GroupDetailList" not in read:
+        held = [g for g in (store.find_by_name("iam_group", n) for n in user["attrs"].get("groups") or []) if g]
+        if held:
+            lines.append(GROUPS_KEPT.format(ts(min(g["last_seen"] for g in held))))
+    return lines
 
 
 def unread(iam, read):
@@ -238,6 +267,11 @@ def apply(store, data, at):
         if key in data["iam"]:
             section(store, data["iam"][key], at, delta, seen_entities, users)
             read.add(key)
+        else:
+            # A list the export does not hold was not read, which is not an empty list: its
+            # entities stay as the model holds them. They are not confirmed, so they go
+            # stale, but they are not deleted, and the source line names the list.
+            seen_entities.update(e["id"] for e in store.entities(SECTION_TYPES[key], SOURCE))
     store.set_setting(f"unread:{SOURCE}", json.dumps(unread(data["iam"], read)))
     gone_entities, gone_edges = store.sweep(SOURCE, seen_entities, keep_edges(store), at)
     for eid, etype in gone_entities:
@@ -246,8 +280,11 @@ def apply(store, data, at):
         delta.edge(etype)
     for rid, observed, source in roles:
         delta.merge(recompute_role(store, rid, observed, source))
+    if "UserDetailList" not in read:
+        # The users that were kept are read again: the policies and buckets are this snapshot's.
+        users = [u["id"] for u in store.entities("iam_user", SOURCE)]
     for uid in users:
-        delta.merge(recompute_role(store, uid, at, SOURCE))
+        delta.merge(recompute_role(store, uid, at, SOURCE, kept_lines(store, uid, read)))
     return delta
 
 
@@ -256,10 +293,11 @@ def keep_edges(store):
     return {e["id"] for e in store.edges(etype="has_permission")}
 
 
-def recompute_role(store, rid, at, source):
+def recompute_role(store, rid, at, source, kept=()):
     """Rebuild one role's or user's has_permission edges from the policies the model holds.
     A user's groups add their policies; a group the model does not hold is an unknown
-    document, so the user's permissions are marked not fully known."""
+    document, so the user's permissions are marked not fully known. kept holds the lines of a
+    user that rests on a list the export did not hold (kept_lines), for this read only."""
     delta = Delta()
     role = store.entity(rid)
     if role is None:
@@ -289,7 +327,7 @@ def recompute_role(store, rid, at, source):
     for e in store.edges(rid, "has_permission"):
         if e["id"] not in keep and store.delete_edge(e["id"], at):
             delta.edge("has_permission")
-    markers = sorted(set(markers) | {m["text"] for m in a.get("change_markers") or []})
+    markers = sorted(set(markers) | set(kept) | {m["text"] for m in a.get("change_markers") or []})
     derived = {"admin_wildcard": admin, "unknown_policy_documents": unknown, "not_evaluated": markers}
     if any(a.get(k) != v for k, v in derived.items()):
         store.set_attrs(rid, {**a, **derived})

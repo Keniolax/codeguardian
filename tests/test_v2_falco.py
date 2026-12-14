@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -359,7 +360,9 @@ def test_watch_follow_reads_alerts_as_the_export_appends_them(tmp_path, kubectl,
             raise KeyboardInterrupt
         steps.pop(0)()
 
-    monkeypatch.setattr("codeguardian.v2.cli.time.sleep", sleep)
+    # Only watch's own wait runs a step. The export in the first step waits for kubectl with the
+    # time module's sleep too, when kubectl has not exited yet; a step run there was a race.
+    monkeypatch.setattr("codeguardian.v2.cli.time", SimpleNamespace(sleep=sleep))
     capsys.readouterr()
     assert watch(db, feed, "--follow") == 0
     err = capsys.readouterr().err

@@ -529,6 +529,7 @@ EGRESS = "k8s:network_policy:course/shop/default-deny-ingress"
 CI = f"github:workflow:{ORG}/payments-api/.github/workflows/ci.yml"
 RULESET = f"github:ruleset:{ORG}/payments-api/101"
 INFRA = f"aws:iam_role:arn:aws:iam::{ACCT}:role/infra-deploy"
+WEB_DEPLOY = f"aws:iam_role:arn:aws:iam::{ACCT}:role/web-deploy"
 
 
 def _docs_protection_unread(data):
@@ -580,6 +581,15 @@ def _federated(github):
     return apply
 
 
+def _dead(github):
+    """deploy-bot with a credential in the name form for payments-api, whose tokens carry the
+    ID form, with and without the GitHub fixture in the model (slice 6e)."""
+    def apply(tmp_path):
+        dead = entra_creds_of("deploy-bot", entra_cred(f"repo:{GH_ORG}/payments-api:ref:refs/heads/main"))
+        return entra_federated(tmp_path, dead, github=github)[0]
+    return apply
+
+
 def _in_tier0(kind, tail):
     return lambda d: entra_group(d, "tier0-admins")["members"].append(entra_ref(kind, tail))
 
@@ -597,8 +607,12 @@ CASES = {
                                      cond("admin_wildcard", "eq", False)),
     # Not known while the model holds no GitHub account: which repositories are outside it.
     ("iam_role", "github_trust_outside"): (_oidc(True), _oidc(False), INFRA, cond("github_trust_outside", "nonempty")),
+    # Slice 6k: which values of web-deploy's trust no token can match is not known while GitHub never ran.
+    ("iam_role", "github_trust_dead"): (_oidc(True), _oidc(False), WEB_DEPLOY, cond("github_trust_dead", "empty")),
     ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
                                      cond("trust_subjects", "nonempty")),
+    # The GitHub part of the same trust policy (review of slice 6): None when it could not be read.
+    ("iam_role", "github_trust"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE, cond("github_trust", "empty")),
     ("service_account", "irsa_status"): (_aws_model(), _aws_model(edit_iam=_trust_unread), SA,
                                          cond("irsa_status", "eq", "trust verified")),
     ("network_policy", "egress_rules"): (_layout(), _layout(_egress), EGRESS, cond("egress_rules", "eq", 0)),
@@ -699,6 +713,13 @@ CASES = {
     ("entra_application", "federated_credentials"): (
         _entra(None), _entra(lambda d: entra_app(d, "deploy-bot").update(federated_credentials=entra_error())),
         DEPLOY_APP, cond("federated_credentials", "nonempty")),
+    # Review of slice 6: the GitHub trust read from those credentials is not known with them.
+    ("entra_application", "github_trust"): (
+        _entra(None), _entra(lambda d: entra_app(d, "deploy-bot").update(federated_credentials=entra_error())),
+        DEPLOY_APP, cond("github_trust", "nonempty")),
+    # Slice 6e: which credentials no token can match is not known while GitHub never ran.
+    ("entra_application", "github_trust_dead"): (_dead(True), _dead(False), DEPLOY_APP,
+                                                 cond("github_trust_dead", "nonempty")),
     ("entra_application", "github_trust_outside"): (_federated(True), _federated(False), DEPLOY_APP,
                                                     cond("github_trust_outside", "nonempty")),
 }

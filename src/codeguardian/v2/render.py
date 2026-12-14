@@ -13,8 +13,9 @@ import json
 
 from ..render import safe as markdown_safe
 from . import respond
-from .schema import REFRESH_SECONDS, seconds_between
+from .schema import ESTATE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, REFRESH_SECONDS, later_than_now, seconds_between
 from .correlate import all_entities, members, timeline
+from .store import JOURNAL_START
 
 COLLECTORS = ("aws.state", "k8s.state", "ai.inventory", "github.state", "entra.state")
 # How much of one finding note is shown. The longest note, a deploy gate's text (oidc.py),
@@ -55,19 +56,47 @@ def _list(values, limit=400):
     return ", ".join(safe(v, limit) for v in values) or "none"
 
 
-def source_status(name, s, now):
+def period_text(seconds):
+    """A refresh period in words: whole hours as before slice 8h, else minutes, else seconds."""
+    for unit, size in (("h", 3600), ("min", 60)):
+        if seconds % size == 0:
+            return f"{seconds // size} {unit}"
+    return f"{seconds} s"
+
+
+def source_status(name, s, now, period=None):
     """The words `sources` prints for one collector (s is its row, or None), and whether
     results that depend on it hold now. They do not when it never ran, its last run
-    failed, or its last good run is older than its refresh period."""
+    failed, its last good run is dated later than now (the clock reads early, or the model
+    was written before such a snapshot was refused), or its last good run is older than its
+    refresh period: the one given (the model's, Store.refresh_period), else the default."""
+    period = REFRESH_SECONDS[name] if period is None else period
     if s is None:
         return f"source {name}: NEVER RUN. Nothing from it is in the model; findings do not cover it.", False
     elif s["status"] != "ok":
         return (f"source {name}: FAILED at {s['last_attempt']}: {safe(s['error'] or '')}."
                 " Its facts are stale; results that depend on it are incomplete."), False
-    elif seconds_between(s["last_success"], now) > REFRESH_SECONDS[name]:
+    elif later_than_now(s["last_success"], now):
+        return (f"source {name}: NOT CURRENT, its last applied snapshot is dated {s['last_success']},"
+                f" {FUTURE_MARGIN_TEXT} ({now}). When its facts held is not known: either the clock of"
+                " this machine reads early, or the snapshot was dated wrongly, in which case the model is"
+                " rebuilt by ingesting into a new database file."), False
+    elif seconds_between(s["last_success"], now) > period:
         return (f"source {name}: STALE, last good run {s['last_success']}, older than its refresh"
-                f" period of {REFRESH_SECONDS[name] // 3600} h."), False
+                f" period of {period_text(period)}."), False
     return f"source {name}: ok, last good run {s['last_success']}", True
+
+
+def source_state(s, now, period):
+    """source_status's verdict as one word, for a machine reader: never_run, failed,
+    later_than_now, stale or current. Read in the same order, so the two always agree."""
+    if s is None:
+        return "never_run"
+    if s["status"] != "ok":
+        return "failed"
+    if later_than_now(s["last_success"], now):
+        return "later_than_now"
+    return "stale" if seconds_between(s["last_success"], now) > period else "current"
 
 
 def not_current(store, source, now):
@@ -77,7 +106,7 @@ def not_current(store, source, now):
     a conflict. An empty list means they hold. A conflict older than the snapshot the model
     holds is history."""
     s = store.source(source)
-    line, current = source_status(source, s, now)
+    line, current = source_status(source, s, now, store.refresh_period(source))
     held = [] if current else [line]
     last = (s or {}).get("last_success") or ""
     for r in store.snapshots(statuses=("conflict",)):
@@ -92,10 +121,18 @@ def sources(store, now):
     lines = []
     for name in COLLECTORS:
         s = store.source(name)
-        lines.append("- " + source_status(name, s, now)[0])
+        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])
+        # Each part is added to the words of the status, not to a part before it: a name may
+        # end in a full stop, which must not be taken for the end of the line.
+        parts = []
+        estate = store.setting(f"identity:{name}")
+        if estate is not None:
+            parts.append(f"holds {ESTATE[name]} {safe(estate, ESTATE_LIMIT)}")
         unread = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
         if unread:
-            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."
+            parts.append(f"not evaluated: {_list(unread)}")
+        if parts:
+            lines[-1] = lines[-1].rstrip(".") + "; " + "; ".join(parts) + "."
     return lines
 
 
@@ -115,10 +152,15 @@ def finding_lines(f):
 def refused_snapshots(store):
     """Snapshots the model did not apply. An older one is kept for the history only; two
     different ones at one time mean the model may not match what held then."""
-    return ["- " + refused_line(s) for s in store.snapshots(statuses=("older", "conflict"))]
+    start = store.setting(JOURNAL_START)
+    return ["- " + refused_line(s, start) for s in store.snapshots(statuses=("older", "conflict"))]
 
 
-def refused_line(s):
+def refused_line(s, start=None):
+    if s["status"] == "older" and start is not None and s["at"] < start:
+        return (f"{s['source']} taken at {s['at']}: refused, older than the last applied snapshot; dated before"
+                f" {start}, where the history starts since the journal was pruned, so the history uses it at most for"
+                " what held at that start")
     if s["status"] == "older":
         return f"{s['source']} taken at {s['at']}: refused, older than the last applied snapshot; used for the history only"
     return (f"{s['source']} taken at {s['at']}: refused, another snapshot of {s['source']} with that"
@@ -153,6 +195,11 @@ def findings(store, now, status=None, history=None):
         out += ["", "Snapshots refused:"] + refused
     if history is not None:
         out += ["", "History (data time, rebuilt from every snapshot and IAM change record in the model):"]
+        start = store.setting(JOURNAL_START)
+        if start is not None:
+            out.append(f"- the journal before {start} was pruned, so the history starts there: a finding open then"
+                       " is shown as open from it, and a change before it is not shown, but a detection is shown from"
+                       " its first record, which prune keeps")
         out += history_lines(store, history) or ["- none"]
     return "\n".join(out) + "\n"
 
@@ -173,6 +220,9 @@ def history_lines(store, entries):
         if f["path"]:
             out.append(f"  path: {' -> '.join(safe(p, 300) for p in f['path'])}")
         for c in e["changes"]:
+            if c["cause"][0] == "start":  # history.py: open when a pruned history starts
+                out.append(f"  {c['time']} open at the start of the history, as the journal before it was pruned")
+                continue
             out.append(f"  {c['time']} {c['change']} by {cause_text(store, c['cause'])}")
     return out
 

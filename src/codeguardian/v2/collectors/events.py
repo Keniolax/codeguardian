@@ -54,7 +54,7 @@ def parse(raw, cluster):
     raw = _text_only(raw)
     try:
         ev, hints, change = PARSERS[source](raw, cluster)
-    except (KeyError, TypeError, ValueError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ParseError(f"{source} record: {exc}") from exc
     ev.update(source=source, domain=EVENT_SOURCES[source], raw_ref=raw_ref(raw),
               event_id=event_id(source, ev.pop("native_id")))

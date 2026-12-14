@@ -488,7 +488,7 @@ def test_ingest_help_names_every_code_ingest_exits_with(tmp_path, capsys):
         cli(["ingest", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     epilog = text[text.index("exit status: "):]
-    assert re.findall(r"(?:status:|,) (\d) ", epilog) == ["0", "1", "2", "3"], epilog
+    assert re.findall(r"(?:status:|,) (\d) ", epilog) == ["0", "1", "2", "3", "4"], epilog
     # Each code's words cover the ways out taken above: 2 is also argparse's code for a
     # command line it cannot read, as `ingest --k8s` with no value showed.
     parts = re.split(r"(?:status:|,) (\d) ", epilog)
@@ -496,6 +496,8 @@ def test_ingest_help_names_every_code_ingest_exits_with(tmp_path, capsys):
     assert "command line was not understood" in meaning["2"], epilog
     # Slice 2h: an applied snapshot of a source that is not current exits 2 too.
     assert "a snapshot applied or sent again is of a source that is not current" in meaning["2"], epilog
+    # Slice 8c: a snapshot of another estate than the database holds has a code of its own.
+    assert "of another estate" in meaning["4"] and "2 comes before 4, and 4 before 3" in meaning["4"], epilog
 
 
 def test_noted_repeat_is_named_when_another_collector_fails_in_the_same_ingest(tmp_path, capsys):
@@ -541,6 +543,11 @@ def _open_rules(db):
     return sorted(f["rule_id"] for f in Store(db).findings(status="open"))
 
 
+def _lines(out):
+    """What ingest printed before slice 8h, which added a line for each finding opened or resolved."""
+    return [line for line in out.splitlines() if not line.startswith(("opened: ", "resolved: "))]
+
+
 def _aws_export(directory, at):
     """An AWS export directory written by hand: the chain's three files and a manifest."""
     directory.mkdir()
@@ -568,7 +575,7 @@ def test_snapshot_applied_after_a_newer_failed_export_notes_it_and_exits_2(tmp_p
     db = course("failed", True)
     assert _ingest(db, *COURSE_NO_POLICY) == 2
     out = capsys.readouterr()
-    lines = out.out.splitlines()
+    lines = _lines(out.out)
     assert lines[0].startswith("note: source k8s.state: FAILED at 2026-11-14T10:10:00.000000Z: k8s: "), lines
     assert lines[1:] == [applied("k8s.state"), "opened 1, resolved 1 findings"]
     assert out.err == ""
@@ -580,7 +587,7 @@ def test_snapshot_applied_after_a_newer_failed_export_notes_it_and_exits_2(tmp_p
     # Control: the same two snapshots with no failed export between them.
     db = course("ok", False)
     assert _ingest(db, *COURSE_NO_POLICY) == 0
-    assert capsys.readouterr().out.splitlines() == ["opened 1, resolved 1 findings"]
+    assert _lines(capsys.readouterr().out) == ["opened 1, resolved 1 findings"]
     assert _open_rules(db) == ["PATH-EXPOSED-001"]
 
 
@@ -589,16 +596,16 @@ def test_snapshot_applied_past_its_refresh_period_notes_it_and_exits_2(tmp_path,
     db = str(tmp_path / "stale.db")
     assert _ingest(db, *COURSE, now="2026-11-14T11:00:00Z") == 2
     out = capsys.readouterr()
-    assert out.out.splitlines() == [STALE_K8S, applied("k8s.state"), "opened 1, resolved 0 findings"]
+    assert _lines(out.out) == [STALE_K8S, applied("k8s.state"), "opened 1, resolved 0 findings"]
     assert out.err == ""
     assert _open_rules(db) == ["PATH-EXPOSED-001-NP"]
     # The first send now says as much as the second (slice 2f).
     assert _ingest(db, *COURSE, now="2026-11-14T11:00:00Z") == 2
-    assert capsys.readouterr().out.splitlines() == [REPEAT, STALE_K8S, AGAIN, NONE_OPENED]
+    assert _lines(capsys.readouterr().out) == [REPEAT, STALE_K8S, AGAIN, NONE_OPENED]
     # Control: with --now 10:30 the snapshot is current.
     db = str(tmp_path / "current.db")
     assert _ingest(db, *COURSE, now="2026-11-14T10:30:00Z") == 0
-    assert capsys.readouterr().out.splitlines() == ["opened 1, resolved 0 findings"]
+    assert _lines(capsys.readouterr().out) == ["opened 1, resolved 0 findings"]
 
 
 def test_aws_snapshot_two_days_older_than_now_is_applied_with_the_stale_note(tmp_path, capsys):
@@ -606,18 +613,18 @@ def test_aws_snapshot_two_days_older_than_now_is_applied_with_the_stale_note(tmp
     db = str(tmp_path / "old.db")
     assert _ingest(db, *AWS, now=TWO_DAYS_LATER) == 2
     stale = capsys.readouterr()
-    lines = stale.out.splitlines()
+    lines = _lines(stale.out)
     assert lines[:2] == [STALE_AWS, applied("aws.state")] and lines[2].startswith("opened ")
     assert stale.err == ""
     # Control: one hour older than --now exits 0 with no note, and opens the same findings.
     db = str(tmp_path / "hour.db")
     assert _ingest(db, *AWS, now="2026-11-14T10:55:00Z") == 0
-    assert capsys.readouterr().out.splitlines() == lines[2:]
+    assert _lines(capsys.readouterr().out) == lines[2:]
     # Two applied sources in one snapshot, both past their period: each is named, in the
     # order findings lists the sources.
     db = str(tmp_path / "both.db")
     assert _ingest(db, *AWS, *K8S, now=TWO_DAYS_LATER) == 2
-    lines = capsys.readouterr().out.splitlines()
+    lines = _lines(capsys.readouterr().out)
     assert lines[:4] == [STALE_AWS, applied("aws.state"), STALE_K8S, applied("k8s.state")], lines
     assert lines[4].startswith("opened ") and len(lines) == 5
 
@@ -628,7 +635,7 @@ def test_one_ingest_notes_only_the_applied_source_that_is_not_current(tmp_path, 
     db = str(tmp_path / "mixed.db")
     assert _ingest(db, *_aws_export(tmp_path / "old", "2026-11-12T09:55:00Z"), *K8S) == 2
     out = capsys.readouterr()
-    lines = out.out.splitlines()
+    lines = _lines(out.out)
     assert lines[0] == "AWS export of account 111122223333 taken at 2026-11-12T09:55:00.000000Z"
     assert lines[1] == ("note: source aws.state: STALE, last good run 2026-11-12T09:55:00.000000Z, older than its"
                         " refresh period of 24 h.")
@@ -637,7 +644,7 @@ def test_one_ingest_notes_only_the_applied_source_that_is_not_current(tmp_path, 
     # Control: the same export taken 40 minutes before --now gives no note.
     db = str(tmp_path / "current.db")
     assert _ingest(db, *_aws_export(tmp_path / "new", "2026-11-14T09:50:00Z"), *K8S) == 0
-    lines = capsys.readouterr().out.splitlines()
+    lines = _lines(capsys.readouterr().out)
     assert lines[0] == "AWS export of account 111122223333 taken at 2026-11-14T09:50:00.000000Z"
     assert lines[1].startswith("opened ") and len(lines) == 2
 
@@ -753,7 +760,7 @@ def test_applied_snapshots_of_every_source_are_noted_in_the_order_findings_lists
     db = str(tmp_path / "late.db")
     assert _ingest(db, *every, now=TWO_DAYS_LATER) == 2
     out = capsys.readouterr()
-    lines = out.out.splitlines()
+    lines = _lines(out.out)
     expected = []
     for name, hours in (("aws.state", 24), ("k8s.state", 1), ("ai.inventory", 24), ("github.state", 24)):
         expected += [f"note: source {name}: STALE, last good run 2026-11-14T09:55:00.000000Z, older than its refresh"
@@ -763,7 +770,7 @@ def test_applied_snapshots_of_every_source_are_noted_in_the_order_findings_lists
     # Control: the same snapshot 35 minutes after it was taken gives no note and exits 0.
     db = str(tmp_path / "current.db")
     assert _ingest(db, *every) == 0
-    assert capsys.readouterr().out.splitlines() == lines[-1:]
+    assert _lines(capsys.readouterr().out) == lines[-1:]
 
 
 def test_one_snapshot_applied_and_one_sent_again_in_one_ingest_are_each_noted_in_their_own_words(tmp_path, capsys):

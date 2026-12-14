@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import __version__
 from .report import check_report
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -13,6 +14,7 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="codeguardian")
+    ap.add_argument("--version", action="version", version=f"codeguardian {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("review", help="explain and rank scanner findings with the model")

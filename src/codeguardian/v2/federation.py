@@ -35,6 +35,13 @@ What a credential says beyond that, and how each shows instead of a silent deny:
 - A list of credentials that could not be read: the trust is None, as an IAM role's is when
   its trust policy cannot be read. The edges its last readable list gave stay, not evaluated
   and marked.
+- A subject that names a repository the model holds, in a form that repository's tokens do
+  not carry (slice 6e): it admits nothing, so it makes no edge, and dead() lists it. A
+  repository's sub claim is in the name form (repo:OWNER/NAME) or in the ID form
+  (repo:OWNER@ID/NAME@ID), never both (slice 3b). A credential written for the other form, or
+  for other IDs, signs no workflow in today; a change of the repository's form would open it
+  with no change in Entra ID. The check is in oidc.py, where slice 6k reads an IAM role's
+  trust with it too.
 """
 
 import re
@@ -52,7 +59,12 @@ OTHER = {"trigger": "other", "ref": None, "gate": NOT_EVALUATED}
 
 
 def _text(value, limit=VALUE_LIMIT):
-    return value[:limit] if isinstance(value, str) else repr(value)[:limit]
+    return oidc.cut(value, limit)
+
+
+def _quoted(value, limit=VALUE_LIMIT):
+    """oidc.quoted, with this module's limit (the review of slice 6e)."""
+    return oidc.quoted(value, limit)
 
 
 def read(credentials):
@@ -62,10 +74,10 @@ def read(credentials):
     and outside() here read it."""
     trust, notes = [], []
     for c in credentials:
-        label = f"federated credential {_text(c['name'], NAME_LIMIT)!r}"
+        label = f"federated credential {_quoted(c['name'], NAME_LIMIT)}"
         slug = ENTERPRISE.fullmatch(c["issuer"])
         if c["issuer"] not in ISSUERS and not slug:
-            notes.append(f"{label}: its issuer {_text(c['issuer'])!r} is not the issuer of GitHub.com, so who it"
+            notes.append(f"{label}: its issuer {_quoted(c['issuer'])} is not the issuer of GitHub.com, so who it"
                          " admits was not evaluated")
             continue
         narrowed = []
@@ -73,7 +85,7 @@ def read(credentials):
             narrowed.append(f"{label}: its issuer is GitHub's for the enterprise {slug.group(1)!r}; whether the tokens"
                             " of a repository carry that issuer is not in the GitHub export")
         if c["audiences"] != [AUDIENCE]:
-            narrowed.append(f"{label}: its audiences {_text(', '.join(c['audiences']))!r} are not {AUDIENCE} alone;"
+            narrowed.append(f"{label}: its audiences {_quoted(', '.join(c['audiences']))} are not {AUDIENCE} alone;"
                             " which workflows ask GitHub for a token with them was not evaluated")
         if c.get("subject") is None:
             blind = (f"{label} has no subject (it may match claims by an expression, which the export does not"
@@ -116,6 +128,28 @@ def unread(attrs, name):
     return {**attrs, "gate": NOT_EVALUATED, "reasons": [], "closed_by": [],
             "triggers": [{**t, "gate": NOT_EVALUATED} for t in attrs.get("triggers") or []],
             "not_evaluated": sorted({*(attrs.get("not_evaluated") or []), note})}
+
+
+def dead(credentials, repos, accounts):
+    """The federated credentials that no token of the repository they name can match (slice
+    6e), as the words a finding shows; None when that is not known. repos are the attrs of the
+    repositories the model holds; accounts are lowercase logins.
+
+    The check is oidc.dead(), which slice 6k reads an IAM role's trust with too. Only a
+    credential of GitHub.com's issuer whose subject is text is given to it, as a StringEquals
+    value: Entra ID reads no wildcard. A credential of another issuer or of an enterprise's
+    issuer, and one with no subject, are not this check's: read() notes them. One that names a
+    repository the model does not hold is outside()'s.
+
+    Not known (None): the credentials were not read; or oidc.dead() says so: a credential could
+    be dead and the model holds no GitHub account, or a credential names a repository whose
+    subject form the last snapshot did not read."""
+    if credentials is None:
+        return None
+    read = [c for c in credentials if c["issuer"] in ISSUERS and isinstance(c.get("subject"), str)]
+    entries = [(f"federated credential {_quoted(c['name'], NAME_LIMIT)}", oidc.Subject("StringEquals", c["subject"]))
+               for c in read]
+    return oidc.dead(entries, repos, accounts, "sign in")
 
 
 def outside(trust, repos, accounts):

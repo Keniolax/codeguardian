@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy, v2/entra, v2/falco-feed, v2/left-out-unread, v2/ask-short-lists, v2/unjoined-roles, v2/entra-real-tenant, v2/ask-missing-marks, v2/role-not-listed, v2/entra-federation]
+    branches: [main, v2-platform, v2-exports, v2/netpol, v2/netpol-shadow, v2/snapshot-order, v2/ask-edges, v2/iam-users, v2/snapshot-repeat, v2/ask-sources, v2/repeat-sources, v2/github, v2/ask-unknown, v2/ingest-current, v2/trust-unread, v2/github-oidc-settings, v2/ask-unread-children, v2/oidc-deploy, v2/entra, v2/falco-feed, v2/left-out-unread, v2/ask-short-lists, v2/unjoined-roles, v2/entra-real-tenant, v2/ask-missing-marks, v2/role-not-listed, v2/entra-federation, v2/unjoined-mark, v2/dead-credential, v2/role-not-listed-note, v2/deploy-roles-unknown, v2/hardening-inputs, v2/time-bounds, v2/estate-identity, v2/exit-codes, v2/explain-egress, v2/schema-version, v2/s3-resource-wildcards, v2/arn-field-wildcard-mark, v2/journal-size, v2/packaging, v2/machine-output, v2/repo-case-outside, v2/path-line-names, v2/operator-docs, v2/owner-roles-unknown, v2/unread-stays-open, v2/dead-trust-aws, v2/unread-role-group-mark, v2/mcp-server, v2/findings-out]
 
 permissions:
   contents: read
@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,6 +26,29 @@ jobs:
       - run: python tests/mutants.py
         env:
           PYTHONPATH: src
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet --require-hashes -r requirements-dev.lock
+      - name: Download the build backend, checked against its hash
+        run: >-
+          pip download --quiet --require-hashes --no-deps --no-binary :all: -r requirements-build.lock
+          -d "$RUNNER_TEMP/wheelhouse"
+      - name: Build the wheel, install it in a new venv outside the repository, run it there
+        run: python -m pytest -v -p no:cacheprovider tests/test_v2_packaging.py
+        env:
+          PYTHONPATH: src
+          CODEGUARDIAN_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
 
   scope-fixture:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

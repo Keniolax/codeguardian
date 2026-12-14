@@ -1,18 +1,35 @@
-"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench."""
+"""Command line for version 2: ingest, watch, findings, incidents, plan, explain, ask, reach, bench, prune, forward."""
 
+import ipaddress
 import json
 import platform
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
-COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench")
+COMMANDS = ("ingest", "watch", "findings", "incidents", "plan", "explain", "ask", "reach", "bench", "prune", "forward")
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "chain"
+# The files bench reads from the chain fixture.
+BENCH_FILES = ("events/chain.ndjson", "aws/iam.json", "aws/s3-buckets.json", "aws/s3-tags.json", "k8s/state.json",
+               "ai/inventory.json")
 # reach's exit codes. Nothing that is not an answer exits 0, 1 or 2, so a script cannot
 # read a failure or "not evaluated" as an answer.
 REACH_EXIT = {"allowed": 0, "denied": 1, "not evaluated": 2}
 NO_ANSWER = 3
+# ingest's exit code when a snapshot of another estate than the database holds was refused: a
+# job sent to the wrong database, which a script must not pass over as it may an older snapshot.
+ESTATE_EXIT = 4
+# How much of a refusal's reason ingest prints. The pipeline cuts each estate's name in a reason
+# to ESTATE_LIMIT characters, and term() shows a character that is not printable in up to 8, so
+# a reason that names two estates is at most about 1,800 characters.
+REFUSAL_LIMIT = 2000
+# The verbs that only read the model. They open the file --db names and never create it.
+READ_ONLY = ("findings", "incidents", "plan", "explain", "ask", "reach")
+SOURCE_OPTIONS = ("aws_export", "k8s_export", "github_export", "entra_export", "aws_iam", "aws_buckets", "aws_tags",
+                  "k8s", "ai", "github", "entra")
 
 
 def add_subcommands(sub):
@@ -46,25 +63,56 @@ def add_subcommands(sub):
                                    " the time")
     p.add_argument("--entra-export", help="directory written by `python -m codeguardian.export entra`;"
                                           " its manifest gives the time")
+    p.add_argument("--stale-after", action="append", metavar="SOURCE=DURATION", type=_stale_after,
+                   help="the refresh period of a source, after which its facts are stale, such as k8s.state=2h;"
+                        " a whole number of s, m, h or d, from 1 h to 30 d; the model keeps it for every later"
+                        " command; repeat for more sources")
+    p.add_argument("--format", choices=["text", "json"], default="text",
+                   help="json: one codeguardian.ingest/1 document on stdout in place of the text")
     p.epilog = ("exit status: 0 every snapshot applied or already in the model, 1 the options were refused"
                 " and the model is unchanged, 2 a collector failed, a snapshot applied or sent again is of a"
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
-                " snapshot was refused")
+                " snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"
+                " cluster, GitHub owner or Entra ID tenant) than the one this database holds; 2 comes before 4,"
+                " and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"
+                " nothing")
 
     p = common(sub.add_parser("watch", help="process events one by one as they arrive"))
     p.add_argument("--input", default="-", help="NDJSON file, or - for stdin")
     p.add_argument("--follow", action="store_true", help="keep reading a file as it grows")
+    p.epilog = ("exit status: 0 the input was read to its end or the command was interrupted (a line or record"
+                " that was skipped is named on stderr), 1 the --db path was refused or the --input file could not"
+                " be read, 2 the command line was not understood")
 
     p = common(sub.add_parser("findings", help="list findings"))
     p.add_argument("--status", choices=["open", "resolved"])
     p.add_argument("--history", action="store_true",
                    help="also show each finding's status changes in data time, rebuilt from the journal")
-    common(sub.add_parser("incidents", help="list incidents with their timelines"))
+    p.add_argument("--strict", action="store_true",
+                   help="exit 2 when a source is not current; the output is the same")
+    p.add_argument("--format", choices=["text", "json"], default="text",
+                   help="json: one codeguardian.findings/1 document on stdout, with every mark the text shows")
+    p.epilog = ("exit status: 0 the findings were printed (without --strict that says nothing of the sources: read"
+                " their lines), 1 the --db path was refused and nothing was read, 2 with --strict a source is not"
+                " current (it never ran, its last run failed, it is past its refresh period, a snapshot of it"
+                " was refused as a conflict, or its last snapshot is dated later than now), or the command line was"
+                " not understood")
+    p = common(sub.add_parser("incidents", help="list incidents with their timelines"))
+    p.epilog = ("exit status: 0 the incidents were printed, 1 the --db path was refused and nothing was read, 2 the"
+                " command line was not understood")
     p = common(sub.add_parser("plan", help="print the dry-run response plan for an incident"))
     p.add_argument("--incident", required=True, help="incident ID or a unique prefix of it")
+    p.epilog = ("exit status: 0 the plan was printed, 1 the --db path was refused or no single incident matches"
+                " --incident, 2 the command line was not understood")
     p = common(sub.add_parser("explain", help="ask the model to explain an incident"))
+    p.epilog = ("exit status: 0 an explanation was printed, 1 the options were refused (the --db path, --provider"
+                " recorded with no --answer, or no single incident matches --incident), 2 no explanation (the model"
+                " call failed or its answer could not be read), or the command line was not understood")
     p.add_argument("--incident", required=True)
-    p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
+    p.add_argument("--provider", choices=["anthropic", "ollama", "recorded"],
+                   help="required. recorded replays a saved answer and sends nothing; ollama sends the"
+                        " incident's data to OLLAMA_HOST, which is this machine unless it is set to another or"
+                        " a proxy is set for it; anthropic sends it to the Claude API")
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
 
     p = common(sub.add_parser("ask", help="ask a question; the model writes a query, code checks and runs it",
@@ -73,7 +121,8 @@ def add_subcommands(sub):
                                      " note names a source the answer rests on that is not current or a GitHub list"
                                      " the last snapshot could not read, a note names an Entra ID group whose members"
                                      " the last snapshot could not read, or a row could not be evaluated for an attr"
-                                     " the query filters on)"))
+                                     " the query filters on), or the options were refused (the --db path, or"
+                                     " --provider recorded with no --answer) or not understood"))
     p.add_argument("--question", required=True)
     p.add_argument("--provider", default="anthropic", choices=["anthropic", "ollama", "recorded"])
     p.add_argument("--answer", help="with --provider recorded: a saved model answer to replay")
@@ -90,9 +139,29 @@ def add_subcommands(sub):
     p = sub.add_parser("bench", help="replay the chain mixed with seeded noise and time each event")
     p.add_argument("--events", type=int, default=10_000, help="noise events to add to the chain")
     p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--fixtures", default=str(FIXTURES))
+    p.add_argument("--fixtures", help="the chain fixture directory; default: fixtures/chain of the source tree, which"
+                                      " an installed package does not hold")
     p.add_argument("--db", help="SQLite file; default: a new file in a temporary directory")
     p.add_argument("--write-events", help="also save the generated NDJSON here")
+    p.epilog = ("exit status: 0 the replay ran and its timings were printed, 1 the --db path was refused and nothing"
+                " was written, 2 the command line was not understood or the chain fixture is not there (nothing was"
+                " written)")
+
+    p = sub.add_parser("prune", help="remove from the journal the snapshot content that only the history before a"
+                                     " time needs, and the values a collector drops; print what that costs")
+    p.add_argument("--db", required=True, help="SQLite file holding the model; prune creates none")
+    p.add_argument("--now", help="RFC 3339 time to treat as now; default: the system clock")
+    p.add_argument("--before", help="RFC 3339 time: remove the content of the snapshots dated before it but the"
+                                    " last of each source, so that findings --history starts at it; default:"
+                                    " remove nothing of the history")
+    p.add_argument("--dry-run", action="store_true", help="print the same lines and change nothing")
+    p.epilog = ("exit status: 0 the journal was pruned, or with --dry-run what a prune would do was printed, 1 the"
+                " options were refused (the --db path, or a --before that is not a time or is later than now) or"
+                " another command holds the model, and nothing was changed, 2 the command line was not understood")
+
+    from .forward import add_parser as forward
+
+    forward(sub)
 
 
 def _no_answer(parser):
@@ -113,14 +182,36 @@ def refuse_extra(a, extra):
         raise SystemExit(NO_ANSWER)
 
 
+def _open(cmd, path):
+    """The store at the path --db gives. A verb that only reads does not create it, and no
+    verb follows a link. StoreError says why a path was refused, and names it, escaped. A
+    path the store cannot open as a model (a directory, a file that is not SQLite, a
+    directory that is not there) is refused the same way: a traceback would exit 1, which
+    for ask is no status at all."""
+    import sqlite3
+
+    from .render import term
+    from .store import Store, StoreError
+
+    try:
+        if cmd in READ_ONLY and path == ":memory:":
+            raise StoreError("does not exist, and reading a model creates none")
+        return Store(path, create=cmd not in READ_ONLY)
+    except StoreError as exc:
+        raise StoreError(f"--db {exc}: {term(path)}") from None
+    except (OSError, sqlite3.DatabaseError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise StoreError(f"--db cannot be opened as a model ({term(why)}): {term(path)}") from None
+
+
 def _setup(a):
     from .pipeline import Pipeline
     from .rules import load_rules
     from .schema import FixedClock, SystemClock
-    from .store import Store
 
     clock = FixedClock(a.now) if a.now else SystemClock()
-    store = Store(a.db)
+    # The MCP server (slice 9a) gives the model it opened read-only; a command opens the file --db names.
+    store = a.model if getattr(a, "model", None) is not None else _open(a.cmd, a.db)
     cluster = a.cluster or store.setting("cluster") or "lab"
     return store, Pipeline(store, load_rules(), clock, cluster), clock
 
@@ -135,14 +226,49 @@ def _incident(store, ref):
 def run(a):
     if a.cmd == "bench":
         return _bench(a)
+    if a.cmd == "prune":
+        return _prune(a)
     if a.cmd == "reach":
         return _reach(a)
+    if a.cmd == "forward":
+        from .forward import run as forward
+
+        return forward(a)
+    if a.cmd == "explain" and a.provider is None:
+        # explain sends the incident's data to the provider, so it never picks one itself.
+        print(NO_PROVIDER, file=sys.stderr)
+        return 2
     from . import render
     from .collectors import CollectorError
+    from .store import StoreError
 
-    store, pipe, clock = _setup(a)
+    if a.cmd == "ingest" and not any(getattr(a, option) for option in SOURCE_OPTIONS):
+        raise SystemExit("ingest needs a source: --aws-export, --k8s-export, --github-export, --entra-export,"
+                         " --aws-iam with --aws-buckets and --aws-tags, --k8s, --ai, --github or --entra")
     if a.cmd == "ingest":
-        return _ingest(a, store, pipe, clock)
+        from .machine import periods
+
+        stale, wrong = periods(a.stale_after)
+        if wrong:  # before the model is opened, as for any command line not understood
+            print(f"codeguardian ingest: error: {wrong}", file=sys.stderr)
+            return 2
+    try:
+        store, pipe, clock = _setup(a)
+    except StoreError as exc:  # the path names no model to read, or is a link: refused, nothing changed
+        if a.cmd == "ask":  # for ask, 1 is not a status: its refusals exit 2
+            print(f"codeguardian ask: error: {exc}", file=sys.stderr)
+            return 2
+        raise SystemExit(str(exc)) from None
+    if a.cmd == "ingest":
+        from .machine import ingest
+
+        try:
+            return ingest(a, store, pipe, clock, _ingest, stale)
+        except SystemExit:
+            # A refused command line: what it wrote and did not commit (a refresh period) is taken
+            # back now, not when the process ends, so a caller in the same process finds no lock.
+            store.db.rollback()
+            raise
     if a.cmd == "watch":
         return _watch(a, store, pipe)
     if a.cmd == "findings":
@@ -151,8 +277,16 @@ def run(a):
             from .history import history
 
             hist = history(store, pipe.rules, clock.now())
-        sys.stdout.write(render.findings(store, clock.now(), a.status, hist))
-        return 0
+        now = clock.now()
+        if a.format == "json":
+            from .machine import dumps, findings_document
+
+            sys.stdout.write(dumps(findings_document(store, now, a.status, hist)))
+        else:
+            sys.stdout.write(render.findings(store, now, a.status, hist))
+        # The default status is 0 whatever the sources say. --strict is for a scheduler: the
+        # same notion of "not current" that ask and reach exit 2 on.
+        return 2 if a.strict and any(render.not_current(store, name, now) for name in render.COLLECTORS) else 0
     if a.cmd == "incidents":
         sys.stdout.write(render.incidents(store))
         return 0
@@ -165,11 +299,18 @@ def run(a):
         from .explain import RecordedProvider, explain
 
         def provider():
+            if a.provider == "query":  # the MCP server's ask (slice 9a): the query its client gave, no model
+                return a.query
             if a.provider == "recorded":
                 return RecordedProvider(a.answer)
             from ..providers import get_provider
 
-            return get_provider(a.provider)
+            try:
+                return get_provider(a.provider)
+            except ModuleNotFoundError as exc:  # the anthropic package is an extra the install may not have
+                if exc.name != "anthropic":
+                    raise
+                raise NotInstalled(NO_ANTHROPIC) from None
 
         if a.provider == "recorded" and not a.answer:
             if a.cmd == "ask":
@@ -177,8 +318,15 @@ def run(a):
                 return 2
             raise SystemExit("--provider recorded needs --answer")
         if a.cmd == "explain":
-            p = provider()
-            sys.stdout.write(render.explanation(explain(store, _incident(store, a.incident), p)))
+            incident = _incident(store, a.incident)
+            try:
+                p = provider()
+                notice = None if _stays_here(a.provider, p) else _leaving(a.provider, p)
+                result = explain(store, incident, p, notice)
+            except Exception as exc:  # as for ask: a failed model call, or an answer that cannot be read
+                print(f"no explanation: {render.term(type(exc).__name__)}: {render.term(exc)}", file=sys.stderr)
+                return 2
+            sys.stdout.write(render.explanation(result))
             return 0
         from .ask import QueryError, ask, sources
         from .collectors.github import PARTS
@@ -214,6 +362,91 @@ def run(a):
     return 1
 
 
+class NotInstalled(RuntimeError):
+    """A provider whose package this install does not have."""
+
+
+NO_ANTHROPIC = ("the anthropic provider needs the anthropic package, which is not installed: install"
+                " codeguardian[anthropic], or use --provider ollama or recorded")
+NO_PROVIDER = ("codeguardian explain: error: --provider is required, one of: recorded (replays a saved answer;"
+               " nothing leaves this machine), ollama (the incident's data goes to OLLAMA_HOST, which is this"
+               " machine unless it is set to another or a proxy is set for it), anthropic (the incident's data"
+               " goes to the Claude API)")
+
+
+def _stays_here(name, provider):
+    """Whether the input stays on this machine: a recorded answer sends nothing, and Ollama
+    keeps it here only when its host is a loopback address that the request reaches without
+    a proxy. Anything else leaves."""
+    if name == "recorded":
+        return True
+    if name == "ollama":
+        host = getattr(provider, "host", None)
+        return _loopback(host) and _proxy(host) is None
+    return False
+
+
+def _proxy(url):
+    """The proxy that urlopen sends a request for this URL to, or None when it goes straight
+    to the host. Its ProxyHandler takes the proxy for the URL's scheme from getproxies() (the
+    *_proxy variables, and on macOS the system's settings) unless proxy_bypass() exempts the
+    host (no_proxy). This asks the same two, so a proxy on localhost's way is not missed."""
+    try:
+        request = urllib.request.Request(url)
+    except (AttributeError, TypeError, ValueError):  # urlopen cannot send it anywhere
+        return None
+    proxy = urllib.request.getproxies().get(request.type)
+    if not proxy or (request.host and urllib.request.proxy_bypass(request.host)):
+        return None
+    return proxy
+
+
+def _where(url):
+    """The host and port of a URL, for the notice: never the user name or password that a
+    proxy setting or OLLAMA_HOST can carry."""
+    try:
+        parts = urlsplit(url if "//" in url else "//" + url)
+        host, port = parts.hostname, parts.port
+    except (TypeError, ValueError):
+        host = None
+    if not host:
+        return "a host that cannot be read"
+    host = f"[{host}]" if ":" in host else host
+    return host if port is None else f"{host}:{port}"
+
+
+def _loopback(url):
+    """Whether a URL names this machine: the host localhost or a loopback address. A host that
+    cannot be read does not."""
+    try:
+        host = urlsplit(url).hostname
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except (TypeError, ValueError):
+        return False
+
+
+def _leaving(name, provider):
+    """The notice explain prints before an input leaves this machine, counted from that input.
+    It says to whom: the provider and, for Ollama, its host and the proxy on the way, if any."""
+    to = name
+    if name == "ollama":
+        host = getattr(provider, "host", None)
+        to = f"ollama at {_where(host)}"
+        proxy = _proxy(host)
+        if proxy:
+            to += f", through the proxy {_where(proxy)}"
+
+    def notice(user):
+        from .explain import sent
+        from .render import term
+
+        n = sent(user)
+        print(f"notice: explain is about to send this incident's data off this machine, to the provider {term(to)}:"
+              f" {n['findings']} findings, {n['entities']} entities and {n['timeline']} timeline events,"
+              f" {n['bytes']} bytes in all", file=sys.stderr, flush=True)
+    return notice
+
+
 # term() keeps the first 500 characters of a note. The note on a list that could not be read
 # puts the repository's name before its own words, so a longer name would push the words out
 # and the note would end in text from the environment. The name is cut first.
@@ -238,7 +471,16 @@ def _group_name(u):
     return f"{_shown(u['name'])} ({u['group'].split(':', 2)[2]})"
 
 
-def _ingest(a, store, pipe, clock):
+def _estate_named(m, kind):
+    """The estate an export's manifest names (m is the manifest), or None. An AWS export of an
+    account with no role, user, group or policy of its own names none."""
+    named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
+    return named if isinstance(named, str) else None
+
+
+def _ingest(a, store, pipe, clock, outcomes=None):
+    """outcomes, when given, takes what became of each export whose manifest could not be read:
+    no job runs for it, so `ingest --format json` learns it here (slice 8h's review)."""
     import ipaddress
 
     from .collectors import CollectorError, manifest
@@ -264,7 +506,7 @@ def _ingest(a, store, pipe, clock):
         raise SystemExit("use --github-export or --github, not both")
     if a.entra_export and a.entra:
         raise SystemExit("use --entra-export or --entra, not both")
-    jobs, errors = [], []
+    jobs, errors, refused = [], [], []
     for kind, directory, source in (("k8s", a.k8s_export, "k8s.state"), ("aws", a.aws_export, "aws.state"),
                                     ("github", a.github_export, "github.state"),
                                     ("entra", a.entra_export, "entra.state")):
@@ -273,8 +515,18 @@ def _ingest(a, store, pipe, clock):
         try:
             paths, m = manifest.read(directory, kind)
         except CollectorError as exc:
+            # A manifest that names another estate than the one the model holds refuses its
+            # export though a file of it is missing or changed: it is not this estate's failure.
+            reason = pipe._other_estate(source, _estate_named(getattr(exc, "manifest", None) or {}, kind))
+            if reason is not None:
+                refused.append((source, "estate", reason))
+                if outcomes is not None:
+                    outcomes[source] = ("refused", "estate", reason)
+                continue
             store.record_source(source, False, clock.now(), str(exc))
             errors.append(str(exc))
+            if outcomes is not None:
+                outcomes[source] = ("failed", None, str(exc))
             continue
         if kind == "k8s":
             if a.cluster and a.cluster != m["cluster"]:
@@ -299,11 +551,13 @@ def _ingest(a, store, pipe, clock):
             print(f"AWS export of account {term(m.get('account_id'))} taken at {m['exported_at']}")
             for bucket, code in sorted((m.get("not_evaluated") or {}).items()):
                 print(f"bucket {term(bucket)}: tags not read ({term(code)}); shown as not evaluated")
+        # The estate the manifest names, which the pipeline checks against the one the model holds.
+        jobs[-1]["identities"] = {source: _estate_named(m, kind)}
     typed = {"aws": aws if all(aws) else None, "k8s": a.k8s, "ai": a.ai, "github": a.github, "entra": a.entra}
     if any(typed.values()):
         jobs.append({**typed, "at": a.at and _ts(a.at)})
     opened = resolved = 0
-    refused, stale, noted = [], bool(errors), []
+    stale, noted = bool(errors), []
     for job in jobs:
         try:
             changes = pipe.snapshot(**job)
@@ -311,9 +565,11 @@ def _ingest(a, store, pipe, clock):
             errors.append(str(exc))
             stale = stale or getattr(exc, "marked_stale", True)
             changes = getattr(exc, "changes", None) or {"opened": [], "resolved": [], "refused": [], "unchanged": [],
-                                                        "applied": []}
+                                                        "applied": [], "unchecked": []}
         opened, resolved = opened + len(changes["opened"]), resolved + len(changes["resolved"])
         refused += changes["refused"]
+        for name, line in changes["unchecked"]:  # the pipeline escaped and cut the name in the line
+            print(f"note: {name}: {line}")
         for name in [n for n in SNAPSHOT_ORDER if n in changes["unchanged"] or n in changes["applied"]]:
             repeat = name in changes["unchanged"]
             if repeat:
@@ -330,7 +586,7 @@ def _ingest(a, store, pipe, clock):
                 noted.append(name)
     store.commit()
     for name, verdict, reason in refused:
-        print(f"snapshot refused: {name}: {term(reason)}; nothing changed", file=sys.stderr)
+        print(f"snapshot refused: {name}: {term(reason, REFUSAL_LIMIT)}; nothing changed", file=sys.stderr)
     if errors:
         for e in errors:
             print(f"collector failed: {term(e, 1000)}", file=sys.stderr)
@@ -338,7 +594,15 @@ def _ingest(a, store, pipe, clock):
             print("its facts are now marked stale; nothing it wrote before was deleted", file=sys.stderr)
         return 2
     print(f"opened {opened}, resolved {resolved} findings")
+    if not noted and any(verdict == "estate" for _, verdict, _ in refused):
+        return ESTATE_EXIT
     return 2 if noted else 3 if refused else 0
+
+
+def _stale_after(text):
+    from .machine import stale_after
+
+    return stale_after(text)
 
 
 def _port_number(text):
@@ -436,6 +700,7 @@ def _lines(path, follow):
 
 def _watch(a, store, pipe):
     from ..render import safe
+    from .render import term
 
     seen = dup = bad = 0
     try:
@@ -444,7 +709,7 @@ def _watch(a, store, pipe):
                 continue
             try:
                 raw = json.loads(line)
-            except json.JSONDecodeError as exc:
+            except ValueError as exc:  # not JSON, or a number of more digits than Python reads
                 bad += 1
                 print(f"skipped a line that is not JSON: {exc}", file=sys.stderr)
                 continue
@@ -469,8 +734,77 @@ def _watch(a, store, pipe):
             sys.stdout.flush()
     except KeyboardInterrupt:
         pass
+    except OSError as exc:  # the input could not be opened or read: one line, not a traceback
+        print(f"--input cannot be read ({term(exc.strerror or exc)}): {term(a.input)}", file=sys.stderr)
+        print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
+        return 1
     print(f"records read {seen}, duplicates {dup}, skipped {bad}", file=sys.stderr)
     return 0
+
+
+PRUNE_MISSING = "does not exist, and prune creates none"
+
+
+def _prune(a):
+    """prune: a verb that writes, under the rules of ingest (slice 8f): an older model is brought
+    up to date, a newer one refused, and the change is one transaction. A dry run only reads."""
+    import sqlite3
+
+    from . import prune
+    from .render import term
+    from .schema import FixedClock, SystemClock, later_than_now, ts
+    from .store import Store, StoreError
+
+    try:
+        now = (FixedClock(a.now) if a.now else SystemClock()).now()
+    except (TypeError, ValueError):  # as --before: one line, and nothing changed
+        raise SystemExit(f"--now {term(a.now)} is not an RFC 3339 time; nothing was changed") from None
+    before = None
+    if a.before is not None:
+        try:
+            before = ts(a.before)
+        except (TypeError, ValueError):
+            raise SystemExit(f"--before {term(a.before)} is not an RFC 3339 time; nothing was changed") from None
+        if later_than_now(before, now):
+            # Every snapshot is dated before it, so the history would start where nothing is known yet.
+            raise SystemExit(f"--before {before} is later than now ({now}); nothing was changed")
+    try:
+        if a.db == ":memory:":
+            raise StoreError(PRUNE_MISSING)
+        store = Store(a.db, create=False, write=not a.dry_run, missing=PRUNE_MISSING)
+    except StoreError as exc:
+        raise SystemExit(f"--db {exc}: {term(a.db)}") from None
+    except (OSError, sqlite3.DatabaseError) as err:  # a directory, or a file that is not SQLite: as _open says it
+        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+        raise SystemExit(f"--db cannot be opened as a model ({term(why)}): {term(a.db)}") from None
+    try:
+        if a.dry_run:
+            for line in prune.lines(prune.plan(store, before)):
+                print(line)
+            print(f"dry run: nothing was changed; the file is {prune.size(a.db)} bytes")
+            return 0
+        first = prune.size(a.db)
+        try:
+            p, vacuum, held = prune.prune(store, before)
+        except sqlite3.OperationalError as exc:  # another command holds the write lock
+            raise SystemExit(f"--db could not be pruned ({term(exc)}); nothing was changed: {term(a.db)}") from None
+        for line in prune.lines(p):
+            print(line)
+        last = prune.size(a.db)
+        if vacuum == "ran":
+            print(f"done: the file was {first} bytes and is {last} bytes (VACUUM ran)")
+        elif vacuum is None:
+            print(f"done: the file was {first} bytes and is {last} bytes (it held no free space to give back)")
+        else:
+            print(f"done: the file was {first} bytes and is {last} bytes; it was not made smaller, as VACUUM could"
+                  f" not run ({term(vacuum)}); what was removed is overwritten with zeros where it lay, but the file's"
+                  " free space may still hold copies of it until VACUUM runs: run prune again")
+        if held:
+            print("note: another command has the file open, so its write-ahead log could not be folded in: the file"
+                  " on disk may hold what was removed, and keeps its size, until that command lets go of it")
+        return 0
+    finally:
+        store.close()
 
 
 def _bench(a):
@@ -479,14 +813,26 @@ def _bench(a):
     from .pipeline import Pipeline
     from .rules import load_rules
     from .schema import FixedClock
-    from .store import Store
+    from .store import StoreError
 
-    fx = Path(a.fixtures)
+    # The chain fixture lives in the source tree, not in the package, so an installed bench needs
+    # --fixtures. Checked before the --db file is made, so a missing fixture writes nothing.
+    fx = Path(a.fixtures) if a.fixtures else FIXTURES
+    missing = [name for name in BENCH_FILES if not (fx / name).is_file()]
+    if missing:
+        from .render import term
+
+        print(f"codeguardian bench: error: no chain fixture at {term(fx)} (missing {', '.join(missing)}); pass"
+              " --fixtures with the fixtures/chain directory of the source tree", file=sys.stderr)
+        return 2
+    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")
+    try:
+        store = _open("bench", db)
+    except StoreError as exc:  # refused before anything is written, --write-events included
+        raise SystemExit(str(exc)) from None
     lines = generate((fx / "events" / "chain.ndjson").read_text(encoding="utf-8").splitlines(), a.events, a.seed)
     if a.write_events:
         Path(a.write_events).write_text("".join(lines), encoding="utf-8")
-    db = a.db or str(Path(tempfile.mkdtemp(prefix="codeguardian-bench-")) / "bench.db")
-    store = Store(db)
     pipe = Pipeline(store, load_rules(), FixedClock("2026-11-14T10:30:00Z"))
     pipe.snapshot(aws=(fx / "aws" / "iam.json", fx / "aws" / "s3-buckets.json", fx / "aws" / "s3-tags.json"),
                   k8s=fx / "k8s" / "state.json", ai=fx / "ai" / "inventory.json", at="2026-11-14T09:00:00.000000Z")
