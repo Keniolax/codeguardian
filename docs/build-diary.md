@@ -4295,5 +4295,46 @@ the `main` branch.
 - 1995 tests pass and 1 is skipped (107 for v1, 1888 for v2). 18 tests are new, in
   `tests/test_v2_api.py`. `tests/mutants.py` holds 2503 mutants in 4590 mutant-test pairs; 60
   mutants and 71 pairs are new. Before: 1977 tests, 2443 mutants, 4519 pairs.
+- With `main` merged in for the review (the console preview, `20d251c`, which adds 6 tests and
+  no mutant), 2001 tests pass and 1 is skipped (107 for v1, 1894 for v2), at commit `af252b1`.
 - The server was run with the requests its tests send, and with `curl`. No browser and no other
   client has run against it.
+
+A review on 2026-12-14 found three faults in slice 9b and nine controls with no test. It fixed
+the faults and added a test for each control. Before the review it merged `main` into the
+branch, so the branch holds the console preview.
+
+- A log that could not be written stopped every answer. When the program that read stderr had
+  stopped, as `serve 2>&1 | head -1` does, each later request got no answer at all. The server
+  went on listening, and a stop then exited 120, not 0. A server started with no stderr answered
+  nothing either, and wrote its first line on stdout. The server now drops a line that it cannot
+  write, and from then on points stderr at `/dev/null`, as the MCP server does with its output.
+  The answers go out, and a stop exits 0.
+- A path that held the token put the token in the log. `GET /api/v1/findings/TOKEN` wrote the
+  token whole on stderr, but the guide says that the log never holds it. The log now writes
+  `[token]` in its place.
+- A model that failed to open in a way that is not one of the store's own refusals got no
+  answer. Two such ways are a file removed between two of the opening calls and an error of
+  SQLite. The connection closed with no status line, and the log said that the connection had
+  ended early. Such a request now gets 503 in JSON, with the same headers as every answer, and
+  the message names only the kind of error.
+- The review made fourteen small changes of its own to `api.py`. Three made a test fail. Eleven
+  left every test green. Nine of these were controls with no test: each answer read in one
+  transaction; the schema version checked again inside it; the `Referrer-Policy` and
+  `Cross-Origin-Resource-Policy` headers; a `Server` header without Python's version;
+  http.server's refusals in the server's own words, never the request's text; the token compared
+  with `hmac.compare_digest`; daemon threads, so that a connection a client holds does not hold
+  the stop; and one escaped line, not a traceback, for an error in a connection. Five new tests,
+  and new checks in one older test, hold them. Of the other two, one changes only the words of a
+  404. The other leaves the server's handler of the TERM signal in place after `serve` returns,
+  which matters only to a caller in the same process.
+- Inputs the fixtures do not hold: 40 requests at once with `history=true` give the same bytes
+  as one request. A model that `watch` made from an empty input gives no path finding, with
+  `sources_current` false and every source `never_run`.
+- The guide now names the status 500, the word `[token]`, and what happens to a log line that
+  cannot be written.
+
+- At commit `ae1ebf1` (x86_64, Linux, Python 3.13.18), 2009 tests pass and 1 is skipped
+  (107 for v1, 1902 for v2); 8 tests are new. `tests/mutants.py` holds 2518 mutants in 4606
+  mutant-test pairs; 15 mutants and 16 pairs are new, and one mutant was moved with its line.
+- Not measured: a browser or any other client against the server.
