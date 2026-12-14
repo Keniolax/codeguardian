@@ -4454,3 +4454,86 @@ Linux, Python 3.13.18), on the recorded fixtures. The "before" figures are from 
   backend downloaded against its hash.
 - Not measured: a browser or a screen reader against the console; the pages as a browser lays
   them out; a question sent to a live provider.
+
+A review on 2026-12-14 found two faults in slice 9d, words in 35 of the guide's 41 entries that
+said more than their rule proves or named a step that would not close the finding, and 37
+controls with no test. It fixed the faults, corrected the words and added a test for each
+control.
+
+- The console judged a source by the default refresh period, not by the period that the model
+  keeps. Take a model with `ingest --stale-after aws.state=1h --stale-after k8s.state=6h`, read
+  two hours after its snapshots. `findings` called AWS stale and Kubernetes ok. The console
+  called AWS "ok" and "Read in full.", and Kubernetes stale. With a kept value that the option
+  could not have set, which `findings` reads as stale, the first page said "Nothing is open.
+  Every source was read in full". The console now takes the period from the model, as
+  `findings` does, and the Sources table shows it.
+- A model read at a time more than ten minutes before its snapshots was called "stale", with
+  the words "older than its refresh period". `findings` calls such a source NOT CURRENT: when
+  its facts held is not known. The console now has that state, "not current", with the words of
+  `findings`, in the block at the top of a page, on the first page and in the Sources table.
+  Its mark has a dashed frame, as every mark for "no answer" has.
+- The review read each entry of `ui/guide.py` against its rule and the code that the rule runs.
+  35 entries changed: 20 headlines, 29 reasons and 23 next steps. The main ones:
+  - `POST-IAM-002` and `POST-IAM-005` said to take the snapshot "with permission to read policy
+    documents". No permission is the cause. The export reads every policy in one call, and a
+    call that is refused writes no export. A document is missing when its policy is not in the
+    export's `Policies` list, or is not JSON.
+  - The paths from a GitHub workflow said "an unchecked workflow" and "require a status check
+    on the branch". Their rules open on any gate that is not closed, and a gate that was not
+    evaluated is one. A gate closes only for the default branch with a required status check,
+    or for an environment that requires a reviewer or deploys only from protected branches. A
+    check on another branch closes nothing: the export does not read that branch's protection.
+  - `PATH-EXPOSED-001` said to add a network policy. A policy that blocks all traffic from
+    outside turns the finding into `PATH-EXPOSED-001-NP`. Only a change to the Service closes
+    both.
+  - Four entries spoke of a bucket that "nobody has classified" and said to tag it. Their rules
+    open only when the tags could not be read. A bucket with no tag counts as not sensitive and
+    opens nothing. The entries now say so, and name the one tag that the tool reads.
+  - `POST-DEPLOY-001` and `POST-ENTRA-006` said to take a GitHub snapshot of the repository's
+    owner. A model holds one owner. The rules also open on a trust that lets in any owner, and
+    no snapshot closes that.
+  - `POST-IAM-007` said that the trust policy could not be read. The rule also opens on a
+    policy that was read and holds a statement the tool does not evaluate, such as a
+    web-identity trust with no condition on the subject. A new snapshot does not close that.
+  - `POST-DEPLOY-002` said to remove the dead trust statement. The rule names dead subject
+    values one by one, and a statement can hold a live value beside a dead one.
+  - Several entries said "admin" or "administrator of the tenant". The rule counts five
+    directory roles as privileged, and two of them administer applications, not the tenant.
+  Where a next step lets the export read more, it now says that this is a read, and a check in
+  the guide's test holds that.
+- The review made twenty small changes of its own to the server and the pages. Four made a test
+  fail. Sixteen left every test green, and the build's own list named more such controls. 37
+  now have a test and a mutant:
+  - A line under "Not evaluated" stops "Nothing is open", and each such line is on the full
+    picture.
+  - A conflict makes its source read in part. One older than the last good snapshot does not.
+  - An open coverage finding on an entity that no collector writes makes the model read in
+    part. A resolved one changes nothing.
+  - The line that the console prints at its start says where a question goes, with a host
+    name escaped for the terminal.
+  - The question box names a group whose members the last snapshot could not read, and a list
+    of a repository that it could not read, as `ask` does. It puts rows that are no answer in
+    a box.
+  - A status or a rule that the console does not know is no filter. The words of a search, a
+    question and a long name are cut. An empty question goes nowhere.
+  - The marks "not evaluated", "not known" and "actor not resolved" stand where a page shows
+    such a fact, and the first page says that an incident is open.
+  - A response plan says that nothing was run, and shows a step's caution before its commands.
+  - The escape leaves out an attribute with no value, joins a list of children, and cuts text
+    that keeps its lines.
+- One test of slice 9b failed when the whole suite ran under `PYTHONDONTWRITEBYTECODE=1` in a
+  fresh copy: `test_only_get_is_served_and_no_request_changes_the_model_file`. Building the
+  model left a connection open. The garbage collector closed it while the requests ran, and the
+  close folded the write-ahead log into the model file. No request changed the file. The test
+  now collects such a connection before it first reads the file.
+- Not done: a test for a response action that the plan refuses, and for an attr that is absent
+  and not known, since no fixture model holds either. A page about an entity whose source no
+  collector's health covers gets no line at its top while every source is current and read in
+  full; no order of input that the collectors take reaches that state.
+
+- At the review's commit (x86_64, Linux, Python 3.12.3), 2044 tests pass and 1 is skipped (107
+  for v1, 1937 for v2); 8 tests are new, and `tests/test_v2_console.py` holds 41.
+  `tests/mutants.py` holds 2732 mutants in 4862 mutant-test pairs; 44 mutants and 44 pairs are
+  new.
+- Not measured: a browser or a screen reader against the console; a question sent to a live
+  provider.
