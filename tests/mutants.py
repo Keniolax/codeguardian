@@ -8175,6 +8175,15 @@ AP_AGAIN = "test_each_request_reads_the_model_again_so_a_new_snapshot_or_a_missi
 AP_ADDRESS = "test_it_listens_on_127_0_0_1_only_and_takes_no_option_for_another_address"
 AP_COMMAND = "test_serve_runs_as_a_command_answers_and_stops_with_status_0"
 AP_GUIDE = "test_the_guide_gives_the_apis_paths_parameters_and_controls"
+# The review of slice 9b (2026-12-14).
+AP_LOG = "test_a_log_that_cannot_be_written_stops_no_answer_and_the_server_still_stops_with_status_0"
+AP_LOG_TOKEN = "test_the_log_never_holds_the_token_not_even_from_a_path_that_holds_it"
+AP_OPEN = "test_a_model_that_fails_to_open_in_another_way_still_gets_a_json_answer"
+AP_ONE_STATE = "test_each_answer_is_read_from_one_state_of_the_model"
+AP_VERSION = "test_a_model_brought_to_another_version_after_it_was_opened_is_not_read"
+AP_DIGEST = "test_the_token_is_compared_in_a_time_that_does_not_say_how_much_of_it_was_right"
+AP_STOP = "test_the_server_stops_at_once_while_a_client_holds_a_connection"
+AP_ERROR = "test_an_error_in_a_connection_is_one_escaped_line_never_a_traceback"
 AP_HOST_CHECK = "        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:\n"
 AP_COMPARE = 'return scheme.lower() == "bearer" and hmac.compare_digest(given, self.token)'
 AP_FORM = "    if not TOKEN_MIN <= len(token) <= TOKEN_MAX or not TOKEN_FORM.fullmatch(token):\n"
@@ -8280,8 +8289,9 @@ MUTANTS += [
      '        if self.request_version == "HTTP/0.9":\n            self.request_version = "HTTP/1.0"\n', "",
      [APT(AP_PAGE)]),
     ("HEAD gets a body", APS, '        if self.command != "HEAD":', "        if True:", [APT(AP_PAGE)]),
-    ("the log is not escaped", APS, '        sys.stderr.write(f"codeguardian serve: {term(format % args, 300)}\\n")',
-     '        sys.stderr.write(f"codeguardian serve: {format % args}\\n")', [APT(AP_HOSTILE)]),
+    # The review of slice 9b moved this line into say(); the mutant follows it.
+    ("the log is not escaped", APS, '        say(f"codeguardian serve: {term(text, 300)}")',
+     '        say(f"codeguardian serve: {text}")', [APT(AP_HOSTILE)]),
     # Read-only, and what is refused.
     ("a method other than GET is served", APS, '        if method != "GET":', '        if method == "CONNECT":',
      [APT(AP_GET), APT(AP_PAGE)]),
@@ -8329,6 +8339,42 @@ MUTANTS += [
      'FINDINGS_PARAMS = {"status": ("open", "resolved"), "history": ("true", "false")}',
      'FINDINGS_PARAMS = {"status": ("open", "resolved"), "history": ("true",)}', [APT(AP_GUIDE)]),
     ("the guide names another default port", APS, "DEFAULT_PORT = 8765", "DEFAULT_PORT = 8766", [APT(AP_GUIDE)]),
+    # The review of slice 9b (2026-12-14): three faults, each with its test.
+    ("a log that cannot be written stops the answer", APS,
+     "    except BrokenPipeError:\n        let_go(stream)\n    except (OSError, ValueError):",
+     "    except ImportError:\n        let_go(stream)\n    except ImportError:", [APT(AP_LOG)]),
+    ("a log whose reader has gone is not pointed at os.devnull", APS, "    except BrokenPipeError:\n        let_go(stream)\n",
+     "    except BrokenPipeError:\n        pass\n", [APT(AP_LOG)]),
+    ("a process with no stderr stops every answer", APS, "    if stream is None:\n        return\n", "",
+     [APT(AP_LOG)]),
+    ("the log holds a token that a path holds", APS,
+     '        text = (format % args).replace(self.server.app.token.decode("ascii"), TOKEN_IN_LOG)',
+     "        text = format % args", [APT(AP_LOG_TOKEN)]),
+    ("the guide names another word for the token in the log", APS, 'TOKEN_IN_LOG = "[token]"',
+     'TOKEN_IN_LOG = "[secret]"', [APT(AP_GUIDE), APT(AP_LOG_TOKEN)]),
+    ("a model that fails to open in another way gets no answer", APS,
+     "        except Exception as exc:  # a file gone between two calls", "        except ImportError as exc:  # gone",
+     [APT(AP_OPEN)]),
+    # The review of slice 9b: controls the build had and no test held.
+    ("an answer is not read from one state of the model", APS, '            store.db.execute("BEGIN")\n', "",
+     [APT(AP_ONE_STATE)]),
+    ("the version is not checked again in the read", APS, "            check(store)\n            return 200",
+     "            return 200", [APT(AP_VERSION)]),
+    ("an answer sends a Referer", APS, ' ("Referrer-Policy", "no-referrer"),', "", [APT(AP_PAGE)]),
+    ("a page of another origin may load an answer", APS, '("Cross-Origin-Resource-Policy", "same-origin")',
+     '("X-Placeholder", "x")', [APT(AP_PAGE)]),
+    ("the Server header names Python", APS, '    def version_string(self):\n        return "codeguardian"\n', "",
+     [APT(AP_PAGE)]),
+    ("http.server's refusal repeats the request's text", APS,
+     'error(int(code), REFUSED.get(int(code), "the request could not be read"))',
+     'error(int(code), message or REFUSED.get(int(code), "the request could not be read"))', [APT(AP_PAGE)]),
+    ("the token is compared with ==", APS, "hmac.compare_digest(given, self.token)", "given == self.token",
+     [APT(AP_DIGEST)]),
+    ("a held connection holds the stop", APS, "    daemon_threads = True\n", "    daemon_threads = False\n",
+     [APT(AP_STOP)]),
+    ("an error in a connection prints a traceback", APS, '        exc = sys.exc_info()[1]\n        say(f"codeguardian serve:'
+     ' a connection ended early ({term(type(exc).__name__)})")\n', "        super().handle_error(request, client_address)\n",
+     [APT(AP_ERROR)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

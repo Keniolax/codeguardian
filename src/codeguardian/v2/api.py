@@ -32,7 +32,7 @@ import sys
 from urllib.parse import parse_qsl
 
 from . import machine, render
-from .mcp import check, open_model
+from .mcp import check, let_go, open_model
 from .render import term
 from .schema import API_SCHEMA, TOOL_VERSION, FixedClock, SystemClock
 from .store import StoreError
@@ -46,6 +46,8 @@ TOKEN_VARIABLE = "CODEGUARDIAN_API_TOKEN"
 TOKEN_MIN, TOKEN_MAX = 32, 512
 # RFC 6750's b64token: what may follow "Bearer " in an Authorization header.
 TOKEN_FORM = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+# What the log writes where a request's path holds the token.
+TOKEN_IN_LOG = "[token]"
 PREFIX = "/api/v1/"
 # Each path, and the query parameters it takes with the values each may have.
 FINDINGS_PARAMS = {"status": ("open", "resolved"), "history": ("true", "false")}
@@ -67,6 +69,23 @@ REFUSED = {400: "the request could not be read", 408: "the request was not sent 
 
 def error(status, message):
     return {"schema": API_SCHEMA, "tool_version": TOOL_VERSION, "error": {"status": status, "message": message}}
+
+
+def say(line):
+    """One line on stderr. A log that cannot be written never stops an answer: the line is
+    dropped. When the reader of the log has gone (`serve 2>&1 | head`), stderr points at
+    os.devnull from then on, as the MCP server does with its output, so the server still stops
+    with status 0. A process started with no stderr writes nothing, not even on stdout."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        stream.write(line + "\n")
+        stream.flush()
+    except BrokenPipeError:
+        let_go(stream)
+    except (OSError, ValueError):  # a full disk, or a stream that was closed
+        pass
 
 
 def token_problem(token):
@@ -115,6 +134,9 @@ class App:
             store = open_model(self.db)
         except StoreError as exc:
             return 503, error(503, f"the model could not be read: it {exc}"), {}
+        except Exception as exc:  # a file gone between two calls, an error of SQLite: still an answer
+            return 503, error(503, f"the model could not be read: it cannot be opened as a model"
+                                   f" ({term(type(exc).__name__)})"), {}
         try:
             store.db.execute("BEGIN")
             check(store)
@@ -224,7 +246,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.log_message("%s %s %s", self.command or "-", path or "-", code)
 
     def log_message(self, format, *args):
-        sys.stderr.write(f"codeguardian serve: {term(format % args, 300)}\n")
+        # A client that puts the token in its path does not put it in the log.
+        text = (format % args).replace(self.server.app.token.decode("ascii"), TOKEN_IN_LOG)
+        say(f"codeguardian serve: {term(text, 300)}")
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -245,7 +269,7 @@ class Server(http.server.ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
-        print(f"codeguardian serve: a connection ended early ({term(type(exc).__name__)})", file=sys.stderr)
+        say(f"codeguardian serve: a connection ended early ({term(type(exc).__name__)})")
 
 
 def serve(db, token, port, now=None):
@@ -298,23 +322,21 @@ def run(a):
     token = os.environ.get(TOKEN_VARIABLE)
     why = token_problem(token)
     if why:
-        print(f"codeguardian serve: error: {why}", file=sys.stderr)
+        say(f"codeguardian serve: error: {why}")
         return 1
     try:
         open_model(a.db).close()
     except StoreError as exc:
-        print(f"codeguardian serve: error: --db {exc}: {term(a.db)}", file=sys.stderr)
+        say(f"codeguardian serve: error: --db {exc}: {term(a.db)}")
         return 1
     try:
         server = serve(a.db, token, a.port, a.now)
     except OSError as exc:
-        print(f"codeguardian serve: error: {ADDRESS}:{a.port} could not be taken ({term(exc.strerror or exc)})",
-              file=sys.stderr)
+        say(f"codeguardian serve: error: {ADDRESS}:{a.port} could not be taken ({term(exc.strerror or exc)})")
         return 1
     port = server.server_address[1]
-    print(f"codeguardian serve: listening on http://{ADDRESS}:{port}{PREFIX} ({', '.join(ENDPOINTS)}), read-only;"
-          f" each request needs the header Authorization: Bearer and the token in {TOKEN_VARIABLE}",
-          file=sys.stderr, flush=True)
+    say(f"codeguardian serve: listening on http://{ADDRESS}:{port}{PREFIX} ({', '.join(ENDPOINTS)}), read-only;"
+        f" each request needs the header Authorization: Bearer and the token in {TOKEN_VARIABLE}")
     before = signal.signal(signal.SIGTERM, _stop)
     try:
         server.serve_forever()
@@ -323,5 +345,5 @@ def run(a):
     finally:
         signal.signal(signal.SIGTERM, before)
         server.server_close()
-    print("codeguardian serve: stopped", file=sys.stderr)
+    say("codeguardian serve: stopped")
     return 0

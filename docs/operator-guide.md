@@ -490,12 +490,14 @@ Three controls keep other programs and web pages out:
 An error is a `codeguardian.api/1` document with `error.status` and `error.message`. The server
 answers 400 for a parameter that the path does not take, a parameter given twice, or a value it
 may not have; 401 and 403 as above; 404 for a path that it does not serve; 405 for a method
-other than `GET`; 503 when the model cannot be read, such as when the file is not there. The
-server reads one request on each connection. It closes a connection that sends nothing for 10
-seconds.
+other than `GET`; 503 when the model cannot be read, such as when the file is not there; 500
+when a read fails as it runs. The message of a 500 names only the kind of error. The server
+reads one request on each connection. It closes a connection that sends nothing for 10 seconds.
 
 For each request the server writes one line on stderr: the method, the path and the status. It
-never writes the query, a header or the token.
+never writes the query, a header or the token: where a path holds the token, the line has
+`[token]` in its place. The server drops a line that it cannot write, and still sends the
+answer. This happens, for example, when the program that read stderr has stopped.
 
 ## Forward to a SIEM
 

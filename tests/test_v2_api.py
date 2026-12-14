@@ -14,6 +14,7 @@ import re
 import os
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -35,7 +36,8 @@ TOKEN = "test-token-" + "0123456789" * 3
 GUIDE = ROOT / "docs" / "operator-guide.md"
 # Each response's headers that keep a browser from reading it as a page or running it.
 SAFE = {"Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox"}
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+        "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin"}
 
 
 class Running:
@@ -283,6 +285,7 @@ def test_every_response_is_json_that_a_browser_cannot_run_or_render_as_a_page(tm
         for key, value in SAFE.items():
             assert headers[key] == value, (status, key)
         assert headers["Cache-Control"] == "no-store" and "Access-Control-Allow-Origin" not in headers
+        assert headers["Server"] == "codeguardian"
         assert body.isascii() and not set(body) & set(b"<>&\x00\x1b") and json.loads(body)
         assert int(headers["Content-Length"]) == len(body)
     # http.server's own refusals are JSON with the same headers, not its page of HTML.
@@ -297,7 +300,8 @@ def test_every_response_is_json_that_a_browser_cannot_run_or_render_as_a_page(tm
         assert head.startswith(f"HTTP/1.0 {code} ".encode()), (request[:40], head[:60])
         for key, value in SAFE.items():
             assert f"\r\n{key}: {value}".encode() in head, (code, key)
-        assert json.loads(body)["error"]["status"] == code and b"<" not in body
+        assert b"\r\nServer: codeguardian\r\n" in head
+        assert json.loads(body)["error"] == {"status": code, "message": api.REFUSED[code]} and b"<" not in body
     # HEAD gets the headers and no body.
     head = s.raw(f"HEAD /api/v1/findings HTTP/1.0\r\nHost: {s.host}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
     assert head.startswith(b"HTTP/1.0 405 ") and head.endswith(b"\r\n\r\n") and b"\r\nContent-Type: application/json\r\n" in head
@@ -541,5 +545,203 @@ def test_the_guide_gives_the_apis_paths_parameters_and_controls(capsys):
     assert f"`{api.TOKEN_VARIABLE}`" in words and f"{api.TOKEN_MIN} characters" in words
     assert f"`{api.ADDRESS}`" in words and f"default `{api.DEFAULT_PORT}`" in words
     assert f"{api.TIMEOUT} seconds" in words
+    # The review of slice 9b: the word the log writes in place of the token.
+    assert f"`{api.TOKEN_IN_LOG}` in its place" in words
     # Control: a table that drops a value is a difference.
     assert {**listed, "findings": {"status": ("open",), "history": ("true", "false")}} != api.ENDPOINTS
+
+
+# --- the review (2026-12-14) ----------------------------------------------------------------------
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _answers(port, n=3):
+    out = []
+    for _ in range(n):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            c.request("GET", "/api/v1/sources", headers={"Authorization": f"Bearer {TOKEN}"})
+            r = c.getresponse()
+            out.append((r.status, b'"sources_current"' in r.read()))
+        except (OSError, http.client.HTTPException) as exc:
+            out.append(type(exc).__name__)
+        finally:
+            c.close()
+    return out
+
+
+def test_a_log_that_cannot_be_written_stops_no_answer_and_the_server_still_stops_with_status_0(tmp_path):
+    db = _small(tmp_path)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ROOT / "src"), "HOME": str(tmp_path),
+           api.TOKEN_VARIABLE: TOKEN}
+    # The reader of the log goes away after the first lines, as `serve 2>&1 | head -2` does.
+    r, w = os.pipe()
+    proc = subprocess.Popen([sys.executable, "-m", "codeguardian", "serve", "--db", str(db), "--now", NOW, "--port",
+                             "0"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=w)
+    os.close(w)
+    try:
+        with os.fdopen(r, "rb") as log:
+            first = log.readline()
+            port = int(first.split(b"http://127.0.0.1:", 1)[1].split(b"/", 1)[0])
+            # Control: while the log is read, each answer has its line.
+            assert _answers(port, 1) == [(200, True)]
+            assert log.readline() == b"codeguardian serve: GET /api/v1/sources 200\n"
+        assert _answers(port) == [(200, True)] * 3
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=30)
+    assert proc.returncode == 0 and out == b""
+    # A server started with no stderr at all answers too, and writes nothing on stdout.
+    port = _free_port()
+    proc = subprocess.Popen(["sh", "-c", 'exec "$0" -m codeguardian serve --db "$1" --now "$2" --port "$3" 2>&-',
+                             sys.executable, str(db), NOW, str(port)], cwd=ROOT, env=env, stdout=subprocess.PIPE)
+    try:
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        assert _answers(port) == [(200, True)] * 3
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=30)
+    assert proc.returncode == 0 and out == b""
+
+
+def test_the_log_never_holds_the_token_not_even_from_a_path_that_holds_it(tmp_path, capsys, serving):
+    s = serving(_small(tmp_path))
+    capsys.readouterr()
+    other = "x" * len(TOKEN)
+    for path in (f"/api/v1/findings/{TOKEN}", f"/api/v1/{TOKEN}{TOKEN}", f"/api/v1/findings;access_token={TOKEN}",
+                 f"/api/v1/findings/{other}"):
+        assert s.get(path)[0] == 404, path
+    assert s.raw(f"GET /{TOKEN} HTTP/1.0\r\nHost: evil.example\r\n\r\n".encode()).startswith(b"HTTP/1.0 403 ")
+    time.sleep(0.2)
+    lines = capsys.readouterr().err.split("\n")
+    assert TOKEN not in "\n".join(lines)
+    assert "codeguardian serve: GET /api/v1/findings/[token] 404" in lines
+    assert "codeguardian serve: GET /api/v1/[token][token] 404" in lines
+    assert "codeguardian serve: GET /api/v1/findings;access_token=[token] 404" in lines
+    assert "codeguardian serve: GET /[token] 403" in lines
+    # Control: a path that holds another text of the token's length is written as it came.
+    assert f"codeguardian serve: GET /api/v1/findings/{other} 404" in lines
+
+
+def test_a_model_that_fails_to_open_in_another_way_still_gets_a_json_answer(tmp_path, serving, monkeypatch):
+    s = serving(_small(tmp_path))
+    real = api.open_model
+    for exc in (FileNotFoundError(2, "No such file or directory: /secret\n<script>"),
+                sqlite3.OperationalError("unable to open database file <script>"), MemoryError()):
+        def fails(path, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(api, "open_model", fails)
+        status, headers, body = s.get("/api/v1/findings")
+        assert status == 503, exc
+        assert json.loads(body)["error"] == {"status": 503, "message": "the model could not be read: it cannot be"
+                                             f" opened as a model ({type(exc).__name__})"}
+        for key, value in SAFE.items():
+            assert headers[key] == value
+    # Control: the model itself is read.
+    monkeypatch.setattr(api, "open_model", real)
+    assert s.get("/api/v1/findings")[0] == 200
+
+
+def test_each_answer_is_read_from_one_state_of_the_model(tmp_path, serving, monkeypatch):
+    db = _small(tmp_path)
+    s = serving(db)
+    real = api.check
+    wrote = []
+
+    def check_then_ingest(store):
+        real(store)
+        if not wrote:  # once: a snapshot is applied after the read began and before the document
+            wrote.append(_ingest(db, NOW, SNAPSHOT_AT, *AWS))
+
+    monkeypatch.setattr(api, "check", check_then_ingest)
+    states = lambda: {x["name"]: x["state"] for x in s.doc("/api/v1/sources")[1]["sources"]}  # noqa: E731
+    assert states()["aws.state"] == "never_run" and wrote == [0]
+    # Control: the snapshot is in the model, and the next answer reads it.
+    assert states()["aws.state"] == "current"
+
+
+def test_a_model_brought_to_another_version_after_it_was_opened_is_not_read(tmp_path, serving, monkeypatch):
+    db = _small(tmp_path)
+    s = serving(db)
+    real = api.open_model
+    versions = []
+
+    def open_then_change(path):
+        store = real(path)
+        other = sqlite3.connect(db)  # a newer tool brings the model to its version
+        try:
+            versions.append(other.execute("PRAGMA user_version").fetchone()[0])
+            other.execute(f"PRAGMA user_version={versions[0] + 1}")
+        finally:
+            other.close()
+        return store
+
+    monkeypatch.setattr(api, "open_model", open_then_change)
+    status, doc = s.doc("/api/v1/findings")
+    assert status == 503 and doc["error"]["message"].startswith("the model could not be read: it was written by a"
+                                                                " newer version of the tool")
+    # Control: the version put back, the model is read.
+    monkeypatch.setattr(api, "open_model", real)
+    other = sqlite3.connect(db)
+    try:
+        other.execute(f"PRAGMA user_version={versions[0]}")
+    finally:
+        other.close()
+    assert s.doc("/api/v1/findings")[0] == 200
+
+
+def test_the_token_is_compared_in_a_time_that_does_not_say_how_much_of_it_was_right(tmp_path, serving, monkeypatch):
+    s = serving(_small(tmp_path))
+    real, seen = api.hmac.compare_digest, []
+
+    def compare(a, b):
+        seen.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(api.hmac, "compare_digest", compare)
+    wrong = "x" * len(TOKEN)
+    assert s.get("/api/v1/sources", token=wrong)[0] == 401 and s.get("/api/v1/sources")[0] == 200
+    assert seen == [(wrong.encode(), TOKEN.encode()), (TOKEN.encode(), TOKEN.encode())]
+
+
+def test_the_server_stops_at_once_while_a_client_holds_a_connection(tmp_path, serving):
+    s = serving(_small(tmp_path), idle=30)
+    with socket.create_connection(("127.0.0.1", s.port), timeout=10) as held:
+        held.sendall(b"GET /api/v1/sources HTTP/1.0\r\n")  # and nothing more, for the idle time
+        assert s.get("/api/v1/sources")[0] == 200
+        started = time.monotonic()
+        s.close()
+        # The thread that waits on the held connection does not hold the stop.
+        assert time.monotonic() - started < 5
+        # Control: the server is stopped.
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", s.port), timeout=2).close()
+    # The held connection's thread ends now, and its line is written within this test.
+    time.sleep(0.5)
+
+
+def test_an_error_in_a_connection_is_one_escaped_line_never_a_traceback(tmp_path, capsys, serving, monkeypatch):
+    s = serving(_small(tmp_path))
+
+    def fails(*args):
+        raise RuntimeError("x\n\x1b[2J<script> Traceback")
+
+    monkeypatch.setattr(api.App, "respond", fails)
+    capsys.readouterr()
+    assert s.raw(f"GET /api/v1/sources HTTP/1.0\r\nHost: {s.host}\r\n\r\n".encode()) == b""
+    time.sleep(0.2)
+    err = capsys.readouterr().err
+    assert err == "codeguardian serve: a connection ended early (RuntimeError)\n"
+    # Control: the server goes on answering.
+    monkeypatch.undo()
+    assert s.get("/api/v1/sources")[0] == 200
