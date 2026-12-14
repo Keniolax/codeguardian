@@ -8434,9 +8434,19 @@ CO_LOOPBACK = "    if _loopback(host) and proxy is None:\n"
 CO_KEY = "0 if marking and is_new(f, cut) else 1, f[\"first_seen\"], f[\"finding_id\"]))"
 CO_KINDS = 'KIND_ORDER = {"path": 0, "detection": 1, "posture": 2}'
 CO_VERBS = '''COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
+                  "not current": "hold a snapshot dated later than now",
                   "stale": "hold facts older than the refresh period"}'''
 CO_CHIP = '    return el("span", word, cls="chip chip-" + (kind if kind in CHIP_KINDS else "plain"))'
 CO_HEAD = 'el("link", rel="stylesheet", href="/static/app.css"))'
+CO_PERIOD = "test_a_source_holds_by_the_period_the_model_keeps_and_one_dated_later_than_now_says_so"
+CO_UNDECIDED = "test_a_line_under_not_evaluated_stops_a_clean_result_and_each_such_line_is_on_the_full_picture"
+CO_PART = "test_a_conflict_or_a_coverage_finding_no_source_owns_is_a_part_not_read_and_a_resolved_one_is_not"
+CO_START = "test_the_line_at_the_start_says_where_a_question_goes_with_hostile_text_escaped"
+CO_EL = "test_an_attribute_with_no_value_is_left_out_a_list_of_children_is_joined_and_kept_lines_are_cut"
+CO_FILTER = "test_a_filter_the_console_does_not_know_is_the_default_and_long_text_is_cut"
+CO_UNREAD = "test_the_question_box_names_a_group_and_a_list_the_last_snapshot_could_not_read_as_ask_does"
+CO_MARKS = "test_each_page_marks_what_was_not_evaluated_and_a_plan_says_that_nothing_was_run"
+CO_LINE = 'f" {term(app.asking(ctx)[0], 300)} Ctrl-C stops it")'
 
 
 def COT(name):
@@ -8788,6 +8798,116 @@ MUTANTS += [
      '    return el("div", el("span", label),\n              el("select",', [COT(CO_KEYS)]),
     ("the focus ring is taken away", COY, ":focus-visible { outline: 3px solid var(--link); outline-offset: 2px; border-radius: 3px; }",
      ":focus-visible { outline: none; }", [COT(CO_KEYS)]),
+    # Source health as `findings` reads it: the period the model keeps, and a snapshot dated later than now.
+    ("the console reads a source by the default period, not the one the model keeps", COA,
+     "        current = render.source_status(name, s, now, seconds)[1]\n", "        current = render.source_status(name, s, now)[1]\n",
+     [COT(CO_PERIOD)]),
+    ("the console names the default period, not the one the model keeps", COA, "        period = render.period_text(seconds)\n",
+     "        period = render.period_text(render.REFRESH_SECONDS[name])\n", [COT(CO_PERIOD)]),
+    ("a source dated later than now reads as stale", COA, '        elif later_than_now(s["last_success"], now):\n',
+     "        elif False:\n", [COT(CO_PERIOD)]),
+    ("a source dated later than now is not named on a page", COA, CO_VERBS,
+     CO_VERBS.replace('\n                  "not current": "hold a snapshot dated later than now",', ""), [COT(CO_PERIOD)]),
+    ("the lamp's words leave out a source dated later than now", COA,
+     '"A source never ran, failed, is stale or is dated later than now.")}', '"A source never ran, failed or is stale.")}',
+     [COT(CO_PERIOD)]),
+    ("the mark of a source dated later than now has no rule in the stylesheet", COY,
+     ".chip-src-stale, .chip-src-not-current, .chip-gate-not-evaluated {", ".chip-src-stale, .chip-gate-not-evaluated {",
+     [COT(CO_WORDS)]),
+    # The lines under "Not evaluated".
+    ("a line under Not evaluated does not stop a clean result", COA, '    clean_read = cov["whole"] and not cov["undecided"]\n',
+     '    clean_read = cov["whole"]\n', [COT(CO_UNDECIDED)]),
+    ("the lines under Not evaluated are left off the full picture", COA, '    lines = cov["undecided"]\n', "    lines = []\n",
+     [COT(CO_UNDECIDED)]),
+    ("a refused snapshot is no line under Not evaluated", COA, 'for s in store.snapshots(statuses=("older", "conflict"))]',
+     "for s in []]", [COT(CO_UNDECIDED)]),
+    ("the records the model could not decide are no line under Not evaluated", COA,
+     '    return not_evaluated_lines(store) + [f"snapshot refused: {render.refused_line(s)}"',
+     '    return [f"snapshot refused: {render.refused_line(s)}"', [COT(CO_UNDECIDED)]),
+    ("the top of a page leaves out the lines under Not evaluated", COA,
+     '    if cov["whole"] and not cov["undecided"]:\n        return None\n', '    if cov["whole"]:\n        return None\n',
+     [COT(CO_UNDECIDED)]),
+    # What makes a source, or the model, covered in part.
+    ("a conflict alone leaves its source read in full", COA,
+     '    return row["state"] == "ok" and bool(row["gaps"] or row["conflicts"])',
+     '    return row["state"] == "ok" and bool(row["gaps"])', [COT(CO_PART)]),
+    ("a conflict older than the last good snapshot counts against its source", COA,
+     '                     if r["source"] == name and r["at"] >= ((s or {}).get("last_success") or "")]',
+     '                     if r["source"] == name]', [COT(CO_PART)]),
+    ("a coverage finding no source owns is put under AWS", COA,
+     'gaps.setdefault(SOURCE_OF_DOMAIN.get(parts(f["primary_entity"])[0]), []).append(f)',
+     'gaps.setdefault(SOURCE_OF_DOMAIN.get(parts(f["primary_entity"])[0], "aws.state"), []).append(f)', [COT(CO_PART)]),
+    ("a coverage finding no source owns leaves the model read whole", COA,
+     '    whole = all(r["state"] == "ok" and not in_part(r) for r in rows) and not unplaced\n',
+     '    whole = all(r["state"] == "ok" and not in_part(r) for r in rows)\n', [COT(CO_PART)]),
+    ("a resolved finding of a coverage rule counts as a part not read", COA,
+     '    for f in store.findings(status="open"):\n        if f["rule_id"] in coverage_rules():',
+     '    for f in store.findings():\n        if f["rule_id"] in coverage_rules():', [COT(CO_PART)]),
+    # The line the console prints when it starts.
+    ("the line at the console's start is not escaped", COS, CO_LINE, 'f" {app.asking(ctx)[0]} Ctrl-C stops it")', [COT(CO_START)]),
+    ("the console starts under a provider without saying where a question goes", COS, CO_LINE,
+     "f\" {'' if a.provider else term(app.asking(ctx)[0], 300)} Ctrl-C stops it\")", [COT(CO_START)]),
+    # The escape's own limits.
+    ("an attribute that is None is written", COH, "        if value is None or value is False:\n            continue\n",
+     "        if value is False:\n            continue\n", [COT(CO_EL)]),
+    ("a list among the children is written as Python writes it", COH,
+     "    if isinstance(k, (list, tuple)):\n        return join(k)\n", "", [COT(CO_EL)]),
+    ("text that keeps its lines has no limit", COH, '    for line in str(value)[:limit].split("\\n"):',
+     '    for line in str(value).split("\\n"):', [COT(CO_EL)]),
+    ("a line of kept text is not cut", COH, "clean(body, 2000))", "clean(body))", [COT(CO_EL)]),
+    ("an indent of kept text is as wide as its data makes it", COH, '" " * min(len(line) - len(body), 40)',
+     '" " * (len(line) - len(body))', [COT(CO_EL)]),
+    ("an empty value is kept in a link's query", COH, '    query = {k: v for k, v in query.items() if v not in (None, "")}',
+     "    query = {k: v for k, v in query.items() if v is not None}", [COT(CO_EL)]),
+    # Filters and limits.
+    ("a status the console does not know is taken as a filter", COA,
+     '    status = q.get("status") if q.get("status") in STATUSES else "open"\n', '    status = q.get("status") or "open"\n',
+     [COT(CO_FILTER)]),
+    ("a rule no finding has is taken as a filter", COA, '    rule = q.get("rule") if q.get("rule") in rules else None\n',
+     '    rule = q.get("rule")\n', [COT(CO_FILTER)]),
+    ("the words of a search are not cut", COA, '    words = q.get("q", "").strip()[:200]\n', '    words = q.get("q", "").strip()\n',
+     [COT(CO_FILTER)]),
+    ("a question is not cut before it goes", COA, 'form.get("question", "").strip()[:1000]', 'form.get("question", "").strip()',
+     [COT(CO_FILTER)]),
+    ("an empty question is sent to the model", COA,
+     '    if not question:\n        return ask_page(ctx, store, {}, error="Write a question first.", chosen=chosen)\n', "",
+     [COT(CO_FILTER)]),
+    ("a long name is not cut", COA, "    name = clean(display_name(store, eid), NAME_LIMIT)\n",
+     "    name = clean(display_name(store, eid))\n", [COT(CO_FILTER)]),
+    # The question box: what the last snapshot could not read.
+    ("the question box leaves out the groups whose members were not read", COA, 'for u in result["unread_members"]]',
+     'for u in result["unread_members"][:0]]', [COT(CO_UNREAD)]),
+    ("the question box leaves out the GitHub lists that were not read", COA, 'for u in result["unread_lists"]]',
+     'for u in result["unread_lists"][:0]]', [COT(CO_UNREAD)]),
+    ("rows that are no answer stand in no box", COA,
+     '            if not whole:\n                listing = el("div", listing, cls="incomplete")\n', "", [COT(CO_UNREAD)]),
+    # The marks for what was not evaluated, and the plan.
+    ("the first page does not say an incident is open", COA, 'cls="alarm") if open_incidents else None',
+     'cls="alarm") if False else None', [COT(CO_MARKS)]),
+    ("a coverage rule on the first page has no not-evaluated mark", COA,
+     '    if f["rule_id"] in coverage_rules():\n        marks += [" ", chip("not evaluated", "noteval")]',
+     '    if False:\n        marks += [" ", chip("not evaluated", "noteval")]', [COT(CO_MARKS)]),
+    ("a coverage finding's page has no not-evaluated mark", COA,
+     'if f["status"] == "open" and f["rule_id"] in coverage_rules() else None', "if False else None", [COT(CO_MARKS)]),
+    ("an attr that is not known has no mark on the entity's page", COA,
+     'unknown = (e["type"], k) in UNKNOWN_ATTRS and not_known(e["type"], k, e["attrs"])', "unknown = False", [COT(CO_MARKS)]),
+    ("an edge's not-evaluated notes are left off the path", COA, '    for n in attrs.get("not_evaluated") or []:', "    for n in []:",
+     [COT(CO_MARKS)]),
+    ("a record whose actor was not resolved has no mark on a finding's page", COA,
+     'ent(store, ev["actor"]) if ev["actor"] else chip("actor not resolved", "noteval"),\n                ev["outcome"], el("span", ev["source"]',
+     'ent(store, ev["actor"]) if ev["actor"] else "",\n                ev["outcome"], el("span", ev["source"]', [COT(CO_MARKS)]),
+    ("a source no collector's health covers reads as placed", COA, "        elif s not in DERIVED_SOURCES:\n            unplaced = True",
+     "        elif s not in DERIVED_SOURCES:\n            unplaced = False", [COT(CO_MARKS)]),
+    ("a page of facts that cannot be placed gets no filled block", COA,
+     '    if cov["level"] == "gaps" or (scope and scope["unplaced"]):', '    if cov["level"] == "gaps":', [COT(CO_MARKS)]),
+    ("a step's caution is left off the plan", COA,
+     'el("p", el("span", "Read first: ", cls="verb"), r["note"], cls="caution") if r["note"] else None,', "None,", [COT(CO_MARKS)]),
+    ("the plan does not say that nothing was executed", COA,
+     ' Nothing has been executed. These are commands for a person to read and run."', ' Steps."', [COT(CO_MARKS)]),
+    # The guide's next steps.
+    ("a next step lets the export in without saying it is a read", COG,
+     "\"Let the snapshot read the bucket's tags, as POST-S3-001 says, and narrow",
+     "\"Let the snapshot into the bucket, as POST-S3-001 says, and narrow", [COT(CO_GUIDE)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

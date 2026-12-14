@@ -8,6 +8,7 @@ or a raw socket. Every model is recorded data from the fixtures.
 """
 
 import argparse
+import gc
 import http.client
 import json
 import re
@@ -339,6 +340,9 @@ def test_a_hostile_name_cannot_break_the_document_forge_a_field_or_a_log_line(tm
 def test_only_get_is_served_and_no_request_changes_the_model_file(tmp_path, serving):
     db, now = full(tmp_path)
     os.chmod(db, 0o644)
+    # A connection that building the model left open is closed now, not while the requests run: its close folds
+    # the write-ahead log into the file, and that is no request's doing.
+    gc.collect()
     before = (db.read_bytes(), stat.S_IMODE(db.stat().st_mode))
     s = serving(db, now=now)
     for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE"):

@@ -1296,6 +1296,10 @@ def test_every_rule_has_plain_words_and_the_guide_names_no_rule_that_is_gone():
     for rule_id, (_, _, fix) in GUIDE.items():
         assert not re.search(r"(?i)\b(disable|turn off|switch off|remove) (the )?(check|protection|policy|mfa|multi-factor)", fix), rule_id
         assert not re.search(r"(?i)\b(administrator|admin|owner|write) (access|rights|role) to the (snapshot|export)", fix), rule_id
+        # A step that lets the export read more says that it is a read.
+        if re.search(r"(?i)\b(let|allow|give|grant) the (snapshot|export|identity)", fix):
+            assert re.search(r"(?i)\bread(-only)?\b", fix), rule_id
+    assert sum(1 for _, _, fix in GUIDE.values() if re.search(r"(?i)\blet the (snapshot|export|identity)", fix)) >= 6
 
 
 def test_the_list_is_ordered_by_severity_then_kind_then_new_then_age_and_one_rule_stands_together():
@@ -1459,7 +1463,7 @@ def test_every_state_has_a_word_beside_its_colour(tmp_path):
             assert marks
     # Every kind of mark was seen on some page but the ones no fixture model reaches.
     assert app.CHIP_KINDS - seen_kinds <= {"st-closed", "verdict-none", "gate-not-evaluated", "gate-closed", "gate-open",
-                                           "src-ok-part", "part", "new"} and len(seen_kinds) >= 12
+                                           "src-ok-part", "src-not-current", "part", "new"} and len(seen_kinds) >= 12
     # A state the console does not know is shown plain, in its own word, never under another state's colour.
     assert str(app.chip("odd", "sev-odd")) == '<span class="chip chip-plain">odd</span>'
     assert str(app.gate_chip(HOSTILE)).startswith('<span class="chip chip-plain">gate ' + MARK)
@@ -1468,7 +1472,8 @@ def test_every_state_has_a_word_beside_its_colour(tmp_path):
     for kind in app.CHIP_KINDS:
         assert f".chip-{kind}" in CSS, kind
     dashed = set(re.findall(r"\.chip-([a-z-]+)", " ".join(re.findall(r"([^{}]*)\{[^}]*dashed[^}]*\}", CSS))))
-    assert dashed == {"src-failed", "verdict-none", "noteval", "src-never-run", "src-stale", "gate-not-evaluated"}
+    assert dashed == {"src-failed", "verdict-none", "noteval", "src-never-run", "src-stale", "src-not-current",
+                      "gate-not-evaluated"}
 
 
 def test_every_page_works_with_the_keyboard_alone(tmp_path):
@@ -1537,3 +1542,346 @@ def test_the_guide_gives_the_consoles_command_its_controls_and_no_longer_calls_i
     assert [(a.option_strings, a.help, a.default) for a in verb._actions] == [
         (a.option_strings, a.help, a.default) for a in module._actions]
     assert verb.epilog == module.epilog and verb.epilog.startswith("exit status: 0 the console was interrupted or stopped, 1 ")
+
+
+# --- 9. source health as `findings` reads it, the lines under "Not evaluated", and limits ---------------
+
+def _read(db, now):
+    """The coverage of a model at a time, the first page's text and the full picture."""
+    ctx = context(db, now)
+    store = open_model(db)
+    try:
+        return app.coverage(store, now), text_of(str(app.start(ctx, store, {}))), str(app.overview(ctx, store, {}))
+    finally:
+        store.close()
+
+
+def _findings(db, now, capsys):
+    """What `findings` prints for a model, and its line for each source."""
+    capsys.readouterr()
+    assert cli(["findings", "--db", str(db), "--now", now]) == 0
+    out = capsys.readouterr().out
+    return out, {line.split()[2].rstrip(":"): line for line in out.split("\n") if line.startswith("- source ")}
+
+
+def _edit(db, *statements):
+    con = sqlite3.connect(db)
+    try:
+        for statement in statements:
+            con.execute(*statement) if isinstance(statement, tuple) else con.execute(statement)
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_a_source_holds_by_the_period_the_model_keeps_and_one_dated_later_than_now_says_so(tmp_path, capsys):
+    # Two hours after the snapshots, with the periods `ingest --stale-after` kept: AWS is stale after one hour
+    # and Kubernetes holds for six. Under the default periods it is the other way round.
+    later = "2026-11-14T11:59:00Z"
+    kept = _whole(tmp_path / "kept.db")
+    assert _ingest(kept, NOW, SNAPSHOT_AT, "--stale-after", "aws.state=1h", "--stale-after", "k8s.state=6h", *AI) == 0
+    _, lines = _findings(kept, later, capsys)
+    assert "aws.state: STALE" in lines["aws.state"] and "refresh period of 1 h." in lines["aws.state"]
+    assert "k8s.state: ok" in lines["k8s.state"]
+    cov, first, picture = _read(kept, later)
+    rows = {r["name"]: r for r in cov["rows"]}
+    assert (rows["aws.state"]["state"], rows["aws.state"]["period"]) == ("stale", "1 h")
+    assert (rows["k8s.state"]["state"], rows["k8s.state"]["period"]) == ("ok", "6 h")
+    # Each source holds on a page exactly when `findings` says it does.
+    assert all((r["state"] == "ok") == (f"{name}: ok, last good run" in lines[name]) for name, r in rows.items())
+    assert "AWS account staleLast good run is older than its refresh period of 1 h." in first
+    assert "Kubernetes cluster okRead in full." in first
+    assert "09:55:00Z1 hLast good run is older than its refresh period of 1 h." in text_of(picture)
+    assert "k8s.stateok2026-11-14 09:55:00Z6 h" in text_of(picture)
+    # Control: the same model with no period kept, read at the same time.
+    plain = _whole(tmp_path / "plain.db")
+    cov, first, _ = _read(plain, later)
+    rows = {r["name"]: r for r in cov["rows"]}
+    assert (rows["aws.state"]["state"], rows["aws.state"]["period"]) == ("ok", "24 h")
+    assert (rows["k8s.state"]["state"], rows["k8s.state"]["period"]) == ("stale", "1 h")
+    assert "AWS account okRead in full." in first
+    # A kept period that the option could not have set reads as stale, as for `findings`: no clean result.
+    edited = _whole(tmp_path / "edited.db")
+    _edit(edited, "INSERT INTO settings VALUES ('refresh:aws.state', 'soon')")
+    assert "aws.state: STALE" in _findings(edited, NOW, capsys)[1]["aws.state"]
+    cov, first, _ = _read(edited, NOW)
+    assert cov["level"] == "gaps" and "AWS account stale" in first and "Nothing is open." not in first
+    cov, first, _ = _read(plain, NOW)
+    assert cov["whole"] and "Nothing is open. Every source was read in full" in first
+    # A model read at a time before its snapshots: when its facts held is not known. The page says that, in
+    # the words of `findings`, not that the facts are old.
+    early = "2026-11-14T08:00:00Z"
+    _, lines = _findings(plain, early, capsys)
+    assert len(lines) == 5 and all("NOT CURRENT" in line and "more than 10 minutes later than now" in line for line in lines.values())
+    cov, first, picture = _read(plain, early)
+    assert cov["level"] == "gaps" and {r["state"] for r in cov["rows"]} == {"not current"}
+    assert ("5 of 5 sources hold a snapshot dated later than now (aws.state, k8s.state, ai.inventory, github.state,"
+            " entra.state)") in first
+    assert "more than 10 minutes later than now (2026-11-14T08:00:00" in first and "When its facts held is not known" in first
+    assert "older than its refresh period" not in first + text_of(picture) and "Nothing is open." not in first
+    assert picture.count('<span class="chip chip-src-not-current">not current</span>') == 10
+    assert "A source never ran, failed, is stale or is dated later than now." in text_of(picture)
+    # Control: nine minutes before the snapshots is inside the margin, and every source holds.
+    cov, first, _ = _read(plain, "2026-11-14T09:46:00Z")
+    assert cov["whole"] and "Nothing is open." in first
+
+
+def test_a_line_under_not_evaluated_stops_a_clean_result_and_each_such_line_is_on_the_full_picture(tmp_path, capsys):
+    db = _whole(tmp_path / "m.db")
+    # An older snapshot is refused, and two records came with an actor the model could not resolve.
+    assert _ingest(db, NOW, "2026-11-14T09:00:00Z", *AI) == 3
+    _edit(db, "INSERT OR REPLACE INTO counters VALUES ('events_actor_null', 2)")
+    out, _ = _findings(db, NOW, capsys)
+    actor = "events whose actor was not resolved: 2"
+    refused = ("ai.inventory taken at 2026-11-14T09:00:00.000000Z: refused, older than the last applied snapshot; used for"
+               " the history only")
+    assert f"Not evaluated:\n- {actor}\n" in out and f"Snapshots refused:\n- {refused}\n" in out
+    cov, first, picture = _read(db, NOW)
+    # Every source is current and covered in full, and still the first page claims no clean result.
+    assert cov["whole"] and cov["level"] == "whole" and cov["undecided"] == [actor, "snapshot refused: " + refused]
+    assert "Nothing is open." not in first and "No finding is open in what was read. That is not a clean result" in first
+    assert "2 lines under Not evaluated." in first
+    seen = Seen(picture)
+    assert "/overview#not-evaluated" in seen.values("href", "a") and 'id="not-evaluated"' in picture
+    assert f"{actor}snapshot refused: {refused}" in seen.text and "2 lines under Not evaluated." in seen.text
+    # Control: the same model without the two says that nothing is open, and has no such line.
+    plain = _whole(tmp_path / "plain.db")
+    cov, first, picture = _read(plain, NOW)
+    assert cov["undecided"] == [] and "Nothing is open. Every source was read in full" in first
+    assert "under Not evaluated" not in first + text_of(picture)
+    assert "The CLI prints nothing under this heading" in text_of(picture)
+
+
+def test_a_conflict_or_a_coverage_finding_no_source_owns_is_a_part_not_read_and_a_resolved_one_is_not(tmp_path):
+    other = json.loads((FX / "ai/inventory.json").read_text())
+    other["note"] = "the same time, other content"
+    (tmp_path / "other.json").write_text(json.dumps(other))
+    # A snapshot refused as a conflict at the time of the last good one: which one held is not known.
+    db = _whole(tmp_path / "conflict.db")
+    assert _ingest(db, NOW, SNAPSHOT_AT, "--ai", str(tmp_path / "other.json")) == 3
+    cov, first, _ = _read(db, NOW)
+    row = next(r for r in cov["rows"] if r["name"] == "ai.inventory")
+    assert row["state"] == "ok" and len(row["conflicts"]) == 1 and app.in_part(row) and not cov["whole"] and cov["level"] == "part"
+    assert "AI agent inventory ok in partIt ran, but part of what it reads was refused or not evaluated." in first
+    assert "ai.inventory ran but is covered in part (ai.inventory taken at 2026-11-14T09:55:00.000000Z: refused, another" in first
+    # Control: a conflict older than the last good snapshot says nothing of the facts the model holds now.
+    old = tmp_path / "old.db"
+    assert _ingest(old, NOW, "2026-11-14T09:00:00Z", *AI) == 0
+    assert _ingest(old, NOW, "2026-11-14T09:00:00Z", "--ai", str(tmp_path / "other.json")) == 3
+    cov, first, _ = _read(_whole(old), NOW)
+    row = next(r for r in cov["rows"] if r["name"] == "ai.inventory")
+    assert row["conflicts"] == [] and not app.in_part(row) and "AI agent inventory okRead in full." in first
+    # An open finding of a coverage rule on an entity no collector here writes is not put under a source and is
+    # not dropped: the model is covered in part.
+    finding = ("INSERT INTO findings VALUES (?, 'posture', ?, 1, 'medium', 'a title', ?, '[]', '[]', '[]', ?, ?, ?, '[]', '[]')")
+    odd = _whole(tmp_path / "odd.db")
+    _edit(odd, (finding, ("f" * 32, "POST-S3-001", "other:thing:unowned", SNAPSHOT_AT, SNAPSHOT_AT, "open")))
+    cov, first, _ = _read(odd, NOW)
+    assert [f["finding_id"] for f in cov["unplaced"]] == ["f" * 32] and not cov["whole"] and cov["level"] == "part"
+    assert not any(r["gaps"] for r in cov["rows"]) and "AWS account okRead in full." in first
+    assert "Part of the model was not read or evaluated (POST-S3-001 on unowned)." in first
+    # A resolved finding of a coverage rule is no gap; the same finding open is one.
+    role = f"aws:iam_role:arn:aws:iam::{ACCT}:role/sentinel-agent"
+    done = _whole(tmp_path / "done.db")
+    _edit(done, (finding, ("e" * 32, "POST-IAM-002", role, SNAPSHOT_AT, SNAPSHOT_AT, "resolved")))
+    cov, first, _ = _read(done, NOW)
+    assert cov["whole"] and "Nothing is open. Every source was read in full" in first
+    _edit(done, "UPDATE findings SET status='open' WHERE rule_id='POST-IAM-002'")
+    cov, first, _ = _read(done, NOW)
+    assert [f["finding_id"] for r in cov["rows"] for f in r["gaps"]] == ["e" * 32] and not cov["whole"]
+    assert "AWS account ok in partIt ran, but part of what it reads was refused or not evaluated." in first
+
+
+def test_the_line_at_the_start_says_where_a_question_goes_with_hostile_text_escaped(tmp_path, capsys, monkeypatch):
+    db = chain_db(tmp_path)
+    monkeypatch.setattr(server.Server, "serve_forever", lambda self: None)
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY",
+                 "OLLAMA_HOST"):
+        monkeypatch.delenv(name, raising=False)
+
+    def start(*more):
+        capsys.readouterr()
+        assert cli(["console", "--db", str(db), "--port", "0", "--now", NOW, *more]) == 0
+        first, stopped, end = capsys.readouterr().err.split("\n")
+        assert first.startswith("codeguardian console: listening on http://127.0.0.1:") and end == ""
+        assert stopped == "codeguardian console: stopped" and first.endswith(" Ctrl-C stops it")
+        return first.split(f"on the model {db}; ", 1)[1][:-len(" Ctrl-C stops it")]
+
+    assert start("--provider", "anthropic") == "Each question leaves this machine: it goes to the Claude API, with the query language."
+    assert start("--provider", "ollama") == ("Each question goes to Ollama at localhost:11434, which is this machine, with the"
+                                             " query language.")
+    # A host name is text from the environment: the terminal gets its control characters escaped.
+    monkeypatch.setenv("OLLAMA_HOST", "http://exam\x1bcple.example:11434")
+    assert start("--provider", "ollama") == ("Each question leaves this machine: it goes to Ollama at"
+                                             " exam\\x1bcple.example:11434, with the query language.")
+    # Control: with no provider the line says that nothing is sent.
+    assert start() == "No model is set for this console, so the question box sends nothing anywhere."
+
+
+def test_an_attribute_with_no_value_is_left_out_a_list_of_children_is_joined_and_kept_lines_are_cut():
+    el = markup.el
+    assert str(el("a", "x", href=None, title=False, cls="k")) == '<a class="k">x</a>'
+    assert str(el("option", "x", value="v", selected=True)) == '<option value="v" selected>x</option>'
+    # Control: an attribute that has a value is written, an empty one too.
+    assert str(el("input", value="", name="q")) == '<input value="" name="q">'
+    # A list among the children is its items: text is escaped, and an element this module made is kept.
+    assert str(el("p", ["a<", el("b", "c")], None, False, "d")) == "<p>a&lt;<b>c</b>d</p>"
+    # Text that keeps its lines is cut: 20,000 characters in all, 2,000 to a line, 40 spaces of indent.
+    assert len(markup.pre("ab\n" * 20000)) == 20000 and len(markup.pre("ab\n" * 6000)) == 18000
+    one = markup.pre("x" * 50000)
+    assert len(one) == 2000 and one.endswith("…")
+    assert str(markup.pre(" " * 100 + "x")) == " " * 40 + "x"
+    # A link leaves out a field that has no value.
+    assert markup.url("/findings", q="", rule=None, kind="path") == "/findings?kind=path"
+    assert markup.url("/findings", q="", rule=None) == "/findings"
+
+
+def test_a_filter_the_console_does_not_know_is_the_default_and_long_text_is_cut(tmp_path, monkeypatch):
+    db = chain_db(tmp_path)
+    model = Model(FX / "ask-answer.json")
+    monkeypatch.setattr(providers, "get_provider", lambda name: model)
+    long_name = "N" * 5000
+    pod = "k8s:pod:lab/agents/sentinel-agent-7d9f"
+    _edit(db, ("UPDATE entities SET attrs=json_set(attrs, '$.name', ?) WHERE id=?", (long_name, pod)))
+    ctx = context(db, provider="anthropic")
+    store = open_model(db)
+    try:
+        assert "N" * 5000 == store.entity(pod)["attrs"]["name"]
+        by_rule = {}
+        for f in store.findings(status="open"):
+            by_rule[f["rule_id"]] = by_rule.get(f["rule_id"], 0) + 1
+        usual = "4 open findings shown, by severity, then rule."
+        assert usual in text_of(str(app.findings(ctx, store, {}))) and sum(by_rule.values()) == 4 and len(by_rule) == 3
+        # A status, a rule, a kind, a severity, a sort or a direction that is not one of the console's own is no
+        # filter: the list is the usual one, never an empty list that reads as none.
+        for odd in ({"status": "opne"}, {"rule": "NO-SUCH-RULE"}, {"rule": min(by_rule) + " "}, {"kind": "paths"},
+                    {"severity": "HIGH"}, {"sort": "title"}, {"dir": "up"}):
+            page = text_of(str(app.findings(ctx, store, odd)))
+            assert usual in page and "No finding matches this filter." not in page, odd
+        # Control: the console's own values filter.
+        rule = min(by_rule)
+        assert f"{by_rule[rule]} open finding{'' if by_rule[rule] == 1 else 's'} shown" in text_of(
+            str(app.findings(ctx, store, {"rule": rule})))
+        resolved = text_of(str(app.findings(ctx, store, {"status": "resolved"})))
+        assert "0 resolved findings shown" in resolved and "No finding matches this filter." in resolved
+        # The words of a search are cut to 200 characters, and a name to 120 with a mark that it was cut.
+        listing = Seen(str(app.findings(ctx, store, {"q": "w" * 500})))
+        assert "w" * 200 in listing.values("value", "input") and "w" * 201 not in str(listing.values("value", "input"))
+        names = [text for _, text in Seen(str(app.findings(ctx, store, {}))).texts if "NNNN" in text]
+        assert names and all(len(text) == app.NAME_LIMIT and text.endswith("…") for text in names)
+        # A question is cut to 1,000 characters before it goes, and an empty one goes nowhere.
+        page = str(app.ask_post(ctx, store, {"question": "which roles? " + "q" * 5000}))
+        (box,) = [text for path, text in Seen(page).texts if path[-1:] == ("textarea",)]
+        assert len(box) == 1000 and len(model.sent) == 1 and "q" * 987 in model.sent[0][1] and "q" * 988 not in model.sent[0][1]
+        page = text_of(str(app.ask_post(ctx, store, {"question": " \t\n "})))
+        assert "Write a question first." in page and len(model.sent) == 1 and "Verdict" not in page
+    finally:
+        store.close()
+
+
+def test_the_question_box_names_a_group_and_a_list_the_last_snapshot_could_not_read_as_ask_does(tmp_path, capsys):
+    db, now = MODELS["kept"](tmp_path)
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    for find in ("entra_user", "deploy_key", "namespace"):
+        (answers / f"ask-answer-{find}.json").write_text(json.dumps(
+            {"query": {"find": find, "where": [], "related": [], "limit": 20}, "note": "a note"}))
+    ctx = context(db, now, answers=answers)
+    said = {}
+    for find in ("entra_user", "deploy_key", "namespace"):
+        name = f"ask-answer-{find}.json"
+        capsys.readouterr()
+        code = cli(["ask", "--db", str(db), "--now", now, "--question", "q", "--provider", "recorded", "--answer",
+                    str(answers / name)])
+        notes = [line[len("note: "):] for line in capsys.readouterr().out.split("\n") if line.startswith("note: ")]
+        store = open_model(db)
+        try:
+            page = str(app.ask_post(ctx, store, {"question": "q", "answer": name}))
+        finally:
+            store.close()
+        seen = Seen(page)
+        (shown,) = [text for path, text in seen.texts if path[-1:] == ("span",) and path[-2:-1] == ("p",) and text in ("0", "2")]
+        assert int(shown) == code and all(note in seen.text for note in notes), (find, notes)
+        said[find] = (code, notes, 'class="incomplete"' in page, "Rows (incomplete)" in seen.text)
+    # A group whose members could not be read may hold a role for someone the answer leaves out.
+    code, notes, boxed, incomplete = said["entra_user"]
+    assert code == 2 and boxed and incomplete and notes[0] == (
+        'the members of the group "tier0-admins" (00000000-0000-0000-0000-0000000000c1) could not be read in the last'
+        " snapshot, and it holds Privileged Authentication Administrator, so the answer may leave out who holds them"
+        " through it")
+    # A list of a repository that could not be read may be short.
+    code, notes, boxed, incomplete = said["deploy_key"]
+    assert code == 2 and boxed and incomplete and len(notes) == 2 and "docs-site" in notes[0]
+    assert notes[0].endswith("could not be read in the last snapshot, so the answer may leave some out")
+    # Control: a query that rests on neither is an answer, with no note, and its rows stand in no such box.
+    assert said["namespace"] == (0, [], False, False)
+
+
+def test_each_page_marks_what_was_not_evaluated_and_a_plan_says_that_nothing_was_run(tmp_path):
+    noteval = '<span class="chip chip-noteval">not evaluated</span>'
+    unknown = '<span class="chip chip-noteval">not known</span>'
+    actor = '<span class="chip chip-noteval">actor not resolved</span>'
+    role = f"aws:iam_role:arn:aws:iam::{ACCT}:role/sentinel-agent"
+    pod = "k8s:pod:lab/agents/sentinel-agent-7d9f"
+
+    def badges(ctx, store, f):
+        """The marks under the title of a finding's page."""
+        page = str(app.finding(ctx, store, {"id": f["finding_id"]}))
+        return page[page.index('<p class="badges">'):].split("</p>", 1)[0], page
+
+    def one(store, rule_id, status="open"):
+        return next(f for f in store.findings() if f["rule_id"] == rule_id and f["status"] == status)
+
+    (tmp_path / "kept").mkdir()
+    kept, at = MODELS["kept"](tmp_path / "kept")
+    ctx, store = context(kept, at), open_model(kept)
+    try:
+        # A finding of a rule that says a part was not read carries the mark, on its page and on the first page.
+        gap, plain = one(store, "POST-S3-001"), one(store, "POST-K8S-001")
+        assert noteval in badges(ctx, store, gap)[0] and noteval not in badges(ctx, store, plain)[0]
+        assert noteval in str(app.fix_item(store, [gap], None, False))
+        assert noteval not in str(app.fix_item(store, [plain], None, False))
+        # An attr whose value is not known is marked on the entity's page.
+        assert str(app.entity(ctx, store, {"id": role})).count(unknown) >= 3
+        # An edge on a path that was not evaluated says so between its two hops.
+        _, page = badges(ctx, store, one(store, "PATH-AI-002", "resolved"))
+        assert f'<div class="why">{noteval} trust policy of arn:aws:iam::{ACCT}:role/sentinel-agent' in page
+        # A record whose actor the model could not resolve says so in the actor's place.
+        assert actor in badges(ctx, store, one(store, "DET-K8S-001"))[1]
+        assert actor not in badges(ctx, store, one(store, "DET-AI-001"))[1]
+        # The first page says that incidents are open, and where to look.
+        first = str(app.start(ctx, store, {}))
+        assert "2 incidents open. " in text_of(first) and '<p class="alarm">' in first and 'href="/incidents"' in first
+        # A response plan says that nothing was run, and a step's caution stands before its commands.
+        plan = text_of(str(app.incident(ctx, store, {"id": store.incidents()[0]["incident_id"]})))
+        assert "dry run Nothing has been executed. These are commands for a person to read and run." in plan
+        assert "Read first: Works only if the cluster's network plugin enforces NetworkPolicy." in plan
+        assert plan.index("Read first: ") < plan.index("kubectl label pod")
+        # A page that shows a fact from a source no collector's health covers says so in the filled block.
+        usual = str(app.entity(ctx, store, {"id": pod}))
+        assert '<p class="coverage">' not in usual
+    finally:
+        store.close()
+    _edit(kept, ("UPDATE entities SET source='other.tool' WHERE id=?", (pod,)))
+    store = open_model(kept)
+    try:
+        odd = str(app.entity(ctx, store, {"id": pod}))
+        assert f'<p class="coverage">{noteval}' in odd and "What this page shows covers only what was read." in text_of(odd)
+    finally:
+        store.close()
+    # Controls: the model with every source read whole has none of these marks, and one with no record no alarm.
+    (tmp_path / "full").mkdir()
+    full, at = MODELS["full"](tmp_path / "full")
+    ctx, store = context(full, at), open_model(full)
+    try:
+        assert unknown not in str(app.entity(ctx, store, {"id": role}))
+        assert '<div class="why">' + noteval not in badges(ctx, store, one(store, "PATH-EXPOSED-001"))[1]
+    finally:
+        store.close()
+    quiet = chain_db(tmp_path)
+    store = open_model(quiet)
+    try:
+        first = str(app.start(context(quiet), store, {}))
+        assert '<p class="alarm">' not in first and "incidents open" not in text_of(first)
+    finally:
+        store.close()

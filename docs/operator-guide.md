@@ -442,11 +442,16 @@ The first page is a list of what to fix first. Open findings are sorted by sever
 last snapshot, then age; findings of one rule stand together. The order is a sort of what the
 model holds, not a score. Each item says why it matters and gives a next step, in words kept in
 one file by rule ID. A finding's page shows the same words above the rule's exact title and
-its evidence. Where a source failed, is stale, never ran or was read in part, each page that
-shows findings says so at its top, and an empty list is then said to be no clean result. A
-source counts as read in part while a finding is open that says a part of it was not read or
-not evaluated: `POST-IAM-002`, `POST-IAM-003`, `POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`,
-`POST-S3-001`, `POST-GH-005` or `POST-ENTRA-005`.
+its evidence. Where a source failed, is stale, never ran, is dated later than the clock or was
+read in part, each page that shows findings says so at its top, and an empty list is then said
+to be no clean result. A source is stale by the refresh period that the model keeps, the one
+`ingest --stale-after` sets, as for `findings`. A source counts as read in part while a finding
+is open that says a part of it was not read or not evaluated: `POST-IAM-002`, `POST-IAM-003`,
+`POST-IAM-005`, `POST-IAM-006`, `POST-IAM-007`, `POST-S3-001`, `POST-GH-005` or
+`POST-ENTRA-005`. It also counts as read in part while a snapshot of it, taken at or after its
+last good one, was refused as a conflict. The first page says "Nothing is open" only when every
+source is current and read in full and `findings` would print nothing under "Not evaluated" or
+"Snapshots refused".
 
 What the server does with a request:
 

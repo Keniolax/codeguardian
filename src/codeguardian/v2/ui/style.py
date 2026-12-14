@@ -182,7 +182,7 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .chip-src-failed, .chip-verdict-none { border-style: dashed; }
 /* ok, but covered in part: the word and the green edge stay, the fill goes. */
 .chip-src-ok-part { color: var(--ok-ink); border-color: var(--ok-line); }
-.chip-noteval, .chip-src-never-run, .chip-src-stale, .chip-gate-not-evaluated {
+.chip-noteval, .chip-src-never-run, .chip-src-stale, .chip-src-not-current, .chip-gate-not-evaluated {
   background: var(--ne-bg); color: var(--ne-ink); border: 1px dashed var(--ne-line);
 }
 /* Covered in part: the source did answer, so the border is solid, as the lamp's ring is. */

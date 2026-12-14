@@ -11,7 +11,7 @@ import re
 
 from .. import render, respond
 from ..correlate import members, timeline
-from ..schema import REFRESH_SECONDS, UNKNOWN_ATTRS, not_known
+from ..schema import FUTURE_MARGIN_TEXT, UNKNOWN_ATTRS, later_than_now, not_known
 from .html import Safe, clean, el, join, pre, url
 from .guide import explain
 
@@ -43,7 +43,7 @@ class NoModel(Exception):
 # --- small parts ---------------------------------------------------------------------------
 
 CHIP_KINDS = {"plain", "noteval", "part", "new", "sev-critical", "sev-high", "sev-medium", "sev-low", "src-ok", "src-ok-part", "src-failed",
-              "src-stale", "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved",
+              "src-stale", "src-not-current", "src-never-run", "gate-open", "gate-closed", "gate-not-evaluated", "st-open", "st-resolved",
               "st-closed", "verdict-none", "kind"}
 
 
@@ -221,15 +221,18 @@ def coverage_findings(store):
 
 def source_rows(store, now, gaps=None):
     """One row per collector. render.source_status decides whether its facts hold now; the
-    console only names which way they do not. `gaps` are the open findings of the coverage
-    rules on that collector's entities: it ran, and part of what it reads was refused or
-    not evaluated."""
+    console only names which way they do not, in the order source_status reads them. The
+    refresh period is the one the model keeps (`ingest --stale-after`), as for `findings`:
+    under the default a source that the CLI calls stale would read as current here. `gaps`
+    are the open findings of the coverage rules on that collector's entities: it ran, and
+    part of what it reads was refused or not evaluated."""
     gaps = coverage_findings(store) if gaps is None else gaps
     out = []
     for name in render.COLLECTORS:
         s = store.source(name)
-        period = REFRESH_SECONDS[name] // 3600
-        current = render.source_status(name, s, now)[1]
+        seconds = store.refresh_period(name)
+        period = render.period_text(seconds)
+        current = render.source_status(name, s, now, seconds)[1]
         if current:
             state, words = "ok", ""
         elif s is None:
@@ -237,8 +240,12 @@ def source_rows(store, now, gaps=None):
         elif s["status"] != "ok":
             state = "failed"
             words = f"Failed at {s['last_attempt']}: {clean(s['error'] or '', 600)}. Its facts are stale; results that depend on it are incomplete."
+        elif later_than_now(s["last_success"], now):
+            state = "not current"
+            words = (f"Its last applied snapshot is dated {s['last_success']}, {FUTURE_MARGIN_TEXT} ({now}). When its facts "
+                     "held is not known: the clock of this machine reads early, or the snapshot was dated wrongly.")
         else:
-            state, words = "stale", f"Last good run is older than its refresh period of {period} h."
+            state, words = "stale", f"Last good run is older than its refresh period of {period}."
         never = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
         conflicts = [render.refused_line(r) for r in store.snapshots(statuses=("conflict",))
                      if r["source"] == name and r["at"] >= ((s or {}).get("last_success") or "")]
@@ -263,7 +270,7 @@ def coverage(store, now):
     coverage findings on entities no collector here writes, and the undecided lines. `level`
     is the lamp: "whole" when every source is current and covered in full, "part" when every
     source is current and the model is covered in part (a source, or entities that no collector
-    here writes), "gaps" when a source never ran, failed or is stale. The undecided lines are named on the page but do not turn the lamp,
+    here writes), "gaps" when a source never ran, failed, is dated later than now or is stale. The undecided lines are named on the page but do not turn the lamp,
     which shows source health."""
     gaps = coverage_findings(store)
     rows = source_rows(store, now, gaps)
@@ -302,6 +309,7 @@ def gap_parts(findings):
 
 
 COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
+                  "not current": "hold a snapshot dated later than now",
                   "stale": "hold facts older than the refresh period"}
 
 
@@ -384,7 +392,7 @@ NO_RECORD = "The model holds no record, and these come from records: this does n
 
 def coverage_line(cov, scope=None):
     """What the top of a page says when the model does not cover everything, in proportion to
-    the gap. A source that never ran, failed or is stale gives the filled block on every page.
+    the gap. A source that never ran, failed, is dated later than now or is stale gives the filled block on every page.
     A model whose only gaps are sources covered in part gives one line, unless the page's own
     entities and edges come from such a source: then the block names it. `scope` is scope_of()
     for a page about one finding, entity or incident. The line says where the page's facts come
@@ -434,7 +442,7 @@ LEGEND = (
     (lambda: src_chip("ok"), "A source whose last good run is inside its refresh period."),
     (lambda: src_chip("failed"), "Dashed red: a source whose last run failed, or a question the model cannot answer."),
     (lambda: chip("not evaluated", "noteval"), "Dashed purple: something the model could not read or decide. "
-                                                "Never run, stale, not known and covered in part all look like this. "
+                                                "Never run, stale, not current, not known and covered in part all look like this. "
                                                 "A dashed border is never a clean result."),
     (lambda: chip("in part", "part"), "Beside a source that ran: an open finding says part of it was not read or not evaluated. "
                                       "Its border is solid, as the lamp's ring is: the source did answer."),
@@ -443,7 +451,8 @@ LEGEND = (
     (lambda: el("span", "type", cls="tag"), "A filled label with no border names an entity's type. It is not a state."),
     (lambda: join([lamp("whole"), " ", lamp("part"), " ", lamp("gaps")]),
      "The lamp by the name: filled when every source is current and covered in full, a solid ring when every source is "
-     "current and the model is covered in part, a dashed ring when a source never ran, failed or is stale."),
+     "current and the model is covered in part, a dashed ring when a source never ran, failed, is stale or is dated later "
+     "than now."),
 )
 
 
@@ -462,7 +471,7 @@ def src_state(s):
 
 LAMPS = {"whole": ("lamp-ok", "Every source is current and covered in full."),
          "part": ("lamp-part", "Every source is current; the model is covered in part."),
-         "gaps": ("lamp-gaps", "A source never ran, failed or is stale.")}
+         "gaps": ("lamp-gaps", "A source never ran, failed, is stale or is dated later than now.")}
 
 
 def lamp(level):
@@ -751,7 +760,7 @@ def overview(ctx, store, q):
         if s["never"]:
             detail.append(el("details", el("summary", f"{plural(len(s['never']), 'thing')} this collector never reads"),
                              el("ul", *[el("li", clean(u, 400)) for u in s["never"]], cls="notes")))
-        src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), f"{s['period']} h",
+        src_rows.append([el("span", s["name"], cls="mono"), src_state(s), when(s["last"]), s["period"],
                          el("div", *detail)])
     undecided = section("Not evaluated", el("ul", *[el("li", line) for line in lines], cls="notes") if lines
                         else el("p", "The CLI prints nothing under this heading: every event's actor was resolved, no record is held "
@@ -767,8 +776,8 @@ def overview(ctx, store, q):
                         note="Chains across sources that are open now. Each hop is an entity; each link is an edge the model holds."),
                 section("Sources", table(["source", "state", "last good run", "refresh", "what to know"], src_rows, "Sources"),
                         id="sources",
-                        note="A finding covers only what its sources read. A source that failed, never ran, is stale or is "
-                             "covered in part leaves a gap, not a clean result."),
+                        note="A finding covers only what its sources read. A source that failed, never ran, is stale, is dated later "
+                             "than now or is covered in part leaves a gap, not a clean result."),
                 section("Record feeds",
                         table(["feed", el("th", "records", scope="col", cls="num"), "newest record"], feed_rows, "Record feeds",
                               empty="The model holds no record. Detections and incidents come from records, so there are none to show.",
