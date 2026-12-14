@@ -24,6 +24,8 @@ the model records it. It is on `main` since 2026-12-12.
   the export. Six posture rules, `POST-GCP-001` to `POST-GCP-006`, open on a service account
   with a privileged role, a role granted to everyone, a user-managed key, an outside principal
   with a privileged role, and a part that could not be read. It has run on recorded data only.
+  `findings` lists `gcp.state` with the other sources, so `findings --strict` exits 2 on a model
+  with no Google Cloud snapshot, as it does for any source that never ran.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
   `bench`, `prune`, `forward`, `serve` and `console`.
 - A local console: `codeguardian console --db FILE` serves a read-only view of the model as

@@ -4780,3 +4780,102 @@ held. It fixed the fault and added a test or a case for each.
   for v1, 1990 for v2); 1 test is new. `tests/mutants.py` holds 2815 mutants in 5063
   mutant-test pairs; 5 mutants and 6 pairs are new. Five mutants of the slice break the two
   lines the fix changed, and their anchors moved with those lines.
+
+Slice 10a reads a Google Cloud project. `codeguardian-export gcp --project ID` runs seven
+`gcloud` calls: the project's describe and its allow policy, its service accounts, each
+account's keys and allow policy, its buckets, and each bucket's allow policy. `ingest
+--gcp-export DIR` reads the export, and `--gcp FILE --at TIME` reads one file. The source is
+`gcp.state`. One model holds one project.
+
+- Each call is matched whole against a list, argument by argument. `--format=json` is the
+  last argument. The only other options are `--project=` and `--iam-account=`, each written
+  with `=`, so a value is never an argument of its own. A project ID that does not fit
+  Google's form stops the export. A service account's email or a bucket's name that does not
+  fit is not sent, and that item shows as not evaluated.
+- A key keeps its name, its type and its two times. The export asks for no key material and
+  keeps none.
+- The collector writes the project, each service account and each bucket. Every other member
+  of a binding is a principal. A `has_role` edge joins a holder to a resource and lists the
+  roles it holds there.
+- A binding's condition is not evaluated. The grant counts, the edge names the condition, and
+  a finding on the member or on the resource names the binding.
+- A member in a form the collector does not read becomes no entity: a workforce or workload
+  identity pool, a deleted principal, the older form of a GKE service account. The resource
+  names the member with its role, and `POST-GCP-006` opens on the project.
+- A bucket's policy, or a service account's keys or policy, that answered an error is not
+  evaluated. The value read from it is not known. The grants the model last read on it stay,
+  and an open finding on it stays open with a note.
+- Six posture rules. `POST-GCP-001`: a service account holds a privileged role on the project.
+  `POST-GCP-002` and `POST-GCP-003`: the project's policy, or a bucket's, grants a role to
+  `allUsers` or `allAuthenticatedUsers`. `POST-GCP-004`: a service account has a user-managed
+  key. `POST-GCP-005`: a service account that the project does not list, or a whole domain,
+  holds a privileged role on the project. `POST-GCP-006`: a part of the project could not be
+  read.
+- Ten roles count as privileged, and only where the project's own policy binds them. The
+  [operator guide](operator-guide.md#google-cloud) lists each with its reason.
+
+Google's reference was read on 2026-12-14, before the code was written. It changed four things.
+
+- The plan named two basic roles as privileged, Owner and Editor. The roles page names Admin
+  (`roles/admin`) and Writer (`roles/writer`) as the basic roles, and calls Owner and Editor
+  legacy basic roles. The list holds all four.
+- Cloud Storage has three member forms of its own: `projectOwner:ID`, `projectEditor:ID` and
+  `projectViewer:ID`. Each stands for the principals that hold that legacy basic role on the
+  project. The collector reads each as a principal.
+- `gcloud storage buckets get-iam-policy` needs `storage.buckets.get` beside
+  `storage.buckets.getIamPolicy`.
+- The page of the method that reads a service account's allow policy names no permission. The
+  guide says so, and names the one that the other methods' names point to.
+
+To see it, ingest the recorded project, then the same file with one bucket's policy an error:
+
+```
+G=fixtures/gcp
+.venv/bin/python -m codeguardian ingest --db gcp.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --gcp $G/export.json
+.venv/bin/python -m codeguardian findings --db gcp.db --now 2026-11-14T10:30:00Z
+.venv/bin/python - > gcp-unread.json <<'EOF'
+import json
+data = json.load(open("fixtures/gcp/export.json"))
+site = next(b for b in data["buckets"] if b["bucket"]["name"] == "example-public-site")
+site["policy"] = {"Error": {"Code": "PERMISSION_DENIED", "Message": "the caller does not have permission"}}
+print(json.dumps(data))
+EOF
+.venv/bin/python -m codeguardian ingest --db gcp.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --gcp gcp-unread.json
+.venv/bin/python -m codeguardian findings --db gcp.db --now 2026-11-14T10:30:00Z
+```
+
+Measured on 2026-12-14 on the `v2/gcp` branch, in a cloud container (x86_64 Linux, Python
+3.12.3), on the recorded fixtures. The fixtures are written by hand from Google's reference.
+The export ran against a fake `gcloud` only. The "before" figures are from commit `19c5cca`.
+
+- The first `ingest` opens 5 findings: `POST-GCP-001` and `POST-GCP-004` on the service account
+  `deploy-bot`, `POST-GCP-002` on the project, `POST-GCP-003` on the bucket
+  `example-public-site`, and `POST-GCP-005` on a service account of another project. The second
+  `ingest` opens 1: `POST-GCP-006` on the project, which names the bucket and the code
+  `PERMISSION_DENIED`. `POST-GCP-003` stays open, with the note that `public_roles` is not
+  known.
+- `findings` prints a sixth source line. On a model with no Google Cloud snapshot it reads
+  `NEVER RUN`, so `findings --strict` exits 2 there, as it does for any source that never ran.
+- Input of another shape: the fixture was sent to the collector 1,875 times, each time with one
+  value replaced by a value of another type or removed. The collector refused 1,297 files and
+  applied 578. None ended in a traceback, and none left a list of another type in the model.
+- Hostile and large input: each pattern the slice adds reads 10,000 characters in under 1 ms.
+  A project of 2,000 service accounts, 2,000 buckets and 2,000 bindings of 50 members each is
+  ingested in under 1 s. With a line break, ESC, U+009B, U+202E, HTML and a forged finding
+  line in every free-text field, `findings` prints no raw control character and no forged
+  line, and none of the console's 32 pages shows the text unescaped.
+- 2177 tests pass and 1 is skipped (107 for v1, 2070 for v2). 32 tests are new, in
+  `tests/test_v2_gcp.py`. Nine cases are new in four older parametrized tests. Twelve older
+  test files changed: each lists the sources, counts them, or builds a model with every source
+  current, and now holds six. `tests/mutants.py` holds 3020 mutants in 5353 mutant-test pairs;
+  205 mutants and 290 pairs are new. Six older mutants change a line that this slice changed
+  (the help of `ingest`, and the count of rules in the README and the changelog), and their
+  anchors now read as those lines do. Before: 2097 tests, 2815 mutants, 5063 pairs.
+- The CI test job may now run for 120 minutes. The limit was 90, and one run of slice 6n took
+  84.
+- Not measured: the export on a real project, the least privilege it needs, and the text of a
+  real `gcloud` error. Two readings rest on what `gcloud` prints and were not checked on real
+  output: an account with no `disabled` field is not disabled, and a bucket with no `labels`
+  field has no labels. Google's page on bucket labels shows `null` for a bucket with none.

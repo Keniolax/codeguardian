@@ -262,5 +262,9 @@ Measured on the recorded fixtures, on the first real snapshots, and in the revie
   built the slice reviewed each of the thirteen slices of stage 8. Every review found at least
   one control that no test held, by changing the code or a document and running the tests, and
   eight of the thirteen also found a fault in the code.
+- Read a source's reference in the run that builds its reader. The plan for the Google Cloud
+  source named two basic roles as privileged, Owner and Editor. Google's roles page, read
+  during the build, names two newer ones that grant as much, Admin and Writer. The collector
+  counts all four.
 
 The [build diary](docs/build-diary.md) ends with the full list.
