@@ -258,9 +258,10 @@ GUIDE = {
     # --- posture: Google Cloud -----------------------------------------------------------------
     "POST-GCP-001": (
         "A service account holds a privileged role on its Google Cloud project",
-        "The project's own policy binds a role of the privileged list to this service account: Owner or Editor, or a "
-        "role that can change who has access or act as other service accounts. Anything that runs as the service "
-        "account, or holds a key of it, can do what the role allows.",
+        "The project's own policy binds a role of the privileged list to this service account: a basic role that can "
+        "change resources (Owner, Editor, Admin or Writer), or a role that can change who has access or act as other "
+        "service accounts. Anything that runs as the service account, or holds a key of it, can do what the role "
+        "allows.",
         "The notes name each role. In the project's policy, replace it with a role that grants only what the workload "
         "needs, or remove the binding. The finding closes when the project's policy binds no role of the privileged "
         "list to the service account. A binding with a condition counts: the tool does not evaluate conditions."),

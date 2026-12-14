@@ -879,8 +879,8 @@ def test_ingest_reads_a_gcp_export_or_one_file_and_every_reader_of_sources_names
     store.close()
     assert cli(["findings", "--db", str(db), "--now", NOW, "--format", "json"]) == 0
     assert [s["name"] for s in json.loads(capsys.readouterr().out)["sources"]][-1] == "gcp.state"
-    # One file with --at; the two options together are refused, and so is a file with no time
-    # that the clock would date.
+    # One file with --at. The two options together are refused, and so is a command with no
+    # source at all, whose message names both.
     other = tmp_path / "raw.db"
     assert ingest(other, "--gcp", str(GCP), "--at", SNAPSHOT_AT, "--format", "json") == 0
     doc = json.loads(capsys.readouterr().out)

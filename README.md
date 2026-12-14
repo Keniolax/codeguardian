@@ -264,7 +264,7 @@ Measured on the recorded fixtures, on the first real snapshots, and in the revie
   eight of the thirteen also found a fault in the code.
 - Read a source's reference in the run that builds its reader. The plan for the Google Cloud
   source named two basic roles as privileged, Owner and Editor. Google's roles page, read
-  during the build, names two newer ones that grant as much, Admin and Writer. The collector
-  counts all four.
+  during the build, names two more and describes them in the same words, Admin and Writer. The
+  collector counts all four.
 
 The [build diary](docs/build-diary.md) ends with the full list.
