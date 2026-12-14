@@ -26,16 +26,20 @@
   --ok-bg: oklch(0.96 0.03 155);    --ok-ink: oklch(0.40 0.11 155);   --ok-line: oklch(0.58 0.12 155);
   --ne-bg: oklch(0.96 0.02 295);    --ne-ink: oklch(0.42 0.16 295);   --ne-line: oklch(0.56 0.16 295);
 
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* Faces the reader's own system holds; nothing is fetched. Headings are set in the system's
+     text serif (New York on Apple systems, Charter or Georgia elsewhere), body in its interface
+     sans, and only IDs, times and names from the environment in its monospace. */
+  --serif: ui-serif, "New York", "Iowan Old Style", Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* The scale at the browser's default size: 13, 14, 15, 16 (body), 18, 21 and 30px. */
-  --t-chip: 0.8125rem;
+  --t-chip: 0.6875rem;
   --t-small: 0.875rem;
-  --t-data: 0.9375rem;
-  --t-lead: 1.125rem;
-  --t-h2: 1.3125rem;
-  --t-h1: 1.875rem;
+  --t-data: 0.875rem;
+  --t-lead: 1.1875rem;
+  --t-h2: 1.5rem;
+  --t-h1: 2.5rem;
   --prose: 68ch;
   --z-sticky: 10;
   --z-skip: 20;
@@ -66,7 +70,7 @@
 
 * { box-sizing: border-box; }
 
-html { font: 100%/1.55 var(--sans); background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+html { font: 100%/1.6 var(--sans); font-kerning: normal; font-optical-sizing: auto; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 
 a { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent); text-underline-offset: 3px; }
@@ -105,7 +109,7 @@ time .date { color: var(--ink-2); }
 }
 .top a { color: inherit; }
 .top :focus-visible { outline-color: var(--brand-ink); }
-.mark { display: inline-flex; align-items: center; gap: 10px; font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; min-height: 32px; }
+.mark { display: inline-flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 1.25rem; font-weight: 600; letter-spacing: -0.012em; text-decoration: none; min-height: 32px; }
 .lamp { width: 14px; height: 14px; border-radius: 50%; flex: none; }
 .lamp-ok { background: var(--ok-line); border: 2px solid var(--ok-ink); }
 /* Every source current, one covered in part: a solid ring. A source that did not run: a dashed one. */
@@ -115,7 +119,7 @@ time .date { color: var(--ink-2); }
 .top .lamp-ok { background: oklch(0.80 0.16 155); border-color: var(--brand-ink); }
 .top .lamp-part, .top .lamp-gaps { border-color: var(--brand-ink); }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.tabs a { display: flex; align-items: center; padding: 0 14px; min-height: 36px; border-radius: 18px; text-decoration: none; color: var(--brand-dim); transition: background-color 140ms ease-out, color 140ms ease-out; }
+.tabs a { display: flex; align-items: center; padding: 0 14px; min-height: 36px; border-radius: 18px; text-decoration: none; font-size: 0.9375rem; font-weight: 500; letter-spacing: 0.005em; color: var(--brand-dim); transition: background-color 140ms ease-out, color 140ms ease-out; }
 .tabs a:hover { color: var(--brand-ink); background: color-mix(in oklch, var(--brand-ink) 14%, transparent); }
 .tabs a[aria-current="page"] { color: var(--brand); background: var(--brand-ink); font-weight: 650; }
 .where { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--t-small); padding: 6px 0; color: var(--brand-dim); }
@@ -137,9 +141,9 @@ footer p { margin: 0 0 6px; }
 .legend .lamp { display: inline-block; vertical-align: middle; }
 .crumbs { font-size: var(--t-small); color: var(--ink-2); margin-bottom: 6px; }
 
-h1 { font-size: var(--t-h1); line-height: 1.18; font-weight: 720; letter-spacing: -0.022em; margin: 0 0 14px; max-width: 30ch; text-wrap: balance; }
-h2 { font-size: var(--t-h2); line-height: 1.3; font-weight: 680; letter-spacing: -0.012em; margin: 0 0 8px; text-wrap: balance; }
-h3 { font-size: var(--t-lead); line-height: 1.35; font-weight: 650; letter-spacing: -0.008em; margin: 0; text-wrap: balance; }
+h1 { font-family: var(--serif); font-size: var(--t-h1); line-height: 1.12; font-weight: 600; letter-spacing: -0.018em; margin: 0 0 18px; max-width: 24ch; text-wrap: balance; }
+h2 { font-family: var(--serif); font-size: var(--t-h2); line-height: 1.25; font-weight: 600; letter-spacing: -0.012em; margin: 0 0 8px; text-wrap: balance; }
+h3 { font-family: var(--serif); font-size: 1.3125rem; line-height: 1.3; font-weight: 600; letter-spacing: -0.008em; margin: 0; text-wrap: balance; }
 section { margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); }
 section > h2 + .lede { margin-top: -4px; }
 p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
@@ -160,9 +164,9 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 
 /* --- chips: a word in a box, the colour second --- */
 
-.chip, .tag { font-family: var(--mono); font-size: var(--t-chip); white-space: nowrap; }
+.chip, .tag { font-family: var(--sans); font-size: var(--t-chip); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .chip {
-  display: inline-block; padding: 0 6px; line-height: 1.5; border: 1px solid var(--line-strong); border-radius: 3px;
+  display: inline-block; padding: 1px 7px; line-height: 1.55; border: 1px solid var(--line-strong); border-radius: 4px;
   color: var(--ink-2); background: transparent; vertical-align: baseline;
 }
 .chip-plain, .chip-sev-low { color: var(--ink-2); }
@@ -182,12 +186,12 @@ p { margin: 0 0 10px; max-width: var(--prose); text-wrap: pretty; }
 .chip-part { background: var(--ne-bg); color: var(--ne-ink); border: 1px solid var(--ne-line); }
 .chip-st-open { color: var(--ink); border-color: var(--ink); }
 /* What kind of finding: a quiet filled word, sans, so it is not taken for a state. */
-.chip-kind { font-family: var(--sans); border-color: transparent; background: var(--panel); color: var(--ink-2); }
+.chip-kind { border-color: transparent; background: var(--panel); color: var(--ink-2); }
 .chip-st-resolved, .chip-st-closed { color: var(--ink-2); border-color: var(--line-strong); }
 .chip-new { color: var(--bg); background: var(--ink); border-color: var(--ink); font-weight: 600; }
 
 /* A tag names an entity's type: a filled label with no border, so it is not taken for a state. */
-.tag { display: inline-block; margin-right: 2px; padding: 0 5px; line-height: 1.5; border-radius: 2px; background: var(--panel); color: var(--ink-2); }
+.tag { display: inline-block; margin-right: 2px; padding: 0 6px; line-height: 1.6; font-size: 0.75rem; font-weight: 500; letter-spacing: 0.01em; text-transform: none; border-radius: 2px; background: var(--panel); color: var(--ink-2); }
 td .tag, .facts .tag { background: color-mix(in oklch, var(--ink) 9%, var(--bg)); }
 .ent { text-decoration: none; display: inline; }
 /* A name never breaks inside itself. In a table cell its type tag may sit on the line above it,
@@ -292,7 +296,7 @@ details[open] summary { margin-bottom: 4px; }
 
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; margin-bottom: 12px; }
 label { display: grid; gap: 2px; }
-label > span { font-size: var(--t-chip); color: var(--ink-2); }
+label > span { font-size: 0.8125rem; font-weight: 500; color: var(--ink-2); }
 select, input[type="search"], textarea {
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 3px; padding: 4px 8px; min-height: 32px;
 }
@@ -323,7 +327,7 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 
 /* --- start here: the list to work down --- */
 
-.lead { font-size: var(--t-lead); line-height: 1.5; max-width: 56ch; margin: 0 0 20px; }
+.lead { font-family: var(--serif); font-size: 1.3125rem; line-height: 1.45; letter-spacing: -0.005em; max-width: 46ch; margin: 0 0 24px; color: var(--ink-2); }
 .lead.unanswered { padding: 12px 16px; border: 1px dashed var(--ne-line); background: var(--ne-bg); border-radius: 6px; }
 /* Something may be happening now: a whole frame and a tint, with the word "incident" first. */
 .alarm { padding: 14px 18px; border: 1px solid var(--bad-line); background: var(--bad-bg); border-radius: 6px; max-width: var(--prose); }
@@ -337,18 +341,20 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 .fix::before {
   content: counter(fix); grid-row: 1 / span 6; align-self: start;
   width: 3.25rem; height: 3.25rem; display: grid; place-items: center; border-radius: 50%;
-  font-size: 1.375rem; font-weight: 720; font-variant-numeric: tabular-nums; color: var(--brand-ink); background: var(--brand);
+  font-family: var(--serif); font-size: 1.5rem; font-weight: 500; font-variant-numeric: lining-nums; color: var(--link); background: transparent; border: 1.5px solid var(--link);
 }
 .fix > * { grid-column: 2; }
 .fix h3 a { color: var(--ink); text-decoration-color: transparent; }
 .fix h3 a:hover { color: var(--link); text-decoration-color: var(--link); }
 .fix p { margin: 8px 0 0; }
 .fix .marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
-.fix .do { padding: 10px 14px; background: var(--link-bg); border-radius: 6px; }
+.fix .do { padding: 12px 16px; background: var(--link-bg); border-radius: 6px; }
+.fix .do b { font-weight: 650; }
+.fix p { max-width: 62ch; }
 .where-list { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-top: 12px; }
 .where-list ul { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .where-list ul.plain li + li { margin-top: 0; }
-.label { font-size: var(--t-small); font-weight: 600; color: var(--ink-2); }
+.label { font-size: var(--t-chip); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .place { display: inline-block; padding: 3px 10px; border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); background: var(--bg); transition: border-color 140ms ease-out, background-color 140ms ease-out; }
 .place:hover { border-color: var(--link); background: var(--link-bg); }
 .place b { font-weight: 600; overflow-wrap: anywhere; }
@@ -368,7 +374,7 @@ code.cmd::before { content: "$ "; color: var(--ink-2); user-select: none; }
 
 .explain { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 40px; max-width: 104ch; margin: 6px 0 8px; }
 .explain .rule-says { grid-column: 1 / -1; max-width: none; color: var(--ink-2); margin-bottom: 10px; }
-.explain h2 { font-size: var(--t-lead); }
+.explain h2 { font-size: 1.3125rem; }
 .explain p { max-width: 52ch; }
 h2.evidence { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line); }
 
