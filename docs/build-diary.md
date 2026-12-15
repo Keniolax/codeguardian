@@ -5393,3 +5393,34 @@ branch's base, with the same commands.
   new, and the anchors of five older mutants moved with the lines they name. Before: 2236 tests,
   3196 mutants, 5659 pairs.
 - Not measured: a real tenant.
+
+A review on 2026-12-15 found one fault in slice 6p and six parts of it that no test held. It
+fixed each. The build's choices stand.
+
+- An Entra ID export in which two service principals had one `appId` was read. Graph's page on
+  the service principal calls `appId` an alternate key: a tenant holds one service principal for
+  an application, and the slice's cut rests on that. A copy of `export.json` was made in which
+  the service principal of `helpdesk-tool`, which no application of the tenant joins, held no
+  role, took the `appId` of `deploy-bot`, and became an owner of `deploy-bot`. At the branch's
+  base, `PATH-ENTRA-001` opened from it to `deploy-bot`, which holds Application Administrator. At
+  the build's head it did not, and nothing said why: two `represents` edges went into
+  `deploy-bot`, and the walk read the one from the owner as the application's own. `ingest` now
+  refuses such an export, in either letter case, as it refuses one in which two applications
+  have one `appId`. Two `appId`s that could not be read are no `appId`: each joins nothing, and
+  the export is read.
+- Six parts had no test. The new hop key holds a list of edges, but the walk, the rule loader and
+  the list of edge types that run a rule again could each have read only the first. The walk
+  could have looked for the edge out of the path's first entity, or on the first hop only, in
+  place of the entity the hop leaves. And a rule whose `start_where` tests an attr with no words
+  for a note would have stopped the walk with a `TypeError`. No shipped rule has such a list, such
+  a hop or such a test, so a rule written in each test holds each case now.
+- The review made 10 small changes of its own to the slice's code and ran every test on each.
+  Four made a test fail. Six left every test green: the six parts above.
+- Inputs the fixtures do not hold, on the export of the first block above: the service
+  principal's `appId` in capitals still joins its application, and the path stays closed; the
+  same export twice changes nothing; an older one is refused, and so is a truncated one, and the
+  model stands; a later export in which the `appId` holds a newline, an escape and the words of a
+  forged line cannot be read, so the edge goes and `PATH-ENTRA-004` opens, the wider side.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2250 tests
+  pass and 1 is skipped (107 for v1, 2143 for v2); 3 tests are new. `tests/mutants.py` holds
+  3233 mutants in 5715 mutant-test pairs; 9 mutants and 9 pairs are new.
