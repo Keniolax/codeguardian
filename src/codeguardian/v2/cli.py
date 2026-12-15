@@ -363,8 +363,10 @@ def run(a):
             return 2
         # An answer from facts that may not hold now is not one to act on: "no rows" from a
         # collector that never ran would read as "none". Nor is one from a GitHub list that could
-        # not be read: the model holds none of its entries to mark.
+        # not be read: the model holds none of its entries to mark. Nor is one from a Google Cloud
+        # allow policy that could not be read: the model holds none of its grants, or old ones.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
+        held += [_policy_line(u) for u in result["unread_policies"]]
         held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"
                  + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"
                     " through it" if u["roles"] is None else
@@ -490,6 +492,18 @@ def _group_name(u):
     from .collectors.github import _shown
 
     return f"{_shown(u['name'])} ({u['group'].split(':', 2)[2]})"
+
+
+def _policy_line(u):
+    """The note for a Google Cloud bucket or service account whose own allow policy an answer
+    cannot rest on (ask.unread_policies, slice 10b). The name is the environment's text, cut by
+    the collector's rule so that the words after it stay inside what term() keeps; the caller
+    escapes it. A resource with no mark (written before the slice) is not said to have failed."""
+    if u["policy_unread"] is None:
+        return (f"whether the allow policy of {u['name']} was read in the last snapshot is not known (the model"
+                " holds no mark for it), so the answer may leave out who holds a role on it")
+    return (f"the allow policy of {u['name']} could not be read in the last snapshot, so the answer may leave out"
+            " who holds a role on it, and may list a grant kept from an earlier read")
 
 
 def _estate_named(m, kind):

@@ -172,13 +172,16 @@ on a real project.
 | `gcloud projects describe {project} --format=json` | the project's ID, number and name | `resourcemanager.projects.get` |
 | `gcloud projects get-iam-policy {project} --format=json` | the project's allow policy | `resourcemanager.projects.getIamPolicy` |
 | `gcloud iam service-accounts list --project={project} --format=json` | the project's service accounts | `iam.serviceAccounts.list` |
-| `gcloud iam service-accounts keys list --iam-account={email} --project={project} --format=json` | one service account's keys: the name, type and two times of each, and no key material | `iam.serviceAccountKeys.list` |
+| `gcloud iam service-accounts keys list --iam-account={email} --project={project} --format=json` | one service account's keys: the name, type, two times and disabled flag of each, and no key material | `iam.serviceAccountKeys.list` |
 | `gcloud iam service-accounts get-iam-policy {email} --project={project} --format=json` | one service account's allow policy | The reference's page for this method names none. By the names of the others it is `iam.serviceAccounts.getIamPolicy`, which was not checked. |
 | `gcloud storage buckets list --project={project} --format=json` | the project's buckets and their labels | `storage.buckets.list` |
 | `gcloud storage buckets get-iam-policy gs://{bucket} --format=json` | one bucket's allow policy | `storage.buckets.get` and `storage.buckets.getIamPolicy` |
 
-The collector counts ten roles as privileged, and only where the project's own policy binds
-them. The reasons are in the words of Google's reference where it gives some.
+The collector counts fourteen roles as privileged, and only where the project's own policy binds
+them. The reasons are in the words of Google's reference where it gives some (the last four
+rows were read on 2026-12-15). The reference gives a folder as the lowest resource on which
+`roles/resourcemanager.folderAdmin` can be granted, so a project's own policy may never hold
+it. It counts if one does.
 
 | Role | Why it is on the list |
 |---|---|
@@ -192,6 +195,10 @@ them. The reasons are in the words of Google's reference where it gives some.
 | `roles/iam.serviceAccountKeyAdmin` | it can create a key for a service account |
 | `roles/iam.serviceAccountUser` | it can attach a service account to a resource, and so act as it |
 | `roles/storage.admin` | full control of buckets and objects, and of each bucket's allow policy |
+| `roles/iam.workloadIdentityUser` | it can impersonate a service account from a federated workload |
+| `roles/resourcemanager.organizationAdmin` | it can manage the allow policies of organisations, folders and projects |
+| `roles/resourcemanager.folderAdmin` | it can set the allow policy of a project in its folder |
+| `roles/iam.serviceAccountAdmin` | it can set a service account's allow policy, and so let itself act as the account |
 
 ## Export
 
@@ -847,17 +854,26 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   binding. The source line names each.
 - Google Cloud: `POST-GCP-005` opens on a service agent of Google's own that holds a privileged
   role, since the project does not list it. Google's reference says that the Google APIs
-  service agent holds Editor on a project made before April 2026. `POST-GCP-004` counts a key
-  that is disabled. The text of a real gcloud error has not been read, so a part that could not
-  be read may carry the code `Failed` where a status would say more.
+  service agent holds Editor on a project made before April 2026. The text of a real gcloud
+  error has not been read, so a part that could not be read may carry the code `Failed` where a
+  status would say more.
+- Google Cloud: `POST-GCP-004` counts a user-managed key that is disabled, since a disabled key
+  can be enabled again. Its note says of each key whether it is live or disabled. The export
+  writes the flag on every key, and writes `false` where gcloud gave none: whether a real gcloud
+  leaves the flag out of a key that is not disabled was not measured. A file of an export made
+  before the flag was kept has none, and the note then says that it is not known.
 - Google Cloud: a gcloud older than 263.0.0 reads an allow policy as version 1. That version
   writes a binding with a condition under the role `ROLE_withcond_HASH` and leaves the condition
   out. The collector reads such a binding as a grant of `ROLE` with a condition that it was not
   shown, so the grant counts. Update gcloud to see the condition's title.
-- Google Cloud: `ask` does not say when a walk passes a bucket or a service account whose allow
-  policy could not be read. Its answer then leaves out the grants of that policy, or gives the
-  ones the model kept, and `ask` exits 0. `findings` names each such policy under
-  `POST-GCP-006`. Read `findings` before you rest on what `ask` says about roles.
+- Google Cloud: for a question that walks `has_role`, or that can reach a `gcp_principal`, `ask`
+  names each bucket and each service account whose own allow policy the last snapshot could not
+  read, and exits 2. It names every one, whatever the question filters on and whichever kind of
+  resource it asks about. So one bucket that answers 403 makes each such answer count as not
+  evaluated until a snapshot reads that policy. A row that a walk reaches through a grant kept
+  from an earlier read carries no mark of its own: the note names the resource. The console's
+  question box and the MCP server's `ask` give the same note. The HTTP API answers no question:
+  its findings name each such policy under `POST-GCP-006`.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.

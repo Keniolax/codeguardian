@@ -58,13 +58,22 @@
           "name": "projects/example-project-1/serviceAccounts/deploy-bot@example-project-1.iam.gserviceaccount.com/keys/example-user-key-1",
           "keyType": "USER_MANAGED",
           "validAfterTime": "2026-03-01T08:00:00Z",
-          "validBeforeTime": "9999-12-31T23:59:59Z"
+          "validBeforeTime": "9999-12-31T23:59:59Z",
+          "disabled": false
+        },
+        {
+          "name": "projects/example-project-1/serviceAccounts/deploy-bot@example-project-1.iam.gserviceaccount.com/keys/example-user-key-2",
+          "keyType": "USER_MANAGED",
+          "validAfterTime": "2025-09-15T10:30:00Z",
+          "validBeforeTime": "9999-12-31T23:59:59Z",
+          "disabled": true
         },
         {
           "name": "projects/example-project-1/serviceAccounts/deploy-bot@example-project-1.iam.gserviceaccount.com/keys/example-system-key-1",
           "keyType": "SYSTEM_MANAGED",
           "validAfterTime": "2026-11-01T00:00:00Z",
-          "validBeforeTime": "9999-12-31T23:59:59Z"
+          "validBeforeTime": "9999-12-31T23:59:59Z",
+          "disabled": false
         }
       ],
       "policy": {
@@ -89,7 +98,8 @@
           "name": "projects/example-project-1/serviceAccounts/reports@example-project-1.iam.gserviceaccount.com/keys/example-system-key-2",
           "keyType": "SYSTEM_MANAGED",
           "validAfterTime": "2026-11-01T00:00:00Z",
-          "validBeforeTime": "9999-12-31T23:59:59Z"
+          "validBeforeTime": "9999-12-31T23:59:59Z",
+          "disabled": false
         }
       ],
       "policy": {

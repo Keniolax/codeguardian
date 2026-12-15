@@ -28,12 +28,16 @@ so `unread_lists` names the repository and the list, and the answer counts as no
 An Entra ID group whose member list could not be read in the last snapshot may hold members
 the model does not know, so `unread_members` names each such group that holds a privileged
 role, or whose own roles are not known, for a query that can reach a type a member list holds,
-or an application, which holds the roles of its service principals.
+or an application, which holds the roles of its service principals. A Google Cloud bucket or
+service account whose own allow policy could not be read in the last snapshot holds no grant
+to mark, or only grants kept from an earlier read, so `unread_policies` names each one for a
+query that walks has_role or can reach a gcp_principal, and the answer counts as not evaluated.
 """
 
 import json
 
 from . import rules as R
+from .collectors.gcp import resource_name
 from .schema import (ATTR_SOURCES, CHILD_PARTS, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES,
                      TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known, undecided)
 
@@ -173,6 +177,7 @@ def run(store, q):
     if not rows and q["related"]:
         gap = cannot_match(store, q)
     return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows),
+            "unread_policies": unread_policies(store, q),
             "unread_lists": unread_lists(store, q), "unread_members": unread_members(store, q)}
 
 
@@ -282,6 +287,40 @@ def unread_members(store, q):
         roles = None if not_known("entra_group", "privileged_roles", g["attrs"]) else g["attrs"]["privileged_roles"]
         if roles is None or roles:
             out.append({"group": g["id"], "name": g["attrs"].get("name"), "roles": roles})
+    return out
+
+
+# The Google Cloud types with an allow policy of their own that one call of the export reads,
+# and may fail to read (POLICY_TYPES in collectors/gcp.py; a test compares the two).
+POLICY_TYPES = ("gcp_bucket", "gcp_service_account")
+# The edge those policies give, and the type the model holds only through a binding.
+POLICY_EDGE, BOUND_TYPE = "has_role", "gcp_principal"
+
+
+def unread_policies(store, q):
+    """The Google Cloud buckets and service accounts whose own allow policy an answer to a
+    checked query cannot rest on (slice 10b), as a list of {"resource", "type", "name",
+    "policy_unread"}: the buckets, then the service accounts, each in the order of the entity
+    ID. A grant is a has_role edge from its holder
+    to the resource whose policy binds it. When that policy could not be read in the last
+    snapshot, the model holds no such edge, or only edges kept from an earlier read, and no row
+    of a walk says so; a principal that only such a policy binds is not in the model at all.
+    So for a query that walks has_role, or that can reach a gcp_principal (its "find" type and
+    each type a step can end at, as `unread_lists` works it out), every bucket and service
+    account the model holds whose policy_unread is not False is named. policy_unread is True
+    for a policy that could not be read, and None for an entity with no such mark (written
+    before slice 10b), or with one that is not true or false: whether its policy was read is
+    not known. The filter does not narrow this, and nor does the type a step ends at."""
+    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}
+    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):
+        return []
+    out = []
+    for etype in POLICY_TYPES:
+        for e in store.entities(etype):
+            mark = e["attrs"].get("policy_unread")
+            if mark is not False:
+                out.append({"resource": e["id"], "type": etype, "name": resource_name(etype, e["id"]),
+                            "policy_unread": True if mark is True else None})
     return out
 
 

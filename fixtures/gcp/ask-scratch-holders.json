@@ -1,0 +1,1 @@
+{"query": {"find": "gcp_bucket", "where": [{"attr": "name", "op": "eq", "value": "example-scratch"}], "related": [{"edge": "has_role", "dir": "in", "to": "gcp_principal"}], "limit": 20}, "note": "Hand-written answer for the offline demo: the principals that hold a role on the bucket example-scratch."}

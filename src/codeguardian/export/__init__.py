@@ -727,11 +727,12 @@ GCP_TIMEOUT = 60
 GCP_STATUS = re.compile(r"\b(PERMISSION_DENIED|NOT_FOUND|UNAUTHENTICATED|INVALID_ARGUMENT|FAILED_PRECONDITION"
                         r"|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL)\b")
 GCP_HTTP = re.compile(r"\bHTTPError ([0-9]{3})\b")
-# What the export keeps of each answer. A key keeps its name, its type and its two times: no
-# private or public key data, which a list does not return and the export would drop if it did.
+# What the export keeps of each answer. A key keeps its name, its type, its two times and whether
+# it is disabled (slice 10b): no private or public key data, which a list does not return and the
+# export would drop if it did.
 GCP_PROJECT_KEYS = ("projectId", "projectNumber", "name")
 GCP_ACCOUNT_KEYS = ("email", "uniqueId", "displayName", "disabled")
-GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime")
+GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "disabled")
 GCP_BUCKET_KEYS = ("name", "labels")
 GCP_BINDING_KEYS = ("role", "members", "condition")
 GCP_CONDITION_KEYS = ("title", "expression")
@@ -757,9 +758,13 @@ def _gcp_policy(data, what):
 
 
 def _gcp_keys(data, what):
+    """A key list cut to the fields kept. Every key is written with its disabled flag: what
+    gcloud gave, of any form, or false when it gave none. The reference gives the flag as a
+    boolean ("The key status."), and a JSON answer may leave a false one out; this was not
+    measured on a real project. So a key with no flag in a file is one an older export wrote."""
     if not (isinstance(data, list) and all(isinstance(k, dict) for k in data)):
         raise ExportError(f"{what}: the answer is not a list of keys")
-    return [_keep(k, GCP_KEY_KEYS) for k in data]
+    return [{"disabled": False, **_keep(k, GCP_KEY_KEYS)} for k in data]
 
 
 def _gcp_part(fn):

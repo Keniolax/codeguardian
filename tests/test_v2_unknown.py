@@ -757,6 +757,12 @@ CASES = {
     ("gcp_bucket", "public_roles"): (
         _gcp(None), _gcp(lambda d: gcp_bucket(d, "example-scratch").update(policy=gcp_error())), GCP_SCRATCH,
         cond("public_roles", "empty")),
+    # Slice 10b: the mark that says whether a bucket's or a service account's own allow policy
+    # could not be read. An entity written before the slice has none.
+    ("gcp_service_account", "policy_unread"): (_gcp(None), _without(_gcp(None), GCP_REPORTS, "policy_unread"),
+                                               GCP_REPORTS, cond("policy_unread", "ne", True)),
+    ("gcp_bucket", "policy_unread"): (_gcp(None), _without(_gcp(None), GCP_SCRATCH, "policy_unread"), GCP_SCRATCH,
+                                      cond("policy_unread", "ne", True)),
 }
 
 

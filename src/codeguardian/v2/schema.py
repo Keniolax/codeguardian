@@ -539,13 +539,16 @@ ESTATE_LIMIT = 100
 # None when its keys could not be read. conditions names each binding with a condition that the
 # entity is the resource or the member of: the condition is not evaluated and the grant is kept.
 # not_evaluated says what the collector could not read about the entity; the project's names
-# every such item.
+# every such item. policy_unread (slice 10b) is True on a bucket or a service account whose own
+# allow policy the last snapshot could not read, and False when it was read: the has_role edges
+# into it are then missing, or kept from an earlier read, and nothing on an edge says so.
 ENTITY_TYPES.update({
     "gcp_project": ("gcp", "cloud", ("name", "project_id", "project_number", "public_roles", "conditions",
                                      "not_evaluated")),
     "gcp_service_account": ("gcp", "identity", ("name", "email", "unique_id", "disabled", "privileged_project_roles",
-                                                "user_managed_keys", "conditions", "not_evaluated")),
-    "gcp_bucket": ("gcp", "cloud", ("name", "sensitive", "public_roles", "conditions", "not_evaluated")),
+                                                "user_managed_keys", "policy_unread", "conditions", "not_evaluated")),
+    "gcp_bucket": ("gcp", "cloud", ("name", "sensitive", "public_roles", "policy_unread", "conditions",
+                                    "not_evaluated")),
     "gcp_principal": ("gcp", "identity", ("name", "kind", "privileged_project_roles", "conditions")),
 })
 GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket", "gcp_service_account")
@@ -564,6 +567,10 @@ UNKNOWN_ATTRS.update({
     ("gcp_service_account", "user_managed_keys"): None,
     ("gcp_bucket", "sensitive"): None,
     ("gcp_bucket", "public_roles"): None,
+    # Slice 10b. A mark the collector writes on every bucket and service account. One written
+    # before the slice has none, and what the mark would say is not known (as for slice 6b's marks).
+    ("gcp_service_account", "policy_unread"): None,
+    ("gcp_bucket", "policy_unread"): None,
 })
 NOTE_ATTRS.update({
     ("gcp_service_account", "privileged_project_roles"): "holds on the project the privileged role ",

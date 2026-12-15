@@ -144,11 +144,14 @@ def test_fixture_opens_each_gcp_rule_on_its_case_and_not_on_its_control(tmp_path
     assert opened(store, "POST-GCP-003") == [SITE]
     assert notes(store, "POST-GCP-003", SITE) == ["its policy grants the role roles/storage.objectViewer to allUsers"]
     assert attrs(store, LEDGER)["public_roles"] == [] == attrs(store, SCRATCH)["public_roles"]
-    # One user-managed key; an account with only a system-managed key, and one with none.
+    # Two user-managed keys, one live and one disabled (slice 10b: each line says which); an
+    # account with only a system-managed key, and one with none.
     assert opened(store, "POST-GCP-004") == [DEPLOY]
     assert notes(store, "POST-GCP-004", DEPLOY) == [
-        'it has a user-managed key "example-user-key-1", valid from 2026-03-01T08:00:00.000000Z to'
-        " 9999-12-31T23:59:59.000000Z"]
+        'it has a user-managed key "example-user-key-1" (live), valid from 2026-03-01T08:00:00.000000Z to'
+        " 9999-12-31T23:59:59.000000Z",
+        'it has a user-managed key "example-user-key-2" (disabled; it can be enabled again), valid from'
+        " 2025-09-15T10:30:00.000000Z to 9999-12-31T23:59:59.000000Z"]
     assert attrs(store, REPORTS)["user_managed_keys"] == [] == attrs(store, LEGACY)["user_managed_keys"]
     # Another project's service account with a privileged role. A user with Owner, and a domain
     # and a group with a role that is not on the list, are the controls.
@@ -168,8 +171,13 @@ def test_fixture_opens_each_gcp_rule_on_its_case_and_not_on_its_control(tmp_path
 def test_each_role_of_the_privileged_list_counts_and_only_on_the_projects_own_policy(tmp_path):
     listed = ("roles/owner", "roles/editor", "roles/admin", "roles/writer", "roles/resourcemanager.projectIamAdmin",
               "roles/iam.securityAdmin", "roles/iam.serviceAccountTokenCreator", "roles/iam.serviceAccountKeyAdmin",
-              "roles/iam.serviceAccountUser", "roles/storage.admin")
+              "roles/iam.serviceAccountUser", "roles/storage.admin",
+              # Slice 10b: the three the user chose on 2026-12-15, and the one whose page says
+              # that it can set a service account's allow policy.
+              "roles/iam.workloadIdentityUser", "roles/resourcemanager.organizationAdmin",
+              "roles/resourcemanager.folderAdmin", "roles/iam.serviceAccountAdmin")
     assert tuple(gcp_collector.PRIVILEGED) == listed and all(gcp_collector.PRIVILEGED.values())
+    assert len(listed) == 14
     for role in listed:
         store, _ = built(tmp_path, lambda d: bind(d["policy"], role, f"serviceAccount:{email('reports')}"))
         assert opened(store, "POST-GCP-001") == [DEPLOY, REPORTS], role
@@ -177,7 +185,9 @@ def test_each_role_of_the_privileged_list_counts_and_only_on_the_projects_own_po
     # Controls: a role that is not on the list, and a role of the list bound on a bucket or on a
     # service account, which is not the project.
     for role in ("roles/viewer", "roles/reader", "roles/storage.objectAdmin", "projects/example-project-1/roles/owner",
-                 "roles/Owner", "roles/owner ", " roles/owner"):
+                 "roles/Owner", "roles/owner ", " roles/owner", "roles/iam.serviceAccountViewer",
+                 "roles/iam.workloadIdentityPoolViewer", "roles/resourcemanager.folderViewer",
+                 "roles/resourcemanager.organizationViewer", "roles/iam.serviceAccountAdmin2"):
         store, _ = built(tmp_path, lambda d: bind(d["policy"], role, f"serviceAccount:{email('reports')}"))
         assert opened(store, "POST-GCP-001") == [DEPLOY], role
 
@@ -281,9 +291,11 @@ def test_a_user_managed_key_opens_post_gcp_004_and_a_key_of_a_type_not_read_is_n
     store, _ = built(tmp_path, lambda d: account(d, "reports").update(keys=[key("k2", "USER_MANAGED"),
                                                                             key("k1", "USER_MANAGED")]))
     assert opened(store, "POST-GCP-004") == [DEPLOY, REPORTS]
+    # These keys have no disabled flag, as a file of an export made before slice 10b: each line says so.
+    no_flag = "(whether it is disabled is not known: the export kept no flag)"
     assert attrs(store, REPORTS)["user_managed_keys"] == [
-        'user-managed key "k1", valid from 2026-05-01T00:00:00.000000Z to 2027-05-01T00:00:00.000000Z',
-        'user-managed key "k2", valid from 2026-05-01T00:00:00.000000Z to 2027-05-01T00:00:00.000000Z']
+        f'user-managed key "k1" {no_flag}, valid from 2026-05-01T00:00:00.000000Z to 2027-05-01T00:00:00.000000Z',
+        f'user-managed key "k2" {no_flag}, valid from 2026-05-01T00:00:00.000000Z to 2027-05-01T00:00:00.000000Z']
     # A type the collector does not read: not known, never "no key", and the project names it.
     for odd in ("KEY_TYPE_UNSPECIFIED", None, 7, ["USER_MANAGED"], "user_managed"):
         store, _ = built(tmp_path, lambda d: account(d, "reports").update(keys=[key("k9", odd),
@@ -305,7 +317,7 @@ def test_a_user_managed_key_opens_post_gcp_004_and_a_key_of_a_type_not_read_is_n
     store, _ = built(tmp_path, lambda d: account(d, "reports").update(keys=[key("k1", "USER_MANAGED", validAfterTime="soon",
                                                                                validBeforeTime=None, name=None)]))
     assert attrs(store, REPORTS)["user_managed_keys"] == [
-        "user-managed key null, valid from a time that could not be read to a time that could not be read"]
+        f"user-managed key null {no_flag}, valid from a time that could not be read to a time that could not be read"]
     assert not not_known("gcp_service_account", "user_managed_keys", attrs(store, REPORTS))
 
 
@@ -851,7 +863,7 @@ def test_hostile_text_in_any_field_cannot_change_a_finding_or_forge_a_line(tmp_p
     assert (f'the binding of the role roles/owner to "{member}" on the project has a condition (titled'
             f" {json.dumps(HOSTILE[:60])}), which is not evaluated: the grant is kept") in attrs(store, REPORTS)["conditions"]
     # A key is named by the part of its name after the last "/".
-    assert attrs(store, DEPLOY)["user_managed_keys"][0].startswith('user-managed key "b>", valid from')
+    assert attrs(store, DEPLOY)["user_managed_keys"][0].startswith('user-managed key "b>" (live), valid from')
     # The edge keeps the condition's text as data, cut to a bound.
     (kept,) = edge(store, REPORTS, PROJECT)["attrs"]["conditions"]
     assert kept["title"] == HOSTILE and kept["expression"] == (HOSTILE * 40)[:1000]
@@ -921,7 +933,10 @@ def test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs(t
     # The values that can be "not read" are the ones a filter must not take as an answer.
     assert {k for k in UNKNOWN_ATTRS if k[0] in gcp} == {("gcp_service_account", "disabled"),
                                                         ("gcp_service_account", "user_managed_keys"),
-                                                        ("gcp_bucket", "sensitive"), ("gcp_bucket", "public_roles")}
+                                                        ("gcp_bucket", "sensitive"), ("gcp_bucket", "public_roles"),
+                                                        # Slice 10b: a mark that an older entity lacks.
+                                                        ("gcp_service_account", "policy_unread"),
+                                                        ("gcp_bucket", "policy_unread")}
     # One edge joins a pair, whatever the number of roles and bindings between the two.
     assert edge(store, principal(f"projectOwner:{P}"), SITE)["attrs"]["roles"] == ["roles/storage.legacyBucketOwner"]
     assert len(store.edges(ALICE, "has_role")) == 2
@@ -990,8 +1005,8 @@ def test_the_guide_names_each_privileged_role_with_the_reason_the_code_gives():
     guide = (GCP.parents[2] / "docs" / "operator-guide.md").read_text(encoding="utf-8")
     body = guide[guide.index("\n### Google Cloud\n"):guide.index("\n## Export\n")]
     table = dict(re.findall(r"^\| `(roles/[A-Za-z.]+)` \| (.+) \|$", body, re.M))
-    assert table == gcp_collector.PRIVILEGED and "counts ten roles as privileged" in " ".join(body.split())
-    assert len(table) == 10
+    assert table == gcp_collector.PRIVILEGED and "counts fourteen roles as privileged" in " ".join(body.split())
+    assert len(table) == 14
     # The guide's known limits name what the source line names.
     limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
     for said in ("roles granted on a folder or the organisation above the project", "the members of a group",

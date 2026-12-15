@@ -26,6 +26,18 @@ the model records it. It is on `main` since 2026-12-12.
   with a privileged role, and a part that could not be read. It has run on recorded data only.
   `findings` lists `gcp.state` with the other sources, so `findings --strict` exits 2 on a model
   with no Google Cloud snapshot, as it does for any source that never ran.
+- Google Cloud: `ask` names each bucket and each service account whose own allow policy the last
+  snapshot could not read, for a question that walks `has_role` or can reach a `gcp_principal`,
+  and exits 2. Before, such an answer left the grants of that policy out, or listed the ones the
+  model had kept, and exited 0. Each bucket and service account carries the mark
+  `policy_unread`. The console's question box and the MCP server's `ask` give the same note.
+- Google Cloud: the privileged list holds fourteen roles. It gained
+  `roles/iam.workloadIdentityUser`, `roles/resourcemanager.organizationAdmin`,
+  `roles/resourcemanager.folderAdmin` and `roles/iam.serviceAccountAdmin`, so `POST-GCP-001` and
+  `POST-GCP-005` can open where they did not.
+- Google Cloud: the export keeps each key's `disabled` flag. A disabled user-managed key still
+  opens `POST-GCP-004`, and the note says of each key whether it is live or disabled. A file of
+  an older export has no flag, and the note then says that it is not known.
 - Commands: `ingest`, `watch`, `findings`, `incidents`, `plan`, `explain`, `ask`, `reach`,
   `bench`, `prune`, `forward`, `serve` and `console`.
 - A local console: `codeguardian console --db FILE` serves a read-only view of the model as

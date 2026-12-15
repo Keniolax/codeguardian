@@ -1202,7 +1202,7 @@ def ask_page(ctx, store, q, result=None, held=(), error=None, question="", chose
 def ask_post(ctx, store, form):
     """What `ask` does in cli.py, to the line: the same notes, the same verdict."""
     from ..ask import QueryError, ask, sources
-    from ..cli import _group_name, _repository_name
+    from ..cli import _group_name, _policy_line, _repository_name
     from ..collectors.github import PARTS
 
     question, chosen = form.get("question", "").strip()[:1000], form.get("answer", "")
@@ -1218,6 +1218,7 @@ def ask_post(ctx, store, form):
         return ask_page(ctx, store, {}, error=f"no answer: {type(exc).__name__}: {clean(exc, 500)}", question=question, chosen=chosen)
     now = ctx.now()
     held = [line for name in sources(result["query"]) for line in render.not_current(store, name, now)]
+    held += [_policy_line(u) for u in result["unread_policies"]]
     held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"
              + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"
                 " through it" if u["roles"] is None else

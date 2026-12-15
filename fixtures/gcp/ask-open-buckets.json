@@ -1,0 +1,1 @@
+{"query": {"find": "gcp_principal", "where": [{"attr": "kind", "op": "in", "value": ["allUsers", "allAuthenticatedUsers"]}], "related": [{"edge": "has_role", "dir": "out", "to": "gcp_bucket"}], "limit": 20}, "note": "Hand-written answer for the offline demo: the buckets on which everyone holds a role."}

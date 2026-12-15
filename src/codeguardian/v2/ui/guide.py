@@ -285,7 +285,8 @@ GUIDE = {
         "Whoever holds a copy of it holds the account.",
         "The notes name each key. Delete it, and let the workload sign in without a key: attach the service account "
         "to the resource the workload runs on. The finding closes when the service account has no user-managed key. A "
-        "key that is only disabled still counts: the tool does not read that flag."),
+        "key that is only disabled still counts, since it can be enabled again: each note says whether its key is live "
+        "or disabled, or that this is not known when the snapshot's file holds no flag for the key."),
     "POST-GCP-005": (
         "An identity outside the Google Cloud project holds a privileged role on it",
         "The project's policy binds a role of the privileged list to a service account that the project does not "

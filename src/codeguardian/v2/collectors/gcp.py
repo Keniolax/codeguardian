@@ -8,7 +8,7 @@ listed here:
      "service_accounts": [{"service_account": <gcloud iam service-accounts list: email, uniqueId,
                                                displayName, disabled>,
                            "keys": [<gcloud iam service-accounts keys list: name, keyType,
-                                     validAfterTime, validBeforeTime>],
+                                     validAfterTime, validBeforeTime, disabled>],
                            "policy": {"bindings": [<gcloud iam service-accounts get-iam-policy>]}}],
      "buckets": [{"bucket": <gcloud storage buckets list: name, labels>,
                   "policy": {"bindings": [<gcloud storage buckets get-iam-policy>]}}]}
@@ -21,6 +21,11 @@ a service account's user_managed_keys), and the model keeps the has_role edges i
 that bucket or service account, so a policy it could not read again does not read as emptied. A
 kept grant stays only while its holder does: a service account that the project no longer lists
 is gone, and its grants go with it. Each end of a kept grant still names the grant's condition.
+Each bucket and each service account says in policy_unread whether its own allow policy could
+not be read in this snapshot (slice 10b): True then, False when it was read. A grant is an edge,
+and nothing else that a walk reads says that a resource's edges could not be read, so `ask`
+names each such resource (ask.unread_policies). The project's own policy has no mark: a file
+without it is refused.
 A failed describe, project policy, service account list or bucket list stops the export, so a
 file without one is refused. So is a file in which an email or a bucket name is not text that
 UTF-8 can write: a JSON escape can give half a character, and the name is part of an entity's ID.
@@ -44,12 +49,16 @@ is read as ROLE with a condition that was not shown: the grant is kept and named
 binding with a condition, so a privileged role bound under a condition still counts.
 
 Privileged roles are those of PRIVILEGED, each with the reason it is on the list, from Google's
-IAM reference (read 2026-12-14). Only the project's own policy counts: a role bound on a folder
-or the organisation above the project, or held through a group, is not read, and the source
-line says so (NEVER_READ).
+IAM reference (read 2026-12-14 and 2026-12-15). Only the project's own policy counts: a role
+bound on a folder or the organisation above the project, or held through a group, is not read,
+and the source line says so (NEVER_READ).
 
-A key of a service account is metadata only: its name, its type and its two times. The export
-asks for no key material and keeps none.
+A key of a service account is metadata only: its name, its type, its two times and whether it
+is disabled. The export asks for no key material and keeps none. A user-managed key counts
+whether it is disabled or not, since a disabled key can be enabled again, and its line says
+which it is (slice 10b). The export writes the flag on every key, false where gcloud gave none.
+A key with no flag comes from an export made before the flag was kept: whether it is disabled
+is not known, and its line says so. It is never read as live or as disabled.
 
 A bucket's sensitivity comes from its label `data-classification`, the key and the values the
 AWS collector reads from a bucket's tags. A bucket with no labels is not sensitive. Labels of a
@@ -73,7 +82,10 @@ PUBLIC = ("allUsers", "allAuthenticatedUsers")
 # (docs.cloud.google.com/iam/docs/roles-overview, .../service-account-permissions and the role
 # pages of IAM, Resource Manager and Cloud Storage, read 2026-12-14). The first two are the
 # legacy basic roles and the next two the basic roles that Google now puts in their place: the
-# entry of this slice named only the legacy ones.
+# entry of this slice named only the legacy ones. The last four joined in slice 10b, from the
+# role pages of IAM and Resource Manager (read 2026-12-15). Google's page gives a folder as the
+# lowest resource roles/resourcemanager.folderAdmin can be granted on, so a project's own policy
+# may never hold it; it counts if one does.
 PRIVILEGED = {
     "roles/owner": "legacy basic role: every Editor permission, and managing roles and permissions for the project",
     "roles/editor": "legacy basic role: permissions for actions that modify state, on most services",
@@ -85,6 +97,10 @@ PRIVILEGED = {
     "roles/iam.serviceAccountKeyAdmin": "it can create a key for a service account",
     "roles/iam.serviceAccountUser": "it can attach a service account to a resource, and so act as it",
     "roles/storage.admin": "full control of buckets and objects, and of each bucket's allow policy",
+    "roles/iam.workloadIdentityUser": "it can impersonate a service account from a federated workload",
+    "roles/resourcemanager.organizationAdmin": "it can manage the allow policies of organisations, folders and projects",
+    "roles/resourcemanager.folderAdmin": "it can set the allow policy of a project in its folder",
+    "roles/iam.serviceAccountAdmin": "it can set a service account's allow policy, and so let itself act as the account",
 }
 # The members the collector reads beside allUsers and allAuthenticatedUsers: a kind, a colon,
 # and an email address, a domain or (Cloud Storage's convenience values) a project ID.
@@ -204,6 +220,18 @@ def _role(role):
     return role if ROLE.fullmatch(role) else _shown(role)
 
 
+# The types that have an allow policy of their own which one call reads, and may fail to read
+# (slice 10b), each with the word that stands before its name.
+POLICY_TYPES = {"gcp_bucket": "bucket", "gcp_service_account": "service account"}
+
+
+def resource_name(etype, eid):
+    """A bucket or a service account for a note: the word, then the native part of its entity
+    ID, which is the bucket's name or the service account's email in small letters. It is
+    written as it is when it holds only the letters Google allows, else quoted and cut."""
+    return f"{POLICY_TYPES[etype]} {_named(eid.split(':', 2)[2])}"
+
+
 def _time(value):
     try:
         return ts(value)
@@ -211,9 +239,27 @@ def _time(value):
         return "a time that could not be read"
 
 
+# What a key's line says of its disabled flag (slice 10b). A disabled key can be enabled again,
+# so it counts as a live one does.
+LIVE, DISABLED = "live", "disabled; it can be enabled again"
+NO_FLAG = "whether it is disabled is not known: the export kept no flag"
+
+
+def _state(key):
+    """Whether a key is live or disabled, in words. A key with no flag, or with one that is not
+    true or false, is neither: not known."""
+    if "disabled" not in key:
+        return NO_FLAG
+    flag = key["disabled"]
+    if isinstance(flag, bool):
+        return DISABLED if flag else LIVE
+    return f"whether it is disabled is not known: disabled {_shown(flag, 20)} is not a value the collector reads"
+
+
 def _keys(keys, notes):
     """The user-managed keys of a service account, one line each, or None when none was read as
-    one and the type of a key could not be read: an empty list would read as "no such key"."""
+    one and the type of a key could not be read: an empty list would read as "no such key". A
+    line says whether the key is live or disabled; a disabled key is still listed."""
     out, unread = [], False
     for k in keys:
         name = k.get("name")
@@ -223,7 +269,7 @@ def _keys(keys, notes):
                          " so whether the key is user-managed is not known")
             unread = True
         elif k["keyType"] == "USER_MANAGED":
-            out.append(f"user-managed key {key}, valid from {_time(k.get('validAfterTime'))} to"
+            out.append(f"user-managed key {key} ({_state(k)}), valid from {_time(k.get('validAfterTime'))} to"
                        f" {_time(k.get('validBeforeTime'))}")
     return sorted(out) if out or not unread else None
 
@@ -373,6 +419,7 @@ def apply(store, data, at):
             unread(sid, e["policy"], ", and who else can act as it is not known")
         else:
             bind(e["policy"], sid)
+        attrs[sid]["policy_unread"] = _error(e["policy"])
     for e in data["buckets"]:
         name = e["bucket"]["name"]
         bid = node(entity_id("gcp_bucket", name), "gcp_bucket", f"bucket {_named(name)}", {"name": name})
@@ -382,6 +429,7 @@ def apply(store, data, at):
             attrs[bid]["public_roles"] = None
         else:
             attrs[bid]["public_roles"] = bind(e["policy"], bid)
+        attrs[bid]["policy_unread"] = _error(e["policy"])
 
     # Write the model. The project names every item that could not be read, under its entity.
     for eid in sorted(attrs, key=lambda i: i == pid):

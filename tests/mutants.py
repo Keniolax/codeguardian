@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud or grant-lines files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines or unread-policy files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -9424,9 +9424,9 @@ MUTANTS += [
      [GCT(GC_ITEM)]),
     # What the export keeps.
     ("the export keeps a key's private data", EXPORT,
-     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime")\n',
-     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "privateKeyData")\n', [GCT(GC_ROUND)]),
-    ("the export keeps every field of a key", EXPORT, "    return [_keep(k, GCP_KEY_KEYS) for k in data]\n",
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "disabled")\n',
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "disabled", "privateKeyData")\n', [GCT(GC_ROUND)]),
+    ("the export keeps every field of a key", EXPORT, '    return [{"disabled": False, **_keep(k, GCP_KEY_KEYS)} for k in data]\n',
      "    return data\n", [GCT(GC_ROUND)]),
     ("the export keeps a policy's other fields", EXPORT, '    return {"bindings": bindings}\n',
      '    return {**data, "bindings": bindings}\n', [GCT(GC_ROUND)]),
@@ -10001,6 +10001,156 @@ MUTANTS += [
      '"permissions_boundary")),', [T(UNK_TABLE, UNK)]),
 ]
 
+# Slice 10b: what ask says of a Google Cloud allow policy that could not be read (the mark
+# policy_unread, the list unread_policies and its line), four more privileged roles, and a key's
+# disabled flag.
+GU = "tests/test_v2_gcp_unread.py"
+GU_MARK = "test_a_bucket_and_a_service_account_say_whether_their_own_policy_could_not_be_read"
+GU_FIRST = "test_ask_on_a_first_read_that_could_not_read_a_policy_names_it_and_exits_2"
+GU_KEPT = "test_ask_on_grants_kept_from_an_earlier_read_names_the_policy_and_a_later_read_takes_the_note_away"
+GU_ONLY = "test_ask_names_a_policy_not_read_for_a_walk_over_has_role_or_a_query_that_can_reach_a_principal_only"
+GU_ACCOUNT = "test_ask_names_a_service_account_whose_policy_could_not_be_read_and_not_one_whose_keys_could_not"
+GU_NARROW = "test_neither_the_filter_nor_the_type_a_walk_ends_at_narrows_the_note_and_its_order_is_fixed"
+GU_NO_MARK = "test_a_resource_with_no_mark_is_named_as_not_known_and_never_reads_as_read"
+GU_HOSTILE = "test_a_hostile_or_a_long_name_cannot_forge_a_line_or_push_the_notes_words_out"
+GU_CONSOLE = "test_the_consoles_question_box_gives_the_note_and_the_exit_code_that_ask_gives"
+GU_MCP = "test_the_mcp_servers_ask_gives_the_note_the_status_and_the_list_of_policies_not_read"
+GU_API = "test_the_http_api_answers_no_question_and_its_findings_name_each_policy_not_read"
+GU_DISABLED = "test_a_disabled_user_managed_key_still_counts_and_each_note_says_live_or_disabled"
+GU_FLAG = "test_a_key_with_no_flag_or_a_flag_of_another_form_is_not_known_never_live_or_disabled"
+GU_EXPORT = "test_the_export_keeps_each_keys_disabled_flag_and_writes_false_where_gcloud_gave_none"
+GU_GUIDE = "test_the_guide_says_what_ask_does_with_a_policy_not_read_and_that_a_disabled_key_counts"
+GU_SA_MARK = '        attrs[sid]["policy_unread"] = _error(e["policy"])\n'
+GU_BUCKET_MARK = '        attrs[bid]["policy_unread"] = _error(e["policy"])\n'
+GU_WHEN = '    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n'
+GU_TYPES = 'POLICY_TYPES = ("gcp_bucket", "gcp_service_account")\n# The edge'
+GU_IF_MARK = "            if mark is not False:\n"
+GU_LINE = '        held += [_policy_line(u) for u in result["unread_policies"]]\n'
+GU_NAMED = "    return f\"{POLICY_TYPES[etype]} {_named(eid.split(':', 2)[2])}\"\n"
+GU_STATE = "        return DISABLED if flag else LIVE\n"
+GU_KEPT_KEYS = '    return [{"disabled": False, **_keep(k, GCP_KEY_KEYS)} for k in data]\n'
+GU_NEW_ROLES = {"Workload Identity User": "roles/iam.workloadIdentityUser",
+                "Organization Administrator": "roles/resourcemanager.organizationAdmin",
+                "Folder Admin": "roles/resourcemanager.folderAdmin",
+                "Service Account Admin": "roles/iam.serviceAccountAdmin"}
+
+
+def GUT(name):
+    return f"{GU}::{name}"
+
+
+GU_ASKED = [GUT(GU_FIRST), GUT(GU_KEPT), GUT(GU_ONLY), GUT(GU_ACCOUNT), GUT(GU_NARROW), GUT(GU_NO_MARK), GUT(GU_HOSTILE)]
+
+MUTANTS += [
+    # The mark the collector writes.
+    ("a service account whose policy could not be read carries no mark", GCC, GU_SA_MARK,
+     '        attrs[sid]["policy_unread"] = False\n', [GUT(GU_MARK), GUT(GU_ACCOUNT)]),
+    ("a bucket whose policy could not be read carries no mark", GCC, GU_BUCKET_MARK,
+     '        attrs[bid]["policy_unread"] = False\n', [GUT(GU_MARK), GUT(GU_FIRST), GUT(GU_KEPT), GUT(GU_CONSOLE), GUT(GU_MCP)]),
+    ("keys that could not be read mark the policy as not read", GCC, GU_SA_MARK,
+     '        attrs[sid]["policy_unread"] = _error(e["policy"]) or _error(e["keys"])\n', [GUT(GU_MARK), GUT(GU_ACCOUNT)]),
+    ("a bucket whose policy was read carries no False", GCC, GU_BUCKET_MARK,
+     '        attrs[bid]["policy_unread"] = _error(e["policy"]) or None\n', [GUT(GU_MARK), GUT(GU_FIRST), GUT(GU_ONLY)]),
+    ("a service account whose policy was read carries no False", GCC, GU_SA_MARK,
+     '        attrs[sid]["policy_unread"] = _error(e["policy"]) or None\n', [GUT(GU_MARK), GUT(GU_ACCOUNT)]),
+    ("a bucket's policy_unread is not an attr a query can name", SCHEMA,
+     '("name", "sensitive", "public_roles", "policy_unread", "conditions",', '("name", "sensitive", "public_roles", "conditions",',
+     [GUT(GU_MARK), GCT(GC_PAIRS)]),
+    ("a service account's policy_unread is not an attr a query can name", SCHEMA,
+     '"user_managed_keys", "policy_unread", "conditions", "not_evaluated")),', '"user_managed_keys", "conditions", "not_evaluated")),',
+     [GUT(GU_MARK), GCT(GC_PAIRS)]),
+    ("a bucket with no policy_unread mark is known to a filter", SCHEMA, '    ("gcp_bucket", "policy_unread"): None,\n', "",
+     [f"{GC_UNKNOWN}[gcp_bucket.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GUT(GU_NO_MARK), GCT(GC_PAIRS)]),
+    ("a service account with no policy_unread mark is known to a filter", SCHEMA,
+     '    ("gcp_service_account", "policy_unread"): None,\n', "",
+     [f"{GC_UNKNOWN}[gcp_service_account.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GCT(GC_PAIRS)]),
+    # ask: when a policy that could not be read is named, and which.
+    ("ask names no policy that could not be read", ASKS, '            "unread_policies": unread_policies(store, q),\n',
+     '            "unread_policies": [],\n', GU_ASKED + [GUT(GU_CONSOLE), GUT(GU_MCP)]),
+    ("a query that can reach a principal and walks no grant names no policy", ASKS, GU_WHEN,
+     '    if not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n', [GUT(GU_ONLY), GUT(GU_HOSTILE)]),
+    ("a walk over has_role that reaches no principal names no policy", ASKS, GU_WHEN, "    if BOUND_TYPE not in reach:\n",
+     [GUT(GU_ONLY)]),
+    ("a query that walks no grant and reaches no principal names a policy", ASKS, GU_WHEN, "    if False:\n", [GUT(GU_ONLY)]),
+    ("a service account's policy is not one that ask names", ASKS, GU_TYPES, 'POLICY_TYPES = ("gcp_bucket",)\n# The edge',
+     [GUT(GU_ACCOUNT), GUT(GU_NARROW), GUT(GU_MARK)]),
+    ("a bucket's policy is not one that ask names", ASKS, GU_TYPES, 'POLICY_TYPES = ("gcp_service_account",)\n# The edge',
+     [GUT(GU_FIRST), GUT(GU_KEPT), GUT(GU_MARK)]),
+    ("the service accounts are named before the buckets", ASKS, GU_TYPES,
+     'POLICY_TYPES = ("gcp_service_account", "gcp_bucket")\n# The edge', [GUT(GU_NARROW), GUT(GU_MARK)]),
+    ("a resource with no mark reads as one whose policy was read", ASKS, GU_IF_MARK, "            if mark is True:\n",
+     [GUT(GU_NO_MARK)]),
+    ("a mark of 0 reads as False", ASKS, GU_IF_MARK, "            if mark != False:\n", [GUT(GU_NO_MARK)]),
+    ("a resource with no mark is said to have a policy that could not be read", ASKS,
+     '"policy_unread": True if mark is True else None})', '"policy_unread": True})', [GUT(GU_NO_MARK)]),
+    ("the type a walk ends at narrows the note", ASKS, GU_IF_MARK, "            if mark is not False and etype in reach:\n",
+     [GUT(GU_NARROW), GUT(GU_ONLY)]),
+    ("the filter narrows the note", ASKS, GU_IF_MARK,
+     '            if mark is not False and (etype != q["find"] or unknown(q, e["attrs"]) is not None):\n', [GUT(GU_NARROW)]),
+    # The line, in the command and in the console.
+    ("ask prints no line for a policy that could not be read", CLI, GU_LINE, "",
+     GU_ASKED + [GUT(GU_CONSOLE), GUT(GU_MCP)]),
+    ("a resource with no mark gets the line of a read that failed", CLI, '    if u["policy_unread"] is None:\n', "    if False:\n",
+     [GUT(GU_NO_MARK)]),
+    ("a resource whose read failed gets the line of one with no mark", CLI, '    if u["policy_unread"] is None:\n',
+     "    if True:\n", [GUT(GU_FIRST), GUT(GU_ACCOUNT)]),
+    ("the line for a policy not read does not say that a grant may be kept", CLI,
+     '            " who holds a role on it, and may list a grant kept from an earlier read")\n',
+     '            " who holds a role on it")\n', [GUT(GU_KEPT), GUT(GU_HOSTILE)]),
+    ("the question box gives no line for a policy that could not be read", COA,
+     '    held += [_policy_line(u) for u in result["unread_policies"]]\n', "",
+     [GUT(GU_CONSOLE)]),
+    ("a name in the line is written as it came, not quoted and not cut", GCC, GU_NAMED,
+     "    return f\"{POLICY_TYPES[etype]} {eid.split(':', 2)[2]}\"\n", [GUT(GU_HOSTILE)]),
+    ("a resource is named by its whole entity ID", GCC, GU_NAMED,
+     "    return f\"{POLICY_TYPES[etype]} {_named(eid)}\"\n", [GUT(GU_FIRST), GUT(GU_ACCOUNT)]),
+    ("a name of 3,000 plain letters is written whole", GCC, 'PLAIN = re.compile(r"[a-z0-9@._-]{1,300}")\n',
+     'PLAIN = re.compile(r"[a-z0-9@._-]{1,3000}")\n', [GUT(GU_HOSTILE)]),
+    ("a service account is named as a bucket", GCC, '"gcp_service_account": "service account"}',
+     '"gcp_service_account": "bucket"}', [GUT(GU_ACCOUNT), GUT(GU_NARROW)]),
+    # The HTTP API runs no query; its findings name the policy.
+    ("a policy that could not be read is not named in the findings the API gives", GCC,
+     '        notes[rid].append(f"its allow policy: not read ({_code(part)}); the model keeps the grants it last read{more}")\n',
+     "", [GUT(GU_API)]),
+    ("the API takes a path named ask", APS, 'ENDPOINTS = {"findings": FINDINGS_PARAMS, "paths": FINDINGS_PARAMS, "sources": {}}',
+     'ENDPOINTS = {"findings": FINDINGS_PARAMS, "paths": FINDINGS_PARAMS, "sources": {}, "ask": {}}', [GUT(GU_API)]),
+    # A key's disabled flag.
+    ("a disabled user-managed key does not count", GCC, '        elif k["keyType"] == "USER_MANAGED":\n',
+     '        elif k["keyType"] == "USER_MANAGED" and k.get("disabled") is not True:\n', [GUT(GU_DISABLED), GCT(GC_FIX)]),
+    ("a disabled key reads as live", GCC, GU_STATE, "        return LIVE\n", [GUT(GU_DISABLED), GUT(GU_EXPORT), GCT(GC_FIX)]),
+    ("a live key reads as disabled", GCC, GU_STATE, "        return DISABLED\n",
+     [GUT(GU_DISABLED), GUT(GU_FLAG), GUT(GU_EXPORT), GCT(GC_FIX)]),
+    ("a key with no flag reads as live", GCC, '    if "disabled" not in key:\n        return NO_FLAG\n',
+     '    if "disabled" not in key:\n        return LIVE\n', [GUT(GU_FLAG), GCT(GC_KEY)]),
+    ("a key with no flag reads as disabled", GCC, '    if "disabled" not in key:\n        return NO_FLAG\n',
+     '    if "disabled" not in key:\n        return DISABLED\n', [GUT(GU_FLAG), GCT(GC_KEY)]),
+    ("a flag of 1 or 0 reads as true or false", GCC, "    if isinstance(flag, bool):\n" + GU_STATE,
+     "    if flag in (True, False):\n" + GU_STATE, [GUT(GU_FLAG)]),
+    ("a flag of another form is written as it came", GCC, "disabled {_shown(flag, 20)} is not a value the collector reads",
+     "disabled {flag} is not a value the collector reads", [GUT(GU_FLAG)]),
+    ("a key's line does not say whether it is live or disabled", GCC, " ({_state(k)}), valid from", ", valid from",
+     [GUT(GU_DISABLED), GUT(GU_FLAG), GUT(GU_EXPORT), GCT(GC_FIX), GCT(GC_KEY), GCT(GC_HOSTILE)]),
+    ("the export drops a key's disabled flag", EXPORT,
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime", "disabled")',
+     'GCP_KEY_KEYS = ("name", "keyType", "validAfterTime", "validBeforeTime")', [GUT(GU_EXPORT), GCT(GC_ROUND)]),
+    ("the export writes no flag where gcloud gave none", EXPORT, GU_KEPT_KEYS,
+     "    return [_keep(k, GCP_KEY_KEYS) for k in data]\n", [GUT(GU_EXPORT)]),
+    ("the export writes false over the flag gcloud gave", EXPORT, GU_KEPT_KEYS,
+     '    return [{**_keep(k, GCP_KEY_KEYS), "disabled": False} for k in data]\n', [GUT(GU_EXPORT), GCT(GC_ROUND)]),
+    # The documents.
+    ("the guide says that ask exits 0 on a policy not read", GUIDE, "  read, and exits 2. It names every one,",
+     "  read, and exits 0. It names every one,", [GUT(GU_GUIDE)]),
+    ("the console's words say that a disabled key does not count", COG, "still counts, since it can be enabled again",
+     "does not count", [GUT(GU_GUIDE)]),
+    ("the guide leaves Service Account Admin out of its table", GUIDE,
+     "| `roles/iam.serviceAccountAdmin` | it can set a service account's allow policy, and so let itself act as the account |\n",
+     "", [GCT(GC_GUIDE)]),
+    ("the changelog does not name the mark", "CHANGELOG.md", "`policy_unread`", "a mark", [GUT(GU_GUIDE)]),
+]
+# The four roles that joined the privileged list.
+MUTANTS += [(f"{title} is not privileged", GCC, f'    "{role}": "it can', f'    "{role}-x": "it can',
+             [GCT(GC_PRIV), GCT(GC_GUIDE)]) for title, role in GU_NEW_ROLES.items()]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10018,7 +10168,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10031,7 +10181,7 @@ def chain_tests():
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
-                       (GC, lambda n: True), (GL, lambda n: True)):
+                       (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10057,9 +10207,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10092,7 +10242,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
