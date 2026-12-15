@@ -302,6 +302,22 @@ def test_a_change_of_only_the_edge_that_keeps_a_hop_runs_the_rule_again():
     assert pipe.evaluate_delta(delta, AFTER)["resolved"] == [fid] and pipe.evals["PATH-ENTRA-001"] == 2
 
 
+def test_unless_edge_with_dir_in_reads_an_edge_into_the_entity_the_hop_leaves():
+    # No shipped rule walks this way. A rule of the test's own walks from an application back to an
+    # owner (owns, in), unless the owner represents it: the represents edge goes into the application,
+    # the entity the hop leaves, from the owner, the one it enters.
+    back = validate({"id": "TEST-BACK", "version": 1, "kind": "path", "severity": "low", "title": "t",
+                     "frameworks": [], "start": "entra_application",
+                     "hops": [{"edge": "owns", "dir": "in", "to": "service_principal",
+                               "unless_edge": [{"edge": "represents", "dir": "in"}]}]})
+    store, ids = owner_model([("owns", "sp", "app"), ("represents", "sp", "app")])
+    assert Pipeline(store, [back], FixedClock(NOW)).evaluate_all(LATER)["opened"] == []
+    # Control: the owner represents another application: the walk takes it.
+    store, ids = owner_model([("owns", "sp", "app"), ("represents", "sp", "other")])
+    assert Pipeline(store, [back], FixedClock(NOW)).evaluate_all(LATER)["opened"] == [
+        finding_id("TEST-BACK", ids["sp"], [ids["app"], ids["sp"]])]
+
+
 # --- the rule loader ------------------------------------------------------------------------------------
 
 def test_the_rule_loader_reads_unless_edge_and_refuses_any_other_form():

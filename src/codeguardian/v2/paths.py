@@ -62,9 +62,9 @@ def _edge_ok(hop, edge):
 
 
 def joined(store, hop, here, there):
-    """Slice 6p. Whether an edge that the hop's unless_edge names, of its type and in its direction,
-    goes from the entity the hop leaves (here) to the one it enters (there): then the hop does not
-    enter it. Only an edge the model holds counts."""
+    """Slice 6p. Whether an edge of a type that the hop's unless_edge names joins the entity the hop
+    leaves (here) to the one it enters (there), in the direction named: out of here for "out", into
+    here for "in". Then the hop does not enter it. Only an edge the model holds counts."""
     return any((e["dst"] if s["dir"] == "out" else e["src"]) == there
                for s in hop.get("unless_edge", []) for e in store.edges(here, s["edge"], s["dir"]))
 

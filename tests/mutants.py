@@ -10424,6 +10424,7 @@ SW_HOSTILE = "test_the_owners_note_names_it_escaped_and_cannot_forge_a_line"
 SW_BEFORE = "test_an_open_path_from_an_applications_own_service_principal_resolves_on_the_next_evaluation"
 SW_DELTA = "test_a_change_of_only_the_edge_that_keeps_a_hop_runs_the_rule_again"
 SW_LOADER = "test_the_rule_loader_reads_unless_edge_and_refuses_any_other_form"
+SW_IN = "test_unless_edge_with_dir_in_reads_an_edge_into_the_entity_the_hop_leaves"
 SW_WALK = '            if other in nodes or not _edge_ok(hop, e) or joined(store, hop, node, other):\n'
 SW_JOINED = ('    return any((e["dst"] if s["dir"] == "out" else e["src"]) == there\n'
              '               for s in hop.get("unless_edge", []) for e in store.edges(here, s["edge"], s["dir"]))\n')
@@ -10451,10 +10452,16 @@ MUTANTS += [
     ("PATH-ENTRA-001 looks for a represents edge into the owner", ENT_PATHS, SW_TOML_001,
      SW_TOML_001.replace('dir = "out"', 'dir = "in"'), [SWT(SW_001)]),
     ("an owner that represents any application is taken for the owned one's own", PATHS, SW_JOINED,
-     SW_JOINED.replace('(e["dst"] if s["dir"] == "out" else e["src"]) == there', "True"), [SWT(SW_004), SWT(SW_001)]),
+     SW_JOINED.replace('(e["dst"] if s["dir"] == "out" else e["src"]) == there', "True"),
+     [SWT(SW_004), SWT(SW_001), SWT(SW_IN)]),
     ("the walk reads the near end of the edge that keeps a hop", PATHS, SW_JOINED,
      SW_JOINED.replace('(e["dst"] if s["dir"] == "out" else e["src"])', '(e["src"] if s["dir"] == "out" else e["dst"])'),
      [SWT(SW_004), SWT(SW_001)]),
+    ("an edge in to the entity the hop leaves is read at its near end", PATHS, SW_JOINED,
+     SW_JOINED.replace('else e["src"]) == there', 'else e["dst"]) == there'), [SWT(SW_IN)]),
+    ("unless_edge reads an edge out of the entity the hop leaves whatever its direction", PATHS, SW_JOINED,
+     SW_JOINED.replace('store.edges(here, s["edge"], s["dir"])', 'store.edges(here, s["edge"], "out")'),
+     [SWT(SW_IN)]),
     ("a hop with unless_edge is never taken", PATHS, SW_JOINED,
      SW_JOINED.replace("    return any(", '    return bool(hop.get("unless_edge")) or any('),
      [SWT(SW_004), SWT(SW_OTHER_APP), SWT(SW_UNJOINED), SWT(SW_MARKS)]),
