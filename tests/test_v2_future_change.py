@@ -11,6 +11,7 @@ did. Each claim has a control. Every test here, and every parametrized case, mus
 tests/mutants.py.
 """
 
+import fnmatch
 import json
 import sqlite3
 
@@ -411,3 +412,138 @@ def test_a_record_time_not_in_the_form_the_code_writes_counts_and_is_shown_escap
             # Control: a time in the form the code writes, before now, is one the model can order.
             assert lines["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
             assert (entry["state"], entry["change_later_than_now"]) == ("current", None)
+
+
+# --- the review (2026-12-15) ---------------------------------------------------------------------------------
+
+def _hand(db, *rows):
+    """Rows written into the journal by another connection, as a file edited by hand."""
+    con = sqlite3.connect(db)
+    con.executemany("INSERT INTO model_changes VALUES (?, ?, '{}', ?)", rows)
+    con.commit()
+    con.close()
+
+
+def test_a_time_in_the_form_the_code_writes_that_is_no_time_counts_wherever_it_sorts(tmp_path, capsys):
+    # Each sorts before the honest records the model holds, so the newest of them is not it.
+    for n, (time, counts) in enumerate((("2026-02-30T10:00:00.000000Z", True), ("2026-11-00T10:00:00.000000Z", True),
+                                        ("0000-01-01T00:00:00.000000Z", True), ("2026-00-14T10:00:00.000000Z", True),
+                                        ("2025-13-01T10:00:00.000000Z", True), ("2026-01-14T24:00:00.000000Z", True),
+                                        ("2026-01-14T10:60:00.000000Z", True), ("2026-01-14T10:00:60.000000Z", True),
+                                        ("2025-02-29T10:00:00.000000Z", True),
+                                        # Control: days past the 28th that exist, and the first and last of a range.
+                                        ("2024-02-29T10:00:00.000000Z", False), ("2026-01-31T10:00:00.000000Z", False),
+                                        ("2026-04-30T23:59:59.999999Z", False), ("0001-01-01T00:00:00.000000Z", False),
+                                        ("2026-01-28T00:00:00.000000Z", False))):
+        db, *_ = _model(tmp_path, capsys, INSIDE, name=f"{n}.db")
+        _hand(db, ("e-hand", time, "applied"))
+        code, text = _findings(db, capsys, NOW, "--strict")
+        entry = machine.source_entry(Store(str(db)), "aws.state", NOW_TS)
+        if counts:
+            assert code == 2 and _source_lines(text)["aws.state"].startswith(
+                f"source aws.state: NOT CURRENT, an IAM change record applied to its facts is dated {time},"), time
+            assert (entry["state"], entry["change_later_than_now"]) == ("later_than_now", time)
+        else:
+            assert code == 0 and _source_lines(text)["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+            assert (entry["state"], entry["change_later_than_now"]) == ("current", None), time
+
+
+def _glob_of_bytes(store):
+    """Give the store's connection a GLOB that matches a BLOB by its bytes, as SQLite 3.53 does; 3.45 (Ubuntu
+    24.04's) matches none. The store must not rest on either."""
+    store.db.create_function("glob", 2, lambda pattern, value: fnmatch.fnmatchcase(
+        value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value), pattern), deterministic=True)
+
+
+def test_a_record_time_that_is_not_text_counts_and_every_reader_gets_text(tmp_path, capsys):
+    # A BLOB in the journal, one that spells a time of the form ts() writes among them. A BLOB sorts after
+    # every text, and a newer SQLite's GLOB matches it by its bytes.
+    spelled = "X'323039392D30312D30315430303A30303A30302E3030303030305A'"
+    for n, (value, named) in enumerate(((b"\x00\xff2099", "X'00FF32303939'"), (ts(FUTURE).encode(), spelled),
+                                        # Control: the same time as text is named as the text.
+                                        (ts(FUTURE), ts(FUTURE)))):
+        db, *_ = _model(tmp_path, capsys, INSIDE, name=f"{n}.db")
+        _hand(db, ("e-hand", value, "applied"))
+        code, text = _findings(db, capsys)
+        assert code == 0 and _source_lines(text)["aws.state"] == line().replace(ts(FUTURE), named)
+        code, out = _findings(db, capsys, NOW, "--format", "json")
+        aws = {s["name"]: s for s in json.loads(out)["sources"]}["aws.state"]
+        assert (code, aws["state"], aws["change_later_than_now"]) == (0, "later_than_now", named)
+        assert _findings(db, capsys, NOW, "--strict")[0] == 2
+        rows = {r["name"]: r for r in _read(db, NOW)[0]["rows"]}
+        assert rows["aws.state"]["state"] == "not current" and f"is dated {named}," in rows["aws.state"]["words"]
+        for glob in (False, True):
+            store = Store(str(db))
+            if glob:
+                _glob_of_bytes(store)
+            entry = machine.source_entry(store, "aws.state", NOW_TS)
+            assert (entry["state"], entry["change_later_than_now"]) == ("later_than_now", named), (n, glob)
+            assert render.not_current(store, "aws.state", NOW_TS) == [line().replace(ts(FUTURE), named)]
+            store.close()
+
+
+def test_a_long_record_time_is_cut_in_the_line_and_on_the_console(tmp_path, capsys):
+    long = "9" * 63 + "<b>" + "x" * 200
+    db, *_ = _model(tmp_path, capsys, INSIDE)
+    _hand(db, ("e-hand", long, "applied"))
+    code, text = _findings(db, capsys)
+    assert code == 0 and _source_lines(text)["aws.state"].startswith(
+        f"source aws.state: NOT CURRENT, an IAM change record applied to its facts is dated {'9' * 63}<, more than")
+    words = {r["name"]: r for r in _read(db, NOW)[0]["rows"]}["aws.state"]["words"]
+    assert words.startswith(f"An IAM change record applied to its facts is dated {'9' * 63}…, more than")
+    # The JSON keeps the whole value: its reader escapes it.
+    assert machine.source_entry(Store(str(db)), "aws.state", NOW_TS)["change_later_than_now"] == long
+
+
+def test_an_odd_time_on_a_record_not_applied_does_not_count_and_the_newest_odd_time_is_named(tmp_path, capsys):
+    for n, status in enumerate(("pending", "not_evaluated", "superseded", "older_than_model")):
+        db, *_ = _model(tmp_path, capsys, INSIDE, name=f"{n}.db")
+        _hand(db, ("e-hand", "not a time", status), ("e-hand-2", "2026-02-30T10:00:00.000000Z", status))
+        assert _findings(db, capsys, NOW, "--strict")[0] == 0, status
+        assert machine.source_entry(Store(str(db)), "aws.state", NOW_TS)["change_later_than_now"] is None
+    # Control: applied, both count, and of two odd times the one that sorts last is named, as the newest.
+    db, *_ = _model(tmp_path, capsys, INSIDE, name="applied.db")
+    _hand(db, ("e-a", "a time", "applied"), ("e-z", "z time", "applied"))
+    assert _findings(db, capsys, NOW, "--strict")[0] == 2
+    assert machine.source_entry(Store(str(db)), "aws.state", NOW_TS)["change_later_than_now"] == "z time"
+
+
+def test_the_console_names_a_snapshot_dated_later_than_now_before_the_record(tmp_path, capsys):
+    db, *_ = _model(tmp_path, capsys, FUTURE)
+    later = "2026-11-14T12:00:00Z"
+    assert cli(["ingest", "--db", str(db), "--now", later, "--at", later, *AWS]) == 2
+    capsys.readouterr()
+    words = {r["name"]: r for r in _read(db, NOW)[0]["rows"]}["aws.state"]["words"]
+    assert words.startswith(f"Its last applied snapshot is dated {ts(later)},") and "change record" not in words
+    # Control: the same model without the later snapshot names the record.
+    cdb, *_ = _model(tmp_path, capsys, FUTURE, name="control.db")
+    assert {r["name"]: r for r in _read(cdb, NOW)[0]["rows"]}["aws.state"]["words"].startswith("An IAM change record")
+
+
+def test_the_journal_is_read_once_for_each_state_of_it_however_many_facts_ask(tmp_path, capsys):
+    db, *_ = _model(tmp_path, capsys, INSIDE)
+    store = Store(str(db))
+    reads = []
+    store.db.set_trace_callback(lambda sql: reads.append(sql) if "FROM model_changes" in sql else None)
+    facts = [store.entity(ROLE), store.entity(FINANCE)] + store.edges(etype="has_permission")
+    for _ in range(20):
+        assert not any(store.is_stale(f, NOW_TS) for f in facts)
+    # One read of the journal is at most its three statements, however many facts asked.
+    assert 1 <= len(reads) <= 3
+    # Control: each way the journal or the clock changes is read again, and the answer follows it.
+    store.add_model_change("e-new", ts(FUTURE), {"op": "DeleteRolePolicy"}, "pending")
+    assert store.change_later_than_now("aws.state", NOW_TS) is None
+    store.set_model_change_status("e-new", "applied")
+    assert store.change_later_than_now("aws.state", NOW_TS) == ts(FUTURE)
+    assert store.is_stale(store.entity(ROLE), NOW_TS)
+    store.db.rollback()
+    store.close()
+    store = Store(str(db))
+    assert store.change_later_than_now("aws.state", NOW_TS) is None
+    _hand(db, ("e-other", ts(FUTURE), "applied"))  # another connection's commit
+    assert store.change_later_than_now("aws.state", NOW_TS) == ts(FUTURE)
+    assert store.change_later_than_now("aws.state", ts("2099-01-01T00:00:00Z")) is None
+    assert store.change_later_than_now("aws.state", NOW_TS) == ts(FUTURE)
+    store.add_model_change("e-own", ts("2099-06-01T00:00:00Z"), {"op": "DeleteRolePolicy"}, "applied")
+    assert store.change_later_than_now("aws.state", NOW_TS) == ts("2099-06-01T00:00:00Z")
+    store.close()

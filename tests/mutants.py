@@ -10227,7 +10227,7 @@ FC_ORDER = "test_a_failed_run_and_a_snapshot_dated_later_than_now_are_named_firs
 FC_CONSOLE = "test_the_console_names_the_record_and_its_time_and_not_a_snapshot"
 FC_DOCS = "test_the_guide_and_the_changelog_say_what_such_a_model_reads_and_how_it_is_mended"
 FC_ODD = "test_a_record_time_not_in_the_form_the_code_writes_counts_and_is_shown_escaped"
-FC_QUERY = "\"SELECT MAX(time) FROM model_changes WHERE status='applied' AND time GLOB ?\""
+FC_QUERY = "\"SELECT time FROM model_changes WHERE status='applied' AND typeof(time)='text'\""
 FC_BRANCH = "    elif change is not None:\n        # Slice 8n"
 FC_STALE_CHECK = "        if self.change_later_than_now(collector, now) is not None:\n            return True"
 
@@ -10247,18 +10247,19 @@ MUTANTS += [
      FC_QUERY.replace("status='applied'", "status IN ('applied', 'pending')"), [FCT(FC_PENDING)]),
     ("a record that could not be ordered counts", STORE_PY, FC_QUERY,
      FC_QUERY.replace("status='applied'", "status IN ('applied', 'not_evaluated')"), [FCT(FC_UNORDERED)]),
-    ("the oldest applied record is read, not the newest", STORE_PY, FC_QUERY, FC_QUERY.replace("MAX(time)", "MIN(time)"),
+    ("the oldest applied record is read, not the newest", STORE_PY, '" AND time GLOB ? ORDER BY time DESC LIMIT 1"',
+     '" AND time GLOB ? ORDER BY time ASC LIMIT 1"',
      [FCT(FC_PROBE), FCT(FC_READS)]),
     ("a record later than now by less than the margin counts", STORE_PY,
-     "            if newest is not None and later_than_now(newest, now):\n",
-     "            if newest is not None and seconds_between(now, newest) > 0:\n",
+     "            if newest is not None and later_than_now(newest[0], now):\n",
+     "            if newest is not None and seconds_between(now, newest[0]) > 0:\n",
      [FCT(FC_PROBE), FCT(FC_MARGIN), FCT(FC_REWRITE)]),
     ("a record time not in the form the code writes does not count", STORE_PY,
-     "        return None if odd is None else odd[0]\n", "        return None\n", [FCT(FC_ODD)]),
+     "        if odd is not None:\n            return odd[0]\n", "        if False:\n            return odd[0]\n", [FCT(FC_ODD)]),
     ("a record time of a month that does not exist ends the command", STORE_PY,
      "        except ValueError:  # the form of a time", "        except OverflowError:  # the form of a time", [FCT(FC_ODD)]),
     ("a record time of a month that does not exist reads as current", STORE_PY,
-     "        except ValueError:  # the form of a time, with a month or an hour that does not exist\n            return newest\n",
+     "        except ValueError:  # the form of a time, with a month or an hour that does not exist\n            return newest[0]\n",
      "        except ValueError:  # the form of a time, with a month or an hour that does not exist\n            return None\n",
      [FCT(FC_ODD)]),
     ("every record time counts as one in the form the code writes", STORE_PY, 'TIME_GLOB = "', 'TIME_GLOB = "*"  # "',
@@ -10333,6 +10334,77 @@ MUTANTS += [
      "| `change_at` | source |", ["tests/test_v2_forward.py::test_the_guide_names_each_field_of_a_line"]),
     ("the changelog says the source reads STALE", "CHANGELOG.md", "`aws.state` reads `NOT CURRENT` with the record's time",
      "`aws.state` reads `STALE` with the record's time", [FCT(FC_DOCS)]),
+]
+
+# The review of slice 8n (2026-12-15): a time of the form ts() writes that is no time counts wherever it
+# sorts; a value that is not text counts and reaches every reader as text; a long time is cut; an odd time on a
+# record not applied does not count; the console names a snapshot dated later than now before the record; and the
+# journal is read once for each state of it, not once for each fact.
+FC_NO_TIME = "test_a_time_in_the_form_the_code_writes_that_is_no_time_counts_wherever_it_sorts"
+FC_BLOB = "test_a_record_time_that_is_not_text_counts_and_every_reader_gets_text"
+FC_CUT = "test_a_long_record_time_is_cut_in_the_line_and_on_the_console"
+FC_NOT_APPLIED = "test_an_odd_time_on_a_record_not_applied_does_not_count_and_the_newest_odd_time_is_named"
+FC_CONSOLE_ORDER = "test_the_console_names_a_snapshot_dated_later_than_now_before_the_record"
+FC_ONCE = "test_the_journal_is_read_once_for_each_state_of_it_however_many_facts_ask"
+FC_ODD_QUERY = ("\"SELECT CASE typeof(time) WHEN 'text' THEN time ELSE quote(time) END FROM model_changes\"\n"
+                "                              \" WHERE status='applied' AND (typeof(time) != 'text' OR NOT time GLOB ?)\"\n"
+                "                              \" ORDER BY time DESC LIMIT 1\"")
+FC_NO_TIME_QUERY = "\"SELECT DISTINCT time FROM model_changes WHERE status='applied' AND time GLOB ?\""
+FC_KEY = ('        key = (now, getattr(self, "_journal_writes", 0), self.db.execute("PRAGMA data_version").fetchone()[0])\n')
+MUTANTS += [
+    ("a time of the form that is no time counts only where it sorts last", STORE_PY,
+     "                parse_ts(value)\n            except ValueError:\n                return value\n",
+     "                parse_ts(value)\n            except ValueError:\n                pass\n", [FCT(FC_NO_TIME)]),
+    ("every time of the form past the 28th counts", STORE_PY,
+     "                parse_ts(value)\n            except ValueError:\n                return value\n",
+     "                return value\n            except ValueError:\n                return value\n", [FCT(FC_NO_TIME)]),
+    ("a time of year 0000 is not looked for", STORE_PY, "(substr(time, 1, 4) = '0000' OR substr(time, 6, 2)",
+     "(substr(time, 1, 4) = '-' OR substr(time, 6, 2)", [FCT(FC_NO_TIME)]),
+    ("a time whose month is out of range is not looked for", STORE_PY, "substr(time, 6, 2) NOT BETWEEN '01' AND '12'",
+     "substr(time, 6, 2) NOT BETWEEN '00' AND '13'", [FCT(FC_NO_TIME)]),
+    ("a time whose day is past the end of its month is not looked for", STORE_PY,
+     "substr(time, 9, 2) NOT BETWEEN '01' AND '28'", "substr(time, 9, 2) NOT BETWEEN '01' AND '31'", [FCT(FC_NO_TIME)]),
+    ("a time whose day is 00 is not looked for", STORE_PY,
+     "substr(time, 9, 2) NOT BETWEEN '01' AND '28'", "substr(time, 9, 2) NOT BETWEEN '00' AND '28'", [FCT(FC_NO_TIME)]),
+    ("a time whose hour is 24 is not looked for", STORE_PY, "substr(time, 12, 2) > '23'", "substr(time, 12, 2) > '24'",
+     [FCT(FC_NO_TIME)]),
+    ("a time whose minute is 60 is not looked for", STORE_PY, "substr(time, 15, 2) > '59'", "substr(time, 15, 2) > '60'",
+     [FCT(FC_NO_TIME)]),
+    ("a time whose second is 60 is not looked for", STORE_PY, "substr(time, 18, 2) > '59'", "substr(time, 18, 2) > '60'",
+     [FCT(FC_NO_TIME)]),
+    ("a time of the form that is no time counts on a record not applied", STORE_PY, FC_NO_TIME_QUERY,
+     FC_NO_TIME_QUERY.replace("status='applied' AND ", ""), [FCT(FC_NOT_APPLIED)]),
+    ("an odd time counts on a record not applied", STORE_PY, FC_ODD_QUERY,
+     FC_ODD_QUERY.replace("WHERE status='applied' AND (", "WHERE ("), [FCT(FC_NOT_APPLIED)]),
+    ("the oldest odd time is named", STORE_PY, FC_ODD_QUERY, FC_ODD_QUERY.replace("time DESC", "time ASC"),
+     [FCT(FC_NOT_APPLIED)]),
+    ("a value that is not text but spells a time is not looked for", STORE_PY, FC_ODD_QUERY,
+     FC_ODD_QUERY.replace("(typeof(time) != 'text' OR NOT time GLOB ?)", "(NOT time GLOB ?)"), [FCT(FC_BLOB)]),
+    ("a value that is not text reaches the readers as it is", STORE_PY, FC_ODD_QUERY,
+     FC_ODD_QUERY.replace("CASE typeof(time) WHEN 'text' THEN time ELSE quote(time) END", "time"), [FCT(FC_BLOB)]),
+    ("the newest record may be a value that is not text", STORE_PY, FC_QUERY, FC_QUERY.replace(" AND typeof(time)='text'", ""),
+     [FCT(FC_BLOB)]),
+    ("the line shows a long time whole", REN, "applied to its facts is dated {term(change, 64)},",
+     "applied to its facts is dated {term(change, 500)},", [FCT(FC_CUT)]),
+    ("the console shows a long time whole", COA, "is dated {clean(change, 64)}, {FUTURE_MARGIN_TEXT}",
+     "is dated {clean(change, 500)}, {FUTURE_MARGIN_TEXT}", [FCT(FC_CUT)]),
+    ("the console names the record before a snapshot dated later than now", COA,
+     '        elif later_than_now(s["last_success"], now):\n',
+     '        elif later_than_now(s["last_success"], now) and change is None:\n', [FCT(FC_CONSOLE_ORDER)]),
+    ("the journal is read for each fact", STORE_PY, "        if kept is None or kept[0] != key:\n",
+     "        if True:\n", [FCT(FC_ONCE)]),
+    ("a read of the journal is kept for another now", STORE_PY, FC_KEY, FC_KEY.replace("key = (now,", "key = (None,"),
+     [FCT(FC_ONCE)]),
+    ("a read of the journal is kept over this connection's writes", STORE_PY, FC_KEY,
+     FC_KEY.replace('getattr(self, "_journal_writes", 0)', "0"), [FCT(FC_ONCE)]),
+    ("a read of the journal is kept over another connection's commit", STORE_PY, FC_KEY,
+     FC_KEY.replace('self.db.execute("PRAGMA data_version").fetchone()[0]', "0"), [FCT(FC_ONCE)]),
+    ("a record added on this connection keeps the last read", STORE_PY,
+     '        self._journal_writes = getattr(self, "_journal_writes", 0) + 1  # change_later_than_now reads it again\n',
+     "", [FCT(FC_ONCE)]),
+    ("a record's status set on this connection keeps the last read", STORE_PY,
+     '        self._journal_writes = getattr(self, "_journal_writes", 0) + 1\n        self.db.execute("UPDATE model_changes',
+     '        self.db.execute("UPDATE model_changes', [FCT(FC_ONCE)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

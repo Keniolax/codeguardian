@@ -20,7 +20,7 @@ import re
 import sqlite3
 
 from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, STALE_AFTER_MAX_SECONDS, STALE_AFTER_MIN_SECONDS,
-                     TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id, later_than_now, seconds_between)
+                     TOOL_VERSION, TOOL_VERSION_NOT_KNOWN, edge_id, later_than_now, parse_ts, seconds_between)
 
 # The version of the layout below. A file written before the store recorded one holds 0.
 #   1: each journal row (snapshots) names the version of the tool that wrote it.
@@ -359,18 +359,48 @@ class Store:
         aws.state takes such records. Nothing is rewritten."""
         if collector != "aws.state":
             return None
-        newest = self.db.execute("SELECT MAX(time) FROM model_changes WHERE status='applied' AND time GLOB ?",
-                                 (TIME_GLOB,)).fetchone()[0]
+        # is_stale asks once for each fact, and the journal grows with every record (prune keeps it
+        # whole), so it is read once for each state of it: this connection's writes to it
+        # (add_model_change, set_model_change_status) and another connection's commits
+        # (data_version) each start a new read. A read kept across a rollback can only name a record
+        # the rolled-back writes added: it errs to not current, never to current. The MCP server's
+        # store is made without __init__.
+        key = (now, getattr(self, "_journal_writes", 0), self.db.execute("PRAGMA data_version").fetchone()[0])
+        kept = getattr(self, "_change_later", None)
+        if kept is None or kept[0] != key:
+            kept = self._change_later = (key, self._read_change_later_than_now(now))
+        return kept[1]
+
+    def _read_change_later_than_now(self, now):
+        newest = self.db.execute("SELECT time FROM model_changes WHERE status='applied' AND typeof(time)='text'"
+                                 " AND time GLOB ? ORDER BY time DESC LIMIT 1", (TIME_GLOB,)).fetchone()
         try:
-            if newest is not None and later_than_now(newest, now):
-                return newest
+            if newest is not None and later_than_now(newest[0], now):
+                return newest[0]
         except ValueError:  # the form of a time, with a month or an hour that does not exist
-            return newest
+            return newest[0]
         # A time not in the form ts() writes was not written by this code: the file was edited by
-        # hand, and when the record held is not known. It counts, whatever it reads as.
-        odd = self.db.execute("SELECT time FROM model_changes WHERE status='applied' AND NOT time GLOB ?"
+        # hand, and when the record held is not known. It counts, whatever it reads as. A value that
+        # is not text (a BLOB) is given as SQLite quotes it, so that every reader gets text.
+        odd = self.db.execute("SELECT CASE typeof(time) WHEN 'text' THEN time ELSE quote(time) END FROM model_changes"
+                              " WHERE status='applied' AND (typeof(time) != 'text' OR NOT time GLOB ?)"
                               " ORDER BY time DESC LIMIT 1", (TIME_GLOB,)).fetchone()
-        return None if odd is None else odd[0]
+        if odd is not None:
+            return odd[0]
+        # So does a time in that form that is no time (2026-02-30, hour 24, year 0), wherever it
+        # sorts. Only one whose year is 0000, whose day is past the 28th, or whose month, hour,
+        # minute or second is out of range can be one, so only those are parsed. (Every value that
+        # is not text was given above.)
+        for (value,) in self.db.execute(
+                "SELECT DISTINCT time FROM model_changes WHERE status='applied' AND time GLOB ?"
+                " AND (substr(time, 1, 4) = '0000' OR substr(time, 6, 2) NOT BETWEEN '01' AND '12'"
+                " OR substr(time, 9, 2) NOT BETWEEN '01' AND '28' OR substr(time, 12, 2) > '23'"
+                " OR substr(time, 15, 2) > '59' OR substr(time, 18, 2) > '59') ORDER BY time DESC", (TIME_GLOB,)):
+            try:
+                parse_ts(value)
+            except ValueError:
+                return value
+        return None
 
     def refresh_period(self, collector):
         """Seconds after which a collector's facts are stale: the period `ingest --stale-after`
@@ -505,10 +535,12 @@ class Store:
                         (content, source, at, digest))
 
     def add_model_change(self, event_id, time, change, status):
+        self._journal_writes = getattr(self, "_journal_writes", 0) + 1  # change_later_than_now reads it again
         self.db.execute("INSERT OR IGNORE INTO model_changes VALUES (?,?,?,?)",
                         (event_id, time, _J(change, sort_keys=True), status))
 
     def set_model_change_status(self, event_id, status):
+        self._journal_writes = getattr(self, "_journal_writes", 0) + 1
         self.db.execute("UPDATE model_changes SET status=? WHERE event_id=?", (status, event_id))
 
     def model_changes(self, status=None):
