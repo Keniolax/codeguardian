@@ -5317,3 +5317,79 @@ fixed each. The build's choices stand.
   pass and 1 is skipped (107 for v1, 2129 for v2); 6 tests are new. `tests/mutants.py` holds
   3196 mutants in 5659 mutant-test pairs; 24 mutants and 24 pairs are new, and the anchors of
   five of the slice's mutants moved with the lines they name.
+
+Slice 6p settles how the two Entra ID owner rules read an owner whose own roles are not known,
+and drops one case. The user chose on 2026-12-14 that `PATH-ENTRA-001` and `PATH-ENTRA-004` keep
+their rule for such an owner, with a note that says why, and that an application's own service
+principal is not taken as an owner of it.
+
+- An owner whose privileged roles are not known still opens either rule, as an owner that holds
+  none. The finding now names the owner and each mark of its `roles_unread`, such as `"Bob"
+  (...b2): its privileged roles are not known; roles_unread names unread role-holding group`.
+  Before, an owner marked only because a role-holding group's members could not be read had no
+  line of its own, and nothing on the finding said why.
+- A service principal that owns the application it represents opens neither rule. It signs in as
+  that application already, so the ownership gives it no role. The `owns` hop of both rules names
+  the `represents` edge in a new hop key, `unless_edge`: the walk does not enter an entity that
+  such an edge joins to the entity it leaves. The rule loader refuses any other form of the key.
+  Both rules are now version 2.
+- Only an edge in the model counts. A service principal whose `appId` could not be read is joined
+  to no application. Whether it is the application's own is then not known, and the path opens as
+  before.
+- An open finding from such a service principal, written before this slice, resolves at the next
+  evaluation, even while a value on its path is not known. A change of only the `represents` edge
+  runs both rules again.
+
+To see it, make a copy of `export.json` in which the service principal of `reports-app` holds a
+role whose definition the snapshot does not list and is the one owner of `reports-app`. Ingest
+it. Then ingest the fixture of slice 6l, in which the members of `tier0-admins` could not be read:
+
+```
+E=fixtures/entra
+.venv/bin/python - $E/export.json self-owned.json <<'EOF'
+import json, sys
+data = json.load(open(sys.argv[1]))
+sp = "00000000-0000-0000-0000-0000000000f2"  # the service principal of reports-app
+for a in data["role_assignments"]:
+    if a["principalId"] == sp:
+        a["roleDefinitionId"] = "00000000-0000-0000-0000-000000009999"  # a definition not listed
+for e in data["applications"]:
+    if e["application"]["displayName"] == "reports-app":
+        e["owners"] = [{"@odata.type": "#microsoft.graph.servicePrincipal", "id": sp}]
+json.dump(data, open(sys.argv[2], "w"))
+EOF
+.venv/bin/python -m codeguardian ingest --db self-owned.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra self-owned.json
+.venv/bin/python -m codeguardian findings --db self-owned.db --now 2026-11-14T10:30:00Z | grep PATH-ENTRA
+.venv/bin/python -m codeguardian ingest --db owner-note.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --entra $E/export-unread-group.json
+.venv/bin/python -m codeguardian findings --db owner-note.db --now 2026-11-14T10:30:00Z | grep -A5 PATH-ENTRA-004
+```
+
+Measured on 2026-12-15 on the `v2/self-owned-app` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `e271b2c`, the
+branch's base, with the same commands.
+
+- The first `ingest` opens 9 findings, and `findings` lists two `PATH-ENTRA-001` lines: from Bob
+  to `ci-runner` and to `deploy-bot`. Before, it opened 10. The tenth was `PATH-ENTRA-004` from
+  the service principal of `reports-app` to `reports-app`.
+- The second `ingest` opens the same 8 findings as before. Each of the two `PATH-ENTRA-004`
+  findings from Bob now carries the note `"Bob" (...b2): its privileged roles are not known;
+  roles_unread names unread role-holding group`. Before, neither said anything of Bob.
+- The other command blocks of this diary: 41 blocks, run in order in one shell in a copy of the
+  tree at each commit. The first block ran without its `bench` and mutation-run lines. The three
+  blocks that call a real export and the block that builds the wheel were left out. Each block
+  exits with the same status as before. Eight blocks print `v2` for `PATH-ENTRA-001` or
+  `PATH-ENTRA-004` where they printed `v1` (16 lines). Two blocks print one more note on each of
+  Bob's paths: slice 6c's block on `export-not-listed.json`, whose note names `role definition not
+  listed`, and slice 6l's block, whose note names `unread role-holding group`. Nothing else
+  changed. Those parts of the diary are left as their slices wrote them.
+- 2247 tests pass and 1 is skipped (107 for v1, 2140 for v2). 11 tests are new, in
+  `tests/test_v2_self_owned.py`. Eight older tests changed with the slice. Seven Entra ID tests
+  held the notes of a path from an owner with a mark, or the edge types that `PATH-ENTRA-001`
+  reads. Slice 6m's test of an edge of another type between the two entities of a hop now takes
+  the walk as it was before this slice, since `PATH-ENTRA-004` no longer opens on its case.
+  `tests/mutants.py` holds 3223 mutants in 5705 mutant-test pairs; 27 mutants and 46 pairs are
+  new, and the anchors of five older mutants moved with the lines they name. Before: 2236 tests,
+  3196 mutants, 5659 pairs.
+- Not measured: a real tenant.
