@@ -10509,6 +10509,41 @@ MUTANTS += [
      [SWT(SW_UNJOINED)]),
 ]
 
+# Review of slice 6p: an export with two service principals of one appId is refused (the owner rules
+# read a represents edge as the owned application's own service principal), and unless_edge read on
+# each of its edges, on a hop after the first, and with a start_where test that has no words.
+SW_TWO_SP = "test_an_export_with_two_service_principals_of_one_appid_is_refused"
+SW_EACH_EDGE = "test_unless_edge_reads_each_of_its_edges_and_the_two_entities_of_its_own_hop"
+SW_NO_WORDS = "test_a_start_where_test_that_start_note_attrs_does_not_name_gives_no_note"
+SW_SP_IDS = ('    sp_app_ids = [e["service_principal"].get("appId").lower() for e in data["service_principals"]\n'
+             '                  if _guid(e["service_principal"].get("appId"))]\n')
+SW_TWO_NEED = '    need(len(sp_app_ids) == len(set(sp_app_ids)), "entra",\n'
+
+MUTANTS += [
+    ("two service principals with one appId read", ENC, SW_TWO_NEED, '    need(True, "entra",\n', [SWT(SW_TWO_SP)]),
+    ("a service principal's appId compared in its own letter case", ENC, SW_SP_IDS,
+     SW_SP_IDS.replace('.get("appId").lower() for', '.get("appId") for'), [SWT(SW_TWO_SP)]),
+    ("two service principals whose appId could not be read are refused", ENC, SW_SP_IDS,
+     SW_SP_IDS.replace('if _guid(e["service_principal"].get("appId"))]', 'if e["service_principal"].get("appId")]'),
+     [SWT(SW_TWO_SP)]),
+    ("the walk reads only the first edge of unless_edge", PATHS, SW_JOINED,
+     SW_JOINED.replace('for s in hop.get("unless_edge", [])', 'for s in hop.get("unless_edge", [])[:1]'),
+     [SWT(SW_EACH_EDGE)]),
+    ("the walk looks for the edge of unless_edge out of the path's first entity", PATHS, SW_WALK,
+     SW_WALK.replace("joined(store, hop, node, other)", "joined(store, hop, nodes[0], other)"), [SWT(SW_EACH_EDGE)]),
+    ("only the first hop reads unless_edge", PATHS, SW_WALK,
+     SW_WALK.replace("or joined(store, hop, node, other)", "or (i == 0 and joined(store, hop, node, other))"),
+     [SWT(SW_EACH_EDGE)]),
+    ("the rule loader checks only the first edge of unless_edge", RULES, '                for s in h["unless_edge"]:\n',
+     '                for s in h["unless_edge"][:1]:\n', [SWT(SW_LOADER)]),
+    ("a change of an edge of unless_edge after the first runs no rule again", RULES,
+     '            edges.update(s["edge"] for s in h.get("unless_edge", []))\n',
+     '            edges.update(s["edge"] for s in h.get("unless_edge", [])[:1])\n', [SWT(SW_EACH_EDGE)]),
+    ("a start_where test that START_NOTE_ATTRS does not name is read for a note", PATHS,
+     '        if marks is None or not undecided(ent["type"], c, ent["attrs"]):\n',
+     '        if not undecided(ent["type"], c, ent["attrs"]):\n', [SWT(SW_NO_WORDS)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

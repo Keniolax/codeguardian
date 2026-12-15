@@ -386,7 +386,9 @@ the finding is noise: check the owner's roles in Entra ID first. Neither rule op
 application's own service principal (the `represents` edge) to that application when it is an
 owner of it. The service principal signs in as the application already, so the ownership gives
 it no role. A service principal whose `appId` could not be read is joined to no application.
-Whether it is the application's own is then not known, and the path opens.
+Whether it is the application's own is then not known, and the path opens. A tenant holds one
+service principal for an application, so `ingest` refuses an Entra ID export in which two service
+principals have one `appId`.
 
 ## Exit statuses
 

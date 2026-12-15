@@ -24,13 +24,16 @@ test. Nothing here calls Microsoft.
 import copy
 import json
 
+import pytest
+
 from codeguardian.cli import main as cli
 from codeguardian.v2 import paths, posture, render
 from codeguardian.v2 import rules as R
-from codeguardian.v2.collectors import Delta
+from codeguardian.v2.collectors import CollectorError, Delta
 from codeguardian.v2.pipeline import Pipeline
 from codeguardian.v2.rules import RuleError, load_rules, validate
-from codeguardian.v2.schema import DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNREAD_GROUP, FixedClock, finding_id
+from codeguardian.v2.schema import (DEEPER, KEPT_MEMBERSHIP, NOT_LISTED, UNJOINED, UNREAD_GROUP, FixedClock,
+                                     finding_id)
 from codeguardian.v2.store import Store
 from test_v2_entra import (BOB, CI_SP, DEPLOY_APP, DOCS_SP, G, HOSTILE, REPORTS_APP, REPORTS_SP, app, fx, model, snap,
                            user)
@@ -39,6 +42,8 @@ from v2_helpers import ENTRA, NOW
 LATER, AFTER = "2026-11-14T10:00:00Z", "2026-11-14T10:05:00Z"
 SP_TYPE, USER_TYPE = "#microsoft.graph.servicePrincipal", "#microsoft.graph.user"
 WORDS = "its privileged roles are not known"
+# helpdesk-tool's service principal: no application of the tenant joins it.
+HELPDESK_SP = f"entra:service_principal:{G('f5')}"
 # The owns hop's key in both rules, as the rule file writes it.
 UNLESS = [{"edge": "represents", "dir": "out"}]
 
@@ -117,6 +122,45 @@ def test_an_applications_own_service_principal_still_opens_the_path_to_another_a
     assert opened(store, "PATH-ENTRA-004") == []
     f = finding(store, "PATH-ENTRA-001", (REPORTS_SP, DEPLOY_APP))
     assert owner_note(store, REPORTS_SP, NOT_LISTED) in f["notes"]
+
+
+def second_service_principal(data, app_id):
+    """helpdesk-tool's service principal, which no application of the tenant joins, holds no role, takes
+    app_id as its appId, and is an owner of deploy-bot, which holds Application Administrator through
+    its own service principal."""
+    data["role_assignments"] = [a for a in data["role_assignments"] if a["principalId"] != G("f5")]
+    next(e for e in data["service_principals"] if e["service_principal"]["id"] == G("f5"))[
+        "service_principal"]["appId"] = app_id
+    app(data, "deploy-bot")["owners"].append({"@odata.type": SP_TYPE, "id": G("f5")})
+    return data
+
+
+def test_an_export_with_two_service_principals_of_one_appid_is_refused(tmp_path):
+    # The review of slice 6p. A tenant holds one service principal for an application (appId is an
+    # alternate key of servicePrincipal in Graph), and the owns hop's unless_edge reads a represents
+    # edge as the owned application's own service principal. A file in which helpdesk-tool's service
+    # principal took deploy-bot's appId was read: two represents edges went into deploy-bot, and the
+    # PATH-ENTRA-001 that opened from helpdesk-tool before the slice closed, with nothing said. Now the
+    # file is refused, as one with two applications of one appId is, in either letter case, and the
+    # model stands.
+    store, pipe = built(tmp_path, fx())
+    before_paths = opened(store, "PATH-ENTRA-001")
+    for i, app_id in enumerate((G("e1"), G("e1").upper())):
+        with pytest.raises(CollectorError, match="service_principals: two service principals have one appId"):
+            snap(tmp_path, pipe, second_service_principal(fx(), app_id), at=LATER, name=f"two-{i}.json")
+        assert store.source("entra.state")["status"] == "failed"
+        assert opened(store, "PATH-ENTRA-001") == before_paths and store.edges(HELPDESK_SP, "represents") == []
+    # Control: with an appId of its own, which no application of the tenant holds, the file is read,
+    # and PATH-ENTRA-001 opens from helpdesk-tool to deploy-bot.
+    store, _ = built(tmp_path, second_service_principal(fx(), G("e9")), name="own.json")
+    assert store.edges(HELPDESK_SP, "represents") == []
+    assert (HELPDESK_SP, DEPLOY_APP) in opened(store, "PATH-ENTRA-001")
+    # Control: two appIds that could not be read are no appId: each joins nothing, and the file is read.
+    data = second_service_principal(fx(), "not-a-guid")
+    next(e for e in data["service_principals"] if e["service_principal"]["id"] == G("f3"))[
+        "service_principal"]["appId"] = "not-a-guid"
+    store, _ = built(tmp_path, data, name="unread.json")
+    assert store.source("entra.state")["status"] == "ok" and (HELPDESK_SP, DEPLOY_APP) in opened(store, "PATH-ENTRA-001")
 
 
 def test_a_service_principal_whose_appid_could_not_be_read_opens_the_path_as_before(tmp_path):
@@ -305,6 +349,56 @@ def test_a_change_of_only_the_edge_that_keeps_a_hop_runs_the_rule_again():
     assert pipe.evaluate_delta(delta, AFTER)["resolved"] == [fid] and pipe.evals["PATH-ENTRA-001"] == 2
 
 
+def test_unless_edge_reads_each_of_its_edges_and_the_two_entities_of_its_own_hop():
+    # The review of slice 6p. No shipped rule names two edges in unless_edge or holds it on a hop after
+    # the first, so a walk that read only the first edge of the list, or that looked for the edge out
+    # of the path's first entity in place of the one the hop leaves, left every test green.
+    two = validate({"id": "TEST-TWO", "version": 1, "kind": "path", "severity": "low", "title": "t",
+                    "frameworks": [], "start": "service_principal",
+                    "hops": [{"edge": "owns", "dir": "out", "to": "entra_application",
+                              "unless_edge": [{"edge": "member_of", "dir": "out"}, UNLESS[0]]}]})
+    assert {"member_of", "represents"} <= R.touched_types(two)[1]
+    store, ids = owner_model([("owns", "sp", "app"), ("represents", "sp", "app")])
+    assert Pipeline(store, [two], FixedClock(NOW)).evaluate_all(LATER)["opened"] == []
+    # Control: it represents another application: the walk takes the one it owns.
+    store, ids = owner_model([("owns", "sp", "app"), ("represents", "sp", "other")])
+    assert Pipeline(store, [two], FixedClock(NOW)).evaluate_all(LATER)["opened"] == [
+        finding_id("TEST-TWO", ids["app"], [ids["sp"], ids["app"]])]
+    # The key on a second hop: from a user, over the service principal it owns, to the application that
+    # service principal owns, unless the service principal represents it. The edge goes out of the
+    # entity the second hop leaves, not out of the user.
+    second = validate({"id": "TEST-SECOND", "version": 1, "kind": "path", "severity": "low", "title": "t",
+                       "frameworks": [], "start": "entra_user",
+                       "hops": [{"edge": "owns", "dir": "out", "to": "service_principal"},
+                                {"edge": "owns", "dir": "out", "to": "entra_application", "unless_edge": UNLESS}]})
+    for represented, want in (("app", False), ("other", True)):
+        store, ids = owner_model([("owns", "sp", "app"), ("represents", "sp", represented)])
+        user = "test:entra_user:u"
+        store.upsert_entity(user, "entra_user", {"name": "u", "privileged_roles": [], "roles_unread": []}, {},
+                            "builtin", LATER)
+        store.upsert_edge("owns", user, ids["sp"], {}, "builtin", LATER)
+        assert Pipeline(store, [second], FixedClock(NOW)).evaluate_all(LATER)["opened"] == (
+            [finding_id("TEST-SECOND", ids["app"], [user, ids["sp"], ids["app"]])] if want else []), represented
+
+
+def test_a_start_where_test_that_start_note_attrs_does_not_name_gives_no_note():
+    # The review of slice 6p. Only a user's and a service principal's privileged_roles have words in
+    # START_NOTE_ATTRS, and only the two owner rules test them in start_where. A rule of the test's own
+    # starts at an application whose roles are not known, which no words name: the walk opens it, with
+    # no note of the start, and does not stop on the words it lacks.
+    back = validate({"id": "TEST-APP", "version": 1, "kind": "path", "severity": "low", "title": "t",
+                     "frameworks": [], "start": "entra_application",
+                     "start_where": [{"attr": "privileged_roles", "op": "empty"}],
+                     "hops": [{"edge": "owns", "dir": "in", "to": "service_principal"}]})
+    store, ids = owner_model([("owns", "sp", "app")])
+    store.upsert_entity(ids["app"], "entra_application", {"name": "app", "privileged_roles": None,
+                                                          "roles_unread": [UNJOINED]},
+                        {}, "builtin", LATER)
+    fid = finding_id("TEST-APP", ids["sp"], [ids["app"], ids["sp"]])
+    assert Pipeline(store, [back], FixedClock(NOW)).evaluate_all(LATER)["opened"] == [fid]
+    assert store.finding(fid)["notes"] == []
+
+
 def test_unless_edge_with_dir_in_reads_an_edge_into_the_entity_the_hop_leaves():
     # No shipped rule walks this way. A rule of the test's own walks from an application back to an
     # owner (owns, in), unless the owner represents it: the represents edge goes into the application,
@@ -336,6 +430,8 @@ def test_the_rule_loader_reads_unless_edge_and_refuses_any_other_form():
         "no edge type": [{"dir": "out"}],
         "an unknown direction": [{"edge": "represents", "dir": "both"}],
         "an item that is not a table": ["represents"],
+        # The review of slice 6p: each item is checked, not only the first.
+        "a second item of an unknown edge type": UNLESS + [{"edge": "is", "dir": "out"}],
     }
     for case, value in bad.items():
         r = copy.deepcopy(base)

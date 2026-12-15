@@ -88,7 +88,9 @@ the model records it. It is on `main` since 2026-12-12.
   application already, so the ownership gives it no role. Both rules are now version 2. An owner
   whose own roles are not known still opens either rule, as one that holds none. The finding's
   notes now name the owner and each reason. Before, an owner marked only because a group's
-  members could not be read got no such note.
+  members could not be read got no such note. An Entra ID export in which two service principals
+  have one `appId` is refused, as one in which two applications have one is. A tenant holds one
+  service principal for an application, and the two rules rely on that.
 
 ### Security fixes
 

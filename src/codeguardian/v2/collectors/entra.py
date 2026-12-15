@@ -209,6 +209,15 @@ def load(path):
     app_ids = [e["application"].get("appId").lower() for e in data["applications"]
                if _guid(e["application"].get("appId"))]
     need(len(app_ids) == len(set(app_ids)), "entra", "applications: two applications have one appId")
+    # A service principal's appId is an alternate key too (Graph's servicePrincipal page): a tenant
+    # holds one service principal for an application. The owner rules read a represents edge as the
+    # owned application's own service principal and skip it (slice 6p), so a file in which two hold
+    # one appId is refused: else one that holds no role and owns the application would take the
+    # place of the one that holds the application's roles, and the path would close unseen.
+    sp_app_ids = [e["service_principal"].get("appId").lower() for e in data["service_principals"]
+                  if _guid(e["service_principal"].get("appId"))]
+    need(len(sp_app_ids) == len(set(sp_app_ids)), "entra",
+         "service_principals: two service principals have one appId")
     roles = set()
     for d in data["role_definitions"]:
         need(isinstance(d, dict) and _guid(d.get("id")), "entra", "role_definitions: an entry lacks an id of GUID form")
