@@ -849,6 +849,14 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   service agent holds Editor on a project made before April 2026. `POST-GCP-004` counts a key
   that is disabled. The text of a real gcloud error has not been read, so a part that could not
   be read may carry the code `Failed` where a status would say more.
+- Google Cloud: a gcloud older than 263.0.0 reads an allow policy as version 1. That version
+  writes a binding with a condition under the role `ROLE_withcond_HASH` and leaves the condition
+  out. The collector reads such a binding as a grant of `ROLE` with a condition that it was not
+  shown, so the grant counts. Update gcloud to see the condition's title.
+- Google Cloud: `ask` does not say when a walk passes a bucket or a service account whose allow
+  policy could not be read. Its answer then leaves out the grants of that policy, or gives the
+  ones the model kept, and `ask` exits 0. `findings` names each such policy under
+  `POST-GCP-006`. Read `findings` before you rest on what `ask` says about roles.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.

@@ -9278,6 +9278,17 @@ GC_LABELS = ("    if not (isinstance(labels, dict) and all(isinstance(v, str) fo
 GC_SENSITIVE = '    return labels.get(SENSITIVITY_LABEL, "").strip().lower() in SENSITIVE_VALUES, labels\n'
 GC_COND_LINE = ('    named = f"titled {_shown(title, 60)}" if isinstance(title, str) else "of a form the collector does not'
                 ' read"\n')
+GC_CONDITIONED_IF = '                if "condition" in b or hidden:\n'
+GC_HOLDER_THERE = ("            if src not in listed and not (src.startswith(PRINCIPAL_ID) and"
+                   " holder(src[len(PRINCIPAL_ID):]) == src):\n")
+GC_VERSION_1 = "test_a_binding_that_a_version_1_policy_writes_with_withcond_keeps_its_grant_and_is_named"
+GC_NOBODY = "test_a_binding_with_no_members_binds_its_role_to_nobody"
+GC_GONE = "test_a_grant_kept_on_a_policy_not_read_goes_with_a_holder_that_is_gone"
+GC_KEPT_COND = "test_a_grant_kept_on_a_policy_not_read_still_names_its_condition_on_both_ends"
+GC_WITHCOND = '            if not (role and hidden):\n                role, hidden = b["role"], ""\n'
+GC_MEMBERS_SHAPE = ('             and isinstance(b.get("members", []), list) and all(isinstance(m, str) for m in'
+                    ' b.get("members", [])),\n')
+GC_ADDRESS = """_EMAIL = r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,253}"\n"""
 GC_NOTED = 'NOTED += ("gcp_project", "gcp_service_account", "gcp_bucket")\n'
 GC_CONDITIONED = 'CONDITIONED = ("gcp_project", "gcp_service_account", "gcp_bucket", "gcp_principal")\n'
 GC_UNKNOWN_ATTRS = {a: f'    ("{t}", "{a}"): None,\n' for t, a in (
@@ -9670,12 +9681,12 @@ MUTANTS += [
      GC_UNREAD_NOTE.replace("{_shown(member, MEMBER_LIMIT)}", "{member}"), [GCT(GC_MEMBER), GCT(GC_HOSTILE), GCT(GC_LONG)]),
     ("the role of a member not read is written as it is", GCC, GC_UNREAD_NOTE,
      GC_UNREAD_NOTE.replace("{_role(role)}", "{role}"), [GCT(GC_LONG)]),
-    ("a binding with a condition of null is read as one with none", GCC, '                if "condition" in b:\n',
-     '                if b.get("condition"):\n', [GCT(GC_COND)]),
+    ("a binding with a condition of null is read as one with none", GCC, GC_CONDITIONED_IF,
+     '                if b.get("condition") or hidden:\n', [GCT(GC_COND)]),
     ("a binding with a condition is dropped", GCC,
-     '                grant["roles"].add(role)\n                if "condition" in b:\n',
+     '                grant["roles"].add(role)\n' + GC_CONDITIONED_IF,
      '                if "condition" in b:\n                    continue\n                grant["roles"].add(role)\n'
-     '                if "condition" in b:\n', [GCT(GC_COND)]),
+     + GC_CONDITIONED_IF, [GCT(GC_COND)]),
     ("the edge does not keep a condition's text", GCC,
      '                    grant["conditions"][json.dumps(kept, sort_keys=True)] = kept\n', "", [GCT(GC_COND), GCT(GC_HOSTILE)]),
     ("the edge does not name a condition as not evaluated", GCC, '                    grant["not_evaluated"].add(line)\n', "",
@@ -9720,14 +9731,12 @@ MUTANTS += [
      '        notes[rid].append(f"its allow policy: not read ({_code(part)}); the model keeps the grants it last read{more}")\n',
      "", [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
     ("the grants on a resource whose policy could not be read are deleted", GCC, "            seen_x.add(x[\"id\"])\n"
-     '            if store.entity(x["src"])["type"] == "gcp_principal":\n',
-     '            if store.entity(x["src"])["type"] == "gcp_principal":\n', [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
-    ("a principal that holds only a kept grant is deleted", GCC,
-     '            if store.entity(x["src"])["type"] == "gcp_principal":\n                holder(x["src"].split(":", 2)[2])\n',
-     "", [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
-    ("a service account that holds a kept grant is read as a principal", GCC,
-     '            if store.entity(x["src"])["type"] == "gcp_principal":\n                holder(',
-     "            if True:\n                holder(", [GCT(GC_BUCKET)]),
+     '            for line in x["attrs"]["not_evaluated"]:\n',
+     '            for line in x["attrs"]["not_evaluated"]:\n', [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("a principal that holds only a kept grant is deleted", GCC, GC_HOLDER_THERE,
+     GC_HOLDER_THERE.replace("holder(src[len(PRINCIPAL_ID):]) == src", "True"), [GCT(GC_BUCKET), GCT(GC_ACCOUNT)]),
+    ("a service account that holds a kept grant is read as a principal", GCC, GC_HOLDER_THERE,
+     '            if holder(src.split(":", 2)[2]) is None:\n', [GCT(GC_BUCKET)]),
     ("a bucket whose policy could not be read grants nothing to everyone", GCC,
      '            attrs[bid]["public_roles"] = None\n', '            attrs[bid]["public_roles"] = []\n', [GCT(GC_BUCKET)]),
     ("an error code is written as it is", GCC, "    return code if CODE.fullmatch(code) else _shown(code, 40)\n",
@@ -9814,6 +9823,87 @@ MUTANTS += [
      '    store.set_setting(f"unread:{SOURCE}", json.dumps(list(NEVER_READ)))\n', "", [GCT(GC_LINE), GCT(GC_INGEST)]),
     ("the source line does not say that ACLs are not read", GCC,
      '    "bucket and object ACLs (only allow policies are read)",\n', "", [GCT(GC_LINE)]),
+]
+
+# Review of slice 10a. Three faults: a grant kept on a policy that could not be read, whose holder
+# had left the project, stopped every later snapshot; a binding with a condition that a version 1
+# policy writes as ROLE_withcond_HASH read as another role, with no condition; an email or a
+# bucket name that UTF-8 cannot write stopped the collector half-way.
+MUTANTS += [
+    ("a grant kept on a policy not read stays when its service account is gone", GCC, GC_HOLDER_THERE,
+     GC_HOLDER_THERE.replace("src not in listed and not (", "src.startswith(PRINCIPAL_ID) and not ("), [GCT(GC_GONE)]),
+    ("a principal that is now an account of the project keeps its kept grant", GCC, GC_HOLDER_THERE,
+     GC_HOLDER_THERE.replace("holder(src[len(PRINCIPAL_ID):]) == src", "holder(src[len(PRINCIPAL_ID):]) is not None"),
+     [GCT(GC_GONE)]),
+    ("an account that the project still lists loses its kept grant", GCC, GC_HOLDER_THERE,
+     GC_HOLDER_THERE.replace("src not in listed and not (", "not ("), [GCT(GC_GONE), GCT(GC_BUCKET)]),
+    ("the holder of a kept grant does not name its condition", GCC, "                conditions[src].add(line)\n"
+     "                conditions[rid].add(line)\n\n", "                conditions[rid].add(line)\n\n", [GCT(GC_KEPT_COND)]),
+    ("the resource of a kept grant does not name its condition", GCC, "                conditions[src].add(line)\n"
+     "                conditions[rid].add(line)\n\n", "                conditions[src].add(line)\n\n", [GCT(GC_KEPT_COND)]),
+    ("a role that a version 1 policy writes with withcond is read as it is written", GCC, GC_WITHCOND,
+     '            if True:\n                role, hidden = b["role"], ""\n', [GCT(GC_VERSION_1)]),
+    ("a version 1 binding with a condition is not named", GCC, GC_CONDITIONED_IF, '                if "condition" in b:\n',
+     [GCT(GC_VERSION_1)]),
+    ("a role with nothing before the mark is read as no role", GCC, GC_WITHCOND,
+     GC_WITHCOND.replace("if not (role and hidden):", "if not hidden:"), [GCT(GC_VERSION_1)]),
+    ("the mark of a version 1 policy is read in any letter case", GCC,
+     '            role, hidden, _ = b["role"].partition(WITHCOND)\n',
+     '            role, hidden, _ = (b["role"][:b["role"].lower().find(WITHCOND)], WITHCOND, "") if WITHCOND in'
+     ' b["role"].lower() else (b["role"], "", "")\n', [GCT(GC_VERSION_1)]),
+    ("the line of a version 1 binding does not say that its condition was not shown", GCC,
+     '    if "condition" not in binding:\n', "    if False:\n", [GCT(GC_VERSION_1)]),
+    ("the role a version 1 policy writes is shown as it is", GCC, "{_shown(binding['role'], 80)}", "{binding['role']}",
+     [GCT(GC_VERSION_1)]),
+    ("an email that UTF-8 cannot write stops the collector", GCC,
+     '        need(_written(email), "gcp", f"service_accounts: the email {_shown(email)} is not text that can be written")\n',
+     "", GC_CASES("an-email-with-half-a-character")),
+    ("a bucket name that UTF-8 cannot write stops the collector", GCC,
+     '        need(_written(bucket["name"]), "gcp",\n'
+     "             f\"buckets: the name {_shown(bucket['name'])} is not text that can be written\")\n",
+     "", GC_CASES("a-bucket-name-with-half-a-character")),
+    ("half a character counts as text that can be written", GCC, "    except UnicodeEncodeError:\n        return False\n",
+     "    except UnicodeEncodeError:\n        return True\n",
+     GC_CASES("an-email-with-half-a-character", "a-bucket-name-with-half-a-character")),
+    # Three controls that no test held.
+    ("a binding with no members is refused", GCC, GC_MEMBERS_SHAPE,
+     GC_MEMBERS_SHAPE.replace('isinstance(b.get("members", []), list)', 'isinstance(b.get("members"), list)'),
+     [GCT(GC_NOBODY)]),
+    ("a binding with no members stops the collector", GCC, '            for member in b.get("members", []):\n',
+     '            for member in b["members"]:\n', [GCT(GC_NOBODY)]),
+    ("the conditions of an edge stand in the order they came", GCC,
+     '"conditions": [c for _, c in sorted(grant["conditions"].items())],',
+     '"conditions": list(grant["conditions"].values()),', [GCT(GC_COND)]),
+    ("a member's address of any length before the @ is read", GCC, GC_ADDRESS, GC_ADDRESS.replace("{1,64}", "{1,6400}"),
+     [GCT(GC_LONG)]),
+    ("a member's address of any length after the @ is read", GCC, GC_ADDRESS, GC_ADDRESS.replace("{1,253}", "{1,25300}"),
+     [GCT(GC_LONG)]),
+    ("a domain of any length is read", GCC, "domain:[A-Za-z0-9.-]{{1,253}}", "domain:[A-Za-z0-9.-]{{1,25300}}",
+     [GCT(GC_LONG)]),
+    # Two more, in the export.
+    ("an email at a host that only ends as gserviceaccount.com does is sent", EXPORT, GC_EMAIL,
+     GC_EMAIL.replace("{0,200}\\.gserviceaccount", "{0,200}.gserviceaccount"), [GCT(GC_NAMES), GCT(GC_RUN)]),
+    ("an email at a host with another letter for the last dot is sent", EXPORT, GC_EMAIL,
+     GC_EMAIL.replace("gserviceaccount\\.com", "gserviceaccount.com"), [GCT(GC_NAMES), GCT(GC_RUN)]),
+    ("a status of Google's is read from an error in any letter case", EXPORT,
+     '|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL)\\b")\n',
+     '|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL)\\b", re.I)\n', [GCT(GC_ITEM)]),
+    ("a role with a space beside it is privileged", GCC, "                if rid == pid and role in PRIVILEGED:\n",
+     "                if rid == pid and role.strip() in PRIVILEGED:\n", [GCT(GC_PRIV)]),
+    ("the key of the sensitivity label is read in any letter case", GCC, GC_SENSITIVE,
+     GC_SENSITIVE.replace("labels.get(", "{k.lower(): v for k, v in labels.items()}.get("), [GCT(GC_LABEL)]),
+    ("a key list with an entry that is not an object stops the export", EXPORT,
+     "    if not (isinstance(data, list) and all(isinstance(k, dict) for k in data)):\n"
+     '        raise ExportError(f"{what}: the answer is not a list of keys")\n',
+     '    if not isinstance(data, list):\n        raise ExportError(f"{what}: the answer is not a list of keys")\n',
+     [GCT(GC_ITEM)]),
+    ("a disabled flag that is not read is shown whole", GCC, "{_shown(value, 20)}", "{_shown(value, 2000)}", [GCT(GC_LONG)]),
+    ("the export drops a condition that is not an object", EXPORT,
+     '        if isinstance(kept.get("condition"), dict):\n'
+     '            kept["condition"] = _keep(kept["condition"], GCP_CONDITION_KEYS)\n',
+     '        if isinstance(kept.get("condition"), dict):\n'
+     '            kept["condition"] = _keep(kept["condition"], GCP_CONDITION_KEYS)\n'
+     '        else:\n            kept.pop("condition", None)\n', [GCT(GC_ROUND)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

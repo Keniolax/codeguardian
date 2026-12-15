@@ -177,7 +177,7 @@ def test_each_role_of_the_privileged_list_counts_and_only_on_the_projects_own_po
     # Controls: a role that is not on the list, and a role of the list bound on a bucket or on a
     # service account, which is not the project.
     for role in ("roles/viewer", "roles/reader", "roles/storage.objectAdmin", "projects/example-project-1/roles/owner",
-                 "roles/Owner"):
+                 "roles/Owner", "roles/owner ", " roles/owner"):
         store, _ = built(tmp_path, lambda d: bind(d["policy"], role, f"serviceAccount:{email('reports')}"))
         assert opened(store, "POST-GCP-001") == [DEPLOY], role
 
@@ -358,6 +358,12 @@ def test_a_binding_with_a_condition_keeps_its_grant_and_is_named_as_not_evaluate
     assert edge(plain, REPORTS, PROJECT)["attrs"]["not_evaluated"] == [] == edge(plain, REPORTS, PROJECT)["attrs"]["conditions"]
     assert attrs(plain, PROJECT)["conditions"] == [] and notes(plain, "POST-GCP-001", REPORTS) == [
         "holds on the project the privileged role roles/owner", fixture_line]
+    # Two bindings with a condition between one member and one resource: the edge holds both, in
+    # one order, whatever order the policy gave them in.
+    for order in (("b", "a"), ("a", "b")):
+        store, _ = built(tmp_path, lambda d: [bind(d["policy"], "roles/viewer", member, condition={"title": title})
+                                              for title in order])
+        assert [c["title"] for c in edge(store, REPORTS, PROJECT)["attrs"]["conditions"]] == ["a", "b"], order
     # A condition of a form the collector does not read is a condition: null first.
     for odd in (None, "always", [], 0, {}, {"title": 5, "expression": ["x"]}):
         store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner", member, condition=odd))
@@ -366,6 +372,66 @@ def test_a_binding_with_a_condition_keeps_its_grant_and_is_named_as_not_evaluate
         assert edge(store, REPORTS, PROJECT)["attrs"]["conditions"] == [{"role": "roles/owner", "title": None,
                                                                           "expression": None}]
         assert opened(store, "POST-GCP-001") == [DEPLOY, REPORTS]
+
+
+def test_a_binding_that_a_version_1_policy_writes_with_withcond_keeps_its_grant_and_is_named(tmp_path):
+    # IAM writes a binding with a condition, in a policy read as version 1, with the role
+    # ROLE_withcond_HASH and no condition. A gcloud older than 263.0.0 reads that version.
+    member = f"serviceAccount:{email('reports')}"
+    written = "roles/owner_withcond_2b17cc25d2cd9e2c54d8"
+
+    def version_1(d):
+        bind(d["policy"], written, member, "allUsers")
+        bind(bucket(d, "example-scratch")["policy"], "roles/storage.objectViewer_withcond_a75dc089e6fa084bd379", "allUsers")
+
+    store, _ = built(tmp_path, version_1)
+    line = (f'the binding of the role roles/owner to "{member}" on the project has a condition (not shown: the policy'
+            f' was read as version 1, which writes the role as "{written}"), which is not evaluated: the grant is kept')
+    # The grant counts under the role's own name: the account is privileged, and the role is public.
+    assert opened(store, "POST-GCP-001") == [DEPLOY, REPORTS] and attrs(store, REPORTS)["privileged_project_roles"] == ["roles/owner"]
+    assert line in notes(store, "POST-GCP-001", REPORTS)
+    assert "its policy grants the role roles/owner to allUsers" in notes(store, "POST-GCP-002", PROJECT)
+    assert attrs(store, SCRATCH)["public_roles"] == ["the role roles/storage.objectViewer to allUsers"]
+    assert opened(store, "POST-GCP-003") == [SITE, SCRATCH]
+    # The edge holds the role, and names a condition whose text it was not shown.
+    x = edge(store, REPORTS, PROJECT)["attrs"]
+    assert x["roles"] == ["roles/owner", "roles/storage.objectViewer"] and x["not_evaluated"] == [line]
+    assert x["conditions"] == [{"role": "roles/owner", "title": None, "expression": None}]
+    assert line in attrs(store, PROJECT)["conditions"] and machine.mark(line) == "not_evaluated"
+    # As for any condition, nothing was left unread: the coverage rule stays closed.
+    assert opened(store, "POST-GCP-006") == []
+    # A hash of any text is written quoted and cut, and the line keeps its last words.
+    store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner_withcond_" + HOSTILE, member))
+    (said,) = edge(store, REPORTS, PROJECT)["attrs"]["not_evaluated"]
+    assert json.dumps(("roles/owner_withcond_" + HOSTILE)[:80]) in said and said.endswith("is not evaluated: the grant is kept")
+    assert attrs(store, REPORTS)["privileged_project_roles"] == ["roles/owner"]
+    # A binding of that role with a condition of its own is named by the condition's title.
+    store, _ = built(tmp_path, lambda d: bind(d["policy"], written, member, condition={"title": "until march"}))
+    (said,) = edge(store, REPORTS, PROJECT)["attrs"]["not_evaluated"]
+    assert 'has a condition (titled "until march"), which is not evaluated' in said
+    # Controls: a role with nothing before the mark, with half the mark, or with the mark in
+    # capitals is the role as it is written, with no condition.
+    for plain in ("_withcond_2b17cc25d2cd9e2c54d8", "roles/owner_withcond", "roles/owner_WITHCOND_2b17cc25d2cd9e2c54d8"):
+        store, _ = built(tmp_path, lambda d: bind(d["policy"], plain, member))
+        x = edge(store, REPORTS, PROJECT)["attrs"]
+        assert x["roles"] == sorted([plain, "roles/storage.objectViewer"]) and x["not_evaluated"] == [], plain
+        assert opened(store, "POST-GCP-001") == [DEPLOY], plain
+
+
+def test_a_binding_with_no_members_binds_its_role_to_nobody(tmp_path):
+    reference, _ = built(tmp_path)
+
+    def empty(d):
+        d["policy"]["bindings"].append({"role": "roles/owner"})
+        bucket(d, "example-scratch")["policy"]["bindings"].append({"role": "roles/storage.admin", "members": []})
+
+    store, _ = built(tmp_path, empty)
+    assert decisions(store) == decisions(reference)
+    assert {e["id"]: e["attrs"] for e in store.entities()} == {e["id"]: e["attrs"] for e in reference.entities()}
+    assert len(store.edges()) == len(reference.edges()) and opened(store, "POST-GCP-006") == []
+    # Control: the same binding with a member is a grant.
+    store, _ = built(tmp_path, lambda d: d["policy"]["bindings"].append({"role": "roles/owner", "members": ["user:bob@example.com"]}))
+    assert attrs(store, principal("user:bob@example.com"))["privileged_project_roles"] == ["roles/owner"]
 
 
 # --- a member of a form the collector does not read ---------------------------------------------
@@ -460,8 +526,8 @@ def test_a_bucket_whose_policy_could_not_be_read_opens_post_gcp_006_and_never_re
     data["service_accounts"].append({"service_account": {"email": odd}, "keys": [], "policy": {"bindings": []}})
     bind(bucket(data, "example-scratch")["policy"], "roles/storage.objectViewer", f"serviceAccount:{email('reports')}")
     snap(tmp_path, pipe, data, name="odd.json")
-    store.upsert_edge("has_role", f"gcp:gcp_service_account:{odd}", SCRATCH, {"roles": ["roles/x"]}, "gcp.state",
-                      SNAPSHOT_AT)
+    store.upsert_edge("has_role", f"gcp:gcp_service_account:{odd}", SCRATCH,
+                      {"roles": ["roles/x"], "conditions": [], "not_evaluated": []}, "gcp.state", SNAPSHOT_AT)
     bucket(data, "example-scratch")["policy"] = error()
     snap(tmp_path, pipe, data, at=LATER, name="odd-later.json")
     assert sorted(x["src"] for x in store.edges() if x["dst"] == SCRATCH) == [REPORTS, f"gcp:gcp_service_account:{odd}"]
@@ -503,6 +569,79 @@ def test_keys_or_a_policy_of_a_service_account_that_could_not_be_read_are_not_ev
     assert opened(store, "POST-GCP-006") == [] and attrs(store, DEPLOY)["not_evaluated"] == []
 
 
+def test_a_grant_kept_on_a_policy_not_read_goes_with_a_holder_that_is_gone(tmp_path):
+    reports, deploy = f"serviceAccount:{email('reports')}", f"serviceAccount:{email('deploy-bot')}"
+    ci = "ci@other-project-2.iam.gserviceaccount.com"
+    bob = principal("user:bob@example.com")
+
+    def first(d):
+        bind(bucket(d, "example-scratch")["policy"], "roles/storage.objectViewer", reports, deploy, f"serviceAccount:{ci}",
+             "user:bob@example.com")
+        bind(account(d, "legacy-batch")["policy"], "roles/iam.serviceAccountUser", reports)
+
+    store, pipe = built(tmp_path, first)
+    assert sorted(x["src"] for x in store.edges() if x["dst"] == SCRATCH) == sorted([REPORTS, DEPLOY, CI, bob])
+    assert [x["src"] for x in store.edges() if x["dst"] == LEGACY] == [REPORTS]
+
+    def later():
+        """The account `reports` has left the project: the list lacks it, and no policy that was
+        read names it. The project now lists the account `ci` as its own. The policy of the
+        bucket and the policy of the account `legacy-batch` could not be read."""
+        d = fx()
+        d["service_accounts"] = [e for e in d["service_accounts"] if e is not account(d, "reports")]
+        d["service_accounts"].append({"service_account": {"email": ci}, "keys": [], "policy": {"bindings": []}})
+        for b in d["policy"]["bindings"]:
+            b["members"] = [m for m in b["members"] if m != reports]
+        unbind(bucket(d, "example-finance-ledger")["policy"], "roles/storage.objectAdmin")
+        bucket(d, "example-scratch")["policy"] = error()
+        account(d, "legacy-batch")["policy"] = error("NOT_FOUND")
+        return d
+
+    snap(tmp_path, pipe, later(), at=LATER, name="later.json")
+    # The account is gone, and its grants went with it, on the bucket and on the other account.
+    assert store.entity(REPORTS) is None and not [x for x in store.edges() if x["src"] == REPORTS]
+    # The outside principal is now an account of the project: the principal is gone, with its grant.
+    assert store.entity(CI) is None and not [x for x in store.edges() if x["src"] == CI]
+    assert store.entity(f"gcp:gcp_service_account:{ci}")["attrs"]["privileged_project_roles"] == [
+        "roles/iam.serviceAccountTokenCreator"]
+    # Controls: an account that the project still lists, and a principal, keep their grants.
+    assert sorted(x["src"] for x in store.edges() if x["dst"] == SCRATCH) == sorted([DEPLOY, bob])
+    assert edge(store, DEPLOY, SCRATCH)["last_seen"] == "2026-11-14T09:55:00.000000Z" == edge(store, bob, SCRATCH)["last_seen"]
+    assert store.entity(bob)["last_seen"] == "2026-11-14T10:00:00.000000Z"
+    assert opened(store, "POST-GCP-006") == [PROJECT] and len(notes(store, "POST-GCP-006", PROJECT)) == 2
+    # The next snapshot, with both policies still not read, is applied like the one before it.
+    assert snap(tmp_path, pipe, later(), at="2026-11-14T10:10:00Z", name="again.json")["applied"] == ["gcp.state"]
+    assert store.source("gcp.state")["status"] == "ok"
+    assert store.source("gcp.state")["last_success"] == "2026-11-14T10:10:00.000000Z"
+    assert sorted(x["src"] for x in store.edges() if x["dst"] == SCRATCH) == sorted([DEPLOY, bob])
+
+
+def test_a_grant_kept_on_a_policy_not_read_still_names_its_condition_on_both_ends(tmp_path):
+    member = f"serviceAccount:{email('reports')}"
+    line = (f'the binding of the role roles/storage.objectAdmin to "{member}" on bucket example-finance-ledger'
+            ' has a condition (titled "office hours"), which is not evaluated: the grant is kept')
+    owner = lambda d: bind(d["policy"], "roles/owner", member)  # noqa: E731
+    store, pipe = built(tmp_path, owner)
+    assert attrs(store, LEDGER)["conditions"] == [line] == attrs(store, REPORTS)["conditions"]
+    data = fx()
+    owner(data)
+    bucket(data, "example-finance-ledger")["policy"] = error()
+    snap(tmp_path, pipe, data, at=LATER, name="later.json")
+    # The grant is kept, and so is its line: on the edge, on the bucket and on the account,
+    # whose finding still shows it.
+    assert edge(store, REPORTS, LEDGER)["attrs"]["not_evaluated"] == [line]
+    assert attrs(store, LEDGER)["conditions"] == [line] == attrs(store, REPORTS)["conditions"]
+    assert line in notes(store, "POST-GCP-001", REPORTS)
+    assert attrs(store, principal("group:finance@example.com"))["conditions"] == []
+    # Control: a later read of the policy, now with no condition, names none.
+    data = fx()
+    owner(data)
+    bucket(data, "example-finance-ledger")["policy"]["bindings"][0].pop("condition")
+    snap(tmp_path, pipe, data, at="2026-11-14T10:10:00Z", name="read.json")
+    assert attrs(store, LEDGER)["conditions"] == [] == attrs(store, REPORTS)["conditions"]
+    assert line not in notes(store, "POST-GCP-001", REPORTS)
+
+
 def test_an_error_code_of_another_form_is_quoted_and_cut_and_the_note_keeps_its_words(tmp_path):
     for code in (HOSTILE, "\x9b" * 2000, "x" * 2000):
         store, _ = built(tmp_path, lambda d: (bucket(d, "example-scratch").update(policy=error(code)),
@@ -531,8 +670,9 @@ def test_a_buckets_sensitivity_comes_from_its_label_and_labels_not_read_leave_it
         store, _ = built(tmp_path, lambda d: bucket(d, "example-scratch")["bucket"].update(
             labels={"data-classification": value}))
         assert attrs(store, SCRATCH)["sensitive"] is sensitive, value
-    store, _ = built(tmp_path, lambda d: bucket(d, "example-scratch")["bucket"].update(labels={"classification": "sensitive"}))
-    assert attrs(store, SCRATCH)["sensitive"] is False
+    for key in ("classification", "Data-Classification"):
+        store, _ = built(tmp_path, lambda d: bucket(d, "example-scratch")["bucket"].update(labels={key: "sensitive"}))
+        assert attrs(store, SCRATCH)["sensitive"] is False, key
     store, _ = built(tmp_path, lambda d: bucket(d, "example-scratch")["bucket"].update(labels=None))
     assert attrs(store, SCRATCH)["sensitive"] is False and attrs(store, SCRATCH)["not_evaluated"] == []
     # Labels of another form are not read: not known, noted, and the project names the bucket.
@@ -612,6 +752,11 @@ MALFORMED = {
     "a-buckets-policy-an-error-not-an-object": lambda d: d["buckets"][0].update(policy={"Error": "denied"}),
     "a-buckets-policy-an-error-without-a-code": lambda d: d["buckets"][0].update(policy={"Error": {"Message": "denied"}}),
     "a-buckets-policy-with-a-member-not-text": lambda d: d["buckets"][0]["policy"]["bindings"][0].update(members=[None]),
+    # A JSON escape can give half a character (a lone surrogate). The name is part of an entity's
+    # ID, and the store cannot hold it there.
+    "an-email-with-half-a-character": lambda d: d["service_accounts"][0]["service_account"].update(
+        email="deploy\ud83d@example-project-1.iam.gserviceaccount.com"),
+    "a-bucket-name-with-half-a-character": lambda d: d["buckets"][0]["bucket"].update(name="example-\udc00-site"),
 }
 
 
@@ -717,6 +862,7 @@ def test_long_text_is_cut_whole_and_every_note_keeps_the_words_after_it(tmp_path
             bind(d["policy"], text, "allUsers", text)
             bind(d["policy"], "roles/owner", "user:bob@example.com", condition={"title": text})
             account(d, "reports")["keys"] = [{"name": text, "keyType": text}]
+            account(d, "deploy-bot")["service_account"]["disabled"] = text
             d["buckets"].append({"bucket": {"name": text}, "policy": error()})
             d["service_accounts"].append({"service_account": {"email": text + "@x"}, "keys": error(), "policy": error()})
 
@@ -732,6 +878,14 @@ def test_long_text_is_cut_whole_and_every_note_keeps_the_words_after_it(tmp_path
         assert any(line.startswith("service account \"") for line in project["not_evaluated"])
         shown = text_of(store)
         assert "which is not evaluated: the grant is kept" in shown and "whether it is public is not known" in shown
+    # A member of a kind the collector reads whose name is longer than an address or a domain
+    # can be is of a form it does not read: it becomes no entity, and the project names it.
+    for member, read in ((f"user:{'a' * 64}@example.com", True), (f"user:{'a' * 65}@example.com", False),
+                         (f"group:g@{'a' * 253}", True), (f"group:g@{'a' * 254}", False),
+                         (f"domain:{'a' * 253}", True), (f"domain:{'a' * 254}", False)):
+        store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/viewer", member))
+        assert (store.entity(principal(member)) is not None) is read, member
+        assert opened(store, "POST-GCP-006") == ([] if read else [PROJECT]), member
     # Control: a name of Google's letters is written as it is, uncut and unquoted.
     name = "example-" + "a" * 200
     store, _ = built(tmp_path, lambda d: d["buckets"].append({"bucket": {"name": name}, "policy": error()}))
@@ -1098,6 +1252,22 @@ def test_export_then_ingest_gives_the_fixture_and_keeps_no_key_material(tmp_path
     assert decisions(exported) == decisions(reference)
     assert {e["id"]: e["attrs"] for e in exported.entities()} == {e["id"]: e["attrs"] for e in reference.entities()}
     assert exported.setting("identity:gcp.state") == P
+    exported.close()
+    # A condition of a form that is not an object is written as it came, so the collector names
+    # it: a binding the export wrote with no condition would read as one that has none.
+    data, member = fx(), f"serviceAccount:{email('reports')}"
+    plan = gcloud_plan(data)
+    answer = json.loads(plan[project_policy()]["stdout"])
+    answer["bindings"] += [{"role": "roles/owner", "members": [member], "condition": "always"},
+                           {"role": "roles/admin", "members": [member], "condition": None}]
+    fake_gcloud({**plan, project_policy(): {"stdout": json.dumps(answer)}})
+    assert run_export(tmp_path / "odd") == 0
+    written = json.loads((tmp_path / "odd" / "gcp.json").read_text())
+    assert written["policy"]["bindings"][-2:] == answer["bindings"][-2:]
+    assert ingest(tmp_path / "odd.db", "--gcp-export", str(tmp_path / "odd")) == 0
+    capsys.readouterr()
+    said = edge(Store(str(tmp_path / "odd.db")), REPORTS, PROJECT)["attrs"]["not_evaluated"]
+    assert len(said) == 2 and all("has a condition (of a form the collector does not read)" in line for line in said)
 
 
 TOP_LEVEL = {"describe": describe(), "project-policy": project_policy(), "service-account-list": account_list(),
@@ -1154,7 +1324,7 @@ def test_a_failed_call_about_one_service_account_or_bucket_is_not_evaluated_and_
             bucket_policy("example-public-site"): {"code": 1, "stderr": "ERROR: (gcloud.storage.buckets.get-iam-policy)"
                                                                         " HTTPError 403: x does not have access\n"},
             bucket_policy("example-finance-ledger"): {"sleep": 3, "stdout": "{}"},
-            bucket_policy("example-scratch"): {"code": 1, "stderr": "something else went wrong\n"}}
+            bucket_policy("example-scratch"): {"code": 1, "stderr": "something internal went wrong: not_found\n"}}
     fake_gcloud(plan)
     out = tmp_path / "out"
     assert run_export(out) == NOT_ALL_READ == 5
@@ -1187,6 +1357,13 @@ def test_a_failed_call_about_one_service_account_or_bucket_is_not_evaluated_and_
     assert run_export(tmp_path / "long") == 5
     message = bucket(json.loads((tmp_path / "long" / "gcp.json").read_text()), "example-scratch")["policy"]["Error"]["Message"]
     assert message == "E" * 300
+    # A key list with an entry that is not an object is an answer of another shape: that
+    # account's error, and the export goes on.
+    fake_gcloud({**gcloud_plan(fx()), key_list(reports): {"stdout": "[7]"}})
+    assert run_export(tmp_path / "keys") == 5
+    written = json.loads((tmp_path / "keys" / "gcp.json").read_text())
+    assert account(written, "reports")["keys"]["Error"]["Code"] == "BadOutput"
+    assert account(written, "reports")["policy"] == account(fx(), "reports")["policy"]
     capsys.readouterr()
 
 
@@ -1194,7 +1371,8 @@ HOSTILE_NAMES = ("--impersonate-service-account=owner@example-project-1.iam.gser
                  "reports@example-project-1.iam.gserviceaccount.com --project=other-project-2",
                  "reports@example-project-1.iam.gserviceaccount.com\n", "reports@evil.example.com",
                  "OTHER@example-project-1.iam.gserviceaccount.com", "a b@x.gserviceaccount.com", "@x.gserviceaccount.com",
-                 "x@gserviceaccount.com", "x@y.gserviceaccount.com.evil.example", "$(id)@x.gserviceaccount.com")
+                 "x@gserviceaccount.com", "x@y.gserviceaccount.com.evil.example", "$(id)@x.gserviceaccount.com",
+                 "reports@evilgserviceaccount.com", "reports@example-project-1.iam.gserviceaccountxcom")
 HOSTILE_BUCKETS = ("example-*", "example-scratch/secret.txt", "example-scratch --all-versions", "-b", "Example-Scratch",
                    "ex", "x" * 223, "example-scratch\n", "example?scratch", "example[a-z]", ".example", "example-",
                    "gs://example-scratch", "example scratch")
@@ -1270,6 +1448,8 @@ def test_run_refuses_a_gcloud_call_that_is_not_a_listed_read(fake_gcloud):
         f"gcloud iam service-accounts keys list --iam-account={address} --project={P} --managed-by=user {J}",
         f"gcloud iam service-accounts keys list --iam-account=reports@evil.example.com --project={P} {J}",
         f"gcloud iam service-accounts keys list --iam-account={address}.evil --project={P} {J}",
+        f"gcloud iam service-accounts keys list --iam-account=reports@evilgserviceaccount.com --project={P} {J}",
+        f"gcloud iam service-accounts get-iam-policy reports@example-project-1.iam.gserviceaccountxcom --project={P} {J}",
         f"gcloud iam service-accounts keys list --iam-account=-{address} --project={P} {J}",
         f"gcloud iam service-accounts keys list --project={P} --iam-account={address} {J}",
         f"gcloud iam service-accounts get-iam-policy --impersonate-service-account={address} --project={P} {J}",

@@ -19,8 +19,11 @@ or that the export did not send because the name does not fit Google's form, is 
 it, POST-GCP-006 opens on the project, the value read from it is None (a bucket's public_roles,
 a service account's user_managed_keys), and the model keeps the has_role edges it last read on
 that bucket or service account, so a policy it could not read again does not read as emptied. A
-failed describe, project policy, service account list or bucket list stops the export, so a
-file without one is refused.
+kept grant stays only while its holder does: a service account that the project no longer lists
+is gone, and its grants go with it. Each end of a kept grant still names the grant's condition.
+A failed describe, project policy, service account list or bucket list stops the export, so a
+file without one is refused. So is a file in which an email or a bucket name is not text that
+UTF-8 can write: a JSON escape can give half a character, and the name is part of an entity's ID.
 
 Each member of a binding holds the binding's role on the resource the policy is of (has_role).
 A member that is a service account of the project, by its email in any letter case, is that
@@ -33,6 +36,12 @@ A binding's condition is not evaluated. The grant is kept, as the resolver keeps
 under a Condition: the edge names the condition in not_evaluated and holds its text in
 conditions, and the resource and the member each name the binding in their conditions, which a
 finding on either shows. A condition does not open POST-GCP-006: nothing was left unread.
+
+A policy read as version 1 does not show its conditions. IAM writes a binding with a condition
+there with the role ROLE_withcond_HASH and no condition, and a gcloud older than 263.0.0 asks for
+version 1 (docs.cloud.google.com/iam/docs/troubleshooting-withcond, read 2026-12-15). Such a role
+is read as ROLE with a condition that was not shown: the grant is kept and named as any other
+binding with a condition, so a privileged role bound under a condition still counts.
 
 Privileged roles are those of PRIVILEGED, each with the reason it is on the list, from Google's
 IAM reference (read 2026-12-14). Only the project's own policy counts: a role bound on a folder
@@ -91,6 +100,9 @@ ROLE = re.compile(r"[A-Za-z0-9_./-]{1,128}")
 # A name that a note can hold as it is: an email or a bucket name of the letters Google allows.
 PLAIN = re.compile(r"[a-z0-9@._-]{1,300}")
 KEY_TYPES = ("USER_MANAGED", "SYSTEM_MANAGED")
+# What IAM puts between a role and a hash, in a version 1 policy, for a binding with a condition.
+WITHCOND = "_withcond_"
+PRINCIPAL_ID = entity_id("gcp_principal", "")
 # An error code as the export writes it (export/__init__.py, _gcp_part).
 CODE = re.compile(r"[A-Za-z0-9_. ]{1,40}")
 TEXT_LIMIT = 1000
@@ -131,6 +143,16 @@ def _policy(policy, what):
              "gcp", f"{what}: a binding is not a role and a list of members")
 
 
+def _written(text):
+    """Whether UTF-8 can write the text. A JSON escape can give a lone surrogate, which is half a
+    character: the store cannot hold it in an ID."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def load(path):
     data = read_json(path, "gcp")
     need(isinstance(data, dict) and data.get("format") == FORMAT, "gcp", f"format must be {FORMAT}")
@@ -149,6 +171,7 @@ def load(path):
         need(isinstance(account, dict) and isinstance(account.get("email"), str) and account["email"]
              and "keys" in e and "policy" in e, "gcp", "service_accounts: an entry lacks its email, its keys or its policy")
         email = account["email"]
+        need(_written(email), "gcp", f"service_accounts: the email {_shown(email)} is not text that can be written")
         need(email.lower() not in emails, "gcp", f"service_accounts: {_shown(email)} is listed twice")
         emails.add(email.lower())
         need(_error(e["keys"]) or (isinstance(e["keys"], list) and all(isinstance(k, dict) for k in e["keys"])), "gcp",
@@ -160,6 +183,8 @@ def load(path):
         bucket = e.get("bucket") if isinstance(e, dict) else None
         need(isinstance(bucket, dict) and isinstance(bucket.get("name"), str) and bucket["name"] and "policy" in e,
              "gcp", "buckets: an entry lacks its name or its policy")
+        need(_written(bucket["name"]), "gcp",
+             f"buckets: the name {_shown(bucket['name'])} is not text that can be written")
         need(bucket["name"] not in names, "gcp", f"buckets: {_shown(bucket['name'])} is listed twice")
         names.add(bucket["name"])
         if not _error(e["policy"]):
@@ -227,10 +252,13 @@ def _disabled(account, notes):
 
 
 def _condition(binding, role, member, where):
-    """The line for a binding with a condition, and what the edge keeps of the condition."""
-    cond = binding["condition"]
+    """The line for a binding with a condition, and what the edge keeps of the condition. role is
+    the role the binding grants; a version 1 policy writes another, and shows no condition."""
+    cond = binding.get("condition")
     title, expression = (cond.get(k) if isinstance(cond, dict) else None for k in ("title", "expression"))
     named = f"titled {_shown(title, 60)}" if isinstance(title, str) else "of a form the collector does not read"
+    if "condition" not in binding:
+        named = f"not shown: the policy was read as version 1, which writes the role as {_shown(binding['role'], 80)}"
     line = (f"the binding of the role {_role(role)} to {_shown(member, MEMBER_LIMIT)} on {where} has a condition"
             f" ({named}), which"
             " is not evaluated: the grant is kept")
@@ -266,6 +294,8 @@ def apply(store, data, at):
         attrs[sid] = {"name": _text(account.get("displayName")), "email": email,
                       "unique_id": _text(account.get("uniqueId")), "disabled": _disabled(account, notes[sid])}
 
+    listed = set(accounts.values())
+
     def holder(member):
         """The entity a member of a binding is: a service account of the project, a principal,
         or None for a member of a form the collector does not read."""
@@ -286,7 +316,10 @@ def apply(store, data, at):
         Returns each role it binds to everyone."""
         public = set()
         for b in policy["bindings"]:
-            role = b["role"]
+            # Version 1 of a binding with a condition names ROLE_withcond_HASH: ROLE is granted.
+            role, hidden, _ = b["role"].partition(WITHCOND)
+            if not (role and hidden):
+                role, hidden = b["role"], ""
             for member in b.get("members", []):
                 src = holder(member)
                 if src is None:
@@ -296,7 +329,7 @@ def apply(store, data, at):
                     continue
                 grant = grants.setdefault((src, rid), {"roles": set(), "conditions": {}, "not_evaluated": set()})
                 grant["roles"].add(role)
-                if "condition" in b:
+                if "condition" in b or hidden:
                     line, kept = _condition(b, role, member, names[rid])
                     grant["conditions"][json.dumps(kept, sort_keys=True)] = kept
                     grant["not_evaluated"].add(line)
@@ -311,12 +344,19 @@ def apply(store, data, at):
     def unread(rid, part, more):
         """A policy that could not be read: the grants the model last read on the resource
         stay, unconfirmed, so they go stale but are not deleted, and so does each principal
-        that holds one."""
+        that holds one. A grant whose holder is gone goes with it. Each end of a kept grant
+        still names the grant's condition."""
         notes[rid].append(f"its allow policy: not read ({_code(part)}); the model keeps the grants it last read{more}")
         for x in store.edges(rid, "has_role", "in"):  # only this collector writes the edge
+            src = x["src"]
+            # The holder must still be there: a service account that the project lists now, or
+            # a principal, which the model holds only for its grants and which is kept with them.
+            if src not in listed and not (src.startswith(PRINCIPAL_ID) and holder(src[len(PRINCIPAL_ID):]) == src):
+                continue
             seen_x.add(x["id"])
-            if store.entity(x["src"])["type"] == "gcp_principal":
-                holder(x["src"].split(":", 2)[2])
+            for line in x["attrs"]["not_evaluated"]:
+                conditions[src].add(line)
+                conditions[rid].add(line)
 
     attrs[pid] = {"name": _text(project.get("name")), "project_id": project["projectId"],
                   "project_number": _text(project.get("projectNumber")),
