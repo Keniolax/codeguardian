@@ -10020,6 +10020,12 @@ GU_DISABLED = "test_a_disabled_user_managed_key_still_counts_and_each_note_says_
 GU_FLAG = "test_a_key_with_no_flag_or_a_flag_of_another_form_is_not_known_never_live_or_disabled"
 GU_EXPORT = "test_the_export_keeps_each_keys_disabled_flag_and_writes_false_where_gcloud_gave_none"
 GU_GUIDE = "test_the_guide_says_what_ask_does_with_a_policy_not_read_and_that_a_disabled_key_counts"
+# The tests of the review of 2026-12-15 (their mutants stand after the slice's own, below).
+GU_ORDER = "test_the_note_of_a_policy_stands_after_the_sources_and_before_the_groups_and_the_lists_in_ask_and_the_question_box"
+GU_PAGE = "test_the_consoles_entity_page_shows_the_mark_and_says_not_known_of_an_entity_without_one"
+GU_LIVE = "test_live_says_only_that_a_key_is_not_disabled_whatever_its_times_or_its_account_a_known_limit"
+GU_COND = "test_a_filter_on_conditions_reads_a_policy_not_read_as_one_with_no_condition_a_known_limit"
+GU_MEMBER = "test_ask_does_not_say_that_a_policy_binds_a_member_of_a_form_not_read_a_known_limit"
 GU_SA_MARK = '        attrs[sid]["policy_unread"] = _error(e["policy"])\n'
 GU_BUCKET_MARK = '        attrs[bid]["policy_unread"] = _error(e["policy"])\n'
 GU_WHEN = '    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n'
@@ -10060,10 +10066,11 @@ MUTANTS += [
      '"user_managed_keys", "policy_unread", "conditions", "not_evaluated")),', '"user_managed_keys", "conditions", "not_evaluated")),',
      [GUT(GU_MARK), GCT(GC_PAIRS)]),
     ("a bucket with no policy_unread mark is known to a filter", SCHEMA, '    ("gcp_bucket", "policy_unread"): None,\n', "",
-     [f"{GC_UNKNOWN}[gcp_bucket.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GUT(GU_NO_MARK), GCT(GC_PAIRS)]),
+     [f"{GC_UNKNOWN}[gcp_bucket.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GUT(GU_NO_MARK), GCT(GC_PAIRS),
+      GUT(GU_PAGE)]),
     ("a service account with no policy_unread mark is known to a filter", SCHEMA,
      '    ("gcp_service_account", "policy_unread"): None,\n', "",
-     [f"{GC_UNKNOWN}[gcp_service_account.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GCT(GC_PAIRS)]),
+     [f"{GC_UNKNOWN}[gcp_service_account.policy_unread]", T(UNK_TABLE, UNK), GUT(GU_MARK), GCT(GC_PAIRS), GUT(GU_PAGE)]),
     # ask: when a policy that could not be read is named, and which.
     ("ask names no policy that could not be read", ASKS, '            "unread_policies": unread_policies(store, q),\n',
      '            "unread_policies": [],\n', GU_ASKED + [GUT(GU_CONSOLE), GUT(GU_MCP)]),
@@ -10119,9 +10126,10 @@ MUTANTS += [
     # A key's disabled flag.
     ("a disabled user-managed key does not count", GCC, '        elif k["keyType"] == "USER_MANAGED":\n',
      '        elif k["keyType"] == "USER_MANAGED" and k.get("disabled") is not True:\n', [GUT(GU_DISABLED), GCT(GC_FIX)]),
-    ("a disabled key reads as live", GCC, GU_STATE, "        return LIVE\n", [GUT(GU_DISABLED), GUT(GU_EXPORT), GCT(GC_FIX)]),
+    ("a disabled key reads as live", GCC, GU_STATE, "        return LIVE\n",
+     [GUT(GU_DISABLED), GUT(GU_EXPORT), GCT(GC_FIX), GUT(GU_LIVE)]),
     ("a live key reads as disabled", GCC, GU_STATE, "        return DISABLED\n",
-     [GUT(GU_DISABLED), GUT(GU_FLAG), GUT(GU_EXPORT), GCT(GC_FIX)]),
+     [GUT(GU_DISABLED), GUT(GU_FLAG), GUT(GU_EXPORT), GCT(GC_FIX), GUT(GU_LIVE)]),
     ("a key with no flag reads as live", GCC, '    if "disabled" not in key:\n        return NO_FLAG\n',
      '    if "disabled" not in key:\n        return LIVE\n', [GUT(GU_FLAG), GCT(GC_KEY)]),
     ("a key with no flag reads as disabled", GCC, '    if "disabled" not in key:\n        return NO_FLAG\n',
@@ -10152,6 +10160,53 @@ MUTANTS += [
 # The four roles that joined the privileged list.
 MUTANTS += [(f"{title} is not privileged", GCC, f'    "{role}": "it can', f'    "{role}-x": "it can',
              [GCT(GC_PRIV), GCT(GC_GUIDE)]) for title, role in GU_NEW_ROLES.items()]
+
+# The review of slice 10b (2026-12-15). One fault: a policy part that names an error beside its
+# bindings was read as a policy that was read. Controls that no test held: where the note of a
+# policy stands among the other notes, in ask and in the question box; the words of the MCP tool;
+# what the entity page shows of the mark; and what the guide says of "live" and of two gaps that
+# are choices the plan has not made.
+GU_BOX_LINE = '    held += [_policy_line(u) for u in result["unread_policies"]]\n'
+
+
+def GU_REST(pad):
+    """The lines that follow the note of a policy in ask (cli.py) and in the question box
+    (ui/app.py): the notes of the groups (slice 5) and of the lists (slice 3c)."""
+    return (f'{pad}held += [f"the members of the group {{_group_name(u)}} could not be read in the last snapshot, and"\n'
+            f'{pad}         + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"\n'
+            f'{pad}            " through it" if u["roles"] is None else\n'
+            f'{pad}            f" it holds {{\', \'.join(u[\'roles\'])}}, so the answer may leave out who holds them through it")\n'
+            f'{pad}         for u in result["unread_members"]]\n'
+            f'{pad}held += [f"the {{PARTS[u[\'part\']]}} of {{_repository_name(store, u[\'repository\'])}} could not be read in the"\n'
+            f'{pad}         " last snapshot, so the answer may leave some out" for u in result["unread_lists"]]\n')
+
+
+MUTANTS += [
+    ("a policy part that names an error beside its bindings is read as a policy", GCC,
+     '    need("Error" not in policy, "gcp", f"{what} names an error beside its bindings")\n', "",
+     GC_CASES("the-projects-policy-an-error-with-bindings", "a-service-accounts-policy-an-error-with-bindings",
+              "a-buckets-policy-an-error-with-bindings")),
+    ("ask prints the note of a policy before the notes of the sources", CLI, GU_LINE,
+     '        held[0:0] = [_policy_line(u) for u in result["unread_policies"]]\n', [GUT(GU_ORDER)]),
+    ("ask prints the note of a policy after the notes of the groups and the lists", CLI, GU_LINE + GU_REST(" " * 8),
+     GU_REST(" " * 8) + GU_LINE, [GUT(GU_ORDER)]),
+    ("the question box gives the note of a policy before the notes of the sources", COA, GU_BOX_LINE,
+     '    held[0:0] = [_policy_line(u) for u in result["unread_policies"]]\n', [GUT(GU_ORDER)]),
+    ("the question box gives the note of a policy after the notes of the groups and the lists", COA,
+     GU_BOX_LINE + GU_REST(" " * 4), GU_REST(" " * 4) + GU_BOX_LINE, [GUT(GU_ORDER)]),
+    ("the MCP tool's words do not name a policy that could not be read", MCS,
+     "a list it reads or an allow policy it rests on could not be read", "a list it reads could not be read", [GUT(GU_MCP)]),
+    ("the console's words do not say that a key's state may be not known", COG,
+     "or disabled, or that this is not known when the snapshot's file holds no flag for the key.", "or disabled.",
+     [GUT(GU_GUIDE)]),
+    ("the guide says that a key past its end time is not called live", GUIDE, "is\n  still called live.",
+     "is\n  not called live.", [GUT(GU_LIVE)]),
+    ("the guide says that ask exits 2 for a filter on conditions of a policy not read", GUIDE,
+     "`ask` lists each\n  with exit 0 for a question about entities with no condition.",
+     "`ask` lists each\n  with exit 2 for a question about entities with no condition.", [GUT(GU_COND)]),
+    ("the guide says that ask notes a member of a form the collector does not read", GUIDE,
+     "leaves it out, with no\n  note and exit status 0.", "leaves it out, with a\n  note and exit status 2.", [GUT(GU_MEMBER)]),
+]
 
 MUTANTS += REVIEWER_MUTANTS
 

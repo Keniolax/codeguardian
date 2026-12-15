@@ -767,6 +767,13 @@ MALFORMED = {
     "a-buckets-policy-an-error-not-an-object": lambda d: d["buckets"][0].update(policy={"Error": "denied"}),
     "a-buckets-policy-an-error-without-a-code": lambda d: d["buckets"][0].update(policy={"Error": {"Message": "denied"}}),
     "a-buckets-policy-with-a-member-not-text": lambda d: d["buckets"][0]["policy"]["bindings"][0].update(members=[None]),
+    # A part that names an error and bindings too is neither an error nor a policy. Read as a
+    # policy it would count as read, with no grant: the export never writes one.
+    "the-projects-policy-an-error-with-bindings": lambda d: d.update(policy={**error(), "bindings": d["policy"]["bindings"]}),
+    "a-service-accounts-policy-an-error-with-bindings": lambda d: d["service_accounts"][0].update(
+        policy={**error(), "bindings": []}),
+    "a-buckets-policy-an-error-with-bindings": lambda d: d["buckets"][0].update(
+        policy={**error(), "bindings": d["buckets"][0]["policy"]["bindings"]}),
     # A JSON escape can give half a character (a lone surrogate). The name is part of an entity's
     # ID, and the store cannot hold it there.
     "an-email-with-half-a-character": lambda d: d["service_accounts"][0]["service_account"].update(

@@ -93,7 +93,8 @@ TOOLS = {
     "ask": {
         "description": "Run one query of the `ask` language on the model, checked by its allow-list; no model is"
                        " called. isError when the query is refused or cannot match, a source it rests on is not"
-                       " current, a list it reads could not be read, or a row could not be evaluated.",
+                       " current, a list it reads or an allow policy it rests on could not be read, or a row could not be"
+                       " evaluated.",
         "inputSchema": {"type": "object", "properties": {"query": None}, "required": ["query"],
                         "additionalProperties": False},
         "answers": (0,)},

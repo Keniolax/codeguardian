@@ -15,7 +15,7 @@ import json
 from codeguardian import export
 from codeguardian.cli import main as cli
 from codeguardian.v2 import ask as asking
-from codeguardian.v2 import machine, render
+from codeguardian.v2 import machine, mcp, render
 from codeguardian.v2.ask import run
 from codeguardian.v2.collectors import gcp as gcp_collector
 from codeguardian.v2.mcp import open_model
@@ -28,6 +28,7 @@ from test_v2_console import Seen, context
 from test_v2_gcp import (DEPLOY, EVERYONE, GCP, HOSTILE, LATER, LEDGER, LEGACY, PROJECT, REPORTS, SCRATCH, SITE, P,
                          account, attrs, bind, bucket, bucket_id, built, email, error, fake_gcloud, fx,  # noqa: F401
                          gcloud_plan, ingest, key_list, model, notes, opened, principal, run_export, snap)
+from test_v2_machine_output import MODELS, _ingest
 from test_v2_mcp import call
 from v2_helpers import NOW, SNAPSHOT_AT
 
@@ -329,6 +330,55 @@ def test_a_hostile_or_a_long_name_cannot_forge_a_line_or_push_the_notes_words_ou
     assert lines == [unread_note(f"service account {email('reports')}"), COUNTS] and code == 2
 
 
+def test_the_note_of_a_policy_stands_after_the_sources_and_before_the_groups_and_the_lists_in_ask_and_the_question_box(
+        tmp_path, capsys):
+    # One model with every kind of note: a role-holding group whose members were not read, a
+    # repository whose deploy keys were not read, and then a snapshot of the project in which
+    # the policy of one bucket answered an error. Two days on, two sources are stale as well.
+    db, now = MODELS["kept"](tmp_path)
+    (tmp_path / "gcp-unread.json").write_text(json.dumps(changed(bucket_unread("example-scratch"))))
+    assert _ingest(db, now, LATER, "--gcp", str(tmp_path / "gcp-unread.json")) == 0
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    # A query that can reach a deploy key and a user and walks has_role rests on all of them.
+    answer_file(answers, {"find": "deploy_key", "related": [{"edge": "has_role", "dir": "out", "to": "entra_user"}]},
+                "ask-answer-all.json")
+
+    def asked(when):
+        capsys.readouterr()
+        code = cli(["ask", "--db", str(db), "--now", when, "--question", "q", "--provider", "recorded", "--answer",
+                    str(answers / "ask-answer-all.json")])
+        said = [line[len("note: "):] for line in capsys.readouterr().out.splitlines() if line.startswith("note: ")]
+        store = open_model(db)
+        try:
+            page = Seen(str(app.ask_post(context(db, when, answers=answers), store,
+                                         {"question": "q", "answer": "ask-answer-all.json"})))
+        finally:
+            store.close()
+        return code, said, [text for path, text in page.texts if path[-2:] == ("ul", "li") and text.strip()]
+
+    policy = unread_note("bucket example-scratch")[len("note: "):]
+    kinds = (("source", "source "), ("policy", "the allow policy of "), ("group", "the members of the group "),
+             ("list", "the deploy keys of "), ("counts", COUNTS[len("note: "):]))
+
+    def kind(line):
+        return next(name for name, start in kinds if line.startswith(start))
+
+    code, said, shown = asked("2026-11-16T12:00:00Z")
+    assert code == 2 and [kind(line) for line in said] == ["source", "source", "policy", "group", "list", "counts"]
+    assert said[2] == policy and "github.state" in said[0] and "entra.state" in said[1]
+    # The question box gives the same lines in the same order, and then its own line for a query that cannot match.
+    assert shown[:len(said)] == said and len(shown) == len(said) + 1 and shown[-1].startswith("Not an answer: ")
+    # Controls: with the sources current, the other notes stand as they did; with the policy read
+    # again, its note alone is gone.
+    code, said, shown = asked(now)
+    assert code == 2 and [kind(line) for line in said] == ["policy", "group", "list", "counts"] and shown[:len(said)] == said
+    (tmp_path / "gcp-read.json").write_text(json.dumps(fx()))
+    assert _ingest(db, now, READ, "--gcp", str(tmp_path / "gcp-read.json")) == 0
+    code, said, shown = asked(now)
+    assert code == 2 and [kind(line) for line in said] == ["group", "list", "counts"] and shown[:len(said)] == said
+
+
 # --- the console, the MCP server and the HTTP API ----------------------------------------------------
 
 def test_the_consoles_question_box_gives_the_note_and_the_exit_code_that_ask_gives(tmp_path, capsys):
@@ -356,6 +406,30 @@ def test_the_consoles_question_box_gives_the_note_and_the_exit_code_that_ask_giv
     # Control: with every policy read the page shows the answer, exit 0, and no such line.
     code, lines, shown, text = asked(gcp_db(tmp_path, fx(), name="whole"))
     assert code == shown == 0 and lines == [] and "the allow policy of" not in text
+
+
+def test_the_consoles_entity_page_shows_the_mark_and_says_not_known_of_an_entity_without_one(tmp_path):
+    db = gcp_db(tmp_path, changed(bucket_unread("example-scratch"), account_unread("reports")))
+
+    def shown(eid):
+        """The texts that follow the attr's name on the entity's page, up to the next attr's name."""
+        store = open_model(db)
+        try:
+            texts = [text for _, text in Seen(str(app.entity(context(db, NOW), store, {"id": eid}))).texts if text.strip()]
+        finally:
+            store.close()
+        at = texts.index("policy_unread")
+        return texts[at + 1:at + 3]
+
+    # A mark that was written is a value the page shows as it is, with no chip.
+    assert shown(SCRATCH)[0] == "true" and shown(REPORTS)[0] == "true" and shown(SITE)[0] == "false" == shown(DEPLOY)[0]
+    assert "not known" not in shown(SCRATCH)[:1] + shown(SITE)[:1] and shown(SITE)[1] == "public_roles"
+    # An entity written before the slice has no mark: the page says absent, not known, for a bucket and an account.
+    edit_attrs(db, SITE, lambda a: a.pop("policy_unread"))
+    edit_attrs(db, DEPLOY, lambda a: a.pop("policy_unread"))
+    assert shown(SITE) == ["absent", "not known"] == shown(DEPLOY)
+    # Control: the bucket whose mark was left stands as before.
+    assert shown(SCRATCH)[0] == "true"
 
 
 def test_the_mcp_servers_ask_gives_the_note_the_status_and_the_list_of_policies_not_read(tmp_path, capsys):
@@ -386,6 +460,8 @@ def test_the_mcp_servers_ask_gives_the_note_the_status_and_the_list_of_policies_
     got = result["structuredContent"]
     assert got["exit_status"] == code == 0 and result["isError"] is False and got["unread_policies"] == []
     assert not any("the allow policy of" in line for line in got["lines"])
+    # The tool's own words name the case among those that set isError: a client reads them.
+    assert "a list it reads or an allow policy it rests on could not be read" in " ".join(mcp.TOOLS["ask"]["description"].split())
 
 
 def test_the_http_api_answers_no_question_and_its_findings_name_each_policy_not_read(tmp_path, serving):  # noqa: F811
@@ -500,6 +576,95 @@ def test_the_export_keeps_each_keys_disabled_flag_and_writes_false_where_gcloud_
     assert flags.count(True) == 1 and flags.count(False) == 3 and GCP.name == "export.json"
 
 
+def test_live_says_only_that_a_key_is_not_disabled_whatever_its_times_or_its_account_a_known_limit(tmp_path):
+    # The word rests on the key's flag alone. The line gives the key's two times and does not
+    # compare them with the snapshot's time, and the account's own flag is another attr.
+    ended = key("k1", disabled=False, validAfterTime="2019-01-01T00:00:00Z", validBeforeTime="2020-01-01T00:00:00Z")
+    times = "valid from 2019-01-01T00:00:00.000000Z to 2020-01-01T00:00:00.000000Z"
+    store, _ = built(tmp_path, lambda d: (account(d, "reports").update(keys=[ended]),
+                                          account(d, "reports")["service_account"].update(disabled=True)))
+    assert attrs(store, REPORTS)["disabled"] is True and SNAPSHOT_AT > "2020-01-01T00:00:00Z"
+    assert attrs(store, REPORTS)["user_managed_keys"] == [f'user-managed key "k1" (live), {times}']
+    assert opened(store, "POST-GCP-004") == [DEPLOY, REPORTS]
+    # Control: the flag decides the word, for the same times and the same account.
+    store, _ = built(tmp_path, lambda d: (account(d, "reports").update(keys=[{**ended, "disabled": True}]),
+                                          account(d, "reports")["service_account"].update(disabled=True)))
+    assert attrs(store, REPORTS)["user_managed_keys"] == [f'user-managed key "k1" (disabled; it can be enabled again), {times}']
+    guide = (GCP.parents[2] / "docs" / "operator-guide.md").read_text(encoding="utf-8")
+    limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
+    assert ("`live` means only that the key is not disabled. The note gives a key's two times and does not compare them"
+            " with the time of the snapshot, and it does not look at whether the service account itself is disabled. So a"
+            " key past its end time, or a key of a disabled account, is still called live.") in limits
+
+
+# --- two known limits, each a choice the plan has not made -------------------------------------------------
+
+def test_a_filter_on_conditions_reads_a_policy_not_read_as_one_with_no_condition_a_known_limit(tmp_path, capsys):
+    # The fixture binds a role on example-finance-ledger to the service account reports under a
+    # condition. conditions is a list written from the bindings that were read, so on a first
+    # read that could not read that policy it is empty on both ends, and a filter takes it as known.
+    def empty(find, attr="conditions"):
+        return {"find": find, "where": [{"attr": attr, "op": "empty"}]}
+
+    db = gcp_db(tmp_path, changed(bucket_unread("example-finance-ledger")))
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, empty("gcp_bucket"))
+    assert row(LEDGER) in rows and lines == [] and code == 0
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, empty("gcp_service_account"))
+    assert row(REPORTS) in rows and lines == [] and code == 0
+    # Controls. With the policy read, neither is listed. The same filter on public_roles, which
+    # is None on that bucket, marks its row and exits 2. A filter on the mark finds the bucket.
+    whole = gcp_db(tmp_path, fx(), name="whole")
+    code, lines, rows = ask_gcp(tmp_path, capsys, whole, empty("gcp_bucket"))
+    assert row(LEDGER) not in rows and rows and code == 0
+    code, lines, rows = ask_gcp(tmp_path, capsys, whole, empty("gcp_service_account"))
+    assert row(REPORTS) not in rows and rows and code == 0
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, empty("gcp_bucket", "public_roles"))
+    assert f"{row(LEDGER)} (not evaluated: public_roles)" in rows and code == 2
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, {"find": "gcp_bucket", "where": [
+        {"attr": "policy_unread", "op": "eq", "value": True}]})
+    assert rows == [row(LEDGER)] and code == 0
+    guide = (GCP.parents[2] / "docs" / "operator-guide.md").read_text(encoding="utf-8")
+    limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
+    assert ("a filter on `conditions` does not say when a policy could not be read" in limits
+            and "`ask` lists each with exit 0 for a question about entities with no condition. Filter on `policy_unread`"
+                " to find the resources that were not read." in limits)
+
+
+def test_ask_does_not_say_that_a_policy_binds_a_member_of_a_form_not_read_a_known_limit(tmp_path, capsys):
+    # A workload identity pool holds a role on a bucket, and a deleted principal holds Owner on
+    # the project. Each policy was read, so its mark says nothing; the collector writes no grant
+    # for a member of a form it does not read, and no row of a walk says so.
+    pool = "principalSet://iam.googleapis.com/projects/111122223333/locations/global/workloadIdentityPools/example-pool/*"
+    gone = f"deleted:serviceAccount:{email('old-batch')}?uid=100000000000000000001"
+    db = gcp_db(tmp_path, changed(lambda d: bind(bucket(d, "example-scratch")["policy"], "roles/storage.admin", pool),
+                                  lambda d: bind(d["policy"], "roles/owner", gone)))
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, holders("example-scratch"))
+    assert rows == NO_ROWS and lines == [] and code == 0
+    on_project = {"find": "gcp_project", "related": [{"edge": "has_role", "dir": "in"}]}
+    code, lines, rows = ask_gcp(tmp_path, capsys, db, on_project)
+    assert len(rows) == 7 and not any("old-batch" in r for r in rows) and lines == [] and code == 0
+    store = Store(db)
+    assert attrs(store, SCRATCH)["policy_unread"] is False
+    # What does say so: the coverage finding names each member with its role.
+    said = notes(store, "POST-GCP-006", PROJECT)
+    assert any("roles/storage.admin" in n and "workloadIdentityPools/example-pool" in n for n in said)
+    assert any("roles/owner" in n and "old-batch" in n for n in said)
+    # Controls: the fixture alone gives the same rows on the project and opens no such finding;
+    # and once the bucket's own policy could not be read, ask says so and exits 2.
+    whole = gcp_db(tmp_path, fx(), name="whole")
+    code, lines, again = ask_gcp(tmp_path, capsys, whole, on_project)
+    assert again == rows and code == 0 and opened(Store(whole), "POST-GCP-006") == []
+    unread = gcp_db(tmp_path, changed(bucket_unread("example-scratch")), name="unread")
+    code, lines, rows = ask_gcp(tmp_path, capsys, unread, holders("example-scratch"))
+    assert rows == NO_ROWS and lines == [unread_note("bucket example-scratch"), COUNTS] and code == 2
+    guide = (GCP.parents[2] / "docs" / "operator-guide.md").read_text(encoding="utf-8")
+    limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
+    assert ("`ask` does not say when a policy that was read binds a role to a member of a form the collector does not"
+            " read, such as a workload identity pool or a deleted principal. The model holds no grant for such a member,"
+            " so a walk over `has_role` leaves it out, with no note and exit status 0. The mark `policy_unread` is false"
+            " there: the policy was read. `findings` names the member and its role under `POST-GCP-006`.") in limits
+
+
 # --- the documents ---------------------------------------------------------------------------------------
 
 def test_the_guide_says_what_ask_does_with_a_policy_not_read_and_that_a_disabled_key_counts():
@@ -520,5 +685,7 @@ def test_the_guide_says_what_ask_does_with_a_policy_not_read_and_that_a_disabled
     # The console's words for the key finding say that a disabled key counts, and why.
     fix = GUIDE["POST-GCP-004"][2]
     assert "still counts, since it can be enabled again" in fix and "the tool does not read that flag" not in fix
+    # And that a note may say neither: a file of an older export holds no flag.
+    assert "or that this is not known when the snapshot's file holds no flag for the key" in fix
     changes = " ".join((GCP.parents[2] / "CHANGELOG.md").read_text(encoding="utf-8").split())
     assert "`policy_unread`" in changes and "fourteen" in changes

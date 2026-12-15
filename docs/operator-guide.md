@@ -862,6 +862,10 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   writes the flag on every key, and writes `false` where gcloud gave none: whether a real gcloud
   leaves the flag out of a key that is not disabled was not measured. A file of an export made
   before the flag was kept has none, and the note then says that it is not known.
+  `live` means only that the key is not disabled. The note gives a key's two times and does not
+  compare them with the time of the snapshot, and it does not look at whether the service
+  account itself is disabled. So a key past its end time, or a key of a disabled account, is
+  still called live.
 - Google Cloud: a gcloud older than 263.0.0 reads an allow policy as version 1. That version
   writes a binding with a condition under the role `ROLE_withcond_HASH` and leaves the condition
   out. The collector reads such a binding as a grant of `ROLE` with a condition that it was not
@@ -879,6 +883,12 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   there, and so has a member that only such a policy binds under a condition. `ask` lists each
   with exit 0 for a question about entities with no condition. Filter on `policy_unread` to
   find the resources that were not read.
+- Google Cloud: `ask` does not say when a policy that was read binds a role to a member of a
+  form the collector does not read, such as a workload identity pool or a deleted principal.
+  The model holds no grant for such a member, so a walk over `has_role` leaves it out, with no
+  note and exit status 0. The mark `policy_unread` is false there: the policy was read.
+  `findings` names the member and its role under `POST-GCP-006`. Read `findings` before you
+  rest on what `ask` says about who holds a role.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.
