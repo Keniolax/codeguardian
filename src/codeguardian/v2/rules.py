@@ -11,6 +11,13 @@ closes it, because the answer rests on the cluster's network plugin enforcing po
 which the model cannot see. So the loader gives each gated rule a twin, `<id>-NP`, that
 finds the same walk where the edge says denied, at low severity. A condition on that
 attr of any other form is refused: it could read "not evaluated" as closed.
+
+A hop's `unless_edge` (slice 6p) names edges, by type and direction, that keep the hop from
+an entity: the hop does not enter an entity that such an edge joins to the entity it leaves. An
+application's own service principal (`represents`) that owns the application gains no role by
+the `owns` hop, so the Entra ID owner rules do not take it. Only an edge the model holds keeps a
+hop from an entity; an edge the snapshot could not make (a service principal whose appId could
+not be read) keeps none, and the path opens as before.
 """
 
 import copy
@@ -125,7 +132,7 @@ def validate(rule):
         _need(isinstance(rule.get("hops"), list) and rule["hops"], rule, "hops must be a non-empty list")
         _need(len(rule["hops"]) <= MAX_HOPS, rule, f"{len(rule['hops'])} hops; the limit is {MAX_HOPS}")
         for h in rule["hops"]:
-            _keys(h, ("edge", "dir", "to", "where", "edge_where", "edge_allows", "require"), rule, "hop")
+            _keys(h, ("edge", "dir", "to", "where", "edge_where", "edge_allows", "require", "unless_edge"), rule, "hop")
             _step({k: h[k] for k in ("edge", "dir") if k in h}, rule)
             _need("to" in h, rule, "every hop needs a to type")
             _types(h["to"], rule, "entity")
@@ -146,6 +153,12 @@ def validate(rule):
                 _need(isinstance(h["edge_allows"], list) and h["edge_allows"], rule, "edge_allows must be a list")
             for s in h.get("require", []):
                 _step(s, rule)
+            if "unless_edge" in h:
+                _need(isinstance(h["unless_edge"], list) and h["unless_edge"], rule,
+                      "unless_edge must be a non-empty list")
+                for s in h["unless_edge"]:
+                    _keys(s, ("edge", "dir"), rule, "unless_edge")
+                    _step(s, rule)
     else:
         _keys(rule, common + ("match", "when"), rule, "rule")
         m = rule.get("match")
@@ -276,4 +289,6 @@ def touched_types(rule):
                 edges.add(s["edge"])
                 if "to" in s:
                     ents.add(s["to"])
+            # An edge that keeps a hop from an entity changes the walk when it comes or goes.
+            edges.update(s["edge"] for s in h.get("unless_edge", []))
     return ents, edges

@@ -83,6 +83,12 @@ the model records it. It is on `main` since 2026-12-12.
   and `ask` marked the role. `POST-IAM-003` and `POST-IAM-006` still name the line. A model
   written before this change counts every line until its next AWS snapshot, and `ask` marks a
   filter on the new attr `admin_not_evaluated` as not evaluated till then.
+- `PATH-ENTRA-001` and `PATH-ENTRA-004` no longer open from an application's own service
+  principal to that application when it is an owner of it. The service principal signs in as the
+  application already, so the ownership gives it no role. Both rules are now version 2. An owner
+  whose own roles are not known still opens either rule, as one that holds none. The finding's
+  notes now name the owner and each reason. Before, an owner marked only because a group's
+  members could not be read got no such note.
 
 ### Security fixes
 

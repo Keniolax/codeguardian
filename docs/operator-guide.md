@@ -379,6 +379,15 @@ A rule whose ID ends in `-NP` finds the same path as the rule before it, but onl
 NetworkPolicy denies the step into the pod. "Denied" holds only if the cluster's network plugin
 enforces NetworkPolicy, and the model cannot see the plugin.
 
+`PATH-ENTRA-001` and `PATH-ENTRA-004` read an owner whose own privileged roles are not known as
+an owner that holds none, so the finding opens. Its notes name the owner and each reason, as
+`roles_unread` gives it. If the owner holds a privileged role that the snapshot could not read,
+the finding is noise: check the owner's roles in Entra ID first. Neither rule opens from an
+application's own service principal (the `represents` edge) to that application when it is an
+owner of it. The service principal signs in as the application already, so the ownership gives
+it no role. A service principal whose `appId` could not be read is joined to no application.
+Whether it is the application's own is then not known, and the path opens.
+
 ## Exit statuses
 
 Each verb's `--help` gives the same statuses. A scheduler can act on each one.

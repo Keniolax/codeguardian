@@ -470,9 +470,14 @@ def test_the_role_or_user_named_is_the_one_the_gone_edge_went_out_of():
 
 def test_an_edge_of_another_type_between_the_two_entities_of_a_hop_does_not_hold_it():
     # A service principal can own the application it represents: two edges of different types
-    # join the two. PATH-ENTRA-004 opens from it. Then the owner's roles are not known and the owns
-    # edge goes on what was read. The represents edge does not stand for the owns hop: resolved.
-    rule = _rule("PATH-ENTRA-004")
+    # join the two. The walk of PATH-ENTRA-004 as it was before slice 6p opens from it (since 6p the
+    # rule's unless_edge keeps that hop, so the test takes the walk without the key, as TEST-OWNS).
+    # Then the owner's roles are not known and the owns edge goes on what was read. The represents
+    # edge does not stand for the owns hop: resolved.
+    rule = copy.deepcopy(_rule("PATH-ENTRA-004"))
+    for hop in rule["hops"]:
+        hop.pop("unless_edge")
+    rule = validate({**rule, "id": "TEST-OWNS"})
 
     def model(owns=True):
         store = Store()
@@ -483,7 +488,7 @@ def test_an_edge_of_another_type_between_the_two_entities_of_a_hop_does_not_hold
         store.upsert_edge("owns", sp, app, {}, "builtin", LATER)
         store.upsert_edge("represents", sp, app, {}, "builtin", LATER)
         pipe = Pipeline(store, [rule], FixedClock(NOW))
-        fid = finding_id("PATH-ENTRA-004", app, [sp, app])
+        fid = finding_id("TEST-OWNS", app, [sp, app])
         assert pipe.evaluate_all(LATER)["opened"] == [fid]
         store.upsert_entity(sp, "service_principal", OWNER[0], {}, "builtin", AFTER)
         if not owns:

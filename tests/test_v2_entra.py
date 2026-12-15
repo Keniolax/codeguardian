@@ -1559,7 +1559,8 @@ def test_loader_takes_a_list_of_types_only_when_each_is_known_and_has_the_attr(n
     from codeguardian.v2.rules import RuleError, shadow, touched_types, validate
 
     (rule,) = [r for r in load_rules() if r["id"] == "PATH-ENTRA-001"]
-    assert touched_types(rule) == ({"entra_user", "service_principal", "entra_application"}, {"owns"})
+    # Since slice 6p the owns hop's unless_edge names represents: a change of it re-runs the rule too.
+    assert touched_types(rule) == ({"entra_user", "service_principal", "entra_application"}, {"owns", "represents"})
     # A rule re-runs when any type of its start or of a hop changes, not only the first.
     one_start = {**rule, "start": "entra_user", "start_where": []}
     one_hop = {**rule, "hops": [{**rule["hops"][0], "to": "entra_application"}]}
@@ -3096,23 +3097,26 @@ def test_findings_are_the_same_with_and_without_the_not_listed_mark(tmp_path):
     assert roles_unread(store, BOB) == roles_unread(store, DEPLOY_SP) == roles_unread(store, DEPLOY_APP) == [NOT_LISTED]
     # The same assignments at another scope give no mark and no line, and the same findings. Since slice
     # 6f their notes differ by the lines that say why bob and deploy-bot's service principal may hold a
-    # role, and by nothing else. Since slice 6h bob's paths name him before his line.
+    # role, and by nothing else. Since slice 6h bob's paths name him before his line. Since slice 6p
+    # they also name his mark, as the owner whose roles are not known.
     other, _ = built(tmp_path, edit(f"/{G('d3')}"))
     assert not any(e["attrs"].get("roles_unread") for e in other.entities())
     bob_line, sp_line = f"\"Bob\" ({G('b2')}): {NL_OWN_LINE}", f"\"deploy-bot\" ({G('f1')}): {NL_OWN_LINE}"
+    bob_mark = f"\"Bob\" ({G('b2')}): its privileged roles are not known; roles_unread names {NOT_LISTED}"
     added = {(f[2], f[3]): sorted(set(json.loads(f[5])) - set(json.loads(g[5]))) for f, g in zip(with_mark, found(other))}
     assert {k: v for k, v in added.items() if v} == {
-        ("PATH-ENTRA-001", DEPLOY_APP): [bob_line], ("PATH-ENTRA-001", CI_SP): [bob_line],
+        ("PATH-ENTRA-001", DEPLOY_APP): [bob_line, bob_mark], ("PATH-ENTRA-001", CI_SP): [bob_line, bob_mark],
         ("POST-ENTRA-001", DEPLOY_SP): [NL_OWN_LINE], ("POST-ENTRA-003", TENANT): [bob_line, sp_line],
         ("POST-ENTRA-005", TENANT): [bob_line, sp_line]}
-    lines = {NL_OWN_LINE, bob_line, sp_line}
+    lines = {NL_OWN_LINE, bob_line, sp_line, bob_mark}
     assert [(*f[:5], json.dumps([n for n in json.loads(f[5]) if n not in lines])) for f in with_mark] == found(other)
-    # The mark taken out by hand, and every rule run again.
+    # The mark taken out by hand, and every rule run again: the same findings, less the note that
+    # names bob's mark (slice 6p).
     for e in store.entities():
         if e["attrs"].get("roles_unread"):
             store.set_attrs(e["id"], {**e["attrs"], "roles_unread": []})
     pipe.evaluate_all(SNAPSHOT_AT)
-    assert found(store) == with_mark
+    assert found(store) == [(*f[:5], json.dumps([n for n in json.loads(f[5]) if n != bob_mark])) for f in with_mark]
     # The tenant's finding names both assignments, and bob's path to deploy-bot is open.
     assert [n for n in notes(store, "POST-ENTRA-005", TENANT) if "role definition" in n] == [
         unlisted_note(G("b2")), unlisted_note(G("f1"))]
@@ -4451,6 +4455,16 @@ def lines_of(store, name, tail, eid):
     return [named_line(name, tail, line) for line in store.entity(eid)["attrs"]["not_evaluated"]]
 
 
+# Slice 6p: the words a path finding gives, after the owner's name, for each mark of an owner whose
+# roles are not known.
+OWNER_MARK_NOTE = "its privileged roles are not known; roles_unread names "
+
+
+def marks_of(store, name, tail, eid):
+    """The notes that name each mark of an owner's roles_unread, after its name (slice 6p)."""
+    return [named_line(name, tail, OWNER_MARK_NOTE + mark) for mark in store.entity(eid)["attrs"]["roles_unread"]]
+
+
 def _ci_runner_out_of_tier0(data):
     """ci-runner leaves tier0-admins, the one group that gives it a role."""
     group(data, "tier0-admins")["members"] = [ref("user", "b1")]
@@ -4530,7 +4544,10 @@ def test_an_owner_of_a_service_principal_whose_roles_are_not_known_opens_path_en
     assert app_roles(store, CI_SP) == ([], [mark])
     assert owner_unknown_paths(store) == [(BOB, CI_SP)] and (BOB, CI_SP) not in paths(store)
     # The notes give the mark in the service principal's own words, and ci-runner's line after its name (slice 6h).
-    want = [*lines_of(store, "Bob", "b2", BOB), *lines_of(store, "ci-runner", "f4", CI_SP), SP_MARK_NOTE + mark]
+    # Since slice 6p, with a kept membership, bob's own mark too: he holds no role that was read.
+    want = [*lines_of(store, "Bob", "b2", BOB), *lines_of(store, "ci-runner", "f4", CI_SP), SP_MARK_NOTE + mark,
+            *marks_of(store, "Bob", "b2", BOB)]
+    assert len(marks_of(store, "Bob", "b2", BOB)) == (case == "kept-membership")
     assert notes(store, "PATH-ENTRA-004", CI_SP) == sorted(want)
     assert lines_of(store, "ci-runner", "f4", CI_SP) and not [n for n in want if n.startswith(MARK_NOTE)]
 
@@ -4613,7 +4630,10 @@ def test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_0
     bob_line = named_line("Bob", "b2", NL_OWN_LINE)
     assert paths(store) == [(BOB, CI_SP)] and bob_line in notes(store, "PATH-ENTRA-001", CI_SP)
     assert owner_unknown_paths(store) == [(BOB, DEPLOY_APP)]
-    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == sorted([bob_line, MARK_NOTE + UNJOINED])
+    # Since slice 6p the notes also name bob's mark.
+    bob_mark = named_line("Bob", "b2", OWNER_MARK_NOTE + NOT_LISTED)
+    assert notes(store, "PATH-ENTRA-004", DEPLOY_APP) == sorted([bob_line, bob_mark, MARK_NOTE + UNJOINED])
+    assert bob_mark in notes(store, "PATH-ENTRA-001", CI_SP)
     # Control: bob's list read whole. The same paths open, and neither holds a line of bob's.
     store, pipe = model()
     pipe.snapshot(entra=ROLES_UNKNOWN_EXPORT, at=SNAPSHOT_AT)
@@ -5144,6 +5164,11 @@ def test_a_line_a_path_finding_takes_from_an_entity_names_that_entity(tmp_path, 
     store, _ = built(tmp_path, edit)
     assert (BOB, CI_SP) in paths(store)
     got = notes(store, "PATH-ENTRA-001", CI_SP)
+    # Since slice 6p a path from an owner whose roles are not known also names each of its marks after
+    # its name; that note is the path's, not a line of the entity or of the tenant.
+    marks = [n for n in got if OWNER_MARK_NOTE in n]
+    assert marks == (marks_of(store, "Bob", "b2", BOB) if case.startswith("start") else [])
+    got = [n for n in got if n not in marks]
     assert got == want
     # The line reads as the tenant writes it under the same entity.
     assert set(got) <= set(tenant(store)["not_evaluated"])
@@ -5160,10 +5185,12 @@ def test_a_path_that_takes_lines_from_two_entities_names_each(tmp_path):
     # line once, as if about one of them; now it holds it under each name.
     store, _ = built(tmp_path, _edits(_not_listed("b2"), _not_listed("f4")))
     want = sorted([named_line("Bob", "b2", NL_OWN_LINE), named_line("ci-runner", "f4", NL_OWN_LINE)])
-    assert notes(store, "PATH-ENTRA-001", CI_SP) == want
+    # Since slice 6p each path from bob also names his mark (marks_of), which is no line of the tenant.
+    assert notes(store, "PATH-ENTRA-001", CI_SP) == sorted(want + marks_of(store, "Bob", "b2", BOB))
     assert set(want) <= set(tenant(store)["not_evaluated"])
-    # bob's other path, to deploy-bot, holds his line only: deploy-bot has no line.
-    assert notes(store, "PATH-ENTRA-001", DEPLOY_APP) == [named_line("Bob", "b2", NL_OWN_LINE)]
+    # bob's other path, to deploy-bot, holds his lines only: deploy-bot has no line.
+    assert notes(store, "PATH-ENTRA-001", DEPLOY_APP) == sorted([named_line("Bob", "b2", NL_OWN_LINE),
+                                                                 *marks_of(store, "Bob", "b2", BOB)])
     # An entity a hop requires gives its lines under its own name too. No shipped rule requires an
     # entity of these types, so a rule of the test's own: from bob to the service principals he owns
     # that are members of a group. tier0-admins holds an assignment not listed; ci-runner is in it.
@@ -5208,6 +5235,12 @@ def _compare_with_the_text_before(store, old):
                 lines = ent["attrs"].get("not_evaluated", [])
                 raw |= set(lines)
                 named |= {path_rules.named(ent) + line for line in lines}
+        # Slice 6p: the notes that name each mark of the path's first entity take its name too.
+        first = store.entity(f["path"][0])
+        (rule,) = [r for r in load_rules() if r["id"] == f["rule_id"]]
+        marks = path_rules.start_notes(rule, first)
+        named |= marks
+        raw |= {n[len(path_rules.named(first)):] for n in marks}
         rest = set(f["notes"]) - named
         assert named <= set(f["notes"]) and rest <= set(g["notes"]) and set(g["notes"]) - rest <= raw, fid
         counts[bool(named)] += 1

@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy or future-change files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change or self-owned files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -477,7 +477,8 @@ MUTANTS = [
      "    return all(any(action_matches(p, a) for p in patterns) for a in allows)", "    return True",
      [T("test_a_role_must_be_able_to_read_not_only_write_or_list")]),
     ("cycle guard removed", V2 + "paths.py",
-     "            if other in nodes or not _edge_ok(hop, e):", "            if not _edge_ok(hop, e):",
+     "            if other in nodes or not _edge_ok(hop, e) or joined(store, hop, node, other):",
+     "            if not _edge_ok(hop, e) or joined(store, hop, node, other):",
      [T("test_path_walk_never_reenters_a_node", CORE)]),
     ("hop limit removed", V2 + "rules.py",
      "        _need(len(rule[\"hops\"]) <= MAX_HOPS, rule, f\"{len(rule['hops'])} hops; the limit is {MAX_HOPS}\")\n", "",
@@ -4329,6 +4330,7 @@ C_MARK_LINE = '            attrs[aid]["roles_unread"] = sorted({*attrs[aid]["rol
 C_IF = '        if any(attrs[s]["privileged_roles"] or attrs[s]["roles_unread"] for s in loose):\n' + C_MARK_LINE
 C_SHORT = "        short = isinstance(why, list) and any(mark in why for mark in SHORT_MARKS)\n"
 C_PATH_HOP = ('to = ["entra_application", "service_principal"]\n'
+              'unless_edge = [{ edge = "represents", dir = "out" }]\n'
               'where = [{ attr = "privileged_roles", op = "nonempty" }]\n')
 
 MUTANTS += [
@@ -5043,8 +5045,9 @@ MUTANTS += [
      '            for c in hop.get("where", []):\n', '            for c in [*hop.get("where", []), {"attr": "roles_unread"}]:\n',
      [ET(G_ROLE_HELD), ET(G_SAME)]),
     ("a hop's list attrs named as a posture finding names them", PATHS,
-     "from .schema import PATH_NOTE_ATTRS, finding_id, not_known\n",
-     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, finding_id, not_known\n", [ET(G_SAME)]),
+     "from .schema import PATH_NOTE_ATTRS, START_NOTE_ATTRS, finding_id, not_known, undecided\n",
+     "from .schema import NOTE_ATTRS as PATH_NOTE_ATTRS, START_NOTE_ATTRS, finding_id, not_known, undecided\n",
+     [ET(G_SAME)]),
 ]
 
 # Review of slice 6g: each other mark alone, a repository with a part not read, and the note table read on
@@ -7325,7 +7328,7 @@ I_OWNER_HELD = "test_an_owner_that_holds_a_privileged_role_opens_neither_rule"
 I_OWNER_SP = "test_an_owner_that_is_a_service_principal_opens_path_entra_004"
 I_OWNER_UNKNOWN = "test_path_entra_004_reads_an_owner_whose_roles_are_not_known_as_path_entra_001_does"
 I_SAME = "test_findings_other_than_path_entra_004_are_the_same_with_and_without_the_slice"
-I_RULE = 'id = "PATH-ENTRA-004"\nversion = 1\nkind = "path"\nseverity = "high"\n'
+I_RULE = 'id = "PATH-ENTRA-004"\nversion = 2\nkind = "path"\nseverity = "high"\n'
 I_START = 'start = [\n  "entra_user",\n  "service_principal",\n]\n'
 I_START_WHERE = 'start_where = [\n  { attr = "privileged_roles", op = "empty" },\n]\n'
 I_TO = 'to = [\n  "entra_application",\n  "service_principal",\n]\n'
@@ -10407,6 +10410,97 @@ MUTANTS += [
      '        self.db.execute("UPDATE model_changes', [FCT(FC_ONCE)]),
 ]
 
+# Slice 6p: an application's own service principal that owns it opens no owner path (the owns hop's
+# unless_edge, read by the rule loader and the walk), and an owner whose own roles are not known
+# opens PATH-ENTRA-001 or PATH-ENTRA-004 with a note that names it and each of its marks.
+SOW = "tests/test_v2_self_owned.py"
+SW_004 = "test_an_applications_own_service_principal_that_owns_it_opens_no_path_entra_004"
+SW_OTHER_APP = "test_an_applications_own_service_principal_still_opens_the_path_to_another_application"
+SW_UNJOINED = "test_a_service_principal_whose_appid_could_not_be_read_opens_the_path_as_before"
+SW_001 = "test_an_applications_own_service_principal_that_owns_it_opens_no_path_entra_001"
+SW_MARKS = "test_an_owner_whose_roles_are_not_known_opens_both_rules_and_the_notes_name_each_mark"
+SW_TENANT = "test_the_owners_note_comes_from_the_tenant_on_each_mark_that_gives_it_no_line"
+SW_HOSTILE = "test_the_owners_note_names_it_escaped_and_cannot_forge_a_line"
+SW_BEFORE = "test_an_open_path_from_an_applications_own_service_principal_resolves_on_the_next_evaluation"
+SW_DELTA = "test_a_change_of_only_the_edge_that_keeps_a_hop_runs_the_rule_again"
+SW_LOADER = "test_the_rule_loader_reads_unless_edge_and_refuses_any_other_form"
+SW_WALK = '            if other in nodes or not _edge_ok(hop, e) or joined(store, hop, node, other):\n'
+SW_JOINED = ('    return any((e["dst"] if s["dir"] == "out" else e["src"]) == there\n'
+             '               for s in hop.get("unless_edge", []) for e in store.edges(here, s["edge"], s["dir"]))\n')
+SW_TOML_001 = 'unless_edge = [{ edge = "represents", dir = "out" }]\n'
+SW_TOML_004 = 'unless_edge = [\n  { edge = "represents", dir = "out" },\n]\n'
+SW_EACH = '            out.update(f"{named(ent)}{words}; {marks} names {item}" for item in items)\n'
+SW_USER_WORDS = '    ("entra_user", "privileged_roles"): ("roles_unread", "its privileged roles are not known"),\n'
+SW_SP_WORDS = '    ("service_principal", "privileged_roles"): ("roles_unread", "its privileged roles are not known"),\n'
+
+
+def SWT(name):
+    return f"{SOW}::{name}"
+
+
+MUTANTS += [
+    ("the walk enters an entity that an edge of unless_edge joins to the one it leaves", PATHS, SW_WALK,
+     '            if other in nodes or not _edge_ok(hop, e):\n',
+     [SWT(SW_004), SWT(SW_001), SWT(SW_BEFORE), SWT(SW_DELTA)]),
+    ("PATH-ENTRA-004 takes an application's own service principal as an owner", ENT_PATHS, SW_TOML_004, "",
+     [SWT(SW_004), SWT(SW_LOADER)]),
+    ("PATH-ENTRA-001 takes an application's own service principal as an owner", ENT_PATHS, SW_TOML_001, "",
+     [SWT(SW_001), SWT(SW_LOADER)]),
+    ("PATH-ENTRA-004 looks for a represents edge into the owner", ENT_PATHS, SW_TOML_004,
+     SW_TOML_004.replace('dir = "out"', 'dir = "in"'), [SWT(SW_004)]),
+    ("PATH-ENTRA-001 looks for a represents edge into the owner", ENT_PATHS, SW_TOML_001,
+     SW_TOML_001.replace('dir = "out"', 'dir = "in"'), [SWT(SW_001)]),
+    ("an owner that represents any application is taken for the owned one's own", PATHS, SW_JOINED,
+     SW_JOINED.replace('(e["dst"] if s["dir"] == "out" else e["src"]) == there', "True"), [SWT(SW_004), SWT(SW_001)]),
+    ("the walk reads the near end of the edge that keeps a hop", PATHS, SW_JOINED,
+     SW_JOINED.replace('(e["dst"] if s["dir"] == "out" else e["src"])', '(e["src"] if s["dir"] == "out" else e["dst"])'),
+     [SWT(SW_004), SWT(SW_001)]),
+    ("a hop with unless_edge is never taken", PATHS, SW_JOINED,
+     SW_JOINED.replace("    return any(", '    return bool(hop.get("unless_edge")) or any('),
+     [SWT(SW_004), SWT(SW_OTHER_APP), SWT(SW_UNJOINED), SWT(SW_MARKS)]),
+    ("a stored path that an edge of unless_edge keeps is read as if the hop held", PATHS,
+     '        if joined(store, hop, src["id"], dst["id"]):\n            return []\n', "", [SWT(SW_BEFORE)]),
+    ("a change of the edge that keeps a hop runs no rule again", RULES,
+     '            edges.update(s["edge"] for s in h.get("unless_edge", []))\n', "", [SWT(SW_DELTA)]),
+    ("the rule loader refuses unless_edge on every hop", RULES,
+     '"edge_allows", "require", "unless_edge"), rule, "hop")', '"edge_allows", "require"), rule, "hop")',
+     [SWT(SW_LOADER)]),
+    ("the rule loader reads no form of unless_edge", RULES, '            if "unless_edge" in h:\n',
+     "            if False:\n", [SWT(SW_LOADER)]),
+    ("the rule loader takes an empty unless_edge", RULES,
+     '                _need(isinstance(h["unless_edge"], list) and h["unless_edge"], rule,\n',
+     '                _need(isinstance(h["unless_edge"], list), rule,\n', [SWT(SW_LOADER)]),
+    ("the rule loader takes a to type in unless_edge", RULES,
+     '                    _keys(s, ("edge", "dir"), rule, "unless_edge")\n', "", [SWT(SW_LOADER)]),
+    ("the rule loader takes any edge type and direction in unless_edge", RULES,
+     '                    _keys(s, ("edge", "dir"), rule, "unless_edge")\n                    _step(s, rule)\n',
+     '                    _keys(s, ("edge", "dir"), rule, "unless_edge")\n', [SWT(SW_LOADER)]),
+    ("PATH-ENTRA-001 keeps version 1", ENT_PATHS, 'id = "PATH-ENTRA-001"\nversion = 2\n',
+     'id = "PATH-ENTRA-001"\nversion = 1\n', [SWT(SW_LOADER)]),
+    ("PATH-ENTRA-004 keeps version 1", ENT_PATHS, 'id = "PATH-ENTRA-004"\nversion = 2\n',
+     'id = "PATH-ENTRA-004"\nversion = 1\n', [SWT(SW_LOADER), SWT(SW_BEFORE)]),
+    ("an owner's start_where says nothing of why its roles are not known", PATHS,
+     "        notes.update(start_notes(rule, store.entity(nodes[0])))\n", "",
+     [SWT(SW_MARKS), SWT(SW_TENANT), SWT(SW_HOSTILE), SWT(SW_OTHER_APP), SWT(SW_UNJOINED)]),
+    ("an owner whose roles were read whole is said not to be known", PATHS,
+     '        if marks is None or not undecided(ent["type"], c, ent["attrs"]):\n',
+     "        if marks is None:\n", [SWT(SW_MARKS), SWT(SW_TENANT)]),
+    ("only the first mark of an owner is named", PATHS, SW_EACH, SW_EACH.replace("for item in items)", "for item in items[:1])"),
+     [SWT(SW_MARKS)]),
+    ("an owner with no list of marks gets no note", PATHS, "            out.add(named(ent) + words)\n",
+     "            pass\n", [SWT(SW_MARKS)]),
+    ("the owner's note takes its name as the export gives it", PATHS, SW_EACH,
+     SW_EACH.replace('f"{named(ent)}{words}', 'f"{ent[\'attrs\'].get(\'name\')}: {words}'), [SWT(SW_HOSTILE)]),
+    ("a user that owns says nothing of why its roles are not known", SCHEMA, SW_USER_WORDS, "",
+     [SWT(SW_MARKS), SWT(SW_TENANT), SWT(SW_HOSTILE)]),
+    ("a service principal that owns says nothing of why its roles are not known", SCHEMA, SW_SP_WORDS, "",
+     [SWT(SW_OTHER_APP), SWT(SW_UNJOINED)]),
+    ("a service principal whose appId could not be read represents every application", ENC,
+     '            if app and attrs[aid]["app_id"] == app:\n                edge("represents", sid, aid)\n',
+     '            if app is None or attrs[aid]["app_id"] == app:\n                edge("represents", sid, aid)\n',
+     [SWT(SW_UNJOINED)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10424,7 +10518,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10437,7 +10531,8 @@ def chain_tests():
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
-                       (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True)):
+                       (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True),
+                       (SOW, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10463,9 +10558,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10498,7 +10593,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

@@ -466,6 +466,17 @@ PATH_NOTE_ATTRS = {
     ("service_principal", "roles_unread"): "the service principal's privileged roles are not known; roles_unread names ",
 }
 
+# (entity type, attr) -> the list attr whose items say why the attr is not known, and the words
+# after the entity's name, for a path rule's start_where test on the path's first entity (slice
+# 6p). PATH-ENTRA-001 and PATH-ENTRA-004 take an owner whose list is empty and may be short (or is
+# kept) as one that holds no role, as the user chose on 2026-12-14; the finding names the owner and
+# each of its marks. A mark of UNREAD_GROUP gives the principal no not_evaluated line of its own,
+# so without this nothing on the finding said why the owner's roles were not known.
+START_NOTE_ATTRS = {
+    ("entra_user", "privileged_roles"): ("roles_unread", "its privileged roles are not known"),
+    ("service_principal", "privileged_roles"): ("roles_unread", "its privileged roles are not known"),
+}
+
 
 def not_known(etype, attr, attrs):
     """Whether an entity of etype, with these attrs, holds no known value of attr."""

@@ -13,6 +13,13 @@ one edge type and back over another) cannot loop.
 
 Since slice 6m an open path finding that the walk no longer gives stays open, with a note,
 while the cause of its going is a read that failed (unread, kept). The pipeline decides.
+
+Since slice 6p a hop does not enter an entity that an edge its unless_edge names joins to the
+entity it leaves (joined): an application's own service principal that owns it opens no owner
+path. And a path whose first entity's value that start_where tests is not known says why, with
+that entity's marks (START_NOTE_ATTRS): an owner whose own roles are not known still opens
+PATH-ENTRA-001 or PATH-ENTRA-004, as one that holds none, and the finding names the owner and
+each mark.
 """
 
 import re
@@ -22,7 +29,7 @@ from . import rules as R
 from .ask import unknown
 from .collectors.github import _shown
 from .policy import NOT_IN_DATA, action_matches
-from .schema import PATH_NOTE_ATTRS, finding_id, not_known
+from .schema import PATH_NOTE_ATTRS, START_NOTE_ATTRS, finding_id, not_known, undecided
 
 # Types whose not_evaluated notes go on every path finding that passes them.
 NODE_NOTES = ("iam_role", "entra_user", "entra_group", "entra_application", "service_principal")
@@ -54,6 +61,33 @@ def _edge_ok(hop, edge):
     return all(any(action_matches(p, a) for p in patterns) for a in allows)
 
 
+def joined(store, hop, here, there):
+    """Slice 6p. Whether an edge that the hop's unless_edge names, of its type and in its direction,
+    goes from the entity the hop leaves (here) to the one it enters (there): then the hop does not
+    enter it. Only an edge the model holds counts."""
+    return any((e["dst"] if s["dir"] == "out" else e["src"]) == there
+               for s in hop.get("unless_edge", []) for e in store.edges(here, s["edge"], s["dir"]))
+
+
+def start_notes(rule, ent):
+    """Slice 6p. For each start_where test of the rule whose value is not known on the path's first
+    entity (schema.undecided, the test ask marks a row with) and that START_NOTE_ATTRS names: the
+    entity's words (named), then the words of the table and each item of the list it names, or the
+    words alone when that list is empty or not a list. An owner that holds no role that was read,
+    and whose list may be short, opens PATH-ENTRA-001 as one that holds none; the finding says why."""
+    out = set()
+    for c in rule.get("start_where", []):
+        marks, words = START_NOTE_ATTRS.get((ent["type"], c["attr"]), (None, None))
+        if marks is None or not undecided(ent["type"], c, ent["attrs"]):
+            continue
+        items = ent["attrs"].get(marks)
+        if isinstance(items, list) and items:
+            out.update(f"{named(ent)}{words}; {marks} names {item}" for item in items)
+        else:
+            out.add(named(ent) + words)
+    return out
+
+
 def _node_ok(store, hop, ent):
     if ent["type"] not in R.types(hop["to"]):
         return False, set()
@@ -78,7 +112,7 @@ def evaluate(store, rule, now):
         hop = hops[i]
         for e in store.edges(node, hop["edge"], hop["dir"]):
             other = e["dst"] if hop["dir"] == "out" else e["src"]
-            if other in nodes or not _edge_ok(hop, e):
+            if other in nodes or not _edge_ok(hop, e) or joined(store, hop, node, other):
                 continue
             ent = store.entity(other)
             if ent is None:
@@ -114,6 +148,8 @@ def evaluate(store, rule, now):
                 notes.add(f"stale: {n} not confirmed recently")
             if ent and ent["type"] in NODE_NOTES:
                 notes.update(named(ent) + line for line in ent["attrs"].get("not_evaluated", []))
+        # Why the value that start_where tests on the first entity is not known (slice 6p).
+        notes.update(start_notes(rule, store.entity(nodes[0])))
         # A list attr a hop tests on the entity it enters, whose items say why the path stands.
         for hop, n in zip(hops, nodes[1:]):
             ent = store.entity(n)
@@ -152,7 +188,8 @@ def unread(store, rule, path):
     is not known: a role or user with a policy document not in the model or a line not evaluated.
     Every edge out of a role or user is has_permission, the resolver's reading of its policies
     (schema.EDGE_MEANINGS), so what it is granted may be in what was not read. [] when the path
-    resolves: an entity on it is gone, a test or a hop fails on what was read, or nothing fails."""
+    resolves: an entity on it is gone, a test or a hop fails on what was read, a hop's unless_edge
+    joins its two entities (slice 6p: what was read keeps the hop from it), or nothing fails."""
     hops, ents = rule["hops"], [store.entity(n) for n in path]
     if len(ents) != len(hops) + 1 or None in ents:
         return []
@@ -168,6 +205,8 @@ def unread(store, rule, path):
         # An entity's type is in its ID, and every edge type joins fixed pairs of types
         # (schema.EDGE_MEANINGS), so an edge of the hop's type to dst is to an entity of its type.
         if any(not R.step(store, {dst["id"]}, s) for s in hop.get("require", [])):
+            return []
+        if joined(store, hop, src["id"], dst["id"]):
             return []
         if any((e["dst"] if hop["dir"] == "out" else e["src"]) == dst["id"] and _edge_ok(hop, e)
                for e in store.edges(src["id"], hop["edge"], hop["dir"])):
