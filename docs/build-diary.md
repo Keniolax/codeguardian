@@ -5054,3 +5054,100 @@ fixed the fault and added a test or a case for each part. The build's choices st
   and 1 is skipped (107 for v1, 2085 for v2); 2 tests and 2 cases of the unknown-attr test are
   new. `tests/mutants.py` holds 3073 mutants in 5442 mutant-test pairs; 7 mutants and 10 pairs
   are new.
+
+Slice 10b is the rework of slice 10a that its review asked for. The user chose it on 2026-12-15.
+It changes three things: what `ask` says when a Google Cloud allow policy could not be read, the
+list of privileged roles, and what the tool reads of a key.
+
+- A grant is a `has_role` edge from its holder to the resource whose policy binds it. When the
+  policy of a bucket or of a service account answers an error, the model holds none of its
+  grants, or only the ones it kept from an earlier read. No row of a walk says so. Before this
+  slice `ask` printed `no rows`, or the kept rows, and exited 0.
+- The collector now marks each bucket and each service account: `policy_unread` is true when
+  the last snapshot could not read its own allow policy, and false when it read it. A later
+  snapshot that reads the policy sets the mark to false. The project's own policy has no mark,
+  since a file without it is refused.
+- For a question that walks `has_role`, or that can reach a `gcp_principal`, `ask` names each
+  bucket and each service account whose mark is not false, and exits 2. The filter does not
+  narrow the note, and nor does the type of resource the walk ends at. The note says that the
+  answer may leave out who holds a role on the resource, and may list a grant kept from an
+  earlier read. A row reached through a kept grant has no mark of its own.
+- A bucket or a service account with no mark was written before this slice. `ask` names it too,
+  with other words: whether its policy was read is not known. A filter on the mark neither
+  matches nor drops such an entity.
+- The console's question box and the MCP server's `ask` run the same code and give the same
+  note. The HTTP API answers no question. Its findings name each such policy under
+  `POST-GCP-006`, as before.
+- Fourteen roles count as privileged; ten did. The user chose three:
+  `roles/iam.workloadIdentityUser`, `roles/resourcemanager.organizationAdmin` and
+  `roles/resourcemanager.folderAdmin`. The build read Google's role pages of IAM and Resource
+  Manager on 2026-12-15. The page of `roles/iam.serviceAccountAdmin` lists
+  `iam.serviceAccounts.setIamPolicy`, so that role joined the list as the fourth. The page
+  gives a folder as the lowest resource on which Folder Admin can be granted, so a project's
+  own policy may never hold it. It counts if one does.
+- The export keeps each key's `disabled` flag. A disabled user-managed key still opens
+  `POST-GCP-004`, since it can be enabled again, and the note says of each key whether it is
+  live or disabled. The export writes the flag on every key, and writes `false` where gcloud
+  gave none. A file of an export made before this slice has no flag: the note then says that
+  it is not known, and the key still counts. The fixture's keys now carry the flag, and its
+  `deploy-bot` account has a second user-managed key, which is disabled.
+
+To see it, take a first snapshot in which the policies of two buckets answer an error, and ask
+the two questions of the review. Then take the same file as the second snapshot of a model that
+read the project whole:
+
+```
+G=fixtures/gcp
+.venv/bin/python - <<'PY'
+import json
+data = json.load(open("fixtures/gcp/export.json"))
+denied = {"Error": {"Code": "PERMISSION_DENIED", "Message": "the caller does not have permission"}}
+for b in data["buckets"]:
+    if b["bucket"]["name"] in ("example-scratch", "example-public-site"):
+        b["policy"] = denied
+json.dump(data, open("gcp-denied.json", "w"))
+PY
+.venv/bin/python -m codeguardian ingest --db gcp-denied.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --gcp gcp-denied.json
+.venv/bin/python -m codeguardian ask --db gcp-denied.db --now 2026-11-14T10:30:00Z --provider recorded \
+  --question "who holds a role on example-scratch?" --answer $G/ask-scratch-holders.json; echo "exit $?"
+.venv/bin/python -m codeguardian ask --db gcp-denied.db --now 2026-11-14T10:30:00Z --provider recorded \
+  --question "which buckets are open to everyone?" --answer $G/ask-open-buckets.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db gcp-kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --gcp $G/export.json
+.venv/bin/python -m codeguardian ingest --db gcp-kept.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --gcp gcp-denied.json
+.venv/bin/python -m codeguardian ask --db gcp-kept.db --now 2026-11-14T10:30:00Z --provider recorded \
+  --question "which buckets are open to everyone?" --answer $G/ask-open-buckets.json; echo "exit $?"
+.venv/bin/python -m codeguardian findings --db gcp-kept.db --now 2026-11-14T10:30:00Z | grep 'managed key'
+```
+
+Measured on 2026-12-15 on the `v2/gcp-unread-policy` branch, in a cloud container (x86_64 Linux,
+Python 3.13.18 and 3.12.3), on the recorded fixtures. The fixtures are written by hand from
+Google's reference. The "before" figures are from commit `2916543`, the branch's base, with the
+same commands and the two answer files.
+
+- On the first model each question prints a note for each of the two buckets, then `no rows`,
+  and exits 2. Before, each printed `no rows` and exited 0. On the second model the question
+  lists `example-public-site`, which it reaches through a grant kept from the first read, under
+  the same two notes, and exits 2. Before, it listed that row and exited 0.
+- `findings` prints two lines for the keys of `deploy-bot`: `example-user-key-1` with `(live)`
+  and `example-user-key-2` with `(disabled; it can be enabled again)`. Before, it printed one
+  line with no word on the key's state: the fixture held one user-managed key.
+- Every other command block of this diary, and the README's replay block, exits with the status
+  it had before: 40 blocks, run in order in one shell in a copy of the tree at each commit. 39
+  print what they printed before. Slice 10a's block prints 4 lines that differ: each of its two
+  `findings` listings gives the first key of `deploy-bot` with `(live)`, and one more line for
+  the second key. The first block ran without its `bench` and mutation-run lines. The three
+  blocks that call a real export and the block that builds the wheel were left out.
+- 2209 tests pass and 1 is skipped (107 for v1, 2102 for v2). 15 tests are new, in
+  `tests/test_v2_gcp_unread.py`, and 2 cases of the unknown-attr test. Six tests of
+  `tests/test_v2_gcp.py` changed with the code: the fixture's key notes, the list of privileged
+  roles, the lines of keys with no flag, a hostile key name, the table of values that may not
+  be known, and the guide's table of roles. `tests/mutants.py` holds 3124 mutants in 5557
+  mutant-test pairs; 51 mutants and 115 pairs are new. The anchors of two mutants of slice 10a
+  moved with the export's lines. Before: 2192 tests, 3073 mutants, 5442 pairs.
+- Not measured: a real project. Whether a real gcloud leaves `disabled` out of a key that is not
+  disabled is not known; the export writes `false` then. Whether IAM lets a project's policy
+  bind Folder Admin was not tried. The note names every resource that was not read, so on a
+  project where one bucket always answers 403, every question about grants exits 2.
