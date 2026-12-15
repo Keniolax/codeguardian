@@ -4887,7 +4887,7 @@ The export ran against a fake `gcloud` only. The "before" figures are from commi
   output: an account with no `disabled` field is not disabled, and a bucket with no `labels`
   field has no labels. Google's page on bucket labels shows `null` for a bucket with none.
 
-A review on 2026-12-15 found three faults in slice 10a and ten parts of it that no test held.
+A review on 2026-12-15 found four faults in slice 10a and ten parts of it that no test held.
 It fixed the faults and added a test or a case for each part. One gap is open and waits for a
 choice: what `ask` says about a policy that could not be read.
 
@@ -4908,6 +4908,11 @@ choice: what `ask` says about a policy that could not be read.
   `UnicodeEncodeError`, and the source read `ok`. A JSON escape such as `\ud800` gives half a
   character, and the name is part of an entity's ID. The collector now refuses such a file
   whole, as it refuses a file of another shape.
+- The export gave each command the terminal as its input. It captures what a command prints,
+  so a question that a CLI asked would not be seen, and the next key pressed would be its
+  answer. Google's page on scripting gcloud says that some commands prompt for a confirmation
+  or for more input. Every command of every export now reads the end of input. This was not
+  measured on a real gcloud: a test holds it with a program that records what it reads.
 - The review made 26 small changes of its own to the slice's code. Fourteen made a test fail.
   Eleven left every test green and showed the ten parts. A binding with no members binds
   nobody. An edge's conditions stand in one order. A member's address and a domain have a
@@ -4931,8 +4936,8 @@ choice: what `ask` says about a policy that could not be read.
   could not be read. On a project whose bucket answered `PERMISSION_DENIED` on its first read,
   `ask` for the principals with a role on that bucket prints `no rows` and exits 0. `findings`
   names the bucket under `POST-GCP-006`. The operator guide's known limits say so.
-- At the review's commit (x86_64, Linux, Python 3.12.3), 2183 tests pass and 1 is skipped (107
-  for v1, 2076 for v2); 4 tests and 2 cases of the malformed-file test are new.
-  `tests/mutants.py` holds 3048 mutants in 5385 mutant-test pairs; 28 mutants and 32 pairs are
+- At the review's commit (x86_64, Linux, Python 3.12.3), 2184 tests pass and 1 is skipped (107
+  for v1, 2077 for v2); 5 tests and 2 cases of the malformed-file test are new.
+  `tests/mutants.py` holds 3049 mutants in 5386 mutant-test pairs; 29 mutants and 33 pairs are
   new. Five mutants of the slice break lines that the fixes changed, and their anchors moved
   with those lines.
