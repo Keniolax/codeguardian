@@ -4887,7 +4887,7 @@ The export ran against a fake `gcloud` only. The "before" figures are from commi
   output: an account with no `disabled` field is not disabled, and a bucket with no `labels`
   field has no labels. Google's page on bucket labels shows `null` for a bucket with none.
 
-A review on 2026-12-15 found four faults in slice 10a and ten parts of it that no test held.
+A review on 2026-12-15 found four faults in slice 10a and eleven parts of it that no test held.
 It fixed the faults and added a test or a case for each part. One gap is open and waits for a
 choice: what `ask` says about a policy that could not be read.
 
@@ -4913,16 +4913,18 @@ choice: what `ask` says about a policy that could not be read.
   answer. Google's page on scripting gcloud says that some commands prompt for a confirmation
   or for more input. Every command of every export now reads the end of input. This was not
   measured on a real gcloud: a test holds it with a program that records what it reads.
-- The review made 26 small changes of its own to the slice's code. Fourteen made a test fail.
-  Eleven left every test green and showed the ten parts. A binding with no members binds
-  nobody. An edge's conditions stand in one order. A member's address and a domain have a
-  longest length. A host that only looks like `gserviceaccount.com` is not sent. The export
-  keeps a condition that is not an object. A key list with an entry that is not an object is
-  that account's error. A status in small letters is no status. A role with a space beside it
-  is not the role. The label's key is read as it is written. A disabled flag that is not read
-  is cut. A case holds each now, and a mutant breaks each. The last change wrote the export's
-  files early and again at the end. No input can show it: no call about one item stops the
-  export.
+- The review made 30 small changes of its own, to the slice's code and to its own fixes.
+  Fourteen made a test fail. Sixteen left every test green. Thirteen of those showed the
+  eleven parts. A binding with no members binds nobody. An edge's conditions stand in one
+  order. A member's address and a domain have a longest length. A host that only looks like
+  `gserviceaccount.com` is not sent. The export keeps a condition that is not an object. A key
+  list with an entry that is not an object is that account's error. A status in small letters
+  is no status. A role with a space beside it is not the role. The label's key is read as it
+  is written. A disabled flag that is not read is cut. Each type has its domain. Two more
+  showed parts of the review's own fixes: the role of a version 1 binding ends at the first
+  mark, and the line of a kept grant goes to its two ends and to no other entity. A case
+  holds each now, and a mutant breaks each. The last change wrote the export's files early
+  and again at the end. No input can show it: no call about one item stops the export.
 - Inputs the fixtures do not hold. The fixture was sent 6,250 times with one value replaced by
   one of 24 odd values or removed: as the second snapshot of a model that held the fixture, and
   as the first of an empty one. A snapshot in which every item answered an error followed each.
@@ -4938,6 +4940,6 @@ choice: what `ask` says about a policy that could not be read.
   names the bucket under `POST-GCP-006`. The operator guide's known limits say so.
 - At the review's commit (x86_64, Linux, Python 3.12.3), 2184 tests pass and 1 is skipped (107
   for v1, 2077 for v2); 5 tests and 2 cases of the malformed-file test are new.
-  `tests/mutants.py` holds 3049 mutants in 5386 mutant-test pairs; 29 mutants and 33 pairs are
+  `tests/mutants.py` holds 3053 mutants in 5390 mutant-test pairs; 33 mutants and 37 pairs are
   new. Five mutants of the slice break lines that the fixes changed, and their anchors moved
   with those lines.

@@ -405,6 +405,9 @@ def test_a_binding_that_a_version_1_policy_writes_with_withcond_keeps_its_grant_
     (said,) = edge(store, REPORTS, PROJECT)["attrs"]["not_evaluated"]
     assert json.dumps(("roles/owner_withcond_" + HOSTILE)[:80]) in said and said.endswith("is not evaluated: the grant is kept")
     assert attrs(store, REPORTS)["privileged_project_roles"] == ["roles/owner"]
+    # The role ends at the first mark: text after it, another mark too, is the hash.
+    store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner_withcond_2b17_withcond_9c", member))
+    assert attrs(store, REPORTS)["privileged_project_roles"] == ["roles/owner"]
     # A binding of that role with a condition of its own is named by the condition's title.
     store, _ = built(tmp_path, lambda d: bind(d["policy"], written, member, condition={"title": "until march"}))
     (said,) = edge(store, REPORTS, PROJECT)["attrs"]["not_evaluated"]
@@ -632,7 +635,7 @@ def test_a_grant_kept_on_a_policy_not_read_still_names_its_condition_on_both_end
     assert edge(store, REPORTS, LEDGER)["attrs"]["not_evaluated"] == [line]
     assert attrs(store, LEDGER)["conditions"] == [line] == attrs(store, REPORTS)["conditions"]
     assert line in notes(store, "POST-GCP-001", REPORTS)
-    assert attrs(store, principal("group:finance@example.com"))["conditions"] == []
+    assert attrs(store, principal("group:finance@example.com"))["conditions"] == [] == attrs(store, PROJECT)["conditions"]
     # Control: a later read of the policy, now with no condition, names none.
     data = fx()
     owner(data)
@@ -911,7 +914,10 @@ def test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs(t
     assert all(TYPE_SOURCES[t] == ("gcp.state",) for t in gcp)
     for e in store.entities():
         assert set(e["attrs"]) == set(ENTITY_TYPES[e["type"]][2]), e["id"]
-    assert {ENTITY_TYPES[t][1] for t in gcp} == {"cloud", "identity"}
+    domains = {"gcp_project": "cloud", "gcp_bucket": "cloud", "gcp_service_account": "identity",
+               "gcp_principal": "identity"}
+    assert {t: ENTITY_TYPES[t][1] for t in gcp} == domains
+    assert {(e["type"], e["domain"]) for e in store.entities()} == set(domains.items())
     # The values that can be "not read" are the ones a filter must not take as an answer.
     assert {k for k in UNKNOWN_ATTRS if k[0] in gcp} == {("gcp_service_account", "disabled"),
                                                         ("gcp_service_account", "user_managed_keys"),
