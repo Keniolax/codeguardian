@@ -5021,3 +5021,36 @@ Python 3.13.18 and 3.12.3), on the recorded fixtures. The "before" figures are f
   turned round with its test, and the anchors of seven older mutants moved with the lines they
   name. Before: 2184 tests, 3053 mutants, 5390 pairs.
 - Not measured: a role with a Deny statement or a boundary in a real account.
+
+A review on 2026-12-15 found one fault in slice 6o and three parts of it that no test held. It
+fixed the fault and added a test or a case for each part. The build's choices stand.
+
+- A model written before the slice could answer that a role has no line that may hide a grant.
+  Such a model holds no `admin_not_evaluated` until its next AWS snapshot, and `ask` read the
+  missing attr as an empty list. A query for the roles whose list is empty listed every role and
+  exited 0. A query for the roles whose list is not empty printed `no rows` and exited 0. The same
+  model reads `admin_wildcard` as not known on a role with such a line. The attr now reads as not
+  known while it is missing, as slice 6k's `github_trust_dead` does: `ask` marks each such row
+  and exits 2.
+- Three parts had no test. A role or user written before the slice takes the attr at its next
+  snapshot, also when nothing else about it changed. A user list kept from an earlier read still
+  makes a user's grant not known; the test held only a kept group list. A Deny statement
+  written with `NotAction`, as a guard on regions is, is still a Deny. A test or a case holds
+  each, and a mutant breaks each.
+- The review made 14 small changes of its own to the slice's code, and ran every test on each.
+  Six made a test fail. Three showed the parts above. Two showed that no test held the attr in
+  the words a query can name; the fault's test now holds both. Three left every test green, and
+  no input can show them: the attr left out of what the collector keeps from the last snapshot,
+  for roles, for users, or for both. The collector writes the attr again in the same snapshot,
+  and its one caller does not read what changed.
+- Inputs the fixtures do not hold. A Deny statement with `NotAction`, with `NotResource`, or with
+  an Action that is not a string lets `POST-IAM-001` resolve when the grant goes. An Effect of
+  `deny` in small letters keeps it open: the resolver does not read that Effect, so its line may
+  hide a grant.
+  A policy named with a line break, ESC, U+009B, U+202E, HTML and a forged finding line, on a
+  role with all four kinds of line: `findings`, its JSON and the console's 16 pages show no raw
+  control character and no forged line.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2192 tests pass
+  and 1 is skipped (107 for v1, 2085 for v2); 2 tests and 2 cases of the unknown-attr test are
+  new. `tests/mutants.py` holds 3073 mutants in 5442 mutant-test pairs; 7 mutants and 10 pairs
+  are new.
