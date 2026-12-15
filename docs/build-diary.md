@@ -5280,3 +5280,40 @@ the branch's base, with the same commands.
   new, and the anchors of eight older mutants moved with the lines they name. Before: 2217
   tests, 3135 mutants, 5574 pairs.
 - Not measured: a model from a real account that holds such a record.
+
+A review on 2026-12-15 found three faults in slice 8n and four parts of it that no test held. It
+fixed each. The build's choices stand.
+
+- The new check made `ingest` slow on a model with a long journal. The test for a stale fact
+  asks the store once for each fact, and each ask read the whole journal of change records,
+  which `prune` keeps whole. On the synthetic estate at one tenth of its size (generated data,
+  seed 7, one run each, x86_64 Linux, Python 3.12.3), with 100,000 applied records in the
+  journal, `ingest` of the second day took 34.6 s; at the branch's base it took 1.0 s. The store now reads the journal once for each state of it: a write to the
+  journal on the same connection, a commit by another connection, or another clock starts a new
+  read. The same `ingest` takes 1.1 s. A test counts the reads, and holds that each kind of
+  change is read again.
+- A time in the form the code writes that is no time, such as `2026-02-30`, hour 24 or year
+  0000, counted only when it sorted after every other time. When it sorted before the honest
+  records, `aws.state` read `ok` and `findings --strict` exited 0. The build's notes say that such a time
+  counts. The store now finds one wherever it sorts. It parses only the times whose day is past
+  the 28th or whose year, month, hour, minute or second is out of range, so the cost stays small.
+- A value that is not text, a BLOB in a file edited by hand, ended `findings --format json` in
+  a traceback, and the text line showed it in Python's form for bytes. SQLite 3.53's GLOB
+  matches a BLOB by its bytes; 3.45's does not. So under a newer SQLite, the build took a BLOB
+  that spells a time for the newest record. Every reader now gets such a value as SQLite quotes
+  it (`X'...'`), and it counts. A test holds both kinds of GLOB.
+- Four parts had no test: an odd time on a record that was not applied does not count; of two
+  odd times, the one that sorts last is named; the console names a snapshot dated later than now
+  before the record, as `findings` does; and the line and the console cut a long time to 64
+  characters. A test holds each now.
+- The review made 11 small changes of its own to the slice's code and ran every test on each.
+  Six made a test fail. Five left every test green, one or two for each of the four parts above.
+- Inputs the fixtures do not hold. A time that holds `<script>`, markdown, a link and the words of
+  an instruction: the console pages show it escaped. An odd time on a record that waits for its
+  role, could not be ordered, was superseded or is older than the model: the source stays
+  current, as for a time in the right form.
+  The same record twice is a duplicate and changes nothing.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2236 tests
+  pass and 1 is skipped (107 for v1, 2129 for v2); 6 tests are new. `tests/mutants.py` holds
+  3196 mutants in 5659 mutant-test pairs; 24 mutants and 24 pairs are new, and the anchors of
+  five of the slice's mutants moved with the lines they name.
