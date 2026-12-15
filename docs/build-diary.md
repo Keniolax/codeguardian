@@ -4886,3 +4886,53 @@ The export ran against a fake `gcloud` only. The "before" figures are from commi
   real `gcloud` error. Two readings rest on what `gcloud` prints and were not checked on real
   output: an account with no `disabled` field is not disabled, and a bucket with no `labels`
   field has no labels. Google's page on bucket labels shows `null` for a bucket with none.
+
+A review on 2026-12-15 found three faults in slice 10a and ten parts of it that no test held.
+It fixed the faults and added a test or a case for each part. One gap is open and waits for a
+choice: what `ask` says about a policy that could not be read.
+
+- A grant that the model kept could stop every later snapshot. A service account held a role
+  on a bucket. The account left the project, and the bucket's policy could not be read. The
+  model kept the grant, and its holder was gone. The next snapshot that could not read the
+  policy ended in a `TypeError`, and so did each one after it, while the source read `ok`. A
+  kept grant now stays only while its holder does: a service account that the project still
+  lists, or a principal. Each end of a kept grant also still names the grant's condition.
+  Before, a bucket whose policy could not be read again named none.
+- A policy read as version 1 does not show its conditions. IAM writes a binding with a
+  condition there under the role `ROLE_withcond_HASH`, and a gcloud older than 263.0.0 reads
+  that version (Google's page on `withcond`, read on 2026-12-15). The collector read such a
+  role as another role. `roles/owner_withcond_2b17cc25d2cd9e2c54d8` on a service account
+  opened no `POST-GCP-001`, and no line said why. The collector now reads it as `roles/owner`
+  with a condition that was not shown: the grant counts, and the finding names the binding.
+- An email or a bucket name with half a character in it stopped `ingest` with a
+  `UnicodeEncodeError`, and the source read `ok`. A JSON escape such as `\ud800` gives half a
+  character, and the name is part of an entity's ID. The collector now refuses such a file
+  whole, as it refuses a file of another shape.
+- The review made 26 small changes of its own to the slice's code. Fourteen made a test fail.
+  Eleven left every test green and showed the ten parts. A binding with no members binds
+  nobody. An edge's conditions stand in one order. A member's address and a domain have a
+  longest length. A host that only looks like `gserviceaccount.com` is not sent. The export
+  keeps a condition that is not an object. A key list with an entry that is not an object is
+  that account's error. A status in small letters is no status. A role with a space beside it
+  is not the role. The label's key is read as it is written. A disabled flag that is not read
+  is cut. A case holds each now, and a mutant breaks each. The last change wrote the export's
+  files early and again at the end. No input can show it: no call about one item stops the
+  export.
+- Inputs the fixtures do not hold. The fixture was sent 6,250 times with one value replaced by
+  one of 24 odd values or removed: as the second snapshot of a model that held the fixture, and
+  as the first of an empty one. A snapshot in which every item answered an error followed each.
+  Twelve runs ended in a traceback, all for half a character in an email or a bucket name. After
+  the fix none does. A file cut short, a file that is not UTF-8 and one nested too deep each
+  end in `collector failed` and exit 2, with no traceback. With a line break, ESC, U+009B,
+  U+202E, HTML and a forged finding line as a bucket's name and in an account's email,
+  `findings`, its JSON and the console's 37 pages show no raw control character and no forged
+  line.
+- Open: `ask` does not say when a walk passes a bucket or a service account whose policy
+  could not be read. On a project whose bucket answered `PERMISSION_DENIED` on its first read,
+  `ask` for the principals with a role on that bucket prints `no rows` and exits 0. `findings`
+  names the bucket under `POST-GCP-006`. The operator guide's known limits say so.
+- At the review's commit (x86_64, Linux, Python 3.12.3), 2183 tests pass and 1 is skipped (107
+  for v1, 2076 for v2); 4 tests and 2 cases of the malformed-file test are new.
+  `tests/mutants.py` holds 3048 mutants in 5385 mutant-test pairs; 28 mutants and 32 pairs are
+  new. Five mutants of the slice break lines that the fixes changed, and their anchors moved
+  with those lines.
