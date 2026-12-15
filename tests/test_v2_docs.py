@@ -148,7 +148,8 @@ def test_the_guides_time_bounds_are_the_codes():
     # refresh period, are figures an operator plans by.
     text = " ".join(guide().split())
     minutes = FUTURE_MARGIN_SECONDS // 60
-    assert text.count(f"more than {minutes} minutes later than the clock") == 2  # ingest and watch
+    # ingest, watch, and a model that holds a change record so dated (slice 8n)
+    assert text.count(f"more than {minutes} minutes later than the clock") == 3
     low, high = STALE_AFTER_MIN_SECONDS // 3600, STALE_AFTER_MAX_SECONDS // 86400
     assert f"from `{low}h` to `{high}d`" in text
     # Control: the margin is ten minutes, and a period runs from an hour to thirty days.

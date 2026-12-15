@@ -96,6 +96,10 @@ the model records it. It is on `main` since 2026-12-12.
   findings showed as resolved. The model now keeps them, marked.
 - A snapshot or a change record dated far ahead could pin the model. Such input is now refused
   or skipped.
+- A model that already held an IAM change record dated later than the clock said nothing: the
+  change stayed on top of every honest snapshot, and every source read `ok`. While the model
+  holds such a record that it applied, `aws.state` reads `NOT CURRENT` with the record's time, its
+  facts count as stale, and the reads that rest on them exit 2. Nothing is rewritten.
 - A snapshot of another estate replaced the model, and its findings showed as resolved. It is
   now refused.
 - A posture finding whose answer could no longer be read showed as resolved. It now stays open,

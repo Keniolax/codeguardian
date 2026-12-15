@@ -270,7 +270,8 @@ codeguardian findings --db model.db --history
 
 - Each source gets a line: `ok` with the time of its last good run, `NEVER RUN`, `FAILED`,
   `STALE` (its last good run is older than its refresh period) or `NOT CURRENT` (its last
-  snapshot is dated later than the clock). The line also names each part of the export that the
+  snapshot is dated later than the clock, or, for `aws.state`, the model holds an IAM change
+  record applied to its facts and dated later than the clock). The line also names each part of the export that the
   collector does not read, and each list it could not read. A snapshot refused as a conflict, or
   as older than the one the model holds, gets a line of its own.
 - `--format json` prints one `codeguardian.findings/1` document. It holds everything the text
@@ -296,6 +297,15 @@ Kubernetes audit event or a Falco alert. A line it cannot read is skipped and na
 and the next line is read. A record that changes the model and is dated more than 10 minutes
 later than the clock is skipped too. `PutRolePolicy` and `DeleteRolePolicy` change the model at
 once, in whatever order the records arrive.
+
+A model can still hold such a record: one written before the tool skipped such records, or
+under a clock that read late. The change is newer than every honest snapshot, so it stays on top
+of each. While the model holds one that it applied, dated more than 10 minutes later than the
+clock, `aws.state` reads `NOT CURRENT` with the record's time and its facts count as stale, as
+for a snapshot so dated. `ask` on a question that rests on them, `findings --strict` and
+`ingest` of an AWS snapshot exit 2. Nothing in the model is rewritten: from 10 minutes before
+the record's time the source reads as it did. If the record was dated wrongly, ingest into a new
+database file.
 
 ## Sources and refresh periods
 
@@ -717,6 +727,7 @@ the second column names.
 | `estate` | source | the estate the model holds for it |
 | `not_evaluated` | source | the lists of its last snapshot that could not be read |
 | `conflicts` | source | the snapshots of it refused as a conflict since its last good run |
+| `change_later_than_now` | source | for `aws.state`, the time of the newest IAM change record applied to its facts, when it is dated more than 10 minutes later than now; else null |
 | `events_actor_null` | model | how many events had an actor that was not resolved |
 | `held` | model | for each detection rule, how many records are held, not decided yet |
 | `model_changes` | model | the IAM change records not applied, counted by why |
@@ -889,6 +900,11 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   note and exit status 0. The mark `policy_unread` is false there: the policy was read.
   `findings` names the member and its role under `POST-GCP-006`. Read `findings` before you
   rest on what `ask` says about who holds a role.
+- An IAM change record dated later than the clock that could not be ordered (two different
+  changes to one policy at one time, or a record that names no policy) does not make `aws.state`
+  not current: the model applied nothing from it. It marks its role as not evaluated, with its
+  time, until a snapshot dated after it, and the role's findings say so. A record held for a
+  role the model does not hold counts once a snapshot brings the role and the record applies.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.

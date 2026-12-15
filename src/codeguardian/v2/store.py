@@ -25,6 +25,9 @@ from .schema import (ENTITY_TYPES, EDGE_TYPES, REFRESH_SECONDS, STALE_AFTER_MAX_
 # The version of the layout below. A file written before the store recorded one holds 0.
 #   1: each journal row (snapshots) names the version of the tool that wrote it.
 SCHEMA_VERSION = 1
+# The form of every time the code writes (schema.ts): a model time is text in this form, so that
+# string order is time order.
+TIME_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]Z"
 WRITTEN_BY = f"tool_version TEXT NOT NULL DEFAULT '{TOOL_VERSION_NOT_KNOWN}'"
 # Version 0 to 1, for a model whose journal lacks the column: its rows were written by a tool that
 # did not say which version it was. A journal that has it (a model of version 1 copied by a dump,
@@ -339,9 +342,35 @@ class Store:
             return True
         if later_than_now(health["last_success"], now):
             return True  # its last snapshot is dated later than now: when its facts held is not known
+        if self.change_later_than_now(collector, now) is not None:
+            return True  # an IAM change record applied to its facts is dated later than now (slice 8n)
         # A fact written by an event is confirmed by the next AWS snapshot, so it takes that period.
         period = self.refresh_period(collector)
         return period is not None and seconds_between(fact["last_seen"], now) > period
+
+    def change_later_than_now(self, collector, now):
+        """The time of the newest IAM change record the model applied, when it is dated later than
+        now by more than the margin, else None (slice 8n). Such a record stays on top of every
+        snapshot after it (collectors/aws.py re-applies a change newer than the snapshot), so
+        aws.state is not current while the model holds one, as with a snapshot so dated. Only an
+        applied record counts: one held for a role the model lacks has changed nothing yet (it
+        counts once a snapshot brings the role and it applies), one older than what the model holds
+        is history, and one that could not be ordered marks its role as not evaluated. Only
+        aws.state takes such records. Nothing is rewritten."""
+        if collector != "aws.state":
+            return None
+        newest = self.db.execute("SELECT MAX(time) FROM model_changes WHERE status='applied' AND time GLOB ?",
+                                 (TIME_GLOB,)).fetchone()[0]
+        try:
+            if newest is not None and later_than_now(newest, now):
+                return newest
+        except ValueError:  # the form of a time, with a month or an hour that does not exist
+            return newest
+        # A time not in the form ts() writes was not written by this code: the file was edited by
+        # hand, and when the record held is not known. It counts, whatever it reads as.
+        odd = self.db.execute("SELECT time FROM model_changes WHERE status='applied' AND NOT time GLOB ?"
+                              " ORDER BY time DESC LIMIT 1", (TIME_GLOB,)).fetchone()
+        return None if odd is None else odd[0]
 
     def refresh_period(self, collector):
         """Seconds after which a collector's facts are stale: the period `ingest --stale-after`

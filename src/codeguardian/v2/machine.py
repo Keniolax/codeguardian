@@ -77,7 +77,8 @@ def conflicts(store, name):
 def source_entry(store, name, now):
     s = store.source(name)
     period = store.refresh_period(name)
-    state = render.source_state(s, now, period)
+    change = store.change_later_than_now(name, now)
+    state = render.source_state(s, now, period, change)
     held = conflicts(store, name)
     if state == "current" and held:
         state = "conflict"
@@ -90,6 +91,9 @@ def source_entry(store, name, now):
         # source's line. A source that never ran has none to show.
         "not_evaluated": json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else [],
         "conflicts": held,
+        # The time of the newest IAM change record applied to its facts, when it is dated later
+        # than now (slice 8n): the time the text's NOT CURRENT line names. Else null.
+        "change_later_than_now": change,
     }
 
 

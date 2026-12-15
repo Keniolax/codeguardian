@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "test-token-0123456789"
 SOURCE_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "fields_changed", "name", "state",
                "current", "status", "last_success", "last_attempt", "error", "refresh_seconds", "estate_kind",
-               "estate", "not_evaluated", "conflicts"}
+               "estate", "not_evaluated", "conflicts", "change_later_than_now"}
 FINDING_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "fields_changed", "sources_current",
                 "sources_not_current", *machine.FINDING_FIELDS, "marks"}
 MODEL_KEYS = {"schema", "tool_version", "type", "change", "time", "previous", "fields_changed", "events_actor_null",

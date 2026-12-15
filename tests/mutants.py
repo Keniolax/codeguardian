@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines or unread-policy files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy or future-change files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -6008,8 +6008,8 @@ MUTANTS += [
     ("--strict reads a source whose last snapshot is dated later than now as current", REN, X_LATER,
      X_LATER.replace("), False", "), True"), [XT(X_STRICT_2, "later-than-now")]),
     ("findings --help does not name a source dated later than now", CLI,
-     '" was refused as a conflict, or its last snapshot is dated later than now), or the command line was"',
-     '" was refused as a conflict), or the command line was"', [XT(X_HELP, "findings")]),
+     '" now, or its last snapshot is dated later than now), or the command line was"',
+     '" now), or the command line was"', [XT(X_HELP, "findings")]),
 ]
 
 # The review of slice 8d: watch refuses an input it cannot read in one line, and its help says so.
@@ -7077,11 +7077,11 @@ MUTANTS += [
      "        period = int(kept) if kept.isascii() and kept.isdigit() else 0\n",
      "        period = int(kept) if kept.isdigit() else 0\n", [MT(MO_CLOUDTRAIL)]),
     ("not_current reads the default period", RENDER,
-     "    line, current = source_status(source, s, now, store.refresh_period(source))\n",
-     "    line, current = source_status(source, s, now)\n", [MT(MO_PERIOD), MT(MO_ASK_PERIOD)]),
+     "    line, current = source_status(source, s, now, store.refresh_period(source),\n",
+     "    line, current = source_status(source, s, now, None,\n", [MT(MO_PERIOD), MT(MO_ASK_PERIOD)]),
     ("the sources' lines read the default period", RENDER,
-     '        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])\n',
-     '        lines.append("- " + source_status(name, s, now)[0])\n', [MT(MO_PERIOD), MT(MO_MINUTES)]),
+     '        lines.append("- " + source_status(name, s, now, store.refresh_period(name),\n',
+     '        lines.append("- " + source_status(name, s, now, None,\n', [MT(MO_PERIOD), MT(MO_MINUTES)]),
     ("source_status ignores the period it is given", RENDER,
      "    period = REFRESH_SECONDS[name] if period is None else period\n", "    period = REFRESH_SECONDS[name]\n",
      [MT(MO_PERIOD), MT(MO_MINUTES)]),
@@ -8466,7 +8466,7 @@ CO_LOOPBACK = "    if _loopback(host) and proxy is None:\n"
 CO_KEY = "0 if marking and is_new(f, cut) else 1, f[\"first_seen\"], f[\"finding_id\"]))"
 CO_KINDS = 'KIND_ORDER = {"path": 0, "detection": 1, "posture": 2}'
 CO_VERBS = '''COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
-                  "not current": "hold a snapshot dated later than now",
+                  "not current": "hold a snapshot or a change record dated later than now",
                   "stale": "hold facts older than the refresh period"}'''
 CO_CHIP = '    return el("span", word, cls="chip chip-" + (kind if kind in CHIP_KINDS else "plain"))'
 CO_HEAD = 'el("link", rel="stylesheet", href="/static/app.css"))'
@@ -8833,14 +8833,16 @@ MUTANTS += [
      ":focus-visible { outline: none; }", [COT(CO_KEYS)]),
     # Source health as `findings` reads it: the period the model keeps, and a snapshot dated later than now.
     ("the console reads a source by the default period, not the one the model keeps", COA,
-     "        current = render.source_status(name, s, now, seconds)[1]\n", "        current = render.source_status(name, s, now)[1]\n",
+     "        current = render.source_status(name, s, now, seconds, change)[1]\n",
+     "        current = render.source_status(name, s, now, None, change)[1]\n",
      [COT(CO_PERIOD)]),
     ("the console names the default period, not the one the model keeps", COA, "        period = render.period_text(seconds)\n",
      "        period = render.period_text(render.REFRESH_SECONDS[name])\n", [COT(CO_PERIOD)]),
     ("a source dated later than now reads as stale", COA, '        elif later_than_now(s["last_success"], now):\n',
      "        elif False:\n", [COT(CO_PERIOD)]),
     ("a source dated later than now is not named on a page", COA, CO_VERBS,
-     CO_VERBS.replace('\n                  "not current": "hold a snapshot dated later than now",', ""), [COT(CO_PERIOD)]),
+     CO_VERBS.replace('\n                  "not current": "hold a snapshot or a change record dated later than now",', ""),
+     [COT(CO_PERIOD)]),
     ("the lamp's words leave out a source dated later than now", COA,
      '"A source never ran, failed, is stale or is dated later than now.")}', '"A source never ran, failed or is stale.")}',
      [COT(CO_PERIOD)]),
@@ -10208,6 +10210,131 @@ MUTANTS += [
      "leaves it out, with no\n  note and exit status 0.", "leaves it out, with a\n  note and exit status 2.", [GUT(GU_MEMBER)]),
 ]
 
+# Slice 8n: a model that holds an IAM change record dated later than the clock. While it holds an
+# applied one, aws.state reads NOT CURRENT with the record's time, its facts and those of
+# aws.cloudtrail count as stale, and the reads that rest on them exit 2. Nothing is rewritten.
+FC = "tests/test_v2_future_change.py"
+FC_PROBE = "test_a_model_holding_an_applied_change_record_dated_later_than_now_reads_aws_state_not_current"
+FC_MARGIN = "test_a_record_one_second_past_the_margin_counts_and_one_at_the_margin_does_not"
+FC_STALE = "test_its_facts_and_those_of_aws_cloudtrail_count_as_stale_and_the_facts_of_other_sources_do_not"
+FC_NOTE = "test_a_finding_on_its_facts_says_stale_and_the_same_finding_under_the_control_does_not"
+FC_READS = "test_the_reads_that_rest_on_its_facts_exit_2_and_the_reads_that_do_not_exit_as_before"
+FC_JSON = "test_the_json_names_the_records_time_and_the_state_of_a_time_later_than_now"
+FC_REWRITE = "test_nothing_is_rewritten_and_aws_state_reads_as_it_did_once_the_clock_passes_the_record"
+FC_PENDING = "test_a_record_held_for_a_role_the_model_lacks_counts_once_a_snapshot_brings_the_role"
+FC_UNORDERED = "test_a_record_that_could_not_be_ordered_marks_its_role_and_leaves_the_source_current"
+FC_ORDER = "test_a_failed_run_and_a_snapshot_dated_later_than_now_are_named_first_and_the_record_before_stale"
+FC_CONSOLE = "test_the_console_names_the_record_and_its_time_and_not_a_snapshot"
+FC_DOCS = "test_the_guide_and_the_changelog_say_what_such_a_model_reads_and_how_it_is_mended"
+FC_ODD = "test_a_record_time_not_in_the_form_the_code_writes_counts_and_is_shown_escaped"
+FC_QUERY = "\"SELECT MAX(time) FROM model_changes WHERE status='applied' AND time GLOB ?\""
+FC_BRANCH = "    elif change is not None:\n        # Slice 8n"
+FC_STALE_CHECK = "        if self.change_later_than_now(collector, now) is not None:\n            return True"
+
+
+def FCT(name):
+    return f"{FC}::{name}"
+
+
+FC_LINE = [FCT(FC_PROBE), FCT(FC_MARGIN), FCT(FC_READS), FCT(FC_REWRITE), FCT(FC_PENDING), FCT(FC_UNORDERED),
+           FCT(FC_ORDER)]
+MUTANTS += [
+    # The one place that decides: the store.
+    ("no collector holds a change record dated later than now", STORE_PY,
+     '        if collector != "aws.state":\n            return None\n', "        if True:\n            return None\n",
+     FC_LINE + [FCT(FC_STALE), FCT(FC_NOTE), FCT(FC_JSON), FCT(FC_CONSOLE)]),
+    ("a record held for a role the model lacks counts", STORE_PY, FC_QUERY,
+     FC_QUERY.replace("status='applied'", "status IN ('applied', 'pending')"), [FCT(FC_PENDING)]),
+    ("a record that could not be ordered counts", STORE_PY, FC_QUERY,
+     FC_QUERY.replace("status='applied'", "status IN ('applied', 'not_evaluated')"), [FCT(FC_UNORDERED)]),
+    ("the oldest applied record is read, not the newest", STORE_PY, FC_QUERY, FC_QUERY.replace("MAX(time)", "MIN(time)"),
+     [FCT(FC_PROBE), FCT(FC_READS)]),
+    ("a record later than now by less than the margin counts", STORE_PY,
+     "            if newest is not None and later_than_now(newest, now):\n",
+     "            if newest is not None and seconds_between(now, newest) > 0:\n",
+     [FCT(FC_PROBE), FCT(FC_MARGIN), FCT(FC_REWRITE)]),
+    ("a record time not in the form the code writes does not count", STORE_PY,
+     "        return None if odd is None else odd[0]\n", "        return None\n", [FCT(FC_ODD)]),
+    ("a record time of a month that does not exist ends the command", STORE_PY,
+     "        except ValueError:  # the form of a time", "        except OverflowError:  # the form of a time", [FCT(FC_ODD)]),
+    ("a record time of a month that does not exist reads as current", STORE_PY,
+     "        except ValueError:  # the form of a time, with a month or an hour that does not exist\n            return newest\n",
+     "        except ValueError:  # the form of a time, with a month or an hour that does not exist\n            return None\n",
+     [FCT(FC_ODD)]),
+    ("every record time counts as one in the form the code writes", STORE_PY, 'TIME_GLOB = "', 'TIME_GLOB = "*"  # "',
+     [FCT(FC_ODD)]),
+    ("the facts of aws.state are not stale while the model holds such a record", STORE_PY, FC_STALE_CHECK,
+     "        if False:\n            return True", [FCT(FC_STALE), FCT(FC_NOTE)]),
+    ("the facts of aws.cloudtrail are not stale while the model holds such a record", STORE_PY, FC_STALE_CHECK,
+     FC_STALE_CHECK.replace("(collector, now)", "(fact[\"source\"], now)"), [FCT(FC_STALE)]),
+    # The line and the verdict.
+    ("a source whose model holds such a record reads as if it held none", REN, FC_BRANCH,
+     "    elif False:\n        # Slice 8n", FC_LINE),
+    ("a source whose model holds such a record counts as current", REN,
+     '" is rebuilt by ingesting into a new database file."), False', '" is rebuilt by ingesting into a new database file."), True',
+     [FCT(FC_PROBE), FCT(FC_READS)]),
+    ("the record's line does not name its time", REN, "applied to its facts is dated {term(change, 64)},",
+     "applied to its facts is dated later,", [FCT(FC_PROBE)]),
+    ("the record's time is printed as the file holds it", REN, "applied to its facts is dated {term(change, 64)},",
+     "applied to its facts is dated {change},", [FCT(FC_ODD)]),
+    ("the record's line says that a snapshot was dated wrongly", REN, "or the record was dated wrongly, in which case the model",
+     "or the snapshot was dated wrongly, in which case the model", [FCT(FC_PROBE)]),
+    ("not_current reads no change record", REN, "                                  store.change_later_than_now(source, now))\n",
+     "                                  None)\n", [FCT(FC_PROBE), FCT(FC_READS)]),
+    ("the sources' lines read no change record", REN,
+     "                                          store.change_later_than_now(name, now))[0])\n",
+     "                                          None)[0])\n", [FCT(FC_PROBE), FCT(FC_REWRITE)]),
+    ("the record's line is given in place of a failed run's", REN,
+     '    elif s["status"] != "ok":\n        return (f"source {name}: FAILED',
+     '    elif s["status"] != "ok" and change is None:\n        return (f"source {name}: FAILED', [FCT(FC_ORDER)]),
+    ("the record's line is given in place of a snapshot's dated later than now", REN,
+     '    elif later_than_now(s["last_success"], now):\n',
+     '    elif later_than_now(s["last_success"], now) and change is None:\n', [FCT(FC_ORDER)]),
+    ("a source past its period with such a record reads STALE", REN, FC_BRANCH,
+     '    elif change is not None and seconds_between(s["last_success"], now) <= period:\n        # Slice 8n',
+     [FCT(FC_ORDER)]),
+    # The JSON.
+    ("the JSON's state of a failed source with such a record is later_than_now", RENDER,
+     '    if s["status"] != "ok":\n        return "failed"\n',
+     '    if s["status"] != "ok" and change is None:\n        return "failed"\n', [FCT(FC_ORDER)]),
+    ("the JSON calls a source whose model holds such a record current", RENDER,
+     '    if change is not None:\n        return "later_than_now"\n', '    if False:\n        return "later_than_now"\n',
+     [FCT(FC_JSON)]),
+    ("the JSON's state reads no change record", MACH, "    state = render.source_state(s, now, period, change)\n",
+     "    state = render.source_state(s, now, period)\n", [FCT(FC_JSON)]),
+    ("the JSON leaves out the record's time", MACH, '        "change_later_than_now": change,\n',
+     '        "change_later_than_now": None,\n', [FCT(FC_JSON)]),
+    # The console.
+    ("the console reads no change record", COA, "        change = store.change_later_than_now(name, now)\n",
+     "        change = None\n", [FCT(FC_CONSOLE)]),
+    ("the console calls a source whose model holds such a record stale", COA,
+     '        elif change is not None:\n            state = "not current"', '        elif False:\n            state = "not current"',
+     [FCT(FC_CONSOLE)]),
+    ("the console shows the record's time as the file holds it", COA, "is dated {clean(change, 64)}, {FUTURE_MARGIN_TEXT}",
+     "is dated {change}, {FUTURE_MARGIN_TEXT}", [FCT(FC_ODD)]),
+    ("the console's words for such a record name a snapshot", COA, 'or the record was dated wrongly.")',
+     'or the snapshot was dated wrongly.")', [FCT(FC_CONSOLE)]),
+    ("the console's summary names only a snapshot", COA, '"hold a snapshot or a change record dated later than now"',
+     '"hold a snapshot dated later than now"', [FCT(FC_CONSOLE), COT(CO_PERIOD)]),
+    # The documents.
+    ("findings --help does not name a change record dated later than now", CLI,
+     '" was refused as a conflict, the model holds an IAM change record applied to it and dated later than"\n'
+     '                " now, or its last snapshot', '" was refused as a conflict, or its last snapshot', [FCT(FC_DOCS)]),
+    ("the guide says that the reads exit 0", GUIDE, "`ingest` of an AWS snapshot exit 2.", "`ingest` of an AWS snapshot exit 0.",
+     [FCT(FC_DOCS)]),
+    ("the guide does not say that nothing is rewritten", GUIDE, " Nothing in the model is rewritten: from 10 minutes before",
+     " From 10 minutes before", [FCT(FC_DOCS)]),
+    ("the guide says it of every source", GUIDE, "snapshot is dated later than the clock, or, for `aws.state`, the model holds",
+     "snapshot is dated later than the clock, or, for every source, the model holds", [FCT(FC_DOCS)]),
+    ("the guide says that a record that could not be ordered makes the source not current", GUIDE,
+     "or a record that names no policy) does not make `aws.state`", "or a record that names no policy) makes `aws.state`",
+     [FCT(FC_DOCS)]),
+    ("the guide does not name the field of the record's time", GUIDE, "| `change_later_than_now` | source |",
+     "| `change_at` | source |", ["tests/test_v2_forward.py::test_the_guide_names_each_field_of_a_line"]),
+    ("the changelog says the source reads STALE", "CHANGELOG.md", "`aws.state` reads `NOT CURRENT` with the record's time",
+     "`aws.state` reads `STALE` with the record's time", [FCT(FC_DOCS)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10225,7 +10352,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10238,7 +10365,7 @@ def chain_tests():
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
-                       (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True)):
+                       (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10264,9 +10391,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10299,7 +10426,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines and unread-policy tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy and future-change tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

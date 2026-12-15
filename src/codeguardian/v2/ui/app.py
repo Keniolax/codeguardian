@@ -238,7 +238,8 @@ def source_rows(store, now, gaps=None):
         s = store.source(name)
         seconds = store.refresh_period(name)
         period = render.period_text(seconds)
-        current = render.source_status(name, s, now, seconds)[1]
+        change = store.change_later_than_now(name, now)
+        current = render.source_status(name, s, now, seconds, change)[1]
         if current:
             state, words = "ok", ""
         elif s is None:
@@ -250,6 +251,10 @@ def source_rows(store, now, gaps=None):
             state = "not current"
             words = (f"Its last applied snapshot is dated {s['last_success']}, {FUTURE_MARGIN_TEXT} ({now}). When its facts "
                      "held is not known: the clock of this machine reads early, or the snapshot was dated wrongly.")
+        elif change is not None:
+            state = "not current"
+            words = (f"An IAM change record applied to its facts is dated {clean(change, 64)}, {FUTURE_MARGIN_TEXT} ({now}). When "
+                     "its facts held is not known: the clock of this machine reads early, or the record was dated wrongly.")
         else:
             state, words = "stale", f"Last good run is older than its refresh period of {period}."
         never = json.loads(store.setting(f"unread:{name}") or "[]") if s is not None else []
@@ -315,7 +320,7 @@ def gap_parts(findings):
 
 
 COVERAGE_VERBS = {"never run": "never ran", "failed": "failed on the last run",
-                  "not current": "hold a snapshot dated later than now",
+                  "not current": "hold a snapshot or a change record dated later than now",
                   "stale": "hold facts older than the refresh period"}
 
 

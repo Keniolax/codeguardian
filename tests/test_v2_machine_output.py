@@ -168,7 +168,7 @@ def rebuild(doc):
     out = ["Sources:"]
     for s in doc["sources"]:
         row = None if s["status"] is None else {k: s[k] for k in ("status", "last_success", "last_attempt", "error")}
-        line = "- " + render.source_status(s["name"], row, now, s["refresh_seconds"])[0]
+        line = "- " + render.source_status(s["name"], row, now, s["refresh_seconds"], s["change_later_than_now"])[0]
         # Each part follows the status, as the review of slice 8c joins them: an estate's name
         # may end in a full stop, which is kept.
         parts = []

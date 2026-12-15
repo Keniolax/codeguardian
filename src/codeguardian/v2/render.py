@@ -65,12 +65,14 @@ def period_text(seconds):
     return f"{seconds} s"
 
 
-def source_status(name, s, now, period=None):
+def source_status(name, s, now, period=None, change=None):
     """The words `sources` prints for one collector (s is its row, or None), and whether
     results that depend on it hold now. They do not when it never ran, its last run
     failed, its last good run is dated later than now (the clock reads early, or the model
-    was written before such a snapshot was refused), or its last good run is older than its
-    refresh period: the one given (the model's, Store.refresh_period), else the default."""
+    was written before such a snapshot was refused), the model holds an IAM change record
+    applied to its facts and dated later than now (change, its time: Store.change_later_than_now),
+    or its last good run is older than its refresh period: the one given (the model's,
+    Store.refresh_period), else the default."""
     period = REFRESH_SECONDS[name] if period is None else period
     if s is None:
         return f"source {name}: NEVER RUN. Nothing from it is in the model; findings do not cover it.", False
@@ -82,20 +84,29 @@ def source_status(name, s, now, period=None):
                 f" {FUTURE_MARGIN_TEXT} ({now}). When its facts held is not known: either the clock of"
                 " this machine reads early, or the snapshot was dated wrongly, in which case the model is"
                 " rebuilt by ingesting into a new database file."), False
+    elif change is not None:
+        # Slice 8n: in the words of a snapshot so dated, with the record's time.
+        return (f"source {name}: NOT CURRENT, an IAM change record applied to its facts is dated {term(change, 64)},"
+                f" {FUTURE_MARGIN_TEXT} ({now}). When its facts held is not known: either the clock of"
+                " this machine reads early, or the record was dated wrongly, in which case the model"
+                " is rebuilt by ingesting into a new database file."), False
     elif seconds_between(s["last_success"], now) > period:
         return (f"source {name}: STALE, last good run {s['last_success']}, older than its refresh"
                 f" period of {period_text(period)}."), False
     return f"source {name}: ok, last good run {s['last_success']}", True
 
 
-def source_state(s, now, period):
+def source_state(s, now, period, change=None):
     """source_status's verdict as one word, for a machine reader: never_run, failed,
-    later_than_now, stale or current. Read in the same order, so the two always agree."""
+    later_than_now, stale or current. Read in the same order, so the two always agree. A
+    change record dated later than now is later_than_now too: what its facts rest on is."""
     if s is None:
         return "never_run"
     if s["status"] != "ok":
         return "failed"
     if later_than_now(s["last_success"], now):
+        return "later_than_now"
+    if change is not None:
         return "later_than_now"
     return "stale" if seconds_between(s["last_success"], now) > period else "current"
 
@@ -107,7 +118,8 @@ def not_current(store, source, now):
     a conflict. An empty list means they hold. A conflict older than the snapshot the model
     holds is history."""
     s = store.source(source)
-    line, current = source_status(source, s, now, store.refresh_period(source))
+    line, current = source_status(source, s, now, store.refresh_period(source),
+                                  store.change_later_than_now(source, now))
     held = [] if current else [line]
     last = (s or {}).get("last_success") or ""
     for r in store.snapshots(statuses=("conflict",)):
@@ -122,7 +134,8 @@ def sources(store, now):
     lines = []
     for name in COLLECTORS:
         s = store.source(name)
-        lines.append("- " + source_status(name, s, now, store.refresh_period(name))[0])
+        lines.append("- " + source_status(name, s, now, store.refresh_period(name),
+                                          store.change_later_than_now(name, now))[0])
         # Each part is added to the words of the status, not to a part before it: a name may
         # end in a full stop, which must not be taken for the end of the line.
         parts = []

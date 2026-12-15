@@ -1615,8 +1615,8 @@ def test_a_source_holds_by_the_period_the_model_keeps_and_one_dated_later_than_n
     assert len(lines) == 6 and all("NOT CURRENT" in line and "more than 10 minutes later than now" in line for line in lines.values())
     cov, first, picture = _read(plain, early)
     assert cov["level"] == "gaps" and {r["state"] for r in cov["rows"]} == {"not current"}
-    assert ("6 of 6 sources hold a snapshot dated later than now (aws.state, k8s.state, ai.inventory, github.state,"
-            " entra.state, gcp.state)") in first
+    assert ("6 of 6 sources hold a snapshot or a change record dated later than now (aws.state, k8s.state, ai.inventory,"
+            " github.state, entra.state, gcp.state)") in first
     assert "more than 10 minutes later than now (2026-11-14T08:00:00" in first and "When its facts held is not known" in first
     assert "older than its refresh period" not in first + text_of(picture) and "Nothing is open." not in first
     assert picture.count('<span class="chip chip-src-not-current">not current</span>') == 12  # two for each of six
