@@ -5157,3 +5157,60 @@ same commands and the two answer files.
   disabled is not known; the export writes `false` then. Whether IAM lets a project's policy
   bind Folder Admin was not tried. The note names every resource that was not read, so on a
   project where one bucket always answers 403, every question about grants exits 2.
+
+A review on 2026-12-15 found one fault in slice 10b, four parts of it that no test held, and two
+places where the words said less than the code. It fixed each. The build's choices stand.
+
+- A policy part that named an error and bindings too was read as a policy. The collector takes
+  a part for an error only when `Error` is its one key. So a bucket whose part was
+  `{"Error": {...}, "bindings": []}` got `policy_unread` false and an empty `public_roles`, and
+  `POST-GCP-006` stayed closed. The export never writes such a part: it writes an error alone.
+  The collector now refuses the file, as it already refused that shape of a key list.
+- No test held where the note of a policy stands among the other notes. `ask` prints the notes
+  of the sources first, then of the policies, then of the groups, then of the lists, and the
+  console's question box gives the same lines. Three changes of the review moved the note and
+  left every test green. One test now builds one model with all four kinds of note and holds
+  the order in both.
+- Three smaller parts had no test. The console's entity page shows the mark as `true` or
+  `false`, and shows `absent`, `not known` for an entity written before the slice. The
+  console's words for `POST-GCP-004` say that a key's state may be not known. The guide's
+  sentence on a filter on `conditions` says that `ask` exits 0 there; a test now holds the
+  sentence and what `ask` does.
+- The MCP tool's description lists the cases that set `isError`. It left out a policy that
+  could not be read, and names it now.
+- `live` means only that the key's flag is false. The note gives the key's two times and does
+  not compare them with the time of the snapshot, and it does not look at the account's own
+  flag. A key that ended in 2020, on a disabled account, is called live. The guide's known
+  limits say so now, and a test holds it.
+- One gap is older than the slice and needs a choice. A policy that was read may bind a role to
+  a member of a form the collector does not read, such as a workload identity pool or a deleted
+  principal. The collector writes no grant for that member. With `roles/storage.admin` bound to
+  a pool on `example-scratch`, `ask` for who holds a role on that bucket prints `no rows` and
+  exits 0 with no note: the mark is false, since the policy was read. `findings` names the
+  member and its role under `POST-GCP-006`. The guide's known limits say so, and a test holds
+  what the tool does until the choice is made.
+- The review made 14 small changes of its own to the slice's code and documents, and ran every
+  test on each. Nine made a test fail. Five left every test green: the three that moved the
+  note, one that cut the console's words for a key with no flag, and one that changed the exit
+  status in the guide's sentence on `conditions`. A test fails on each of the five now.
+- Inputs the fixtures do not hold. A model written at the branch's base and read by this code:
+  `ask` names all three buckets and all three service accounts as not known and exits 2, and
+  the next snapshot writes the marks. A snapshot that reads a policy, two that do not, and one
+  that does: the mark ends false. An older snapshot that arrives after a newer one is refused,
+  and the mark stays. A service account's email with a line break and ESC, with 400 capital
+  letters, or with colons and the words of another entity's ID: one note each, and no raw
+  control character. Eleven odd key lists through the fake `gcloud`, among them a `null` flag, a
+  flag of `1.0`, a nested flag, hostile text in every field, 2,000 keys and one key twice: no
+  traceback, and no flag but `true` or `false` reads as live or disabled. 3,600 files, each the
+  fixture with one or two values changed to one of 27 odd values: 1,020 were applied and 2,580
+  refused. None ended in a traceback, printed a raw control character, or gave `ask` exit 0
+  over a part that holds an error.
+- The review read the role pages again (docs.cloud.google.com, 2026-12-15, each role twice).
+  Each description is as the build gave it. Each page lists the permission the build names:
+  `iam.serviceAccounts.getAccessToken` and `getOpenIdToken` for Workload Identity User,
+  `resourcemanager.projects.setIamPolicy` for Organization Administrator and for Folder Admin,
+  and `iam.serviceAccounts.setIamPolicy` for Service Account Admin.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2217 tests
+  pass and 1 is skipped (107 for v1, 2110 for v2); 5 tests and 3 cases of the malformed-snapshot
+  test are new. `tests/mutants.py` holds 3135 mutants in 5574 mutant-test pairs; 10 mutants and
+  16 pairs are new.
