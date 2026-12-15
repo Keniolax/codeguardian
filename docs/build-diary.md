@@ -5147,6 +5147,12 @@ same commands and the two answer files.
   be known, and the guide's table of roles. `tests/mutants.py` holds 3125 mutants in 5558
   mutant-test pairs; 52 mutants and 116 pairs are new. The anchors of two mutants of slice 10a
   moved with the export's lines. Before: 2192 tests, 3073 mutants, 5442 pairs.
+- Open: a filter on `conditions` reads a policy that could not be read as one with no
+  condition. On a first read in which the policy of `example-finance-ledger` answered an error,
+  `ask` for the buckets whose `conditions` list is empty lists that bucket and exits 0, and the
+  same question about service accounts lists `reports`, the member of its binding. The same
+  filter on `public_roles` marks the bucket and exits 2. This is older than the slice. The
+  operator guide's known limits say so.
 - Not measured: a real project. Whether a real gcloud leaves `disabled` out of a key that is not
   disabled is not known; the export writes `false` then. Whether IAM lets a project's policy
   bind Folder Admin was not tried. The note names every resource that was not read, so on a

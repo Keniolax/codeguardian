@@ -874,6 +874,11 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   from an earlier read carries no mark of its own: the note names the resource. The console's
   question box and the MCP server's `ask` give the same note. The HTTP API answers no question:
   its findings name each such policy under `POST-GCP-006`.
+- Google Cloud: a filter on `conditions` does not say when a policy could not be read. A bucket
+  or a service account whose policy answered an error on its first read has an empty list
+  there, and so has a member that only such a policy binds under a condition. `ask` lists each
+  with exit 0 for a question about entities with no condition. Filter on `policy_unread` to
+  find the resources that were not read.
 - The Falco export does not record which kubectl context it read. `--cluster` takes the name
   on your word.
 - `findings --strict` counts every source, also one that you never export.
