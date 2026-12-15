@@ -90,7 +90,8 @@ makes only the calls below.
 ## What each export runs
 
 Every call goes through one function. It refuses any command that is not on the list below,
-and it passes an argument list, never a shell string. A value in braces is the only part that
+and it passes an argument list, never a shell string. It gives the command no input, so a
+question that a CLI asks gets no answer from your terminal. A value in braces is the only part that
 varies. The export checks the form of a bucket name, a region, a namespace, a label selector, a
 time, a login, a repository name, a branch name (percent-encoded), a page number, a GUID, a
 project ID and a service account's email before it puts one in a call. The context is the name that `kubectl config current-context`

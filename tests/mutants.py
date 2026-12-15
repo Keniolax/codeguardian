@@ -9898,6 +9898,9 @@ MUTANTS += [
      '    if not isinstance(data, list):\n        raise ExportError(f"{what}: the answer is not a list of keys")\n',
      [GCT(GC_ITEM)]),
     ("a disabled flag that is not read is shown whole", GCC, "{_shown(value, 20)}", "{_shown(value, 2000)}", [GCT(GC_LONG)]),
+    ("a command of the export reads the terminal", EXPORT,
+     "check=False, cwd=cwd,\n                              stdin=subprocess.DEVNULL)\n", "check=False, cwd=cwd)\n",
+     [GCT("test_a_command_of_the_export_is_given_no_input")]),
     ("the export drops a condition that is not an object", EXPORT,
      '        if isinstance(kept.get("condition"), dict):\n'
      '            kept["condition"] = _keep(kept["condition"], GCP_CONDITION_KEYS)\n',

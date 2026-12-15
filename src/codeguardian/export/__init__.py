@@ -2,7 +2,10 @@
 already has and writes exactly the files the collectors read, plus a manifest.
 
 Every command goes through run(), which refuses anything not on the READ_ONLY list and
-passes an argument list, never a shell string. A `gh` call must be `gh api PATH` and
+passes an argument list, never a shell string. A command is given no input: its output is
+captured, so a question it asked would not be seen, and a key pressed at the terminal must
+never be its answer. Google's page on scripting gcloud says that some of its commands prompt
+for a confirmation or for more input (read 2026-12-15). A `gh` call must be `gh api PATH` and
 nothing more, with PATH on the GH_READS list: no option, so no -X, -f, -F, --input or
 --method, and `gh api` sends a GET. An `az` call must be `az rest --method get --url URL
 --output json` and nothing more, with URL matched whole against the AZ_READS list: Microsoft
@@ -160,7 +163,8 @@ def run(argv, timeout=TIMEOUT, cwd=None, binary=False):
     if not allowed(argv):
         raise ExportError(f"refusing to run a command that is not on the read-only list: {argv[:3]}")
     try:
-        proc = subprocess.run(argv, capture_output=True, text=not binary, timeout=timeout, check=False, cwd=cwd)
+        proc = subprocess.run(argv, capture_output=True, text=not binary, timeout=timeout, check=False, cwd=cwd,
+                              stdin=subprocess.DEVNULL)
     except FileNotFoundError as exc:
         raise ExportError(f"{argv[0]} is not on PATH") from exc
     except subprocess.TimeoutExpired as exc:

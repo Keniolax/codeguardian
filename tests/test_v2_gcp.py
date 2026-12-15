@@ -1485,6 +1485,39 @@ def test_run_refuses_a_gcloud_call_that_is_not_a_listed_read(fake_gcloud):
     assert export.allowed(["aws", "s3api", "list-buckets", "--output", "json"]) and not export.allowed(["gcloud2", "x"])
 
 
+def test_a_command_of_the_export_is_given_no_input(tmp_path, monkeypatch):
+    # Google's page on scripting gcloud says that some commands prompt for a confirmation or for
+    # more input. The export captures what a command prints, so the person would not see the
+    # question; with the terminal as the command's input, the next key pressed there would be
+    # its answer. A program that records what it reads stands for gcloud, and "y" waits on this
+    # process's input.
+    bin_dir, heard = tmp_path / "bin", tmp_path / "heard.txt"
+    bin_dir.mkdir()
+    prog = bin_dir / "gcloud"
+    prog.write_text(f"#!{sys.executable}\nimport sys\nopen({str(heard)!r}, 'w').write(repr(sys.stdin.read()))\n"
+                    "print('{}')\n")
+    prog.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"y\n")
+    os.close(write_end)
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        assert export.run(describe().split(" ")) == "{}\n"
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+        os.close(read_end)
+    # The command read the end of input, not the "y".
+    assert heard.read_text() == "''"
+    # Control: the program does record what it is given.
+    import subprocess
+
+    subprocess.run([str(prog)], input="y\n", text=True, capture_output=True, check=True)
+    assert heard.read_text() == "'y\\n'"
+
+
 def test_export_help_names_the_project_option_and_the_statuses(capsys):
     with pytest.raises(SystemExit) as stop:
         export_main(["gcp", "--help"])
