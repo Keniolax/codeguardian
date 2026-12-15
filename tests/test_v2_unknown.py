@@ -623,6 +623,13 @@ CASES = {
     ("iam_role", "github_trust_outside"): (_oidc(True), _oidc(False), INFRA, cond("github_trust_outside", "nonempty")),
     # Slice 6k: which values of web-deploy's trust no token can match is not known while GitHub never ran.
     ("iam_role", "github_trust_dead"): (_oidc(True), _oidc(False), WEB_DEPLOY, cond("github_trust_dead", "empty")),
+    # Slice 6o: a role or user written before the slice holds no admin_not_evaluated. Its absence is
+    # not an empty list: which of its lines may hide a grant of every action is not known.
+    ("iam_role", "admin_not_evaluated"): (_aws_model(), _without(_aws_model(), ROLE, "admin_not_evaluated"), ROLE,
+                                          cond("admin_not_evaluated", "empty")),
+    ("iam_user", "admin_not_evaluated"): (_aws_model(edit_iam=DEVS),
+                                          _without(_aws_model(edit_iam=DEVS), uid("dev"), "admin_not_evaluated"),
+                                          uid("dev"), cond("admin_not_evaluated", "empty")),
     ("iam_role", "trust_subjects"): (_aws_model(), _aws_model(edit_iam=_trust_unread), ROLE,
                                      cond("trust_subjects", "nonempty")),
     # The GitHub part of the same trust policy (review of slice 6): None when it could not be read.

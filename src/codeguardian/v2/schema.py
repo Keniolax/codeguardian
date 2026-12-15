@@ -264,6 +264,11 @@ UNKNOWN_ATTRS = {
     # subject form the last snapshot did not read. A role written before the slice has no such
     # attr, which reads as None too.
     ("iam_role", "github_trust_dead"): None,
+    # Slice 6o. Which lines of a role's or user's not_evaluated may hide a grant of every action
+    # is a list the AWS collector writes on every role and user. One written before the slice has
+    # no such attr, which reads as None: a filter on it neither matches nor drops the entity.
+    ("iam_role", "admin_not_evaluated"): None,
+    ("iam_user", "admin_not_evaluated"): None,
     ("service_account", "irsa_status"): NOT_EVALUATED,
     ("network_policy", "egress_rules"): None,
     ("repository", "private"): None,

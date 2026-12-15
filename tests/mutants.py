@@ -194,6 +194,8 @@ GL_GROUPS = "test_a_group_list_kept_from_an_earlier_read_still_makes_a_users_gra
 GL_RECORD = "test_a_change_record_that_cannot_be_ordered_still_makes_a_roles_grant_not_known"
 GL_OLD = "test_an_entity_written_before_the_slice_reads_every_line_of_not_evaluated"
 GL_PATH = "test_a_path_resolves_when_its_grant_goes_beside_a_line_that_cannot_add_an_action"
+GL_UPGRADE = "test_a_model_written_before_the_slice_takes_the_lines_at_its_next_snapshot"
+GL_USERS = "test_a_user_list_kept_from_an_earlier_read_still_makes_a_users_grant_not_known"
 GL_APART = "    apart = {BOUNDARY} if has_boundary else set()\n"
 GL_DENY_LINE = '        apart.add("Deny statements not subtracted: " + ", ".join(deny_refs))\n'
 GL_HIDING = "    if hiding is not None:\n        hiding.update(markers)\n    markers |= apart\n"
@@ -327,6 +329,9 @@ UNK_ENTRIES = (
     ('("entra_application", "github_trust_dead"): None,', "entra_application.github_trust_dead"),
     # Slice 6k.
     ('("iam_role", "github_trust_dead"): None,', "iam_role.github_trust_dead"),
+    # Review of slice 6o.
+    ('("iam_role", "admin_not_evaluated"): None,', "iam_role.admin_not_evaluated"),
+    ('("iam_user", "admin_not_evaluated"): None,', "iam_user.admin_not_evaluated"),
 )
 
 
@@ -9973,6 +9978,27 @@ MUTANTS += [
      GL_READS + '        else:\n            attrs = {**attrs, "not_evaluated": []}\n', [GLT(GL_OLD)]),
     ("a list of lines that is not a list is read as one", SCHEMA, GL_LIST,
      "        if attrs.get(ADMIN_LINES) is not None:\n", [GLT(GL_OLD)]),
+    # Review of slice 6o.
+    ("a Deny statement written with NotAction may hide a grant of every action", POL,
+     '            if st.get("Effect") == "Deny":\n                deny_refs.append(where)\n                continue\n',
+     '            if st.get("Effect") == "Deny" and not ("NotAction" in st or "NotResource" in st):\n'
+     '                deny_refs.append(where)\n                continue\n'
+     '            if st.get("Effect") == "Deny":\n'
+     '                markers.add(f"{where}: NotAction/NotResource not evaluated")\n                continue\n',
+     [GLT(GL_RESOLVE), GLT(GL_ROLE), GLT(GL_ASK), GLT(GL_PATH)]),
+    ("a role or user written before slice 6o is given its lines only when something else changed", AWS,
+     "    if any(a.get(k) != v for k, v in derived.items()):",
+     '    if any(a.get(k) != v for k, v in derived.items() if k != "admin_not_evaluated"):', [GLT(GL_UPGRADE)]),
+    ("a user list kept from an earlier read does not count for admin_wildcard", AWS,
+     '    held = set(kept) | {m["text"] for m in a.get("change_markers") or []}',
+     '    held = {k for k in kept if k.startswith("IAM groups")} | {m["text"] for m in a.get("change_markers") or []}',
+     [GLT(GL_USERS)]),
+    ("a role's admin_not_evaluated is not an attr a query can name", SCHEMA,
+     '"not_evaluated",\n                                     "admin_not_evaluated",\n                                     "trust_subjects"',
+     '"not_evaluated",\n                                     "trust_subjects"', [T(UNK_TABLE, UNK)]),
+    ("a user's admin_not_evaluated is not an attr a query can name", SCHEMA,
+     '"admin_not_evaluated",\n                                     "permissions_boundary")),',
+     '"permissions_boundary")),', [T(UNK_TABLE, UNK)]),
 ]
 
 MUTANTS += REVIEWER_MUTANTS

@@ -15,7 +15,7 @@ kept from an earlier read and a change record that cannot be ordered still make 
 
 import json
 
-from codeguardian.v2 import policy
+from codeguardian.v2 import policy, schema
 from codeguardian.v2.schema import not_known
 from test_v2_path_open import AI_ID, ROLE_WORDS, kept_notes
 from test_v2_path_open import _grant_removed
@@ -35,6 +35,9 @@ DENY = {"Effect": "Deny", "Action": "iam:DeleteRole", "Resource": "*"}
 # chain field by field, so no grant of the chain changes.
 PAST = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:*:*:example-other/*"}
 NOT_ACTION = {"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}
+# A Deny statement written with NotAction, as a guard on regions is: it still cannot add an action.
+DENY_NOT_ACTION = {"Effect": "Deny", "NotAction": ["iam:*", "sts:*"], "Resource": "*",
+                   "Condition": {"StringNotEquals": {"aws:RequestedRegion": "eu-west-1"}}}
 
 
 def doc(*statements):
@@ -46,6 +49,7 @@ APART = {
     "deny": lambda e, key: e[key].append({"PolicyName": "deny-delete", "PolicyDocument": doc(DENY)}),
     "boundary": lambda e, key: e.update(PermissionsBoundary=BOUNDARY),
     "past-colon": lambda e, key: e[key].append({"PolicyName": "read-other", "PolicyDocument": doc(PAST)}),
+    "deny-not-action": lambda e, key: e[key].append({"PolicyName": "region-guard", "PolicyDocument": doc(DENY_NOT_ACTION)}),
 }
 HIDES = lambda e, key: e[key].append({"PolicyName": "not-iam", "PolicyDocument": doc(NOT_ACTION)})  # noqa: E731
 
@@ -57,7 +61,8 @@ def resolve(*statements, ref="inline:p", boundary=False):
 
 
 def test_resolve_keeps_the_lines_of_a_deny_a_boundary_and_a_resource_past_the_colon_apart():
-    for statements, boundary in (((DENY,), False), ((), True), ((PAST,), False), ((DENY, PAST), True)):
+    for statements, boundary in (((DENY,), False), ((), True), ((PAST,), False), ((DENY, PAST), True),
+                                 ((DENY_NOT_ACTION,), False)):
         markers, hiding, admin = resolve(*statements, boundary=boundary)
         assert len(markers) == len(statements) + boundary and hiding == set() and admin is False, statements
     # More Resources past the colon than the role takes lines for: the line that counts the rest too.
@@ -205,6 +210,30 @@ def test_a_group_list_kept_from_an_earlier_read_still_makes_a_users_grant_not_kn
     assert status(store, "POST-IAM-004", uid("alice")) == "resolved"
 
 
+def test_a_user_list_kept_from_an_earlier_read_still_makes_a_users_grant_not_known(tmp_path):
+    # Review of slice 6o. alice holds every action through the group staff. The next export holds the
+    # groups, with AdministratorAccess detached from staff, and no user list: alice is kept as last
+    # read, and what was attached to her since is not known.
+    alice = user("alice", groups=["staff"], inline={"p0": doc(DENY)})
+    store, pipe = build(tmp_path, edit_iam=with_iam([alice], [group("staff", attached=(ADMIN,))]))
+    assert status(store, "POST-IAM-004", uid("alice")) == "open"
+
+    def kept_users(data):
+        data["GroupDetailList"] = [group("staff")]
+        data.pop("UserDetailList", None)
+
+    again(tmp_path, pipe, kept_users, LATER)
+    attrs = store.entity(uid("alice"))["attrs"]
+    assert attrs["admin_wildcard"] is False and [line[:25] for line in attrs["admin_not_evaluated"]] == [
+        "IAM users (UserDetailList"]
+    kept = finding(store, "POST-IAM-004", uid("alice"))
+    assert kept["status"] == "open" and note("admin_wildcard") in kept["notes"]
+    # Control: the user list read again, alice as before: the Deny's line alone, and the finding resolves.
+    again(tmp_path, pipe, with_iam([alice], [group("staff")]), LAST)
+    assert store.entity(uid("alice"))["attrs"]["admin_not_evaluated"] == []
+    assert status(store, "POST-IAM-004", uid("alice")) == "resolved"
+
+
 def test_a_change_record_that_cannot_be_ordered_still_makes_a_roles_grant_not_known(tmp_path):
     def admin(data):
         role_entry(data, "sentinel-agent")["AttachedManagedPolicies"].append(
@@ -253,6 +282,38 @@ def test_an_entity_written_before_the_slice_reads_every_line_of_not_evaluated():
     assert not_known("iam_role", "admin_wildcard", {**old, "admin_not_evaluated": ["x: NotAction/NotResource not evaluated"]})
     assert not_known("iam_role", "admin_wildcard", {**old, "admin_not_evaluated": [], "unknown_policy_documents": ["a"]})
     assert not not_known("iam_role", "admin_wildcard", {**old, "admin_wildcard": True, "admin_not_evaluated": ["a"]})
+
+
+def test_a_model_written_before_the_slice_takes_the_lines_at_its_next_snapshot(tmp_path, monkeypatch):
+    # Review of slice 6o. A model written before the slice: POST-IAM-001 was kept open beside a Deny
+    # statement after the grant went, and the role holds no admin_not_evaluated. The same export
+    # again writes the attr, though nothing else about the role changed, and the finding resolves.
+    for kind, add in (("deny", APART["deny"]), ("control", HIDES)):
+        (tmp_path / kind).mkdir()
+
+        def edit(data, add=add):
+            add(role_entry(data, "deployer"), "RolePolicyList")
+
+        store, pipe = build(tmp_path / kind, edit_iam=edit)
+        # Every line read as one that may hide a grant, as before the slice.
+        monkeypatch.setattr(schema, "ADMIN_LINES", "no_such_attr")
+        again(tmp_path / kind, pipe, lambda data: (edit(data), _admin_detached(data)), LATER)
+        assert finding(store, "POST-IAM-001", DEPLOYER)["status"] == "open", kind
+        monkeypatch.undo()
+        attrs = {k: v for k, v in store.entity(DEPLOYER)["attrs"].items() if k != "admin_not_evaluated"}
+        store.set_attrs(DEPLOYER, attrs)
+        assert not_known("iam_role", "admin_wildcard", attrs) and attrs["admin_wildcard"] is False, kind
+        again(tmp_path / kind, pipe, lambda data: (edit(data), _admin_detached(data)), LAST)
+        after = store.entity(DEPLOYER)["attrs"]
+        assert {k: v for k, v in after.items() if k != "admin_not_evaluated"} == attrs, kind
+        if kind == "deny":
+            assert after["admin_not_evaluated"] == [] and status(store, "POST-IAM-001", DEPLOYER) == "resolved"
+            assert status(store, "POST-IAM-003", DEPLOYER) == "open"
+        else:
+            # Control: a NotAction line may hide a grant of every action, and the finding stays open.
+            assert after["admin_not_evaluated"] == after["not_evaluated"] and len(after["not_evaluated"]) == 1
+            kept = finding(store, "POST-IAM-001", DEPLOYER)
+            assert kept["status"] == "open" and note("admin_wildcard") in kept["notes"]
 
 
 def test_a_path_resolves_when_its_grant_goes_beside_a_line_that_cannot_add_an_action(tmp_path):

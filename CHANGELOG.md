@@ -68,7 +68,9 @@ the model records it. It is on `main` since 2026-12-12.
 - `POST-IAM-001` and `POST-IAM-004` resolve when the grant of every action goes, while the role
   or user has a Deny statement, a permissions boundary or an S3 Resource with a `*` at the end of
   an ARN field. None of these can add an action. Before, each kept the finding open with a note,
-  and `ask` marked the role. `POST-IAM-003` and `POST-IAM-006` still name the line.
+  and `ask` marked the role. `POST-IAM-003` and `POST-IAM-006` still name the line. A model
+  written before this change counts every line until its next AWS snapshot, and `ask` marks a
+  filter on the new attr `admin_not_evaluated` as not evaluated till then.
 
 ### Security fixes
 
