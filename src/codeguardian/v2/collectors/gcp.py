@@ -153,14 +153,15 @@ def _policy(policy, what):
     and members, so each is checked here: a file with another shape is refused whole."""
     need(isinstance(policy, dict) and isinstance(policy.get("bindings"), list), "gcp",
          f"{what} must be an object with a list of bindings, or an error")
-    # A part that names an error beside its bindings is neither. Read as a policy, it would say
-    # that the policy was read (policy_unread False, no public role) where the file says it was
-    # not. The export writes an error alone, so such a file is refused whole.
-    need("Error" not in policy, "gcp", f"{what} names an error beside its bindings")
     for b in policy["bindings"]:
         need(isinstance(b, dict) and isinstance(b.get("role"), str) and b["role"]
              and isinstance(b.get("members", []), list) and all(isinstance(m, str) for m in b.get("members", [])),
              "gcp", f"{what}: a binding is not a role and a list of members")
+    # A part that names an error beside its bindings is neither. Read as a policy, it would say
+    # that the policy was read (policy_unread False, no public role) where the file says it was
+    # not. The export writes an error alone, so such a file is refused whole. The check stands
+    # after the two above: a part with an error and no list of bindings is theirs to refuse.
+    need("Error" not in policy, "gcp", f"{what} names an error beside its bindings")
 
 
 def _written(text):
