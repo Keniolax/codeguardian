@@ -5389,7 +5389,7 @@ branch's base, with the same commands.
   held the notes of a path from an owner with a mark, or the edge types that `PATH-ENTRA-001`
   reads. Slice 6m's test of an edge of another type between the two entities of a hop now takes
   the walk as it was before this slice, since `PATH-ENTRA-004` no longer opens on its case.
-  `tests/mutants.py` holds 3223 mutants in 5705 mutant-test pairs; 27 mutants and 46 pairs are
+  `tests/mutants.py` holds 3224 mutants in 5706 mutant-test pairs; 28 mutants and 47 pairs are
   new, and the anchors of five older mutants moved with the lines they name. Before: 2236 tests,
   3196 mutants, 5659 pairs.
 - Not measured: a real tenant.

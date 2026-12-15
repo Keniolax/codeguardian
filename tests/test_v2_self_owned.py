@@ -176,7 +176,7 @@ def marked_owner(marks, name="owner"):
     u, held, unknown = "test:entra_user:u", "test:entra_application:held", "test:entra_application:unknown"
     attrs = {"name": name, "privileged_roles": []}
     if marks is not None:
-        attrs["roles_unread"] = list(marks)
+        attrs["roles_unread"] = marks if isinstance(marks, str) else list(marks)
     store.upsert_entity(u, "entra_user", attrs, {}, "builtin", LATER)
     store.upsert_entity(held, "entra_application", {"name": "held", "privileged_roles": ["Global Administrator"],
                                                      "roles_unread": []}, {}, "builtin", LATER)
@@ -204,6 +204,9 @@ def test_an_owner_whose_roles_are_not_known_opens_both_rules_and_the_notes_name_
     # A user written before slice 5's rework has no roles_unread: its roles are not known, and the
     # note says so with no mark.
     store, u, held, unknown = marked_owner(None)
+    assert owner_notes(store, u, held, unknown) == [[owner_note(store, u)], [owner_note(store, u)]]
+    # A roles_unread that is not a list (a file edited by hand) is read as no list, not letter by letter.
+    store, u, held, unknown = marked_owner(KEPT_MEMBERSHIP)
     assert owner_notes(store, u, held, unknown) == [[owner_note(store, u)], [owner_note(store, u)]]
     # Control: an owner whose roles were read whole gets no such note on either finding.
     store, u, held, unknown = marked_owner([])

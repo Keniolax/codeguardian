@@ -10495,6 +10495,8 @@ MUTANTS += [
      [SWT(SW_MARKS)]),
     ("an owner with no list of marks gets no note", PATHS, "            out.add(named(ent) + words)\n",
      "            pass\n", [SWT(SW_MARKS)]),
+    ("an owner's marks that are not a list are read item by item", PATHS,
+     "        if isinstance(items, list) and items:\n", "        if items:\n", [SWT(SW_MARKS)]),
     ("the owner's note takes its name as the export gives it", PATHS, SW_EACH,
      SW_EACH.replace('f"{named(ent)}{words}', 'f"{ent[\'attrs\'].get(\'name\')}: {words}'), [SWT(SW_HOSTILE)]),
     ("a user that owns says nothing of why its roles are not known", SCHEMA, SW_USER_WORDS, "",
