@@ -5214,3 +5214,69 @@ places where the words said less than the code. It fixed each. The build's choic
   pass and 1 is skipped (107 for v1, 2110 for v2); 5 tests and 3 cases of the malformed-snapshot
   test are new. `tests/mutants.py` holds 3135 mutants in 5574 mutant-test pairs; 10 mutants and
   16 pairs are new.
+
+Slice 8n reads a model that already holds an IAM change record dated later than the clock.
+Slice 8b skips such a record when it arrives, but a model can hold one from before: one written
+before slice 8b, or under a clock that read late. The change is newer than every honest snapshot, so the
+AWS collector applies it again over each, and every source line read `ok`. The user chose on
+2026-12-14 that `aws.state` then reads `NOT CURRENT`, as for a snapshot so dated.
+
+- While the model holds an applied change record dated more than 10 minutes later than the
+  clock, `aws.state` reads `NOT CURRENT` and names the record's time, in the words slice 8b uses
+  for a snapshot. Its facts, and the edges that records wrote (source `aws.cloudtrail`), count as
+  stale. `ask` on a question that rests on them, `findings --strict` and `ingest` of an AWS
+  snapshot exit 2. `reach`, and `ask` on a question about pods, exit as before.
+- One method of the store decides: `Store.change_later_than_now`. The text, the JSON, the console
+  and the test for a stale fact all read it.
+- Only an applied record counts. A record held for a role the model lacks counts once a snapshot
+  brings the role and the record applies. A record that could not be ordered applies nothing: it
+  marks its role as not evaluated, and the source stays current. The operator guide's known
+  limits say so.
+- Nothing in the model is rewritten. From 10 minutes before the record's time, the source reads
+  as it did.
+- The line comes after a failed run and after a snapshot dated later than now, and before
+  `STALE`.
+- `findings --format json` gives each source a new field, `change_later_than_now`: the record's
+  time, or null. The state is `later_than_now`, as for a snapshot. A field added keeps the schema
+  `codeguardian.findings/1`; `forward` and `serve` give the field too.
+- A record time that is not in the form the code writes can only come from a file edited by hand.
+  When that record held is not known, so it counts. The line shows the time escaped.
+
+To see it, ingest the chain's AWS export, apply the chain's `DeleteRolePolicy` dated 2099 under a
+clock that reads 2099, then ingest an honest AWS export under the right clock:
+
+```
+C=fixtures/chain
+grep DeleteRolePolicy $C/events/chain.ndjson | sed 's/"eventTime":"[^"]*"/"eventTime":"2099-01-01T00:00:00Z"/' \
+  > future-delete.ndjson
+.venv/bin/python -m codeguardian ingest --db future.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $C/aws/iam-wide.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+.venv/bin/python -m codeguardian watch --db future.db --now 2099-01-01T00:05:00Z --input future-delete.ndjson
+.venv/bin/python -m codeguardian ingest --db future.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:20:00Z \
+  --aws-iam $C/aws/iam-wide.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+echo "exit $?"
+.venv/bin/python -m codeguardian findings --db future.db --now 2026-11-14T10:30:00Z | grep 'source aws.state'
+```
+
+Measured on 2026-12-15 on the `v2/future-change-record` branch, in a cloud container (x86_64
+Linux, Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `e24dd5b`,
+the branch's base, with the same commands.
+
+- The second `ingest` prints the `NOT CURRENT` line as a note, then `note: aws.state was applied,
+  but its facts may not hold now`, and exits 2. `findings` prints the same line for `aws.state`.
+  Before, the second `ingest` printed `opened 0, resolved 0 findings` and exited 0, and
+  `findings` printed `source aws.state: ok, last good run 2026-11-14T10:20:00.000000Z`. The role
+  `sentinel-agent` lacks `reports-read` before and after: nothing is rewritten.
+- Every other command block of this diary, and the README's replay block, prints what it printed
+  before this slice and exits with the same status: 41 blocks, run in order in one shell in a
+  copy of the tree at each commit. The first block ran without its `bench` and mutation-run
+  lines. The three blocks that call a real export and the block that builds the wheel were left
+  out.
+- 2230 tests pass and 1 is skipped (107 for v1, 2123 for v2). 13 tests are new, in
+  `tests/test_v2_future_change.py`. Four older tests changed with the slice: the console's
+  summary of a source dated later than now, the list of a forwarded source line's fields, the
+  rebuild of the text from the JSON, and the guide's count of its ten-minute margin.
+  `tests/mutants.py` holds 3172 mutants in 5635 mutant-test pairs; 37 mutants and 61 pairs are
+  new, and the anchors of eight older mutants moved with the lines they name. Before: 2217
+  tests, 3135 mutants, 5574 pairs.
+- Not measured: a model from a real account that holds such a record.
