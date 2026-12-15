@@ -65,6 +65,10 @@ the model records it. It is on `main` since 2026-12-12.
   naming a repository that the model does not hold.
 - An operator guide, this changelog, a security policy and a license. The README is a front
   page, and the record of the build moved to `docs/build-diary.md`.
+- `POST-IAM-001` and `POST-IAM-004` resolve when the grant of every action goes, while the role
+  or user has a Deny statement, a permissions boundary or an S3 Resource with a `*` at the end of
+  an ARN field. None of these can add an action. Before, each kept the finding open with a note,
+  and `ask` marked the role. `POST-IAM-003` and `POST-IAM-006` still name the line.
 
 ### Security fixes
 

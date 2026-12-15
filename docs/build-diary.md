@@ -4943,3 +4943,81 @@ choice: what `ask` says about a policy that could not be read.
   `tests/mutants.py` holds 3053 mutants in 5390 mutant-test pairs; 33 mutants and 37 pairs are
   new. Five mutants of the slice break lines that the fixes changed, and their anchors moved
   with those lines.
+
+Slice 6o keeps apart the lines of a role's `not_evaluated` that can hide a grant of every action
+from those that cannot. Before this slice every line counted (slice 2g). So `POST-IAM-001` and
+`POST-IAM-004` stayed open, with slice 6j's note, after the grant of every action went, while the
+role or user had a Deny statement, a permissions boundary, or an S3 Resource whose `*` may expand
+past the colon (slice 8m). `ask` marked such a role for `admin_wildcard`. The user chose on
+2026-12-14 that these three lines no longer count.
+
+- The build read AWS's pages on policy evaluation logic, on permissions boundaries and on the
+  Resource element on 2026-12-15. None of the three can add an action. "An explicit deny
+  overrides an explicit allow." A boundary "limits the user's permissions but does not provide
+  permissions on its own": the effective permissions are "the intersection" of the two. A `*`
+  that ends a field "can expand to match beyond the colon boundaries", so it widens which
+  resources a Resource names; `admin_wildcard` reads only a Resource of `*`, and no Resource
+  that the resolver marks so matches every ARN.
+- The resolver gives the role's other lines in a set of their own as it writes them. The
+  collector writes them, with the lines of a list kept from an earlier read and of a change
+  record that cannot be ordered, in a new attr, `admin_not_evaluated`. `admin_wildcard` reads
+  that attr and `unknown_policy_documents`. `not_evaluated` keeps every line, so `POST-IAM-003`
+  and `POST-IAM-006` name each line as before.
+- A line is placed by the part of the policy it comes from, not by its words. A policy named
+  `Deny statements not subtracted: ...` gives a `NotAction` line that still counts.
+- A model written before this slice holds no `admin_not_evaluated`. Its roles and users read
+  every line, as before, until the next AWS snapshot writes the attr.
+- A path finding that slice 6m keeps open while its role's grants are not known reads the same
+  test. So a path whose grant was removed now resolves while only one of the three lines is on
+  the role. An S3 Resource past the colon may still reach some objects of the path's bucket,
+  those whose key holds a `:`. `POST-IAM-003` names it, and the operator guide says so.
+
+To see it, ingest the wide IAM export with a Deny statement on `deployer`, then the same export
+with `AdministratorAccess` detached:
+
+```
+C=fixtures/chain
+.venv/bin/python - <<'PY'
+import json
+iam = json.load(open("fixtures/chain/aws/iam-wide.json"))
+role = next(r for r in iam["RoleDetailList"] if r["RoleName"] == "deployer")
+role["RolePolicyList"].append({"PolicyName": "deny-delete", "PolicyDocument": {"Version": "2012-10-17",
+    "Statement": [{"Effect": "Deny", "Action": "iam:DeleteRole", "Resource": "*"}]}})
+json.dump(iam, open("deny-iam.json", "w"))
+role["AttachedManagedPolicies"] = []
+json.dump(iam, open("deny-iam-later.json", "w"))
+PY
+.venv/bin/python -m codeguardian ingest --db deny.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam deny-iam.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+.venv/bin/python -m codeguardian ingest --db deny.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --aws-iam deny-iam-later.json --aws-buckets $C/aws/s3-buckets.json --aws-tags $C/aws/s3-tags.json
+.venv/bin/python -m codeguardian findings --db deny.db --now 2026-11-14T10:30:00Z | grep -A3 'POST-IAM-00[13]'
+```
+
+Measured on 2026-12-15 on the `v2/grant-lines-apart` branch, in a cloud container (x86_64 Linux,
+Python 3.13.18 and 3.12.3), on the recorded fixtures. The "before" figures are from commit
+`6bb1ec7`, the branch's base, with the same commands.
+
+- The first `ingest` opens `POST-IAM-001` and `POST-IAM-003` on `deployer`, before and after.
+  The second resolves `POST-IAM-001`: it prints `opened 0, resolved 1 findings`. Before, it
+  printed `opened 0, resolved 0 findings`, and `POST-IAM-001` stayed open with the note
+  `not evaluated: admin_wildcard not known in the model; ...`. `POST-IAM-003` stays open, with
+  the note `Deny statements not subtracted: inline:deny-delete statement 0`, before and after.
+- Every other command block of this diary, and the README's replay block, prints what it printed
+  before this slice and exits with the same status: 39 blocks, run in order in one shell in a
+  copy of the tree at each commit. The first block ran without its `bench` and mutation-run
+  lines. The three blocks that call a real export and the block that builds the wheel were left
+  out.
+- Hostile input: a policy named `Deny statements not subtracted: inline:x statement 0` whose
+  statement uses `NotAction` keeps `POST-IAM-001` open after the grant goes. Its line starts with
+  `inline:Deny statements not subtracted: `, and it counts, since the resolver places a line by
+  the code that writes it.
+- 2188 tests pass and 1 is skipped (107 for v1, 2081 for v2). 9 tests are new, in
+  `tests/test_v2_grant_lines.py`. Five older tests held the old reading and moved there, turned
+  round: slice 6j's three cases, slice 6m's Deny test and slice 2g's `[boundary]` case. Slice
+  8m's test of the mark now holds `admin_wildcard` known for a user whose only line is the mark,
+  and the schema-version test takes the new attr off a new model's rows. `tests/mutants.py`
+  holds 3066 mutants in 5432 mutant-test pairs; 13 mutants are new. One mutant of slice 8m
+  turned round with its test, and the anchors of seven older mutants moved with the lines they
+  name. Before: 2184 tests, 3053 mutants, 5390 pairs.
+- Not measured: a role with a Deny statement or a boundary in a real account.

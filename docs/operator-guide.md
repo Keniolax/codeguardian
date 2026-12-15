@@ -864,10 +864,11 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - An open path finding stays open, with a note, while it fails only on what could not be read:
   a value that its rule tests on an entity of the path is not known, or an edge from a role
   went while the role's grants are not known (a policy document not in the export, or a line
-  that is not evaluated). The note names the entity. A Deny statement, a permissions boundary
-  and an S3 Resource with a `*` at the end of an ARN field count as such lines, as for
-  `POST-IAM-001` below, so a path whose grant you removed stays open while one is on the role.
-  No rule opens on a grant that is not known. So when a NetworkPolicy then denies the pod of such
+  that may hide a grant). The note names the entity. A Deny statement, a permissions boundary
+  and an S3 Resource with a `*` at the end of an ARN field are not such lines, since none of them
+  can add an action, so a path whose grant you removed resolves while only one of them is on the
+  role. Such a Resource may still reach some objects of the path's bucket, those whose key holds
+  a `:`; `POST-IAM-003` names it. No rule opens on a grant that is not known. So when a NetworkPolicy then denies the pod of such
   a path, the path finding resolves and its `-NP` twin does not open; `POST-IAM-002` or
   `POST-IAM-003` on the role still names what was not read.
 - A finding that resolved on what was read is not opened again by an older change record that
@@ -877,11 +878,6 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - `plan` names no step for a path finding that is kept open on a grant that is not known: the
   model holds no grant of that role on that bucket to remove, and the plan does not say so. The
   finding's note names the role.
-- `POST-IAM-001` and `POST-IAM-004` stay open, with a note, after the grant of every action
-  goes, while the role or user has a Deny statement, a permissions boundary or an S3 Resource
-  with a `*` at the end of an ARN field. None of these grants an action, but each is a line
-  that is not evaluated, and such a line makes the answer not known. `POST-IAM-003` or
-  `POST-IAM-006` names the line. `ask` marks the row in the same case.
 - When an Entra ID group that holds a privileged role, or whose own roles are not known, cannot
   have its members read, and the model holds none of them from an earlier read, every other
   user, group and service principal is marked: any of them may be a member. Each application
