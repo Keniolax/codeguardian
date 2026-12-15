@@ -312,7 +312,9 @@ def _boundary(data):
         "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": f"arn:aws:iam::{ACCT}:policy/example-boundary"}
 
 
-WHY = {"unknown-document": _unknown_document, "not-evaluated-statement": _not_evaluated_statement, "boundary": _boundary}
+# A permissions boundary was a third case until slice 6o: it cannot add an action, so a role with one
+# and nothing else not read is known for admin_wildcard (test_v2_grant_lines.py).
+WHY = {"unknown-document": _unknown_document, "not-evaluated-statement": _not_evaluated_statement}
 
 
 @pytest.mark.parametrize("why", sorted(WHY))

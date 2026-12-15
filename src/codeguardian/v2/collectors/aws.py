@@ -136,7 +136,12 @@ def _attached(policy_list):
     return sorted(str(p.get("PolicyArn")) for p in policy_list or [])
 
 
-DERIVED = ("admin_wildcard", "unknown_policy_documents", "not_evaluated")
+# admin_not_evaluated (slice 6o) is the part of not_evaluated that may hide a grant of every action:
+# every line but those of a Deny statement, a permissions boundary and an S3 Resource whose "*"
+# may expand past the colon (policy.resolve's hiding), so POST-IAM-001 and POST-IAM-004 resolve
+# when the grant goes while only such a line is there. not_evaluated keeps every line, and
+# POST-IAM-003 and POST-IAM-006 name them.
+DERIVED = ("admin_wildcard", "unknown_policy_documents", "not_evaluated", "admin_not_evaluated")
 
 
 def _groups(store, entries, at, delta, seen, principals):
@@ -317,7 +322,9 @@ def recompute_role(store, rid, at, source, kept=()):
             p = store.entity(entity_id("iam_policy", arn))
             pols.append((f"group:{name}:{arn}", p["attrs"].get("document") if p else None))
     buckets = {b["attrs"]["name"]: b["id"] for b in store.entities("s3_bucket")}
-    grants, markers, admin, unknown = policy.resolve(pols, sorted(buckets), bool(a.get("permissions_boundary")))
+    hiding = set()
+    grants, markers, admin, unknown = policy.resolve(pols, sorted(buckets), bool(a.get("permissions_boundary")),
+                                                     hiding)
     keep = set()
     for name, g in grants.items():
         xid, changed = store.upsert_edge("has_permission", rid, buckets[name], g, source, at)
@@ -328,7 +335,11 @@ def recompute_role(store, rid, at, source, kept=()):
         if e["id"] not in keep and store.delete_edge(e["id"], at):
             delta.edge("has_permission")
     markers = sorted(set(markers) | set(kept) | {m["text"] for m in a.get("change_markers") or []})
-    derived = {"admin_wildcard": admin, "unknown_policy_documents": unknown, "not_evaluated": markers}
+    # A list kept from an earlier read and a change record that cannot be ordered may each hide any
+    # grant, so their lines count for admin_wildcard as well (slice 6o).
+    held = set(kept) | {m["text"] for m in a.get("change_markers") or []}
+    derived = {"admin_wildcard": admin, "unknown_policy_documents": unknown, "not_evaluated": markers,
+               "admin_not_evaluated": sorted(hiding | held)}
     if any(a.get(k) != v for k, v in derived.items()):
         store.set_attrs(rid, {**a, **derived})
         delta.entity(rid, role["type"])

@@ -151,12 +151,16 @@ def _rows(db, layout):
 def _without_dead(rows):
     """Rows of the entities table, each role's attrs less the github_trust_dead that slice 6k
     writes: the empty list, or None for deployer, whose trust names a repository while the
-    model holds no GitHub account, as its github_trust_outside is."""
+    model holds no GitHub account, as its github_trust_outside is. Each role's and user's attrs
+    are also less the admin_not_evaluated that slice 6o writes: the lines of its not_evaluated
+    that may hide a grant of every action, none in this model."""
     out = []
     for r in rows:
-        if r[1] == "iam_role":
+        if r[1] in ("iam_role", "iam_user"):
             attrs = json.loads(r[3])
-            assert attrs.pop("github_trust_dead") == ([] if attrs["github_trust_outside"] == [] else None)
+            if r[1] == "iam_role":
+                assert attrs.pop("github_trust_dead") == ([] if attrs["github_trust_outside"] == [] else None)
+            assert attrs.pop("admin_not_evaluated") == [] and isinstance(attrs["not_evaluated"], list)
             r = (*r[:3], json.dumps(attrs, sort_keys=True), *r[4:])
         out.append(r)
     return sorted(out, key=repr)
@@ -204,8 +208,9 @@ def test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row(tmp_path,
     assert _version(new) == SCHEMA_VERSION
     timeless = {t: [c for c in cols if c not in ("ingested_at", "received_at")] for t, cols in layout.items()}
     rows = _rows(new, timeless)
-    # Slice 6k writes github_trust_dead on every role. A model of 3170fd5 holds none until its next
-    # snapshot, and reads as not known till then.
+    # Slice 6k writes github_trust_dead on every role, and slice 6o admin_not_evaluated on every role
+    # and user. A model of 3170fd5 holds neither until its next snapshot: the first reads as not
+    # known till then, and the second as every line of not_evaluated, as before slice 6o.
     assert timeless["entities"][1:4] == ["type", "domain", "attrs"]
     rows["entities"] = _without_dead(rows["entities"])
     assert rows == _rows(db, timeless)

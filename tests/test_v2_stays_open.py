@@ -160,46 +160,10 @@ def test_post_iam_001_stays_open_with_a_note_while_a_policy_document_is_not_in_t
     assert status(store, "POST-IAM-001", DEPLOYER) == "resolved"
 
 
-# The review of this slice: three lines the resolver writes on a role grant nothing, a Deny statement,
-# a permissions boundary and an S3 Resource with a "*" at the end of an ARN field (slice 8k). Each
-# still makes admin_wildcard not known (UNREAD_POLICIES reads every line, slice 2g), so POST-IAM-001
-# stays open after the grant of every action goes, with the note, while the line is there. The
-# operator guide names this as a limit; which lines should count is a choice for the user.
-GRANTS_NOTHING = {  # case -> an edit of deployer that adds one such line
-    "a-deny-statement": lambda role: role["RolePolicyList"][0]["PolicyDocument"]["Statement"].append(
-        {"Effect": "Deny", "Action": "iam:DeleteRole", "Resource": "*"}),
-    "a-permissions-boundary": lambda role: role.update(PermissionsBoundary={
-        "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": f"arn:aws:iam::{ACCT}:policy/example-boundary"}),
-    "an-s3-resource-past-the-colon": lambda role: role["RolePolicyList"][0]["PolicyDocument"]["Statement"].append(
-        {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:*:*:example-agent-kb/*"}),
-}
-
-
-@pytest.mark.parametrize("case", list(GRANTS_NOTHING))
-def test_a_line_that_grants_nothing_keeps_post_iam_001_open_after_the_grant_of_every_action_goes(tmp_path, case):
-    def line(data):
-        GRANTS_NOTHING[case](role_entry(data, "deployer"))
-
-    store, pipe = build(tmp_path, edit_iam=line)
-    first = finding(store, "POST-IAM-001", DEPLOYER)
-    (said,) = store.entity(DEPLOYER)["attrs"]["not_evaluated"]
-    assert first["status"] == "open" and first["notes"] == [said]
-    # AdministratorAccess detached, and the export read whole: no document is missing.
-    again(tmp_path, pipe, lambda data: (line(data), _admin_detached(data)), LATER)
-    attrs = store.entity(DEPLOYER)["attrs"]
-    assert attrs["admin_wildcard"] is False and attrs["unknown_policy_documents"] == []
-    assert attrs["not_evaluated"] == [said]
-    # The kept finding keeps the line of its last match, beside the note, in the order
-    # posture.evaluate sorts notes ("permissions boundary not evaluated" sorts after the note).
-    kept = finding(store, "POST-IAM-001", DEPLOYER)
-    assert kept["status"] == "open" and kept["notes"] == sorted([said, note("admin_wildcard")])
-    # POST-IAM-003 names the line.
-    assert status(store, "POST-IAM-003", DEPLOYER) == "open"
-    # Control: the same change on the role without the line resolves the finding.
-    store, pipe = build(tmp_path)
-    again(tmp_path, pipe, _admin_detached, LATER)
-    assert status(store, "POST-IAM-001", DEPLOYER) == "resolved"
-    assert status(store, "POST-IAM-003", DEPLOYER) is None
+# The review of this slice held that three lines that grant nothing (a Deny statement, a permissions
+# boundary and an S3 Resource with a "*" at the end of an ARN field) kept POST-IAM-001 open after the
+# grant of every action went. Slice 6o changed that on the user's choice: test_v2_grant_lines.py holds
+# that they no longer do, and that a line that may hide such a grant still does.
 
 
 INFRA = f"aws:iam_role:arn:aws:iam::{ACCT}:role/infra-deploy"

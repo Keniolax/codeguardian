@@ -16,11 +16,13 @@ ENTITY_TYPES = {
     "s3_bucket": ("aws", "cloud", ("name", "sensitive", "tags_error")),
     "iam_role": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
+                                     "admin_not_evaluated",
                                      "trust_subjects", "trust_error", "permissions_boundary", "policy_changes",
                                      "change_markers", "github_trust", "github_trust_outside", "github_trust_dead")),
     "iam_policy": ("aws", "identity", ("name", "arn", "document")),
     "iam_user": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies", "groups",
                                      "admin_wildcard", "unknown_policy_documents", "not_evaluated",
+                                     "admin_not_evaluated",
                                      "permissions_boundary")),
     "iam_group": ("aws", "identity", ("name", "arn", "inline_policies", "attached_policies")),
     "service": ("k8s", "kubernetes", ("name", "namespace", "service_type", "selector", "internet_facing", "ports")),
@@ -231,8 +233,11 @@ ATTR_SOURCES = {
 # repository's default_branch_checks is the text "not evaluated". admin_wildcard is True
 # only when a policy the collector read grants every action on every resource, so any other
 # value is not known while the entity has a policy document it could not read or a part
-# it did not evaluate (UNREAD_POLICIES); a permissions boundary counts as such a part,
-# though False is known under it. A role's trust_subjects is None when its trust policy
+# it did not evaluate that may hide such a grant (UNREAD_POLICIES). A Deny statement, a
+# permissions boundary and an S3 Resource whose "*" may expand past the colon cannot add an
+# action, so their lines are in not_evaluated and not in admin_not_evaluated, and False is known
+# beside them (slice 6o). An entity written before slice 6o has no admin_not_evaluated: every
+# line of its not_evaluated counts, as before. A role's trust_subjects is None when its trust policy
 # could not be read (trust_error says why), and so is its github_trust, the GitHub part of
 # that policy. Then a service account whose IRSA annotation names that role has irsa_status
 # "not evaluated". A role's github_trust_outside
@@ -244,6 +249,7 @@ ATTR_SOURCES = {
 # (PART_ATTRS).
 NOT_EVALUATED = "not evaluated"
 UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")
+ADMIN_LINES = "admin_not_evaluated"
 UNKNOWN_ATTRS = {
     ("s3_bucket", "sensitive"): None,
     ("iam_policy", "document"): None,
@@ -474,6 +480,9 @@ def not_known(etype, attr, attrs):
             return True
     when, value = UNKNOWN_ATTRS[(etype, attr)], attrs.get(attr)
     if when == UNREAD_POLICIES:
+        if isinstance(attrs.get(ADMIN_LINES), list):
+            # Slice 6o: only the part of not_evaluated that may hide a grant of every action counts.
+            attrs = {**attrs, "not_evaluated": attrs[ADMIN_LINES]}
         return value is not True and any(attrs.get(k) for k in UNREAD_POLICIES)
     return value is None if when is None else value == when
 

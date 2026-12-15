@@ -306,10 +306,13 @@ def test_marked_resource_marks_each_role_and_user_that_holds_it_and_opens_the_fi
     path, = store.findings(status="open", rule_id="PATH-AI-001")
     named = '"sentinel-agent" (arn:aws:iam::111122223333:role/sentinel-agent): '
     assert ROLE in path["path"] and named + line(resource, "inline:web-read") in path["notes"]
-    # ask holds admin_wildcard not known for a principal with any mark (UNREAD_POLICIES in
-    # schema.py), so a filter on it lists the marked users as not evaluated.
+    # The mark cannot add an action, so since slice 6o ask holds admin_wildcard known for a principal
+    # whose only line it is (admin_not_evaluated in the AWS collector): a filter on it lists no user
+    # as not evaluated, and no user as an admin. Before slice 6o it listed the five marked users.
     admins = {"find": "iam_user", "where": [{"attr": "admin_wildcard", "op": "eq", "value": True}], "related": [], "limit": 100}
-    assert ask.run(store, admins)["not_evaluated"] == {"entities": len(USERS), "attrs": ["admin_wildcard"]}
+    answer = ask.run(store, admins)
+    assert answer["not_evaluated"] is None and answer["rows"] == []
+    assert all(store.entity(uid(u))["attrs"]["admin_not_evaluated"] == [] for u in USERS)
     # The policies change to the written-out form: every line goes and every finding resolves.
     again(tmp_path, pipe, estate("arn:aws:s3:::example-web-assets/*"))
     assert all(marks(store, uid(u)) == [] for u in USERS) and marks(store, ROLE) == marks(store, CONTROL_ROLE) == []

@@ -667,24 +667,3 @@ def test_the_diary_commands_keep_path_ai_001_open_while_the_buckets_tags_are_not
     # Read again: the twin and POST-S3-001 resolve, and PATH-AI-001 is no longer reopened.
     assert cli(["ingest", *base, "--at", AFTER, *aws, "--aws-tags", str(FX / "aws" / "s3-tags.json")]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "opened 0, resolved 2 findings"
-
-
-def test_a_deny_statement_on_the_role_keeps_the_path_open_after_its_grant_goes(tmp_path):
-    # A Deny statement grants nothing, but the resolver writes a line that is not evaluated for it,
-    # and such a line makes the role's grants not known (slice 2g), as it keeps POST-IAM-001 open
-    # (slice 6j). The operator guide names this as a limit.
-    def deny(data):
-        role_entry(data, "sentinel-agent")["RolePolicyList"].append({"PolicyName": "deny-delete", "PolicyDocument": {
-            "Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "s3:DeleteObject", "Resource": "*"}]}})
-
-    store, pipe = build(tmp_path, edit_iam=deny)
-    assert status(store, AI_ID) == "open"
-    again(tmp_path, pipe, LATER, iam=lambda d: (deny(d), _grant_removed(d)))
-    attrs = store.entity(ROLE)["attrs"]
-    assert attrs["unknown_policy_documents"] == [] and [line[:30] for line in attrs["not_evaluated"]] == [
-        "Deny statements not subtracted"]
-    assert status(store, AI_ID) == "open" and kept_notes(store.finding(AI_ID)) == [note(ROLE_WORDS, "admin_wildcard")]
-    # Control: the same grant removed with no Deny statement on the role resolves the path.
-    store, pipe = build(tmp_path)
-    again(tmp_path, pipe, LATER, iam=_grant_removed)
-    assert status(store, AI_ID) == "resolved"

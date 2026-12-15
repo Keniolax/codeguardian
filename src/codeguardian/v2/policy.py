@@ -10,7 +10,11 @@ What it does not handle, and how each shows up instead of a silent allow or deny
   A Condition on a grant of every action on every resource: admin_wildcard stays false,
   and the role carries a marker.
 - Deny statements: nothing is subtracted; every edge of the role says a Deny was not
-  evaluated.
+  evaluated. A Deny, a permissions boundary and a "*" that may expand past the colon cannot
+  add an action to what the role is granted (AWS's policy evaluation logic: an explicit deny
+  overrides an allow; a boundary "does not provide permissions on its own"; such a "*" widens
+  only which resources a Resource that is not "*" names). So their lines do not make
+  admin_wildcard unknown: resolve gives every other role marker in hiding (slice 6o).
 - NotAction, NotResource: the statement is skipped and the role carries a marker.
 - A Statement that is not an object or a list, a statement that is not an object, and an
   Action or Resource that is not a string or a list of strings: the policy grammar has no
@@ -264,16 +268,25 @@ def _could_be_s3(action):
     return action == "*" or action.lower().startswith("s3:") or action_matches(action, "s3:GetObject")
 
 
-def resolve(policies, buckets, has_boundary=False):
+BOUNDARY = "permissions boundary not evaluated"
+
+
+def resolve(policies, buckets, has_boundary=False, hiding=None):
     """policies: list of (ref, document or None). buckets: bucket names.
 
     Returns (grants, role_markers, admin_wildcard, unknown). grants maps bucket name to
     {"actions", "resources", "policies", "scopes", "not_evaluated"} (sorted lists).
+
+    hiding, when given, is a set that takes the role markers that may hide a grant of every
+    action on every resource: every marker but the lines of a Deny statement, a permissions
+    boundary and an S3 Resource whose "*" may expand past the colon, which cannot add an action
+    (slice 6o). A marker of the first kind is given whatever its text, also when an export's name
+    makes it read as one of the second.
     """
     grants, markers, unknown, admin = {}, set(), [], False
     deny_refs, past = [], {}
-    if has_boundary:
-        markers.add("permissions boundary not evaluated")
+    # The lines that cannot add an action, kept apart until every other marker is known.
+    apart = {BOUNDARY} if has_boundary else set()
     for ref, doc in policies:
         if doc is None:
             unknown.append(ref)
@@ -337,17 +350,20 @@ def resolve(policies, buckets, has_boundary=False):
                 if used:
                     grants[bucket]["not_evaluated"].update(_variable_lines(used, ref, n))
     if deny_refs:
-        markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))
+        apart.add("Deny statements not subtracted: " + ", ".join(deny_refs))
     for ref, found in past.items():
         found = sorted(found)
-        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])
+        apart.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])
         if len(found) > PAST_COLON_LINES:
-            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))
+            apart.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))
+    if hiding is not None:
+        hiding.update(markers)
+    markers |= apart
     for g in grants.values():
         if deny_refs:
             g["not_evaluated"].add("a Deny statement on the role was not evaluated")
         if has_boundary:
-            g["not_evaluated"].add("permissions boundary not evaluated")
+            g["not_evaluated"].add(BOUNDARY)
     out = {b: {k: sorted(v) for k, v in g.items()} for b, g in grants.items()}
     return out, sorted(markers), admin, sorted(unknown)
 

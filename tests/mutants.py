@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable or Google Cloud files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud or grant-lines files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -181,6 +181,31 @@ UNK_CHECKS = "test_repositories_whose_checks_could_not_be_read_are_listed_for_ch
 UNK_WP = "test_workflow_permissions_that_could_not_be_read_are_listed_for_write"
 UNK_EVERY_ATTR = "test_a_row_and_the_note_name_every_filtered_attr_that_is_not_known"
 UNK_ROLE = "test_role_with_a_policy_not_read_or_not_evaluated_is_listed_for_admin_wildcard"
+# Slice 6o: the lines of a Deny statement, a permissions boundary and an S3 Resource past the colon
+# cannot add an action, so admin_wildcard reads only the other lines (admin_not_evaluated). Named here,
+# before the older blocks whose mutants name its tests.
+GL = "tests/test_v2_grant_lines.py"
+GL_RESOLVE = "test_resolve_keeps_the_lines_of_a_deny_a_boundary_and_a_resource_past_the_colon_apart"
+GL_WORDS = "test_a_line_that_may_hide_a_grant_is_known_by_where_it_comes_from_not_by_its_words"
+GL_ROLE = "test_post_iam_001_resolves_when_the_grant_goes_beside_a_line_that_cannot_add_an_action"
+GL_ASK = "test_ask_answers_a_role_with_only_such_a_line_as_known"
+GL_USER = "test_post_iam_004_resolves_when_the_grant_goes_beside_a_line_that_cannot_add_an_action"
+GL_GROUPS = "test_a_group_list_kept_from_an_earlier_read_still_makes_a_users_grant_not_known"
+GL_RECORD = "test_a_change_record_that_cannot_be_ordered_still_makes_a_roles_grant_not_known"
+GL_OLD = "test_an_entity_written_before_the_slice_reads_every_line_of_not_evaluated"
+GL_PATH = "test_a_path_resolves_when_its_grant_goes_beside_a_line_that_cannot_add_an_action"
+GL_APART = "    apart = {BOUNDARY} if has_boundary else set()\n"
+GL_DENY_LINE = '        apart.add("Deny statements not subtracted: " + ", ".join(deny_refs))\n'
+GL_HIDING = "    if hiding is not None:\n        hiding.update(markers)\n    markers |= apart\n"
+GL_ADMIN = '"admin_not_evaluated": sorted(hiding | held)}'
+GL_READS = '            attrs = {**attrs, "not_evaluated": attrs[ADMIN_LINES]}\n'
+GL_LIST = "        if isinstance(attrs.get(ADMIN_LINES), list):\n"
+
+
+def GLT(name):
+    return f"{GL}::{name}"
+
+
 UNK_DROP = "test_a_known_condition_that_fails_drops_an_entity_whose_other_attr_is_not_known"
 UNK_WALK = "test_a_walk_from_a_bucket_not_evaluated_marks_every_row_it_reaches"
 UNK_LIMIT = "test_rows_not_evaluated_count_toward_the_limit"
@@ -1898,7 +1923,7 @@ MUTANTS = [
     ("the note names an attr once for each type that has it", ASKS,
      '            "attrs": [a for t, a in UNKNOWN_ATTRS if t == q["find"] and a in names]}',
      '            "attrs": [a for t, a in UNKNOWN_ATTRS if a in names]}',
-     [T(f"{UNK_ROLE}[{why}]", UNK) for why in ("boundary", "not-evaluated-statement", "unknown-document")]),
+     [T(f"{UNK_ROLE}[{why}]", UNK) for why in ("not-evaluated-statement", "unknown-document")]),
     ("the note counts rows, not entities", ASKS, '    return {"entities": len({r["from"] for r in marked}),',
      '    return {"entities": len(marked),', [T(UNK_WALK, UNK)]),
     ("rows not evaluated do not count toward the limit", ASKS, '            if len(rows) >= q["limit"]:\n',
@@ -1933,7 +1958,8 @@ MUTANTS = [
      [T(f"{UNK_ROLE}[unknown-document]", UNK), T(f"{UNK_CASE}[iam_user.admin_wildcard]", UNK)]),
     ("a part of a policy not evaluated leaves admin_wildcard known", SCHEMA,
      'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")', 'UNREAD_POLICIES = ("unknown_policy_documents",)',
-     [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), T(f"{UNK_ROLE}[boundary]", UNK)]),
+     # Slice 6o: a permissions boundary no longer makes admin_wildcard not known; a NotAction line does.
+     [T(f"{UNK_ROLE}[not-evaluated-statement]", UNK), GLT(GL_ROLE), GLT(GL_ASK)]),
     ("the table names an attr its type does not have", SCHEMA,
      '    ("entra_application", "github_trust_outside"): None,\n}',
      '    ("entra_application", "github_trust_outside"): None,\n    ("ruleset", "labels"): None,\n}',
@@ -6434,8 +6460,8 @@ M_NONE = "    else:\n        return False\n    name = parts[5]\n"
 M_LEAD = '    lead = name[:len(name) - len(name.lstrip("*?"))]\n'
 M_EVERY = '    return not ("*" in lead and all(_glob(part, want, False) for part, want in zip(parts, head)))\n'
 M_PAST = "            past.setdefault(ref, set()).update(r for r in resources if _past_colon(read[r][0]))\n"
-M_LINES = "        markers.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])\n"
-M_MORE = "            markers.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))\n"
+M_LINES = "        apart.update(PAST_COLON.format(_quoted(r), _quoted(ref)) for r in found[:PAST_COLON_LINES])\n"
+M_MORE = "            apart.add(PAST_COLON_MORE.format(len(found) - PAST_COLON_LINES, _quoted(ref)))\n"
 M_QUOTE = "    return repr(value[:VALUE_LIMIT])[:VALUE_LIMIT + 2]\n"
 
 
@@ -6523,8 +6549,8 @@ MUTANTS += [
     ("a group's inline policies not read for its members", AWS,
      '        pols += [(f"group:{name}:inline:{n}", d) for n, d in sorted((g["attrs"].get("inline_policies") or {}).items())]\n',
      "        pass\n", [MT(M_ESTATE)]),
-    ("a marked principal's admin_wildcard read as known", SCHEMA,
-     'UNREAD_POLICIES = ("unknown_policy_documents", "not_evaluated")\n', 'UNREAD_POLICIES = ("unknown_policy_documents",)\n',
+    # Slice 6o turned this round: the mark cannot add an action, so admin_wildcard is known beside it.
+    ("a marked principal's admin_wildcard read as not known, as before slice 6o", SCHEMA, GL_READS, "            pass\n",
      [MT(M_ESTATE)]),
     ("a kept user not read again", AWS, '        users = [u["id"] for u in store.entities("iam_user", SOURCE)]\n',
      "        users = []\n", [MT(M_KEPT)]),
@@ -7461,26 +7487,25 @@ MUTANTS += [
 
 # The review of slice 6j: a kept finding keeps the lines of its last match that say "not evaluated",
 # in the order posture.evaluate sorts notes; the note names the attrs in the order ask names them;
-# and three lines that grant nothing (a Deny statement, a permissions boundary, an S3 Resource past
-# the colon) keep POST-IAM-001 open after the grant of every action goes, a limit the guide names.
-SO_GRANTS = "test_a_line_that_grants_nothing_keeps_post_iam_001_open_after_the_grant_of_every_action_goes"
+# and the resolver writes a line for a Deny statement, a permissions boundary and an S3 Resource past
+# the colon. Slice 6o moved the test of the lines to its own file (GL_ROLE): they no longer keep
+# POST-IAM-001 open, and a line that may hide a grant does, beside its last match's line.
 SO_ORDER = "test_the_note_names_the_attrs_in_the_order_ask_names_them"
 SO_KEPT_RETURN = '    return {**finding, "notes": sorted(notes | {kept_note(attrs)})}'
 
 MUTANTS += [
     ("a kept finding drops each note of its last match that says not evaluated", POSTURE, SO_OLD_NOTES,
-     '    notes = {n for n in finding["notes"] if "not evaluated" not in n}\n', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+     '    notes = {n for n in finding["notes"] if "not evaluated" not in n}\n', [GLT(GL_ROLE)]),
     ("a kept finding's note goes after the notes of its last match", POSTURE, SO_KEPT_RETURN,
-     '    return {**finding, "notes": sorted(notes) + [kept_note(attrs)]}', [SOT(SO_GRANTS, "a-permissions-boundary")]),
+     '    return {**finding, "notes": sorted(notes) + [kept_note(attrs)]}', [GLT(GL_ROLE)]),
     ("the note names the attrs in the order of the alphabet", POSTURE, "{', '.join(attrs)} not known",
      "{', '.join(sorted(attrs))} not known", [SOT(SO_ORDER)]),
     ("a Deny statement leaves no line on the role", POL,
-     '        markers.add("Deny statements not subtracted: " + ", ".join(deny_refs))\n', "        pass\n",
-     [SOT(SO_GRANTS, "a-deny-statement")]),
-    ("a permissions boundary leaves no line on the role", POL, '        markers.add("permissions boundary not evaluated")\n',
-     "        pass\n", [SOT(SO_GRANTS, "a-permissions-boundary")]),
+     GL_DENY_LINE, "        pass\n", [GLT(GL_ROLE), GLT(GL_RESOLVE)]),
+    ("a permissions boundary leaves no line on the role", POL, GL_APART, "    apart = set()\n",
+     [GLT(GL_ROLE), GLT(GL_RESOLVE)]),
     ("an S3 Resource past the colon leaves no line on the role", POL, M_LINES, "        pass\n",
-     [SOT(SO_GRANTS, "an-s3-resource-past-the-colon")]),
+     [GLT(GL_ROLE), GLT(GL_RESOLVE)]),
 ]
 
 # Slice 6k: an IAM role's trust that no token of its repository can match. The check is slice 6e's,
@@ -8961,7 +8986,7 @@ PO_ENTRA = "test_path_entra_001_stays_open_while_the_applications_roles_are_not_
 PO_WORDS = "test_the_note_names_the_entity_escaped_and_no_name_forges_a_line_or_a_note"
 PO_CLI = "test_ingest_findings_and_history_show_a_kept_path_finding_as_neither_opened_nor_resolved"
 PO_DIARY = "test_the_diary_commands_keep_path_ai_001_open_while_the_buckets_tags_are_not_read"
-PO_DENY = "test_a_deny_statement_on_the_role_keeps_the_path_open_after_its_grant_goes"
+# PO_DENY, a Deny statement that kept the path open, moved to slice 6o's file, turned round (GL_PATH).
 PO_BOUND = "test_the_notes_pattern_reads_no_more_than_named_writes_so_a_long_line_from_an_export_is_read_quickly"
 PO_TYPE = "test_an_edge_of_another_type_between_the_two_entities_of_a_hop_does_not_hold_it"
 PO_WHERE_ROWS = ("PATH-AI-001-where", "PATH-AI-001-NP-where", "PATH-DEPLOY-001-where", "PATH-ENTRA-001-where",
@@ -8991,7 +9016,7 @@ MUTANTS += [
      PO_LOOP + '            if not unread:\n',
      PO_LOOP + '            if True:\n',
      [POT(PO_TAGS), *(POT(PO_GRANT, c) for c in PO_GRANT_CASES), POT(PO_REPLACED), POT(PO_ENTRA), POT(PO_WORDS),
-      POT(PO_CLI), POT(PO_HOLDER), POT(PO_DIARY), POT(PO_GONE), POT(PO_DENY), *(POT(PO_EACH, r) for r in PO_WHERE_ROWS + PO_START_ROWS + PO_GRANT_ROWS)]),
+      POT(PO_CLI), POT(PO_HOLDER), POT(PO_DIARY), POT(PO_GONE), GLT(GL_PATH), *(POT(PO_EACH, r) for r in PO_WHERE_ROWS + PO_START_ROWS + PO_GRANT_ROWS)]),
     ("a path the walk gives again is read as one it no longer gives", PL,
      '            if old["finding_id"] in produced:\n                continue\n', "", [POT(PO_TAGS)]),
     ("a path whose stored hops fail on what was read is never resolved", PL,
@@ -9046,7 +9071,7 @@ MUTANTS += [
      '        if not not_known(holder["type"], "admin_wildcard", holder["attrs"]):\n            return []\n', "",
      [POT(PO_REMOVED), POT(PO_BREAK, "the-service-no-longer-exposes-the-pod"), POT(PO_HOLDER)]),
     ("a role whose grants are not known is not named", PATHS, '        out.append((holder, ["admin_wildcard"]))\n',
-     "        pass\n", [*(POT(PO_GRANT, c) for c in PO_GRANT_CASES), POT(PO_DENY), *(POT(PO_EACH, r) for r in PO_GRANT_ROWS)]),
+     "        pass\n", [*(POT(PO_GRANT, c) for c in PO_GRANT_CASES), GLT(GL_PATH), *(POT(PO_EACH, r) for r in PO_GRANT_ROWS)]),
     ("a kept path finding loses the notes of its last walk", PATHS, PO_OLD_NOTES, "    notes = set()\n",
      [POT(PO_TAGS), POT(PO_REPLACED)]),
     ("a second note is added when what is not known changes on a path", PATHS, PO_OLD_NOTES,
@@ -9917,6 +9942,39 @@ MUTANTS += [
      '        else:\n            kept.pop("condition", None)\n', [GCT(GC_ROUND)]),
 ]
 
+# Slice 6o: which lines admin_wildcard reads.
+GL_EVERY = [GLT(GL_RESOLVE), GLT(GL_ROLE), GLT(GL_ASK), GLT(GL_USER), GLT(GL_PATH)]
+GL_CONTROLS = [GLT(GL_RESOLVE), GLT(GL_WORDS), GLT(GL_ROLE), GLT(GL_ASK), GLT(GL_USER), GLT(GL_PATH)]
+
+MUTANTS += [
+    ("a permissions boundary's line may hide a grant of every action", POL, GL_APART,
+     "    apart = set()\n    if has_boundary:\n        markers.add(BOUNDARY)\n", GL_EVERY),
+    ("a Deny statement's line may hide a grant of every action", POL, GL_DENY_LINE,
+     GL_DENY_LINE.replace("apart.add(", "markers.add("), GL_EVERY),
+    ("a line of an S3 Resource past the colon may hide a grant of every action", POL, M_LINES,
+     M_LINES.replace("apart.update(", "markers.update("), GL_EVERY),
+    ("the line that counts more Resources past the colon may hide a grant of every action", POL, M_MORE,
+     M_MORE.replace("apart.add(", "markers.add("), [GLT(GL_RESOLVE)]),
+    ("every line may hide a grant of every action", POL, GL_HIDING,
+     "    markers |= apart\n    if hiding is not None:\n        hiding.update(markers)\n", GL_EVERY),
+    ("no line may hide a grant of every action", POL, "        hiding.update(markers)\n", "        pass\n", GL_CONTROLS),
+    ("the lines are told apart by their words", POL, "        hiding.update(markers)\n",
+     '        hiding.update(m for m in markers if not m.startswith(("Deny statements not subtracted: ",'
+     ' "permissions boundary not evaluated", "S3 Resource ")))\n', [GLT(GL_WORDS)]),
+    ("the lines held from an earlier read or a record do not count for admin_wildcard", AWS, GL_ADMIN,
+     '"admin_not_evaluated": sorted(hiding)}', [GLT(GL_GROUPS), GLT(GL_RECORD)]),
+    ("a change record that cannot be ordered does not count for admin_wildcard", AWS, GL_ADMIN,
+     '"admin_not_evaluated": sorted(hiding | set(kept))}', [GLT(GL_RECORD)]),
+    ("a list kept from an earlier read does not count for admin_wildcard", AWS, GL_ADMIN,
+     '"admin_not_evaluated": sorted(hiding | (held - set(kept)))}', [GLT(GL_GROUPS)]),
+    ("admin_wildcard reads every line of not_evaluated, as before slice 6o", SCHEMA, GL_READS, "            pass\n",
+     [GLT(GL_ROLE), GLT(GL_ASK), GLT(GL_USER), GLT(GL_PATH), GLT(GL_OLD)]),
+    ("an entity written before slice 6o reads as one whose lines grant nothing", SCHEMA, GL_READS,
+     GL_READS + '        else:\n            attrs = {**attrs, "not_evaluated": []}\n', [GLT(GL_OLD)]),
+    ("a list of lines that is not a list is read as one", SCHEMA, GL_LIST,
+     "        if attrs.get(ADMIN_LINES) is not None:\n", [GLT(GL_OLD)]),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -9934,7 +9992,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -9947,7 +10005,7 @@ def chain_tests():
                        (SO, lambda n: True), (DOCS, lambda n: True), (DK, lambda n: True), (UG, lambda n: True),
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
-                       (GC, lambda n: True)):
+                       (GC, lambda n: True), (GL, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -9973,9 +10031,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10008,7 +10066,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable and Google Cloud tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud and grant-lines tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")
