@@ -211,6 +211,15 @@ def test_ask_names_a_policy_not_read_for_a_walk_over_has_role_or_a_query_that_ca
     assert rows == [row(SCRATCH)] and lines == [] and code == 0
     result = run(Store(db), {"find": "gcp_bucket", "where": [], "related": [], "limit": 5})
     assert result["unread_policies"] == []
+    # A step that names a principal as its end can reach one, by any edge: the policy is named,
+    # though no edge of that type joins the two and the query cannot match. Control: the same
+    # step with no end type reaches none.
+    elsewhere = {"find": "gcp_project", "where": [], "related": [{"edge": "contains", "dir": "out", "to": "gcp_principal"}],
+                 "limit": 5}
+    result = run(Store(db), elsewhere)
+    assert [u["resource"] for u in result["unread_policies"]] == [SCRATCH] and result["cannot_match"]
+    result = run(Store(db), {**elsewhere, "related": [{"edge": "contains", "dir": "out"}]})
+    assert result["unread_policies"] == [] and result["cannot_match"]
     # What run gives for a query that is named: the resource, its type, its name and the mark.
     result = run(Store(db), {"find": "gcp_principal", "where": [], "related": [], "limit": 5})
     assert result["unread_policies"] == [{"resource": SCRATCH, "type": "gcp_bucket", "name": "bucket example-scratch",

@@ -5144,8 +5144,8 @@ same commands and the two answer files.
   `tests/test_v2_gcp_unread.py`, and 2 cases of the unknown-attr test. Six tests of
   `tests/test_v2_gcp.py` changed with the code: the fixture's key notes, the list of privileged
   roles, the lines of keys with no flag, a hostile key name, the table of values that may not
-  be known, and the guide's table of roles. `tests/mutants.py` holds 3124 mutants in 5557
-  mutant-test pairs; 51 mutants and 115 pairs are new. The anchors of two mutants of slice 10a
+  be known, and the guide's table of roles. `tests/mutants.py` holds 3125 mutants in 5558
+  mutant-test pairs; 52 mutants and 116 pairs are new. The anchors of two mutants of slice 10a
   moved with the export's lines. Before: 2192 tests, 3073 mutants, 5442 pairs.
 - Not measured: a real project. Whether a real gcloud leaves `disabled` out of a key that is not
   disabled is not known; the export writes `false` then. Whether IAM lets a project's policy

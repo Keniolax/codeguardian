@@ -10071,6 +10071,8 @@ MUTANTS += [
      '    if not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n', [GUT(GU_ONLY), GUT(GU_HOSTILE)]),
     ("a walk over has_role that reaches no principal names no policy", ASKS, GU_WHEN, "    if BOUND_TYPE not in reach:\n",
      [GUT(GU_ONLY)]),
+    ("only the find type counts as reaching a principal", ASKS,
+     '    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}\n', '    reach = {q["find"]}\n', [GUT(GU_ONLY)]),
     ("a query that walks no grant and reaches no principal names a policy", ASKS, GU_WHEN, "    if False:\n", [GUT(GU_ONLY)]),
     ("a service account's policy is not one that ask names", ASKS, GU_TYPES, 'POLICY_TYPES = ("gcp_bucket",)\n# The edge',
      [GUT(GU_ACCOUNT), GUT(GU_NARROW), GUT(GU_MARK)]),
