@@ -5424,3 +5424,95 @@ fixed each. The build's choices stand.
 - At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2250 tests
   pass and 1 is skipped (107 for v1, 2143 for v2); 3 tests are new. `tests/mutants.py` holds
   3233 mutants in 5715 mutant-test pairs; 9 mutants and 9 pairs are new.
+
+Slice 10c checks the estate that a snapshot file names. The user chose it on 2026-12-15, after
+the review of slice 10a. Slice 8c took a snapshot's estate from the export's manifest alone. A
+Google Cloud, GitHub, Entra ID or AWS file given alone was applied to any model, and an export
+whose manifest named one project over the file of another was applied as the manifest's project.
+
+- Four of the five files name their estate. The Google Cloud file holds the project's
+  `projectId`, the GitHub file the account's `login`, and the Entra ID file the organization's
+  `id`. The AWS IAM file has no field for the account, but the ARN of each role, user, group and
+  customer managed policy holds it, as in `arn:aws:iam::111122223333:role/deployer`. The export
+  already reads the account ID there for its manifest. The ARN of an AWS managed policy holds
+  `aws` in that place, which names no account. A Kubernetes file does not name its cluster.
+- `ingest` reads the name once the collector has read the file, and before anything is applied.
+  A file of another estate than the model holds is refused as slice 8c refuses a manifest:
+  nothing is written, not even to the journal, and `ingest` exits 4. An export whose manifest
+  names another estate than its file is refused in the same way, whatever the model holds. An
+  older file of another estate is refused for its estate, not as older.
+- A GitHub login and a tenant ID are compared without regard to letter case, as in slice 8c.
+  When a manifest and its file spell one estate in different letters, the model keeps the
+  manifest's spelling, so a model written before this slice keeps the name it holds.
+- A file given alone now pins the estate of a model that holds none. A Kubernetes file, and an
+  AWS IAM file that lists nothing of the account's own, still name none and get slice 8c's note.
+- An AWS IAM file whose ARNs name two accounts fails its collector, with exit status 2. One
+  account's answer to `get-account-authorization-details` lists only that account's entities.
+- An estate's name that is empty, or is not text that can be written (half of a character,
+  which JSON can spell as an escape), is refused before the model keeps it or a line prints it. A
+  manifest with such a name fails its collector with exit status 2, as one with no name does,
+  also when the model holds an estate. Of the files, only GitHub's can name its owner so, since
+  the collector checks the form of the other three names; it fails its collector too. An AWS
+  manifest may still give no account ID (`null`).
+
+To see it, make a copy of the Google Cloud fixture for another project, and an export whose
+manifest names the first project over that copy. Ingest the fixture, then the copy, then the
+export:
+
+```
+G=fixtures/gcp
+.venv/bin/python - $G/export.json <<'EOF'
+import hashlib, json, os, sys
+body = open(sys.argv[1], "rb").read().replace(b"example-project-1", b"other-project-2")
+os.makedirs("other-project", exist_ok=True)
+open("other-project/gcp.json", "wb").write(body)
+json.dump({"format": "codeguardian.export/v1", "kind": "gcp", "exported_at": "2026-11-14T10:10:00Z",
+           "project_id": "example-project-1", "not_evaluated": {},
+           "files": {"gcp.json": hashlib.sha256(body).hexdigest()}}, open("other-project/gcp-manifest.json", "w"))
+EOF
+.venv/bin/python -m codeguardian ingest --db estate-file.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --gcp $G/export.json | head -n 1
+.venv/bin/python -m codeguardian ingest --db estate-file.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:05:00Z \
+  --gcp other-project/gcp.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db estate-file.db --now 2026-11-14T10:30:00Z --gcp-export other-project
+echo "exit $?"
+.venv/bin/python -m codeguardian findings --db estate-file.db --now 2026-11-14T10:30:00Z \
+  | grep -o 'source gcp.state: [^;]*; holds [^;]*'
+```
+
+Measured on 2026-12-16 on the `v2/estate-from-file` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `7464677`, the
+branch's base, with the same commands.
+
+- The first `ingest` opens 5 findings. The second refuses the other project's file, names both
+  projects, and exits 4. The third refuses the export, names the project of the file and the one
+  of the manifest, and exits 4. The source line still gives the last good run as 09:55 and the
+  project as `example-project-1`. Before, the second applied the file, opened 3 findings and
+  resolved 3, and exited 0. The third applied the export and exited 0, and the source line gave
+  the last good run as 10:10 and the project as `example-project-1`, over the facts of
+  `other-project-2`.
+- The three cases of the review of slice 10a, run on Google Cloud, GitHub and Entra ID each. A
+  file of another estate, given alone to a model that holds one, exits 4; before, it was applied
+  with exit 0. An export whose manifest names another estate than its file exits 4; before, 0. A
+  manifest whose name is empty exits 2 and the model holds nothing; before, it exited 0 and the
+  model held an empty name. A manifest whose name is half a character exits 2; before, `ingest`
+  stopped with a `UnicodeEncodeError`.
+- The other command blocks of this diary: 42 blocks, run in order in one shell in a copy of the
+  tree at each commit. The first block ran without its `bench` and mutation-run lines. The three
+  blocks that call a real export and the block that builds the wheel were left out. Each block
+  exits with the same status as before. 22 blocks print 33 source lines that now name the estate
+  the model holds, from files given alone: 13 an AWS account, 10 a GitHub owner, 8 an Entra ID
+  tenant and 2 a Google Cloud project. Nothing else changed. Those parts of the diary are left
+  as their slices wrote them.
+- 2297 tests pass and 1 is skipped (107 for v1, 2190 for v2). 13 tests are new, in
+  `tests/test_v2_estate_file.py`, with 50 cases. Three cases of slice 8c's test of a snapshot that
+  names no estate went, since their files now name it; the new file checks them. 21 older tests
+  changed with the slice. Fifteen read a source line or a model that now names the estate of
+  files given alone: nine of slice 8n, two of slice 8b, and one each of the console, slice 8f's
+  schema version, Google Cloud and machine output. Five of slice 8c now give each snapshot a file
+  of the estate its manifest names. One Entra ID case of another tenant between two snapshots now
+  needs a model that holds no tenant. The hostile model that five test files share holds its
+  hostile owner's name as a model written before this slice may. `tests/mutants.py` holds 3265
+  mutants in 5860 mutant-test pairs; 32 mutants are new, and the anchors of 12 older mutants moved
+  with the lines they name. Before: 2250 tests, 3233 mutants, 5715 pairs.
+- Not measured: a real export of any source.

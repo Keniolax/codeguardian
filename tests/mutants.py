@@ -7304,7 +7304,7 @@ DOC_BACKUP_OLD = ("python3 -c \"import sqlite3, sys; sqlite3.connect(sys.argv[1]
 DOC_REACH = "| `codeguardian reach` | 1 | denied |\n| `codeguardian reach` | 2 | not evaluated |\n"
 DOC_INGEST_3 = "| `codeguardian ingest` | 3 | a snapshot was refused, such as one older than the last one applied |\n"
 DOC_INGEST_4 = ("| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this"
-                " database holds |\n")
+                " database holds, or its file is of another estate than its manifest names |\n")
 
 MUTANTS += [
     ("the guide's backup command creates the model it is to copy", GUIDE, DOC_BACKUP_NEW, DOC_BACKUP_OLD,
