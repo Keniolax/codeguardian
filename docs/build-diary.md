@@ -5516,3 +5516,38 @@ branch's base, with the same commands.
   mutants in 5860 mutant-test pairs; 32 mutants are new, and the anchors of 12 older mutants moved
   with the lines they name. Before: 2250 tests, 3233 mutants, 5715 pairs.
 - Not measured: a real export of any source.
+
+A review on 2026-12-16 found no fault in slice 10c and three parts of it that no test held. It
+added a test for each. The build's choices stand.
+
+- The pattern that reads the account in an ARN takes the partition too, as the export's does:
+  `arn:aws-us-gov:iam::` and `arn:aws-cn:iam::` hold the account in the same field. No test held
+  it. With the pattern cut to `arn:aws:iam::`, every test passed, and a GovCloud file of another
+  account would have been applied over the account held, with only the note that it could not be
+  checked. A test now gives a role of each partition, of another account and of the one held.
+- Each entry of the role, user and group lists is read, not only the first. The test of two
+  accounts gave a role and a user, each the first of its list, so a reader of the first entry
+  only passed it. A test now gives each list a second entry of another account.
+- A file whose name cannot be written fails its own collector. The source is marked failed at
+  the file's time, and the other files of the run are still applied. No test held it. With the
+  check moved out of the collector's error path, every test passed: the error stopped the whole
+  run, the Google Cloud file after the GitHub one was not applied, and the GitHub source stayed
+  `ok`. A test now gives both files in one run.
+- The review made 10 small changes of its own to the slice's code and ran every test on each.
+  Seven made a test fail. Three left every test green: the three parts above.
+- Inputs the fixtures do not hold: a GovCloud or China file of another account is refused with
+  exit 4; two roles of two accounts fail the collector; ARNs with a region in place of the empty
+  field name no account, so the file is applied with the note that it could not be checked; a
+  GitHub login that holds a NUL, a carriage return or a bidi override pins the model, and `ingest`
+  shows it escaped and `findings` without those characters; the same file twice changes nothing; a
+  truncated file fails its collector; a file of another owner dated later than the clock is
+  refused with exit 4, as slice 8c refuses such a manifest; a Kubernetes manifest whose cluster is
+  empty or half a character fails with exit 2; an Entra ID file whose tenant ID is in capitals is
+  the tenant held.
+- Left open, older than this slice (it holds at the branch's base): half a character in the ARN
+  of an AWS role, the name of a GitHub repository or the name of a pod stops `ingest` with a
+  `UnicodeEncodeError` when the store writes the entity's ID. The Google Cloud collector refuses
+  such a file since the review of slice 10a; the others do not.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2303 tests
+  pass and 1 is skipped (107 for v1, 2196 for v2); 3 tests with 6 cases are new.
+  `tests/mutants.py` holds 3271 mutants in 5866 mutant-test pairs; 6 mutants and 6 pairs are new.
