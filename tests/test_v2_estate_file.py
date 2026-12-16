@@ -246,6 +246,12 @@ def test_a_manifest_whose_estate_name_is_empty_or_not_text_is_refused_before_any
     good = tmp_path / "good.db"
     assert ingest(good, *export(tmp_path / "good", kind, GOOD[kind], GOOD[kind], FIRST_AT)) == 0
     assert estate(good, kind) == GOOD[kind] and capsys.readouterr().err == ""
+    # On a model that holds an estate, such a name is not compared with it as another estate's: it
+    # names none, and the export is a failed read, as one whose manifest has no name at all.
+    assert ingest(good, *export(tmp_path / "bad-again", kind, GOOD[kind], BAD_NAMES[what], OTHER_AT)) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"collector failed: {kind} export in ") and "snapshot refused" not in err
+    assert estate(good, kind) == GOOD[kind]
 
 
 def test_a_file_that_names_its_estate_with_no_text_that_can_be_written_fails_its_collector(tmp_path, capsys):

@@ -10642,7 +10642,7 @@ MUTANTS += [
 ] + [
     # The pipeline: the file's estate checked against its manifest's and the model's, then held.
     ("a file's estate is not checked against the model's", PL, "        return self._other_estate(source, named)\n",
-     "        return None\n", EFT(EF_RAW, *EF_KINDS) + EFT(EF_ALONE, *EF_KINDS) + EFT(EF_ENTRY, *("role", "user", "group", "policy"))
+     "        return None\n", EFT(EF_RAW, *EF_KINDS) + EFT(EF_ENTRY, *("role", "user", "group", "policy"))
      + EFT(EF_BEFORE, *EF_KINDS) + EFT(EF_HOSTILE) + EFT(EF_TWO) + EFT(EF_NULL, "account-id-null",
                                                                        "manifest-without-the-key")),
     ("a file of another estate than its manifest names is read as the manifest's", PL, EF_MANIFEST_FILE,
@@ -10672,6 +10672,8 @@ MUTANTS += [
      EFT(EF_NULL, "account-id-null")),
     ("a file whose estate is not text that can be written is applied", PL,
      "    if named is not None and not estate_name(named):\n", "    if False:\n", EFT(EF_HALF)),
+    ("ingest reads the estate a manifest names whatever its form", CLI, ES_NAMED,
+     "    return m.get(manifest.ESTATE_KEY[kind])\n", EF_FORMS("empty", "half-character", "not-text")),
     ("ingest's help does not say that a file of another estate than its manifest exits 4", CLI,
      '" holds, or its file is of another estate than its manifest names; 2 comes before 4,"',
      '" holds; 2 comes before 4,"', EFT(EF_HELP)),

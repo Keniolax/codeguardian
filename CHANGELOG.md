@@ -91,6 +91,14 @@ the model records it. It is on `main` since 2026-12-12.
   members could not be read got no such note. An Entra ID export in which two service principals
   have one `appId` is refused, as one in which two applications have one is. A tenant holds one
   service principal for an application, and the two rules rely on that.
+- A snapshot file that names its estate is checked against the model, with or without a
+  manifest: the AWS IAM file (the account in its ARNs), and the GitHub, Entra ID and Google Cloud
+  files. A file of another estate is refused with exit status 4, and so is an export whose
+  manifest names another estate than its file. Before, a file given alone, or such an export,
+  was applied over the estate the model held. A file given alone now pins the estate of a model
+  that holds none. An estate's name that is empty or is not text that can be written is refused,
+  with exit status 2; one such name stopped `ingest` with a traceback after the snapshot was
+  applied.
 
 ### Security fixes
 

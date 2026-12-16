@@ -243,14 +243,25 @@ codeguardian ingest --db model.db --aws-export exports/aws --k8s-export exports/
   `fixtures/chain/ai/inventory.json`). It names each agent, the pod it runs in and its tools.
   The cluster name in the inventory must match the one the k8s export gives.
 - `ingest` also reads raw files: `--aws-iam`, `--aws-buckets`, `--aws-tags`, `--k8s`,
-  `--github`, `--entra` and `--gcp`, with `--at` for the time they were taken. Only a manifest names an
-  estate, so a raw file is not checked against the estate the model holds; `ingest` prints a
-  note that says so.
-- One model holds one estate. The first export of each collector pins the estate it names: the
+  `--github`, `--entra` and `--gcp`, with `--at` for the time they were taken.
+- One model holds one estate. The first snapshot of each collector pins the estate it names: the
   AWS account ID, the cluster name, the GitHub owner, the Entra ID tenant ID or the Google Cloud
-  project ID. An export of
-  another is refused, nothing in the model changes, and `ingest` exits 4. Use one database file
-  for each estate.
+  project ID. A snapshot of another is refused, nothing in the model changes, and `ingest`
+  exits 4. Use one database file for each estate.
+- The manifest of an export names its estate, and so does the file of every source but
+  Kubernetes: the GitHub file the account's login, the Entra ID file the organization's ID, the
+  Google Cloud file the project's ID, and the AWS IAM file the account in the ARN of each of its
+  own roles, users, groups and policies. `ingest` checks the file once it is read, with or
+  without a manifest. A file of another estate than the model holds is refused, and so is an
+  export whose manifest names another estate than its file: both exit 4. An AWS IAM file whose
+  ARNs name two accounts fails its collector. A GitHub owner and a tenant ID are compared
+  without regard to letter case, and the model keeps the manifest's spelling.
+- A Kubernetes file does not name its cluster, and an AWS IAM file that lists no role, user,
+  group or policy of the account's own names no account. Such a file given alone is not checked
+  against the estate the model holds, and `ingest` prints a note that says so.
+- An estate's name that is empty, or is not text that can be written (half of a character that
+  JSON can spell as an escape), is refused before the model keeps it or a line prints it: the
+  collector fails, with exit 2. An AWS manifest may give no account ID (`null`).
 - Snapshots are applied in the order of their time. A snapshot older than the last one applied
   is refused (exit 3). The same snapshot sent again changes nothing. A snapshot dated more than
   10 minutes later than the clock is refused (exit 2), so a wrong clock cannot pin the model.
@@ -400,7 +411,7 @@ Each verb's `--help` gives the same statuses. A scheduler can act on each one.
 | `codeguardian ingest` | 1 | the options were refused, and the model is unchanged |
 | `codeguardian ingest` | 2 | a collector failed, a snapshot applied or sent again is of a source that is not current (a note says why), a snapshot is dated later than now, or the command line was not understood |
 | `codeguardian ingest` | 3 | a snapshot was refused, such as one older than the last one applied |
-| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this database holds |
+| `codeguardian ingest` | 4 | a snapshot was refused because it is of another estate than the one this database holds, or its file is of another estate than its manifest names |
 | `codeguardian watch` | 0 | the input was read to its end, or the command was interrupted; skipped lines are named on stderr |
 | `codeguardian watch` | 1 | the `--db` path was refused, or the `--input` file could not be read |
 | `codeguardian watch` | 2 | the command line was not understood |
