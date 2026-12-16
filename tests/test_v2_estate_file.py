@@ -268,6 +268,38 @@ def test_a_file_that_names_its_estate_with_no_text_that_can_be_written_fails_its
     assert estate(db, "github") == "example-org"
 
 
+def test_a_file_whose_name_cannot_be_written_fails_its_own_collector_and_the_others_still_run(tmp_path, capsys):
+    db = first(tmp_path, "github")
+    capsys.readouterr()
+    # One run: the GitHub file names its owner with half of a surrogate pair, and the Google Cloud
+    # file after it in the pipeline's order is whole. The GitHub source is marked failed at the
+    # file's time, as any collector that cannot read its file, and Google Cloud is still applied.
+    args = raw(tmp_path / "half", "github", "\ud800", OTHER_AT) + raw(tmp_path / "gcp", "gcp", "example-project-1",
+                                                                      OTHER_AT)[2:]
+    assert ingest(db, *args) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("collector failed: github.state: the GitHub owner that the file names is not text that"
+                          " can be written\n")
+    store = Store(str(db))
+    try:
+        gh = store.source("github.state")
+        assert (gh["status"], gh["last_attempt"], gh["last_success"]) == (
+            "failed", "2026-11-14T10:05:00.000000Z", "2026-11-14T09:55:00.000000Z")
+        assert (store.source("gcp.state") or {}).get("last_success") == "2026-11-14T10:05:00.000000Z"
+        assert store.setting("identity:github.state") == "example-org"
+    finally:
+        store.close()
+    # Control: with a plain login of the owner held, both are applied and the GitHub source is ok.
+    args = raw(tmp_path / "plain", "github", "example-org", LAST_AT) + raw(tmp_path / "gcp-2", "gcp",
+                                                                           "example-project-1", LAST_AT)[2:]
+    assert ingest(db, *args) == 0
+    store = Store(str(db))
+    try:
+        assert store.source("github.state")["status"] == "ok"
+    finally:
+        store.close()
+
+
 # --- a model made before this slice ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", FILE_KINDS)
@@ -369,6 +401,55 @@ def test_an_aws_file_whose_arns_name_two_accounts_fails_its_collector(tmp_path, 
     entries = [_entry("role", "111122223333"), _entry("user", "111122223333")]
     assert ingest(db, *_aws_with(tmp_path / "one", entries, OTHER_AT)) == 0
     assert estate(db, "aws") == "111122223333"
+
+
+def _second(what, account):
+    """A second entry of the kind's list, with a name of its own, in the given account."""
+    key, entry = _entry(what, account)
+    name_key = {"role": "RoleName", "user": "UserName", "group": "GroupName"}[what]
+    entry[name_key] = "second"
+    entry["Arn"] = entry["Arn"].rsplit("/", 1)[0] + "/second"
+    return key, entry
+
+
+@pytest.mark.parametrize("what", ["role", "user", "group"])
+def test_an_aws_file_whose_second_role_user_or_group_is_of_another_account_fails_its_collector(tmp_path, capsys,
+                                                                                               what):
+    # Each entry of a list is read, not only the first: the second of another account makes the
+    # file name two accounts.
+    db = tmp_path / "m.db"
+    entries = [_entry(what, "111122223333"), _second(what, "444455556666")]
+    assert ingest(db, *_aws_with(tmp_path / "two", entries, FIRST_AT)) == 2
+    assert capsys.readouterr().err.startswith(
+        "collector failed: aws iam: the ARNs of its roles, users, groups and policies name 2 accounts (111122223333,"
+        " 444455556666); an export is of one account\n")
+    assert rows(db)[0]["entities"] == 0 and estate(db, "aws") is None
+    # Control: both of the one account are read, and the model holds it.
+    entries = [_entry(what, "111122223333"), _second(what, "111122223333")]
+    assert ingest(db, *_aws_with(tmp_path / "one", entries, OTHER_AT)) == 0
+    assert estate(db, "aws") == "111122223333"
+
+
+@pytest.mark.parametrize("partition", ["aws-us-gov", "aws-cn"])
+def test_an_aws_file_of_another_partition_names_the_account_of_its_arns(tmp_path, capsys, partition):
+    # An ARN of AWS GovCloud or China, arn:aws-us-gov:iam::ACCOUNT:..., names its account in the
+    # same field, as the export reads it for its manifest.
+    k = KINDS["aws"]
+    db = first(tmp_path, "aws")
+    before = settled(db)
+    capsys.readouterr()
+
+    def role(account):
+        key, entry = _entry("role", account)
+        entry["Arn"] = entry["Arn"].replace("arn:aws:", f"arn:{partition}:", 1)
+        return key, entry
+
+    assert ingest(db, *_aws_with(tmp_path / "other", [role(k["other"])], OTHER_AT)) == 4
+    assert capsys.readouterr().err == REFUSED.format(**k) and settled(db) == before
+    # Control: of the account held, it is applied, with no line that it could not be checked.
+    assert ingest(db, *_aws_with(tmp_path / "same", [role(k["held"])], OTHER_AT)) == 0
+    out = capsys.readouterr()
+    assert out.err == "" and "could not be checked" not in out.out
 
 
 # --- the words of a refusal --------------------------------------------------------------------------------------

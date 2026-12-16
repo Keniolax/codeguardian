@@ -10679,6 +10679,30 @@ MUTANTS += [
      '" holds; 2 comes before 4,"', EFT(EF_HELP)),
 ]
 
+# The review of slice 10c: three controls with no test (the partition of an ARN, each entry of a
+# list after the first, a file whose name cannot be written failing only its own collector).
+EF_PARTITION = "test_an_aws_file_of_another_partition_names_the_account_of_its_arns"
+EF_SECOND = "test_an_aws_file_whose_second_role_user_or_group_is_of_another_account_fails_its_collector"
+EF_UNWRITABLE = "test_a_file_whose_name_cannot_be_written_fails_its_own_collector_and_the_others_still_run"
+EF_PATTERN = 'ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:iam::([0-9]{12}):")'
+EF_EACH = "for key in ACCOUNT_LISTS for e in iam.get(key) or []\n"
+EF_TRY = "                in_file = estate_of_file(name, data)\n            except CollectorError as exc:\n"
+
+MUTANTS += [
+    ("an ARN of AWS GovCloud names no account", AWS, EF_PATTERN, EF_PATTERN.replace("aws[a-z-]*", "aws(?:-cn)?"),
+     EFT(EF_PARTITION, "aws-us-gov")),
+    ("an ARN of AWS China names no account", AWS, EF_PATTERN, EF_PATTERN.replace("aws[a-z-]*", "aws(?:-us-gov)?"),
+     EFT(EF_PARTITION, "aws-cn")),
+] + [
+    (f"only the first entry of {key} names an account", AWS, EF_EACH,
+     EF_EACH.replace("iam.get(key) or []", f'(iam.get(key) or [])[:1 if key == "{key}" else None]'), EFT(EF_SECOND, case))
+    for key, case in (("RoleDetailList", "role"), ("UserDetailList", "user"), ("GroupDetailList", "group"))
+] + [
+    ("a file whose name cannot be written stops every collector of the call, and its source is not marked failed", PL,
+     EF_TRY, EF_TRY + '                if "that the file names is not text" in str(exc):\n                    raise\n',
+     EFT(EF_UNWRITABLE)),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
