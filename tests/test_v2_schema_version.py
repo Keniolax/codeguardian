@@ -213,8 +213,14 @@ def test_watch_brings_a_model_of_3170fd5_up_to_date_and_changes_no_row(tmp_path,
     # known till then, and the second as every line of not_evaluated, as before slice 6o.
     assert timeless["entities"][1:4] == ["type", "domain", "attrs"]
     rows["entities"] = _without_dead(rows["entities"])
+    # Slice 10c: the new database holds the account that the AWS file names, and its source line
+    # says so. A model of 3170fd5 holds none until its next snapshot.
+    assert ("identity:aws.state", "111122223333") in rows["settings"]
+    rows["settings"] = [r for r in rows["settings"] if r[0] != "identity:aws.state"]
     assert rows == _rows(db, timeless)
-    assert _findings(new, capsys) == shown
+    aws_line = next(ln for ln in shown.splitlines() if ln.startswith("- source aws.state: "))
+    assert _findings(new, capsys) == shown.replace(aws_line + "\n", aws_line.rstrip(".")
+                                                   + "; holds AWS account 111122223333.\n")
 
 
 def test_a_new_journal_row_names_the_tool_version_and_a_migrated_one_says_not_known(tmp_path, capsys):

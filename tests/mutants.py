@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change or self-owned files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned or estate-file files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -88,6 +88,12 @@ GH_NEVER_RAN = "test_github_that_never_ran_shows_and_a_walk_elsewhere_does_not_r
 GH_PAIRS = "test_edges_of_the_github_model_join_their_declared_pairs_and_each_pair_occurs"
 GH_ROUNDTRIP = "test_export_then_ingest_gives_the_fixture_and_keeps_no_key_text"
 GH_MANIFEST = "test_github_manifest_without_an_owner_or_a_readable_not_evaluated_map_is_refused"
+# Slice 10c (tests/test_v2_estate_file.py): its names, here since the mutants of earlier slices
+# whose anchors it moved name them too.
+EF_FORM = "test_a_manifest_whose_estate_name_is_empty_or_not_text_is_refused_before_anything_is_applied"
+EF_MISMATCH = "test_an_export_whose_file_is_of_another_estate_than_its_manifest_is_refused_with_exit_4"
+EF_NAMES = ("empty", "half-character", "not-text", "missing")
+ES_NAMED = "    return manifest.named(m, kind)\n"
 GH_USER = "test_user_account_lists_private_repositories_only_with_its_own_token"
 GH_LIST = "test_failed_account_or_repository_list_stops_the_export_and_writes_nothing"
 GH_ONE_REPO = "test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on"
@@ -1826,8 +1832,9 @@ MUTANTS = [
      '    if a.github_export and a.github:\n        raise SystemExit(', '    if False:\n        raise SystemExit(',
      [T(GH_ROUNDTRIP, GH)]),
     ("a GitHub manifest without an owner read", V2 + "collectors/manifest.py",
-     '        if not isinstance(m.get("owner"), str):\n            raise CollectorError(',
-     '        if False:\n            raise CollectorError(', [T(GH_MANIFEST, GH)]),
+     '    if named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     '    if kind != "github" and named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     [T(GH_MANIFEST, GH)] + [f"tests/test_v2_estate_file.py::{EF_FORM}[github-{w}]" for w in EF_NAMES]),
     ("a GitHub manifest's not_evaluated map not checked", V2 + "collectors/manifest.py",
      '        if not (isinstance(ne, dict) and all(isinstance(v, dict)',
      '        if False and (isinstance(ne, dict) and all(isinstance(v, dict)', [T(GH_MANIFEST, GH)]),
@@ -3328,7 +3335,9 @@ MUTANTS += [
      [ET(E_HOSTILE)]),
     # The command line and the manifest.
     ("an Entra manifest without a tenant read", V2 + "collectors/manifest.py",
-     '        if not isinstance(m.get("tenant_id"), str):\n', "        if False:\n", [ET(E_MANIFEST)]),
+     '    if named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     '    if kind != "entra" and named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     [ET(E_MANIFEST)] + [f"tests/test_v2_estate_file.py::{EF_FORM}[entra-{w}]" for w in EF_NAMES]),
     ("an Entra manifest whose map is not read", V2 + "collectors/manifest.py",
      "        if not (isinstance(ne, dict) and all(isinstance(v, str) for v in ne.values())):\n"
      '            raise CollectorError(f"{what}: manifest not_evaluated is not a map of item to code")',
@@ -5679,8 +5688,9 @@ ES_HELD = "test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_
 ES_TWO = "test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_other"
 ES_KINDS = ("aws", "k8s", "github", "entra")
 ES_HOSTILE_CASES = ("k8s-cluster", "github-owner", "aws-account-id", "entra-tenant-id")
-ES_UNNAMED_CASES = ("aws-account-id-null", "aws-account-id-not-text", "aws-manifest-without-the-key",
-                    "aws-files-one-by-one", "k8s-file", "github-file", "entra-file")
+# Since slice 10c a GitHub or Entra ID file names its estate, and so does an AWS file of anything of
+# the account's own: the cases that name none are these (the others are in test_v2_estate_file.py).
+ES_UNNAMED_CASES = ("aws-account-id-null", "aws-manifest-without-the-key", "aws-files-one-by-one", "k8s-file")
 ES_NOT_CHECKED = "        if identity is None or held is None:\n            return None\n"
 ES_SKIP = "        loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]\n"
 ES_SET = "            if held is None and named is not None:\n"
@@ -5693,15 +5703,22 @@ MUTANTS += [
      + ES(ES_NEXT) + ES(ES_HOSTILE, *ES_HOSTILE_CASES) + ES(ES_HELD) + ES(ES_TWO)),
     ("the files of another estate's snapshot are read, and applied, though it is listed as refused", PL, ES_SKIP,
      "        loaders = list(loaders)\n", ES(ES_REFUSED, *ES_KINDS) + ES(ES_UNREAD)),
-    ("ingest does not pass on the cluster a k8s manifest names", CLI, '{"k8s": "cluster", ', '{"k8s": "none", ',
+    # Since slice 10c the file of every kind but k8s names its estate too, so a manifest's name that
+    # is not passed on still refuses a file of another estate: these lists hold the cases that only
+    # the manifest's name decides (a file not read, a name other than the file's).
+    ("ingest does not pass on the cluster a k8s manifest names", CLI, ES_NAMED,
+     ES_NAMED.replace("return manifest", 'return None if kind == "k8s" else manifest'),
      ES(ES_REFUSED, "k8s") + ES(ES_CASE, "k8s-cluster-is-not") + ES(ES_HOSTILE, "k8s-cluster")),
-    ("ingest does not pass on the owner a GitHub manifest names", CLI, ' "github": "owner", ', ' "github": "none", ',
-     ES(ES_REFUSED, "github") + ES(ES_CASE, "github-owner") + ES(ES_HOSTILE, "github-owner")),
-    ("ingest does not pass on the tenant an Entra ID manifest names", CLI, ' "entra": "tenant_id"}[kind]',
-     ' "entra": "none"}[kind]', ES(ES_REFUSED, "entra") + ES(ES_CASE, "entra-tenant") + ES(ES_HOSTILE, "entra-tenant-id")),
-    ("ingest does not pass on the account an AWS manifest names", CLI, ' "aws": "account_id", ', ' "aws": "none", ',
-     ES(ES_REFUSED, "aws") + ES(ES_CASE, "aws-account-is-compared-whole")
-     + ES(ES_HOSTILE, "aws-account-id")),
+    ("ingest does not pass on the owner a GitHub manifest names", CLI, ES_NAMED,
+     ES_NAMED.replace("return manifest", 'return None if kind == "github" else manifest'),
+     ES(ES_UNREAD) + ES(ES_HOSTILE, "github-owner") + [f"tests/test_v2_estate_file.py::{EF_MISMATCH}[github]"]),
+    ("ingest does not pass on the tenant an Entra ID manifest names", CLI, ES_NAMED,
+     ES_NAMED.replace("return manifest", 'return None if kind == "entra" else manifest'),
+     ES(ES_HOSTILE, "entra-tenant-id") + [f"tests/test_v2_estate_file.py::{EF_MISMATCH}[entra]"]),
+    ("ingest does not pass on the account an AWS manifest names", CLI, ES_NAMED,
+     ES_NAMED.replace("return manifest", 'return None if kind == "aws" else manifest'),
+     ES(ES_CASE, "aws-account-is-compared-whole") + ES(ES_HOSTILE, "aws-account-id")
+     + [f"tests/test_v2_estate_file.py::{EF_MISMATCH}[aws]"]),
     ("a GitHub owner is compared with regard to letter case", SCHEMA,
      'ESTATE_ANY_CASE = ("github.state", "entra.state")', 'ESTATE_ANY_CASE = ("entra.state",)',
      ES(ES_CASE, "github-owner")),
@@ -5734,9 +5751,10 @@ MUTANTS += [
      ES(ES_UNNAMED, *ES_UNNAMED_CASES) + ES(ES_HELD)),
     ("ingest does not print the line of a snapshot that was not checked", CLI,
      '            print(f"note: {name}: {line}")\n', "            pass\n", ES(ES_UNNAMED, *ES_UNNAMED_CASES)),
-    ("an account_id that is not text is taken as the estate", CLI,
-     "    return named if isinstance(named, str) else None\n", "    return named\n",
-     ES(ES_UNNAMED, "aws-account-id-not-text")),
+    ("a manifest's estate name is taken whatever its form", MANIFESTS,
+     "    return value if estate_name(value) else None\n", "    return value\n",
+     [f"tests/test_v2_estate_file.py::{EF_FORM}[{k}-{w}]" for k in ("aws", "k8s", "github", "entra", "gcp")
+      for w in ("empty", "not-text")]),
     ("the model never takes an estate", PL, ES_SET, "            if False:\n",
      ES(ES_REFUSED, *ES_KINDS) + ES(ES_NEXT)),
     ("a later snapshot replaces the estate the model holds with its own spelling", PL, ES_SET,
@@ -5788,7 +5806,7 @@ ES_PARTS_BEFORE = ('        estate = store.setting(f"identity:{name}")\n        
                    '        if unread:\n'
                    '            lines[-1] = lines[-1].rstrip(".") + f"; not evaluated: {_list(unread)}."\n')
 ES_HELP_4 = '" snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"'
-ES_HELP_ORDER = '" holds; 2 comes before 4,"'
+ES_HELP_ORDER = '" holds, or its file is of another estate than its manifest names; 2 comes before 4,"'
 MUTANTS += [
     ("an export whose manifest names another estate, and whose files do not match it, fails the source held",
      MANIFESTS, "        exc.manifest = m\n", "        pass\n", ES(ES_BROKEN, *ES_BROKEN_CASES)),
@@ -5833,8 +5851,8 @@ MUTANTS += [
      "same = identity.lower() == held.lower() if", "same = identity.lower().startswith(held.lower()) if",
      ES(ES_CASE, "github-owner-that-begins-with-the-one-held-is-not")),
     ("no estate is held, and no snapshot noted as not checked, when another collector of the call fails", PL,
-     'changes["unchecked"] = self._hold_estates(changes["applied"], identities)',
-     'changes["unchecked"] = [] if errors else self._hold_estates(changes["applied"], identities)',
+     'changes["unchecked"] = self._hold_estates(changes["applied"],',
+     'changes["unchecked"] = [] if errors else self._hold_estates(changes["applied"],',
      ES("test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fails")),
 ]
 
@@ -9458,8 +9476,9 @@ MUTANTS += [
      'print(f"{what} not read: {term(code)}; it will show as not evaluated", file=sys.stderr)', [GCT(GC_NAMES)]),
     # The manifest.
     ("a gcp manifest with no project is read", MANIFESTS,
-     '        if not isinstance(m.get("project_id"), str):\n            raise CollectorError(f"{what}: manifest has no'
-     ' project_id")\n', "", [GCT(GC_MANIFEST)]),
+     '    if named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     '    if kind != "gcp" and named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n',
+     [GCT(GC_MANIFEST)] + [f"tests/test_v2_estate_file.py::{EF_FORM}[gcp-{w}]" for w in EF_NAMES]),
     ("a gcp manifest whose not_evaluated is a list is read", MANIFESTS,
      "        if not isinstance(unread, dict) or not all(isinstance(code, str) for code in unread.values()):\n",
      "        if isinstance(unread, dict) and not all(isinstance(code, str) for code in unread.values()):\n",
@@ -9477,8 +9496,9 @@ MUTANTS += [
     ("ingest does not read a gcp export", CLI, ', ("gcp", a.gcp_export, "gcp.state")):\n', "):\n",
      [GCT(GC_INGEST), GCT(GC_ESTATE), GCT(GC_ROUND)]),
     ("ingest does not read a gcp file", CLI, '             "gcp": a.gcp}\n', '             "gcp": None}\n', [GCT(GC_INGEST)]),
-    ("a gcp manifest names no estate", CLI, '        named = m.get("project_id")\n',
-     '        named = m.get("project")\n', [GCT(GC_INGEST), GCT(GC_ESTATE)]),
+    ("a gcp manifest names no estate", CLI, ES_NAMED,
+     ES_NAMED.replace("return manifest", 'return None if kind == "gcp" else manifest'),
+     [f"tests/test_v2_estate_file.py::{EF_MISMATCH}[gcp]"]),
     ("ingest does not say which project an export is of", CLI,
      '            print(f"Google Cloud export of project {term(m[\'project_id\'])} taken at {m[\'exported_at\']}")\n', "",
      [GCT(GC_INGEST)]),
@@ -10544,6 +10564,119 @@ MUTANTS += [
      '        if not undecided(ent["type"], c, ent["attrs"]):\n', [SWT(SW_NO_WORDS)]),
 ]
 
+# Slice 10c: a snapshot file that names its estate is checked against the model, with or without a
+# manifest (tests/test_v2_estate_file.py; EF_FORM, EF_MISMATCH, EF_NAMES and ES_NAMED are above).
+EF = "tests/test_v2_estate_file.py"
+EF_RAW = "test_a_file_of_another_estate_than_the_model_holds_is_refused_with_exit_4_and_changes_nothing"
+EF_CASE = "test_a_manifest_and_its_file_that_spell_one_estate_in_another_letter_case_are_one"
+EF_HALF = "test_a_file_that_names_its_estate_with_no_text_that_can_be_written_fails_its_collector"
+EF_BEFORE = "test_a_model_made_before_this_slice_takes_its_own_next_snapshot"
+EF_ALONE = "test_a_file_given_alone_pins_the_estate_of_a_model_that_holds_none"
+EF_ENTRY = "test_an_aws_file_names_the_account_of_each_role_user_group_and_policy_of_its_own"
+EF_TWO_ACCOUNTS = "test_an_aws_file_whose_arns_name_two_accounts_fails_its_collector"
+EF_HOSTILE = "test_a_hostile_name_in_a_file_or_its_manifest_forges_no_line_and_is_cut"
+EF_TWO = "test_ingest_of_two_files_applies_the_one_of_the_estate_held_and_refuses_the_other"
+EF_NULL = "test_an_aws_export_whose_manifest_names_no_account_is_checked_by_its_file"
+EF_HELP = "test_ingest_help_says_a_file_of_another_estate_than_its_manifest_exits_4"
+EF_KINDS = ("aws", "github", "entra", "gcp")
+EF_FORM_KINDS = ("aws", "k8s", "github", "entra", "gcp")
+EF_CHECK = '    if named(m, kind) is None and not (kind == "aws" and m.get(key) is None):\n'
+EF_REFUSE = ('            if reason is not None:\n                estate.append((name, "estate", reason))\n'
+             '                continue\n')
+EF_MANIFEST_FILE = "        if manifest is not None and not same_estate(source, named, manifest):\n"
+EF_HELD = "                                                  {**named, **{n: i for n, i in identities.items() if i is not None}})\n"
+EF_LISTS = 'ACCOUNT_LISTS = ("RoleDetailList", "UserDetailList", "GroupDetailList", "Policies")\n'
+EF_OF_FILE = ("ESTATE_OF_FILE = {aws_collector.SOURCE: aws_collector.estate, github_collector.SOURCE: github_collector.estate,\n"
+              "                  entra_collector.SOURCE: entra_collector.estate, gcp_collector.SOURCE: gcp_collector.estate}\n")
+
+
+def EFT(name, *cases):
+    return [f"{EF}::{name}[{c}]" for c in cases] or [f"{EF}::{name}"]
+
+
+def EF_FORMS(*whats, kinds=EF_FORM_KINDS):
+    return [f"{EF}::{EF_FORM}[{k}-{w}]" for k in kinds for w in whats if (k, w) != ("aws", "missing")]
+
+
+MUTANTS += [
+    # schema.estate_name: what may be kept or shown as an estate's name.
+    ("an empty name is an estate's name", SCHEMA, '    if not isinstance(value, str) or value == "":\n',
+     "    if not isinstance(value, str):\n", EF_FORMS("empty")),
+    ("half of a surrogate pair is an estate's name", SCHEMA, '        value.encode("utf-8")\n',
+     '        value.encode("utf-8", "surrogatepass")\n', EF_FORMS("half-character") + EFT(EF_HALF)),
+    ("a value that is not text is an estate's name", SCHEMA, '    if not isinstance(value, str) or value == "":\n',
+     '    if value == "":\n', EF_FORMS("not-text")),
+    # manifest._checked: each kind's manifest; an AWS one may name none.
+    ("a k8s manifest without a cluster read", MANIFESTS, EF_CHECK,
+     EF_CHECK.replace("    if named", '    if kind != "k8s" and named'), EF_FORMS(*EF_NAMES, kinds=("k8s",))),
+    ("an AWS manifest whose account_id is empty or not text names no account", MANIFESTS, EF_CHECK,
+     EF_CHECK.replace(' and m.get(key) is None)', ')'), EF_FORMS(*EF_NAMES, kinds=("aws",))),
+    ("an AWS manifest whose account_id is null or missing is refused", MANIFESTS, EF_CHECK,
+     "    if named(m, kind) is None:\n", ES(ES_UNNAMED, "aws-account-id-null", "aws-manifest-without-the-key")
+     + EFT(EF_NULL, "account-id-null", "manifest-without-the-key")),
+    # The collectors: the estate each file names.
+    ("an AWS file names no account", AWS, "    return accounts[0] if accounts else None\n", "    return None\n",
+     EFT(EF_RAW, "aws") + EFT(EF_MISMATCH, "aws") + EFT(EF_ALONE, "aws") + EFT(EF_ENTRY, *("role", "user", "group", "policy"))
+     + EFT(EF_NULL, "account-id-null", "manifest-without-the-key") + EFT(EF_BEFORE, "aws")),
+    ("a GitHub file names no owner", GHC, '    return data["account"]["login"]\n', "    return None\n",
+     EFT(EF_RAW, "github") + EFT(EF_MISMATCH, "github") + EFT(EF_ALONE, "github") + EFT(EF_HALF) + EFT(EF_HOSTILE)
+     + EFT(EF_TWO) + EFT(EF_BEFORE, "github")),
+    ("an Entra ID file names no tenant", ENC, '    return data["organization"]["id"]\n', "    return None\n",
+     EFT(EF_RAW, "entra") + EFT(EF_MISMATCH, "entra") + EFT(EF_ALONE, "entra") + EFT(EF_BEFORE, "entra")),
+    ("a Google Cloud file names no project", GCC, '    return data["project"]["projectId"]\n', "    return None\n",
+     EFT(EF_RAW, "gcp") + EFT(EF_MISMATCH, "gcp") + EFT(EF_ALONE, "gcp") + EFT(EF_CASE, "gcp-is-not")
+     + EFT(EF_BEFORE, "gcp")),
+    ("a Kubernetes file names a cluster", PL, EF_OF_FILE,
+     EF_OF_FILE.replace("gcp_collector.estate}", 'gcp_collector.estate, k8s_collector.SOURCE: lambda data: "lab"}'),
+     EFT(EF_ALONE, "k8s-pins-nothing")),
+    ("an AWS file whose ARNs name two accounts is read", AWS, '    need(len(accounts) <= 1, "aws iam",',
+     '    need(True, "aws iam",', EFT(EF_TWO_ACCOUNTS)),
+    ("an AWS managed policy's ARN names an account", AWS,
+     'ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:iam::([0-9]{12}):")', 'ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:iam::([0-9a-z]{3,12}):")',
+     ES(ES_UNNAMED, "aws-account-id-null", "aws-manifest-without-the-key", "aws-files-one-by-one")
+     + EFT(EF_TWO_ACCOUNTS) + EFT(EF_ENTRY, *("role", "user", "group", "policy"))),
+] + [
+    (f"an AWS file's {key} name no account", AWS, EF_LISTS, EF_LISTS.replace(f'"{key}", ', "").replace(f', "{key}"', ""),
+     EFT(EF_ENTRY, case)) for key, case in (("RoleDetailList", "role"), ("UserDetailList", "user"),
+                                            ("GroupDetailList", "group"), ("Policies", "policy"))
+] + [
+    # The pipeline: the file's estate checked against its manifest's and the model's, then held.
+    ("a file's estate is not checked against the model's", PL, "        return self._other_estate(source, named)\n",
+     "        return None\n", EFT(EF_RAW, *EF_KINDS) + EFT(EF_ALONE, *EF_KINDS) + EFT(EF_ENTRY, *("role", "user", "group", "policy"))
+     + EFT(EF_BEFORE, *EF_KINDS) + EFT(EF_HOSTILE) + EFT(EF_TWO) + EFT(EF_NULL, "account-id-null",
+                                                                       "manifest-without-the-key")),
+    ("a file of another estate than its manifest names is read as the manifest's", PL, EF_MANIFEST_FILE,
+     "        if False:\n", EFT(EF_MISMATCH, *EF_KINDS) + EFT(EF_CASE, "gcp-is-not") + EFT(EF_HOSTILE)),
+    ("a manifest and its file are compared as they are spelled", PL, EF_MANIFEST_FILE,
+     "        if manifest is not None and named != manifest:\n", EFT(EF_CASE, "github", "entra")),
+    ("a manifest and its file are compared without regard to letter case for every kind", PL, EF_MANIFEST_FILE,
+     "        if manifest is not None and named.lower() != manifest.lower():\n", EFT(EF_CASE, "gcp-is-not")),
+    ("the file's name is not escaped or cut where its manifest names another", PL,
+     'return (f"is of {kind} {term(named, ESTATE_LIMIT)}, but its manifest', 'return (f"is of {kind} {named}, but its manifest',
+     EFT(EF_HOSTILE)),
+    ("the manifest's name is not escaped or cut where its file names another", PL,
+     'f" {term(manifest, ESTATE_LIMIT)}; an export', 'f" {manifest}; an export', EFT(EF_HOSTILE)),
+    ("a file refused for its estate is applied too", PL, EF_REFUSE, EF_REFUSE.replace("                continue\n", ""),
+     EFT(EF_RAW, *EF_KINDS) + EFT(EF_MISMATCH, *EF_KINDS)),
+    ("a file refused for its estate is refused as older", PL, EF_REFUSE,
+     EF_REFUSE.replace('(name, "estate", reason)', '(name, "older", reason)'), EFT(EF_RAW, *EF_KINDS)),
+    ("a file refused for its estate stops the collectors after it", PL, EF_REFUSE,
+     EF_REFUSE.replace("                continue\n", "                break\n"), EFT(EF_TWO)),
+    ("the estate a file names is not held", PL, "            if in_file is not None:\n", "            if False:\n",
+     EFT(EF_ALONE, *EF_KINDS) + EFT(EF_NULL, "account-id-null", "manifest-without-the-key")),
+    ("the model keeps the file's spelling of an estate over its manifest's", PL, EF_HELD,
+     EF_HELD.replace("{**named, **{n: i for n, i in identities.items() if i is not None}}", "{**identities, **named}"),
+     EFT(EF_CASE, "github", "entra") + ES(ES_CASE, "github-owner-held-in-capitals", "entra-tenant-held-in-capitals")),
+    ("a manifest that names no estate hides the one its file names", PL, EF_HELD,
+     EF_HELD.replace("{n: i for n, i in identities.items() if i is not None}", "identities"),
+     EFT(EF_NULL, "account-id-null")),
+    ("a file whose estate is not text that can be written is applied", PL,
+     "    if named is not None and not estate_name(named):\n", "    if False:\n", EFT(EF_HALF)),
+    ("ingest's help does not say that a file of another estate than its manifest exits 4", CLI,
+     '" holds, or its file is of another estate than its manifest names; 2 comes before 4,"',
+     '" holds; 2 comes before 4,"', EFT(EF_HELP)),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10561,7 +10694,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10575,7 +10708,7 @@ def chain_tests():
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
                        (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True),
-                       (SOW, lambda n: True)):
+                       (SOW, lambda n: True), (EF, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10601,9 +10734,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10636,7 +10769,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change and self-owned tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

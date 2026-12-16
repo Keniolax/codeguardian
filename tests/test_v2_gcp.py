@@ -1074,8 +1074,8 @@ def test_ingest_reads_a_gcp_export_or_one_file_and_every_reader_of_sources_names
         ingest(other)
     assert "--gcp-export" in str(refused.value) and "or --gcp" in str(refused.value)
     capsys.readouterr()
-    # Control: the model of the one file names no estate, so nothing pinned it.
-    assert Store(str(other)).setting("identity:gcp.state") is None
+    # Since slice 10c the file names its project too, so the model of the one file holds it.
+    assert Store(str(other)).setting("identity:gcp.state") == P
 
 
 def test_a_second_projects_snapshot_is_refused_and_the_model_stands(tmp_path, capsys):

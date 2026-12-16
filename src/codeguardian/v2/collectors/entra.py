@@ -169,6 +169,11 @@ def _refs(items, what):
          f"{what}: an entry has an @odata.type that is not text")
 
 
+def estate(data):
+    """The tenant the file names (slice 10c): the ID of its organization, which load() checked."""
+    return data["organization"]["id"]
+
+
 def load(path):
     data = read_json(path, "entra")
     need(isinstance(data, dict) and data.get("format") in FORMATS, "entra", f"format must be one of {', '.join(FORMATS)}")

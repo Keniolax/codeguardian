@@ -24,6 +24,7 @@ last read the list, so POST-IAM-006 is open on it until the list is read again.
 """
 
 import json
+import re
 from urllib.parse import unquote
 
 from .. import oidc, policy
@@ -32,6 +33,10 @@ from . import CollectorError, Delta, need, read_json
 
 SOURCE = "aws.state"
 SENSITIVE_VALUES = {"sensitive", "restricted", "confidential"}
+# The account an ARN of an IAM entity names, as the export reads it for its manifest. An AWS managed
+# policy's ARN names "aws" in that field, which is no account.
+ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:iam::([0-9]{12}):")
+ACCOUNT_LISTS = ("RoleDetailList", "UserDetailList", "GroupDetailList", "Policies")
 
 
 def decode_document(doc):
@@ -121,7 +126,25 @@ def load(iam_path, buckets_path, tags_path):
         ok = isinstance(entry, dict) and (isinstance(entry.get("TagSet"), list) or (
             isinstance(entry.get("Error"), dict) and isinstance(entry["Error"].get("Code"), str)))
         need(ok, "aws s3 tags", f"no tagging output for bucket {name!r}; tags were not collected")
+    accounts = _accounts(iam)
+    need(len(accounts) <= 1, "aws iam", f"the ARNs of its roles, users, groups and policies name {len(accounts)}"
+                                        f" accounts ({', '.join(accounts)}); an export is of one account")
     return {"iam": iam, "buckets": names, "tags": tags}
+
+
+def _accounts(iam):
+    """Every account that the ARN of a role, user, group or policy of the export names, sorted."""
+    return sorted({m.group(1) for key in ACCOUNT_LISTS for e in iam.get(key) or []
+                   if (m := ACCOUNT_ARN.match(e["Arn"])) is not None})
+
+
+def estate(data):
+    """The account the IAM file names (slice 10c), or None: get-account-authorization-details
+    holds no field for it, but the ARN of each of the account's own roles, users, groups and
+    policies does, and load() refused a file whose ARNs name two. A file that lists none of them
+    names none."""
+    accounts = _accounts(data["iam"])
+    return accounts[0] if accounts else None
 
 
 def _tags(tag_list):

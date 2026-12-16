@@ -1839,11 +1839,21 @@ NOT_KEPT_CASES = {
 def test_an_answer_that_could_not_be_read_keeps_nothing_unless_the_model_holds_not_required(tmp_path, case):
     store, pipe = model()
     times = ["2026-11-14T09:45:00Z", "2026-11-14T09:50:00Z"]
+
+    def forget():
+        # Since slice 10c the file names its tenant, and a model that holds one refuses another's. A
+        # model written before slice 8c holds none, so another tenant's snapshot applies and deletes
+        # the first tenant: such a model is made here by dropping the tenant held before each snapshot.
+        if case == "another-tenant-between":
+            store.db.execute("DELETE FROM settings WHERE name = 'identity:entra.state'")
+
     for i, edit in enumerate(NOT_KEPT_CASES[case]):
         data = json.loads(ENTRA_403.read_text()) if edit == "403" else fx()
         if callable(edit):
             edit(data)
-        snap(tmp_path, pipe, data, at=times[i], name=f"before-{i}.json")
+        forget()
+        assert snap(tmp_path, pipe, data, at=times[i], name=f"before-{i}.json")["applied"] == ["entra.state"]
+    forget()
     snap(tmp_path, pipe, json.loads(ENTRA_403.read_text()), at=SNAPSHOT_AT, name="403.json")
     t = tenant(store)
     assert (t["mfa_tenant_wide"], t["mfa_kept"]) == ("not evaluated", False)

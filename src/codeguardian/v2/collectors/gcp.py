@@ -174,6 +174,11 @@ def _written(text):
     return True
 
 
+def estate(data):
+    """The project the file names (slice 10c): its projectId, which load() checked."""
+    return data["project"]["projectId"]
+
+
 def load(path):
     data = read_json(path, "gcp")
     need(isinstance(data, dict) and data.get("format") == FORMAT, "gcp", f"format must be {FORMAT}")

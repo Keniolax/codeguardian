@@ -48,6 +48,12 @@ def line(record=FUTURE, now=NOW):
             " into a new database file.")
 
 
+def held(source_line):
+    """A source line of aws.state as findings prints it for these models: since slice 10c the model
+    holds the account that the AWS file names, and the line ends by naming it."""
+    return source_line.rstrip(".") + "; holds AWS account 111122223333."
+
+
 def _delete(time, n=940, policy="reports-read"):
     ev = iam_event("DeleteRolePolicy")
     ev.update(eventTime=time, eventID=f"6f1c2a9e-0000-4000-8000-{n:012d}")
@@ -126,14 +132,14 @@ def test_a_model_holding_an_applied_change_record_dated_later_than_now_reads_aws
                    "opened 0, resolved 0 findings\n")
     code, text = _findings(db, capsys)
     lines = _source_lines(text)
-    assert code == 0 and lines["aws.state"] == line()
+    assert code == 0 and lines["aws.state"] == held(line())
     assert all(lines[name].startswith(f"source {name}: ok, last good run ") for name in OTHERS)
     # Control: the same record dated one second inside the margin. It is applied as well, and the source holds.
     cdb, ccode, cout, cerr = _model(tmp_path, capsys, INSIDE, name="control.db")
     assert _inline(cdb) == ["kb-read"]
     assert (ccode, cout, cerr) == (0, "opened 0, resolved 0 findings\n", "")
     clines = _source_lines(_findings(cdb, capsys)[1])
-    assert clines["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+    assert clines["aws.state"] == held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
     assert all(clines[name] == lines[name] for name in OTHERS)
 
 
@@ -141,11 +147,11 @@ def test_a_record_one_second_past_the_margin_counts_and_one_at_the_margin_does_n
     # A clock ten minutes and a second late is enough; the record's own time is named.
     db, code, out, _ = _model(tmp_path, capsys, OUTSIDE, clock=OUTSIDE)
     assert code == 2 and f"note: {render.term(line(OUTSIDE))}\n" in out
-    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == (line(OUTSIDE))
+    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == held(line(OUTSIDE))
     # Control: at the margin itself the record is not later than now, as for a snapshot (slice 8b).
     cdb, ccode, cout, _ = _model(tmp_path, capsys, AT_MARGIN, clock=AT_MARGIN, name="control.db")
     assert (ccode, cout) == (0, "opened 0, resolved 0 findings\n")
-    assert _source_lines(_findings(cdb, capsys)[1])["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+    assert _source_lines(_findings(cdb, capsys)[1])["aws.state"] == held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
 
 
 # --- its facts count as stale ------------------------------------------------------------------------------
@@ -233,15 +239,15 @@ def test_nothing_is_rewritten_and_aws_state_reads_as_it_did_once_the_clock_passe
     db, code, _, _ = _model(tmp_path, capsys, record, clock=record)
     assert code == 2
     written = _tables(db)
-    ok = f"source aws.state: ok, last good run {ts(HONEST_AT)}"
-    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == (line(record))
+    ok = held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
+    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == held(line(record))
     assert _ask(db, tmp_path, capsys)[0] == 2
     assert _findings(db, capsys, NOW, "--format", "json")[0] == 0
     assert _findings(db, capsys, NOW, "--history")[0] == 0
     # One microsecond before the margin is passed it still holds; at the margin it reads as it did.
     before = "2026-11-14T10:50:00.000001Z"
     lines = _source_lines(_findings(db, capsys, "2026-11-14T10:49:59.999999Z")[1])
-    assert lines["aws.state"] == (line(record, "2026-11-14T10:49:59.999999Z"))
+    assert lines["aws.state"] == held(line(record, "2026-11-14T10:49:59.999999Z"))
     lines = _source_lines(_findings(db, capsys, "2026-11-14T10:50:00Z")[1])
     assert lines["aws.state"] == ok
     assert _source_lines(_findings(db, capsys, before)[1])["aws.state"] == ok
@@ -268,14 +274,14 @@ def test_a_record_held_for_a_role_the_model_lacks_counts_once_a_snapshot_brings_
     assert [c["status"] for c in store.model_changes()] == ["pending"]
     store.close()
     # Held, it has changed nothing yet: the source holds.
-    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == f"source aws.state: ok, last good run {ts(SNAPSHOT_AT)}"
+    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == held(f"source aws.state: ok, last good run {ts(SNAPSHOT_AT)}")
     # A snapshot that brings the role applies it, and from then on the model holds it.
     assert cli(["ingest", "--db", str(db), "--now", NOW, "--at", HONEST_AT, *AWS]) == 2
     assert f"note: {render.term(line())}\n" in capsys.readouterr().out
     store = Store(str(db))
     assert [c["status"] for c in store.model_changes()] == ["applied"]
     store.close()
-    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == (line())
+    assert _source_lines(_findings(db, capsys)[1])["aws.state"] == held(line())
 
 
 def test_a_record_that_could_not_be_ordered_marks_its_role_and_leaves_the_source_current(tmp_path, capsys):
@@ -292,10 +298,10 @@ def test_a_record_that_could_not_be_ordered_marks_its_role_and_leaves_the_source
     assert [m["time"] for m in store.entity(ROLE)["attrs"]["change_markers"]] == [ts(FUTURE)]
     store.close()
     lines = _source_lines(_findings(db, capsys)[1])
-    assert lines["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+    assert lines["aws.state"] == held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
     # Control: the same record with its policy named is applied, and the source is not current.
     cdb, *_ = _model(tmp_path, capsys, FUTURE, name="control.db")
-    assert _source_lines(_findings(cdb, capsys)[1])["aws.state"] == (line())
+    assert _source_lines(_findings(cdb, capsys)[1])["aws.state"] == held(line())
 
 
 # --- where the line stands among the others ----------------------------------------------------------------
@@ -323,7 +329,7 @@ def test_a_failed_run_and_a_snapshot_dated_later_than_now_are_named_first_and_th
     day = "2026-11-15T11:30:00Z"
     assert _source_lines(_findings(db, capsys, day)[1])["aws.state"].startswith("source aws.state: FAILED at ")
     stale_db, *_ = _model(tmp_path, capsys, FUTURE, name="stale.db")
-    assert _source_lines(_findings(stale_db, capsys, day)[1])["aws.state"] == (line(FUTURE, day))
+    assert _source_lines(_findings(stale_db, capsys, day)[1])["aws.state"] == held(line(FUTURE, day))
     # Control: without the record, the same model reads STALE then.
     cdb, *_ = _model(tmp_path, capsys, INSIDE, name="control.db")
     assert _source_lines(_findings(cdb, capsys, day)[1])["aws.state"].startswith(
@@ -410,7 +416,7 @@ def test_a_record_time_not_in_the_form_the_code_writes_counts_and_is_shown_escap
             assert not any(c in rows["aws.state"]["words"] for c in "\n\x1b‮")
         else:
             # Control: a time in the form the code writes, before now, is one the model can order.
-            assert lines["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+            assert lines["aws.state"] == held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
             assert (entry["state"], entry["change_later_than_now"]) == ("current", None)
 
 
@@ -444,7 +450,7 @@ def test_a_time_in_the_form_the_code_writes_that_is_no_time_counts_wherever_it_s
                 f"source aws.state: NOT CURRENT, an IAM change record applied to its facts is dated {time},"), time
             assert (entry["state"], entry["change_later_than_now"]) == ("later_than_now", time)
         else:
-            assert code == 0 and _source_lines(text)["aws.state"] == f"source aws.state: ok, last good run {ts(HONEST_AT)}"
+            assert code == 0 and _source_lines(text)["aws.state"] == held(f"source aws.state: ok, last good run {ts(HONEST_AT)}")
             assert (entry["state"], entry["change_later_than_now"]) == ("current", None), time
 
 
@@ -465,7 +471,7 @@ def test_a_record_time_that_is_not_text_counts_and_every_reader_gets_text(tmp_pa
         db, *_ = _model(tmp_path, capsys, INSIDE, name=f"{n}.db")
         _hand(db, ("e-hand", value, "applied"))
         code, text = _findings(db, capsys)
-        assert code == 0 and _source_lines(text)["aws.state"] == line().replace(ts(FUTURE), named)
+        assert code == 0 and _source_lines(text)["aws.state"] == held(line().replace(ts(FUTURE), named))
         code, out = _findings(db, capsys, NOW, "--format", "json")
         aws = {s["name"]: s for s in json.loads(out)["sources"]}["aws.state"]
         assert (code, aws["state"], aws["change_later_than_now"]) == (0, "later_than_now", named)

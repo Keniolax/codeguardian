@@ -5,6 +5,11 @@ snapshot of another AWS account, cluster, GitHub owner or Entra ID tenant would 
 first one's part of the model and resolve its findings. An export's manifest names its
 estate. The first applied snapshot that names one sets the estate the model holds for its
 collector, and a snapshot that names another is refused before its files are read.
+
+Since slice 10c the file of an AWS, GitHub, Entra ID or Google Cloud snapshot names its estate
+too, and is checked once it is read (tests/test_v2_estate_file.py). The tests here give each
+snapshot a file of the estate its manifest names. A snapshot that names no estate at all is now
+a Kubernetes file or an AWS file that lists nothing of the account's own.
 """
 
 import json
@@ -47,6 +52,16 @@ def _aws(iam, account=None):
             "s3-tags.json": (FX / "aws" / "s3-tags.json").read_bytes()}
 
 
+def _aws_unnamed():
+    """AWS files that name no account: the IAM file lists no role, user, group or policy of the
+    account's own, only an AWS managed policy, whose ARN names no account (slice 10c)."""
+    iam = {"RoleDetailList": [], "UserDetailList": [], "GroupDetailList": [],
+           "Policies": [p for p in json.loads((FX / "aws" / "iam.json").read_text())["Policies"]
+                        if p["Arn"].startswith("arn:aws:iam::aws:")]}
+    assert len(iam["Policies"]) == 1
+    return {**_aws("iam.json"), "iam.json": json.dumps(iam).encode()}
+
+
 def _k8s(privileged=True):
     data = json.loads((FX / "k8s" / "state.json").read_text())
     if not privileged:
@@ -69,23 +84,24 @@ def _entra(tenant=TENANT, security_defaults=False):
 
 
 # For each kind of export: the manifest key that names the estate, two estates, the files of
-# the first (which open the finding), of the other, and of the first with the finding fixed.
+# the first (which open the finding; given the estate, as the export spells it, since slice 10c
+# reads the file's own), of the other, and of the first with the finding fixed.
 KINDS = {
     "aws": {"source": "aws.state", "key": "account_id", "words": "AWS account", "held": "111122223333",
             "other": "444455556666", "rule": "POST-IAM-007",
             "primary": "aws:iam_role:arn:aws:iam::111122223333:role/sentinel-agent",
-            "first": lambda: _aws("iam-trust-unread.json"), "second": lambda: _aws("iam.json", "444455556666"),
+            "first": lambda e: _aws("iam-trust-unread.json", e), "second": lambda: _aws("iam.json", "444455556666"),
             "fixed": lambda: _aws("iam.json")},
     "k8s": {"source": "k8s.state", "key": "cluster", "words": "Kubernetes cluster", "held": "prod-east",
             "other": "prod-west", "rule": "POST-K8S-001", "primary": "k8s:pod:prod-east/monitoring/node-exporter-x2kq",
-            "first": _k8s, "second": _k8s, "fixed": lambda: _k8s(privileged=False)},
+            "first": lambda e: _k8s(), "second": _k8s, "fixed": lambda: _k8s(privileged=False)},
     "github": {"source": "github.state", "key": "owner", "words": "GitHub owner", "held": "example-org",
                "other": "other-org", "rule": "POST-GH-001", "primary": "github:repository:example-org/web-frontend",
-               "first": _github, "second": lambda: _github("other-org"),
+               "first": lambda e: _github(e), "second": lambda: _github("other-org"),
                "fixed": lambda: _github(repositories=False)},
     "entra": {"source": "entra.state", "key": "tenant_id", "words": "Entra ID tenant", "held": TENANT,
               "other": OTHER_TENANT, "rule": "POST-ENTRA-003", "primary": f"entra:entra_tenant:{TENANT}",
-              "first": _entra, "second": lambda: _entra(OTHER_TENANT),
+              "first": lambda e: _entra(e), "second": lambda: _entra(OTHER_TENANT),
               "fixed": lambda: _entra(security_defaults=True)},
 }
 NO_ESTATE = object()
@@ -130,9 +146,12 @@ def _tables(db):
     return out
 
 
-def _status(db, kind):
+def _status(db, kind, estate=None):
+    """The status of the kind's finding on its primary entity, whose ID holds the estate's name
+    as the file spells it (the table's, unless another is given)."""
     k = KINDS[kind]
-    return [f["status"] for f in Store(db).findings(rule_id=k["rule"]) if f["primary_entity"] == k["primary"]]
+    primary = k["primary"] if estate is None else k["primary"].replace(k["held"], estate)
+    return [f["status"] for f in Store(db).findings(rule_id=k["rule"]) if f["primary_entity"] == primary]
 
 
 def _estate(db, kind):
@@ -141,12 +160,15 @@ def _estate(db, kind):
 
 def _first(tmp_path, kind, db=None, spelled=None):
     """A database whose model holds the first estate's snapshot, from an export that names it
-    (as the kind's table spells it, or as given), with its finding open."""
+    (as the kind's table spells it, or as given), with its finding open. Since slice 10c the file
+    names the estate too: as the table spells it when the given name differs from that only in
+    letter case (the model then keeps the manifest's spelling), else as given."""
     db = db or str(tmp_path / f"{kind}.db")
     k = KINDS[kind]
     spelled = spelled or k["held"]
-    assert _ingest(db, *_export(tmp_path / f"first-{kind}", kind, k["first"](), FIRST_AT, spelled)) == 0
-    assert _status(db, kind) == ["open"] and _estate(db, kind) == spelled
+    in_file = k["held"] if spelled.lower() == k["held"].lower() else spelled
+    assert _ingest(db, *_export(tmp_path / f"first-{kind}", kind, k["first"](in_file), FIRST_AT, spelled)) == 0
+    assert _status(db, kind, in_file) == ["open"] and _estate(db, kind) == spelled
     return db
 
 
@@ -226,16 +248,20 @@ def test_owner_or_tenant_in_another_letter_case_is_the_same_estate(tmp_path, cap
         assert capsys.readouterr().err == REFUSED.format(**{**k, "other": named})
 
 
-@pytest.mark.parametrize("kind,how", [("aws", None), ("aws", 111122223333), ("aws", NO_ESTATE), ("aws", "raw"),
-                                      ("k8s", "raw"), ("github", "raw"), ("entra", "raw")],
-                         ids=["aws-account-id-null", "aws-account-id-not-text", "aws-manifest-without-the-key",
-                              "aws-files-one-by-one", "k8s-file", "github-file", "entra-file"])
+# Since slice 10c a GitHub, Entra ID or Google Cloud file names its estate, and so does an AWS
+# file that lists anything of the account's own: tests/test_v2_estate_file.py checks those. The
+# cases here name none in the manifest or in the file. (An account_id that is not text is refused
+# there too.)
+@pytest.mark.parametrize("kind,how", [("aws", None), ("aws", NO_ESTATE), ("aws", "raw"), ("k8s", "raw")],
+                         ids=["aws-account-id-null", "aws-manifest-without-the-key", "aws-files-one-by-one",
+                              "k8s-file"])
 def test_snapshot_that_names_no_estate_is_applied_with_a_line_that_it_was_not_checked(tmp_path, capsys, kind, how):
     k = KINDS[kind]
     db = _first(tmp_path, kind)
     capsys.readouterr()
-    args = (_raw(tmp_path / "unnamed", kind, k["fixed"](), OTHER_AT) if how == "raw"
-            else _export(tmp_path / "unnamed", kind, k["fixed"](), OTHER_AT, how))
+    files = _aws_unnamed() if kind == "aws" else k["fixed"]()
+    args = (_raw(tmp_path / "unnamed", kind, files, OTHER_AT) if how == "raw"
+            else _export(tmp_path / "unnamed", kind, files, OTHER_AT, how))
     assert _ingest(db, *args) == 0
     out = capsys.readouterr()
     assert out.out.count("could not be checked") == 1 and UNCHECKED.format(**k) in out.out.splitlines()
@@ -243,7 +269,7 @@ def test_snapshot_that_names_no_estate_is_applied_with_a_line_that_it_was_not_ch
     # Control: sent with its estate named, to a database in the same state, it has no such line.
     other_db = _first(tmp_path / "control", kind) if (tmp_path / "control").mkdir() is None else None
     capsys.readouterr()
-    assert _ingest(other_db, *_export(tmp_path / "named", kind, k["fixed"](), OTHER_AT, k["held"])) == 0
+    assert _ingest(other_db, *_export(tmp_path / "named", kind, files, OTHER_AT, k["held"])) == 0
     assert "could not be checked" not in capsys.readouterr().out and _status(other_db, kind) == ["resolved"]
 
 
@@ -253,12 +279,22 @@ def _source_lines(db, capsys):
     return [line for line in capsys.readouterr().out.splitlines() if line.startswith("- source ")]
 
 
+def _forget(db, kind):
+    """The model no longer holds an estate for the kind's collector, as one written before this
+    slice: since slice 10c a GitHub file names its owner, so ingest of one alone holds it."""
+    con = sqlite3.connect(db)
+    con.execute("DELETE FROM settings WHERE name = ?", (f"identity:{KINDS[kind]['source']}",))
+    con.commit()
+    con.close()
+
+
 def test_model_that_holds_no_estate_takes_it_from_the_next_applied_snapshot_only(tmp_path, capsys):
     k = KINDS["github"]
     db = str(tmp_path / "m.db")
     # A model as one written before this slice: its snapshot named no estate, so it holds none,
     # nothing is said about checking, and its source line is the one it always was.
     assert _ingest(db, *_raw(tmp_path / "raw", "github", _github(), FIRST_AT)) == 0
+    _forget(db, "github")
     assert _estate(db, "github") is None and "could not be checked" not in capsys.readouterr().out
     before = _source_lines(db, capsys)
     assert before[3].startswith(f"- source github.state: ok, last good run {FIRST_TS}; not evaluated: private")
@@ -300,11 +336,23 @@ def test_hostile_estate_name_in_a_refused_manifest_forges_no_line_and_is_cut(tmp
     assert capsys.readouterr().err == REFUSED.format(**k)
 
 
+def _hold(db, kind, estate):
+    """The model holds the estate for the kind's collector, as a model written before slice 10c
+    may: then a manifest could name it over a file that names another."""
+    con = sqlite3.connect(db)
+    con.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (f"identity:{KINDS[kind]['source']}", estate))
+    con.commit()
+    con.close()
+
+
 def test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_shown(tmp_path, capsys):
     k = KINDS["github"]
     db = str(tmp_path / "m.db")
-    # The manifest names the owner; the file's own login is plain, so the snapshot applies.
-    assert _ingest(db, *_export(tmp_path / "first", "github", _github(), FIRST_AT, HOSTILE)) == 0
+    # The model holds the hostile name. Before slice 10c the manifest named it over a file whose own
+    # login is plain; since, that export is refused, and the model is given the name as one written
+    # before.
+    assert _ingest(db, *_export(tmp_path / "first", "github", _github(), FIRST_AT, "example-org")) == 0
+    _hold(db, "github", HOSTILE)
     assert _estate(db, "github") == HOSTILE
     # findings: one source line, in the words of render.safe(), and no forged finding line.
     capsys.readouterr()
@@ -314,10 +362,18 @@ def test_hostile_estate_name_the_model_holds_is_escaped_and_cut_wherever_it_is_s
                                " not evaluated: ")
     assert not [line for line in lines if line.startswith(("- [resolved]", "snapshot refused"))]
     assert lines.index("Findings:") == 8 and not [line for line in lines if "\x1b" in line or "A" * 30 in line]
-    # ingest of a snapshot that names no estate: the line that it was not checked.
-    assert _ingest(db, *_raw(tmp_path / "raw", "github", _github(), OTHER_AT)) == 0
+    # ingest of a file that names its owner (slice 10c): the refusal, which names the one held.
+    assert _ingest(db, *_raw(tmp_path / "raw", "github", _github(), OTHER_AT)) == 4
+    assert capsys.readouterr().err == REFUSED.format(**{**k, "held": SHOWN, "other": "example-org"})
+    # ingest of a snapshot that names no estate: the line that it was not checked. Since slice 10c
+    # a GitHub file always names its owner, so an AWS model that holds the name shows it.
+    a = KINDS["aws"]
+    aws_db = _first(tmp_path, "aws")
+    _hold(aws_db, "aws", HOSTILE)
+    capsys.readouterr()
+    assert _ingest(aws_db, *_raw(tmp_path / "raw-aws", "aws", _aws_unnamed(), OTHER_AT)) == 0
     out = capsys.readouterr().out.splitlines()
-    assert UNCHECKED.format(**{**k, "held": SHOWN}) in out and not [x for x in out if x.startswith("snapshot refused")]
+    assert UNCHECKED.format(**{**a, "held": SHOWN}) in out and not [x for x in out if x.startswith("snapshot refused")]
     # ingest of another estate's snapshot: the refusal.
     assert _ingest(db, *_export(tmp_path / "other", "github", _github("other-org"), "2026-11-14T10:10:00Z",
                                 "other-org")) == 4
@@ -349,7 +405,8 @@ def test_ingest_of_two_kinds_applies_the_one_of_the_estate_held_and_refuses_the_
     store = Store(":memory:")
     pipe = Pipeline(store, load_rules(), FixedClock(NOW))
     first, other = tmp_path / "p-first", tmp_path / "p-other"
-    for d, files in ((first, {**aws["first"](), **gh["first"]()}), (other, {**aws["fixed"](), **_github("other-org")})):
+    for d, files in ((first, {**aws["first"](aws["held"]), **gh["first"](gh["held"])}),
+                     (other, {**aws["fixed"](), **_github("other-org")})):
         d.mkdir()
         for name, data in files.items():
             (d / name).write_bytes(data)
@@ -466,7 +523,8 @@ def test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fa
     db = _first(tmp_path, "aws")
     broken = tmp_path / "github.json"
     broken.write_bytes(b"{}")
-    args = _raw(tmp_path / "raw", "aws", k["fixed"](), OTHER_AT) + ["--github", str(broken)]
+    # AWS files that name no account (since slice 10c one that lists the account's roles names it).
+    args = _raw(tmp_path / "raw", "aws", _aws_unnamed(), OTHER_AT) + ["--github", str(broken)]
     capsys.readouterr()
     # The AWS files are applied and the GitHub file fails, in one run: the note that the AWS
     # snapshot could not be checked against the account held is still printed.
@@ -476,7 +534,8 @@ def test_snapshot_not_checked_is_noted_when_another_collector_of_the_same_run_fa
     assert _status(db, "aws") == ["resolved"] and _estate(db, "aws") == k["held"]
     # Control: on a model that holds no estate, the same run has no such note.
     db = str(tmp_path / "none.db")
-    assert _ingest(db, *_raw(tmp_path / "raw-first", "aws", k["first"](), FIRST_AT)) == 0
+    assert _ingest(db, *_raw(tmp_path / "raw-first", "aws", _aws_unnamed(), FIRST_AT)) == 0
+    assert _estate(db, "aws") is None
     capsys.readouterr()
     assert _ingest(db, *args) == 2
     assert "could not be checked" not in capsys.readouterr().out

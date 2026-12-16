@@ -118,6 +118,12 @@ def _not_current(source, last=None, now=None):
             " file.")
 
 
+def _held(source, line):
+    """A source line as findings prints it for a model of the recorded files: since slice 10c the
+    model holds the account the AWS file names, and the line of aws.state ends by naming it."""
+    return line.rstrip(".") + "; holds AWS account 111122223333." if source == "aws.state" else line
+
+
 def _other_k8s(tmp_path, name="other-k8s.json"):
     """Another k8s snapshot: the fixture without its last item."""
     data = fixture("k8s/state.json")
@@ -176,7 +182,8 @@ def test_snapshot_dated_later_than_now_is_refused_with_both_times_and_the_next_h
     assert store.counters()["snapshot_future"] == 1
     assert FUTURE_TS not in [at for _, at, _ in _journal(store)]
     text = _findings(db, capsys)
-    assert f"- source aws.state: ok, last good run {ts(SNAPSHOT_AT)}\n" in text
+    # The line names the account the AWS file names (slice 10c).
+    assert f"- source aws.state: ok, last good run {ts(SNAPSHOT_AT)}; holds AWS account 111122223333.\n" in text
     assert "Snapshots refused" not in text and "2099" not in text
     # The history is rebuilt without it.
     assert all(c["time"] <= NOW_TS for e in history(store, RULES, NOW) for c in e["changes"])
@@ -409,7 +416,7 @@ def test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_on
                                                                   ("ai.inventory", "aws.state", "k8s.state")]
     text = _findings(db, capsys)
     for source in ("aws.state", "k8s.state", "ai.inventory"):
-        assert f"- {_not_current(source)}\n" in text
+        assert f"- {_held(source, _not_current(source))}\n" in text
     assert _reach(db) == 2
     assert f"note: {_not_current('k8s.state')}\n" in capsys.readouterr().out
     assert _ask(tmp_path, db) == 2
@@ -436,7 +443,7 @@ def test_model_dated_later_than_the_clock_is_not_rewritten_and_reads_normally_on
     later = "2099-01-01T00:20:00Z"
     text = _findings(db, capsys, now=later)
     for source in ("aws.state", "k8s.state", "ai.inventory"):
-        assert f"- source {source}: ok, last good run {FUTURE_TS}\n" in text
+        assert f"- {_held(source, f'source {source}: ok, last good run {FUTURE_TS}')}\n" in text
     assert "NOT CURRENT" not in text
     assert _reach(db, now=later) == 0
     assert capsys.readouterr().out.startswith("allowed: ")

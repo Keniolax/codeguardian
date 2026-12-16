@@ -23,6 +23,7 @@ REACH_EXIT = {"allowed": 0, "denied": 1, "not evaluated": 2}
 NO_ANSWER = 3
 # ingest's exit code when a snapshot of another estate than the database holds was refused: a
 # job sent to the wrong database, which a script must not pass over as it may an older snapshot.
+# Since slice 10c also when a file is of another estate than its manifest names.
 ESTATE_EXIT = 4
 # How much of a refusal's reason ingest prints. The pipeline cuts each estate's name in a reason
 # to ESTATE_LIMIT characters, and term() shows a character that is not printable in up to 8, so
@@ -81,7 +82,7 @@ def add_subcommands(sub):
                 " source that is not current (a note says why), or the command line was not understood, 3 a"
                 " snapshot was refused, 4 a snapshot was refused because it is of another estate (AWS account,"
                 " cluster, GitHub owner, Entra ID tenant or Google Cloud project) than the one this database"
-                " holds; 2 comes before 4,"
+                " holds, or its file is of another estate than its manifest names; 2 comes before 4,"
                 " and 4 before 3; a snapshot dated later than now is refused with exit status 2 and changes"
                 " nothing")
 
@@ -509,12 +510,11 @@ def _policy_line(u):
 
 def _estate_named(m, kind):
     """The estate an export's manifest names (m is the manifest), or None. An AWS export of an
-    account with no role, user, group or policy of its own names none."""
-    if kind == "gcp":  # Google Cloud (slice 10a): its manifest names the project
-        named = m.get("project_id")
-    else:
-        named = m.get({"k8s": "cluster", "aws": "account_id", "github": "owner", "entra": "tenant_id"}[kind])
-    return named if isinstance(named, str) else None
+    account with no role, user, group or policy of its own names none, and a name that is empty
+    or not text that can be written names none either (slice 10c): manifest.read refuses it."""
+    from .collectors import manifest
+
+    return manifest.named(m, kind)
 
 
 def _ingest(a, store, pipe, clock, outcomes=None):

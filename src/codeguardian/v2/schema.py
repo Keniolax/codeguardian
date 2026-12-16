@@ -527,7 +527,9 @@ REFRESH_SECONDS = {
 }
 
 # What pins a collector's part of the model to one estate, in words: a snapshot of another one
-# would sweep everything the first one brought. Only an export's manifest names it.
+# would sweep everything the first one brought. An export's manifest names it, and since slice
+# 10c the file of every source but Kubernetes and the AI inventory does too (estate_of_file in
+# pipeline.py).
 ESTATE = {
     "aws.state": "AWS account",
     "k8s.state": "Kubernetes cluster",
@@ -592,6 +594,20 @@ NOTE_ATTRS.update({
 })
 REFRESH_SECONDS["gcp.state"] = 24 * 3600
 ESTATE["gcp.state"] = "Google Cloud project"
+
+
+def estate_name(value):
+    """Whether a value may be kept or shown as the name of an estate (slice 10c): text that is not
+    empty and is well formed, so that it can be written to the database and printed. Half of a
+    surrogate pair, which JSON can spell as an escape, is not; the rest of what is not printable
+    (a newline, an escape) is shown as an escape wherever the name is printed."""
+    if not isinstance(value, str) or value == "":
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 OUTCOMES = ("success", "failure", "unknown")

@@ -193,6 +193,11 @@ def load(path):
     return data
 
 
+def estate(data):
+    """The owner the file names (slice 10c): the login of its account, which load() checked."""
+    return data["account"]["login"]
+
+
 def _note(notes, part, err):
     notes.append(f"{PARTS[part]}: not read ({err['Code']}); the model keeps what it last read, if anything")
 

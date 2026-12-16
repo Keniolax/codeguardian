@@ -127,8 +127,15 @@ def hostile(tmp_path):
     data = json.loads(GITHUB.read_text())
     docs = next(e for e in data["repositories"] if e["repository"]["name"] == "docs-site")
     docs["deploy_keys"] = {"Error": {"Code": HOSTILE, "Message": HOSTILE}}
-    gh = _export(tmp_path / "gh", "github", {"github.json": json.dumps(data).encode()}, SNAPSHOT_AT, HOSTILE)
+    gh = _export(tmp_path / "gh", "github", {"github.json": json.dumps(data).encode()}, SNAPSHOT_AT, "example-org")
     assert _ingest(db, NOW, SNAPSHOT_AT, *gh) == 0
+    # The owner's name the model holds is the hostile text. Before slice 10c, the export's manifest
+    # gave it so over this file; since, ingest refuses such an export. A model written before still
+    # holds the name, as this one is given it.
+    store = Store(str(db))
+    store.set_setting("identity:github.state", HOSTILE)
+    store.commit()
+    store.close()
     # A path cannot hold a NUL, so the file's name has the rest.
     assert _ingest(db, NOW, FAILED_AT, "--k8s", str(tmp_path / f"{HOSTILE_PATH}.json")) == 2
     return db, NOW
@@ -212,7 +219,8 @@ def test_the_text_of_a_source_whose_estate_ends_in_a_full_stop_can_be_rebuilt_fr
     # name on the source's line. rebuild() joined the parts as before that review, and no model
     # held such a name, so it was not seen.
     db = tmp_path / "m.db"
-    data = json.loads(GITHUB.read_text())
+    # Since slice 10c the file names the owner too, and it must be the one the manifest names.
+    data = json.loads(GITHUB.read_text().replace("example-org", "example-org."))
     docs = next(e for e in data["repositories"] if e["repository"]["name"] == "docs-site")
     docs["deploy_keys"] = {"Error": {"Code": "403", "Message": "Forbidden"}}
     gh = _export(tmp_path / "gh", "github", {"github.json": json.dumps(data).encode()}, SNAPSHOT_AT, "example-org.")
@@ -242,15 +250,16 @@ def test_the_text_of_findings_can_be_rebuilt_from_the_json_alone(tmp_path, capsy
                                  "history": flags == "history"}
 
 
-# model -> what its document must show, so each part of rebuild() is exercised by some model
+# model -> what its document must show, so each part of rebuild() is exercised by some model. Since
+# slice 10c a model of the AWS files given one by one holds the account they name: stale and kept.
 SHOWS = {
     "full": {"states": {"current"}, "estate": True, "held": False, "changes": False, "refused": False,
              "marks": {"kept", "not_evaluated", "other"}},
     "degraded": {"states": {"never_run", "failed", "current"}, "estate": False, "held": True, "changes": True,
                  "refused": False, "marks": set()},
-    "stale": {"states": {"stale", "current", "never_run"}, "estate": False, "held": False, "changes": False,
+    "stale": {"states": {"stale", "current", "never_run"}, "estate": True, "held": False, "changes": False,
               "refused": True, "marks": {"stale", "not_evaluated"}},
-    "kept": {"states": {"current"}, "estate": False, "held": False, "changes": False, "refused": False,
+    "kept": {"states": {"current"}, "estate": True, "held": False, "changes": False, "refused": False,
              "marks": {"kept", "not_evaluated", "other"}},
     "hostile": {"states": {"never_run", "failed", "current"}, "estate": True, "held": False, "changes": False,
                 "refused": False, "marks": {"kept"}},

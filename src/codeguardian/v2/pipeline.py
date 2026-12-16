@@ -14,7 +14,9 @@ Records arrive out of order, so each input is ordered by the time in its data:
 - A snapshot whose export names another estate (AWS account, cluster, GitHub owner, Entra ID
   tenant, Google Cloud project) than the one the model holds for its collector is refused
   before it is read, and
-  changes nothing: one model holds one estate.
+  changes nothing: one model holds one estate. A file that names its estate (slice 10c) is
+  checked once it is read and before anything is applied: against the one the model holds, and
+  against the one its manifest names.
 - An IAM change record older than the snapshot that last confirmed its role is history;
   one for a role the model does not hold yet waits for a snapshot that brings the role.
 - A detection that cannot be evaluated yet is held, and decided after the next snapshot.
@@ -49,8 +51,8 @@ from .collectors import k8s as k8s_collector
 from .collectors.events import ParseError, parse
 from .policy import trusts_service_account
 from .render import term
-from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, finding_id,
-                     later_than_now, ts)
+from .schema import (ESTATE, ESTATE_ANY_CASE, ESTATE_LIMIT, FUTURE_MARGIN_TEXT, NOT_EVALUATED, entity_id, estate_name,
+                     finding_id, later_than_now, ts)
 
 SNAPSHOT_ORDER = (aws_collector.SOURCE, k8s_collector.SOURCE, ai_collector.SOURCE, github_collector.SOURCE,
                   entra_collector.SOURCE)
@@ -60,6 +62,10 @@ SNAPSHOT_ORDER += (gcp_collector.SOURCE,)
 ERROR_LIMIT = 300
 # The collectors whose facts a deploys_to edge joins.
 DEPLOY_SOURCES = (aws_collector.SOURCE, github_collector.SOURCE)
+# Slice 10c: the collectors whose file names its estate, and how to read it from what load()
+# returns. A Kubernetes file does not name its cluster, and the AI inventory pins no estate.
+ESTATE_OF_FILE = {aws_collector.SOURCE: aws_collector.estate, github_collector.SOURCE: github_collector.estate,
+                  entra_collector.SOURCE: entra_collector.estate, gcp_collector.SOURCE: gcp_collector.estate}
 
 
 def snapshot_content(source, data, cluster, outside, scrub=True):
@@ -85,6 +91,24 @@ def earlier_digests(source, data, cluster, outside):
 
 def digest(content):
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def same_estate(source, identity, held):
+    """Whether two names of a collector's estate name the same one (ESTATE_ANY_CASE): a snapshot's
+    and the model's, or since slice 10c a file's and its manifest's."""
+    same = identity.lower() == held.lower() if source in ESTATE_ANY_CASE else identity == held
+    return same
+
+
+def estate_of_file(source, data):
+    """The estate a collector's file names (slice 10c), or None for a collector whose file names
+    none. Raises CollectorError when the name is not text that can be written, before anything
+    keeps or prints it."""
+    read = ESTATE_OF_FILE.get(source)
+    named = read(data) if read else None
+    if named is not None and not estate_name(named):
+        raise CollectorError(f"{source}: the {ESTATE[source]} that the file names is not text that can be written")
+    return named
 
 
 class Pipeline:
@@ -113,13 +137,25 @@ class Pipeline:
         held = self.store.setting(f"identity:{source}")
         if identity is None or held is None:
             return None
-        same = identity.lower() == held.lower() if source in ESTATE_ANY_CASE else identity == held
-        if same:
+        if same_estate(source, identity, held):
             return None
         kind = ESTATE[source]
         return (f"is of {kind} {term(identity, ESTATE_LIMIT)}, but this database holds {kind}"
                 f" {term(held, ESTATE_LIMIT)}; one database holds one estate, so another estate goes into"
                 " another database file (--db)")
+
+    def _file_estate(self, source, named, manifest):
+        """Why a file that names its estate (slice 10c) is refused, or None: its manifest names
+        another estate, or the model holds another. named is the file's estate, or None when the
+        file names none; manifest is the one its manifest names, or None."""
+        if named is None:
+            return None
+        if manifest is not None and not same_estate(source, named, manifest):
+            kind = ESTATE[source]
+            return (f"is of {kind} {term(named, ESTATE_LIMIT)}, but its manifest names {kind}"
+                    f" {term(manifest, ESTATE_LIMIT)}; an export's manifest names the estate of its files, so this"
+                    " export was changed or put together from two")
+        return self._other_estate(source, named)
 
     def _hold_estates(self, applied, identities):
         """After snapshots were applied: the first one of a collector that names its estate sets
@@ -138,11 +174,15 @@ class Pipeline:
     def snapshot(self, aws=None, k8s=None, ai=None, at=None, github=None, entra=None, identities=None,
                  gcp=None):
         """Run the given collectors. aws = (iam, buckets, tags) paths; k8s, ai, github, entra and
-        gcp are paths. identities = source -> the estate its export names, for the ones that name one.
+        gcp are paths. identities = source -> the estate its export's manifest names, for the
+        ones that name one.
 
         A snapshot of another estate than the model holds is refused before its files are read,
         so it changes nothing, whether or not they are whole: it is not journalled, and its
-        source is neither swept nor marked failed.
+        source is neither swept nor marked failed. A file that names its estate (ESTATE_OF_FILE,
+        slice 10c) is refused in the same way once it is read, when that estate is another than
+        the model holds or than its manifest names; else the model holds the file's estate. A
+        file that names one that is not text that can be written fails its collector.
 
         A collector that fails is recorded as failed, so its facts read as stale, and the
         others still run. The errors are raised together at the end, with the changes on
@@ -170,9 +210,11 @@ class Pipeline:
                   if (reason := self._other_estate(name, identities.get(name))) is not None]
         loaders = [(name, load) for name, load in loaders if name not in {e[0] for e in estate}]
         marked = False
+        named = {}  # source -> the estate its file names, when it names one (slice 10c)
         for name, load in loaders:
             try:
-                loaded[name] = load()
+                data = load()
+                in_file = estate_of_file(name, data)
             except CollectorError as exc:
                 if later_than_now(at, self.clock.now()):
                     # Its time is not one to keep: a failure recorded at it would outlast
@@ -191,12 +233,23 @@ class Pipeline:
                     self.store.record_source(name, False, at, str(exc))
                     errors.append(str(exc))
                     marked = True
+                continue
+            reason = self._file_estate(name, in_file, identities.get(name))
+            if reason is not None:
+                estate.append((name, "estate", reason))
+                continue
+            loaded[name] = data
+            if in_file is not None:
+                named[name] = in_file
         contents = {name: snapshot_content(name, data, self.cluster, self.outside) for name, data in loaded.items()}
         earlier = {name: earlier_digests(name, data, self.cluster, self.outside) for name, data in loaded.items()}
         # A failed collector makes its facts stale, which the rules' notes must show.
         changes = self.apply_snapshot(contents, at, reevaluate=marked, earlier=earlier)
         changes["refused"] = estate + changes["refused"]
-        changes["unchecked"] = self._hold_estates(changes["applied"], identities)
+        # The model keeps the estate as the manifest spells it, when it names one: a file's own
+        # name may differ from it only in letter case (ESTATE_ANY_CASE), or it was refused.
+        changes["unchecked"] = self._hold_estates(changes["applied"],
+                                                  {**named, **{n: i for n, i in identities.items() if i is not None}})
         self.store.commit()
         # A snapshot dated later than now is an error of this run, not a refusal a script may
         # pass over. The source is not marked failed: the model's facts are as good as before.

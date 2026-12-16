@@ -1581,7 +1581,8 @@ def test_a_source_holds_by_the_period_the_model_keeps_and_one_dated_later_than_n
     kept = _whole(tmp_path / "kept.db")
     assert _ingest(kept, NOW, SNAPSHOT_AT, "--stale-after", "aws.state=1h", "--stale-after", "k8s.state=6h", *AI) == 0
     _, lines = _findings(kept, later, capsys)
-    assert "aws.state: STALE" in lines["aws.state"] and "refresh period of 1 h." in lines["aws.state"]
+    # The line ends by naming the account the AWS file names (slice 10c).
+    assert "aws.state: STALE" in lines["aws.state"] and "refresh period of 1 h; holds AWS account" in lines["aws.state"]
     assert "k8s.state: ok" in lines["k8s.state"]
     cov, first, picture = _read(kept, later)
     rows = {r["name"]: r for r in cov["rows"]}
