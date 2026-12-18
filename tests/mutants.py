@@ -10869,6 +10869,48 @@ MUTANTS += [
      "carries a mark", MFT(MF_DOCS)),
 ]
 
+# Review of slice 10d: the path and the letters of a member of a workload identity pool and of a
+# deleted principal, the name in the note of a form not read, the note's length at the longest
+# name written whole, and the order of the two notes of Google Cloud.
+MF_OFF = "test_a_member_off_the_references_path_or_with_a_character_it_does_not_give_is_not_read"
+MF_NAMES = "test_a_hostile_or_a_long_name_in_the_note_of_a_form_not_read_is_quoted_and_cut"
+MF_ORDER = "test_the_note_of_a_form_not_read_stands_before_the_note_of_a_policy_not_read"
+MF_PATH = '/locations/global/workloadIdentityPools/[a-z0-9.-]{1,63}/"'
+MF_SUBJECT = '                     r"[A-Za-z0-9._~%:/@+=-]{1,200})")'
+MF_TWO = ('    held += [_forms_line(u) for u in result["unread_forms"]]\n'
+          '    held += [_policy_line(u) for u in result["unread_policies"]]\n')
+MF_SWAP = ('    held += [_policy_line(u) for u in result["unread_policies"]]\n'
+           '    held += [_forms_line(u) for u in result["unread_forms"]]\n')
+MUTANTS += [
+    ("a pool member that names its project by ID is read", GCC, r'_POOL = r"://iam\.googleapis\.com/projects/[0-9]{1,20}/',
+     r'_POOL = r"://iam\.googleapis\.com/projects/[0-9a-z-]{1,30}/', MFT(MF_OFF)),
+    ("a pool member of any location is read", GCC, MF_PATH,
+     '/locations/[a-z0-9-]{1,30}/workloadIdentityPools/[a-z0-9.-]{1,63}/"', MFT(MF_OFF)),
+    ("a pool member's host is a pattern, not a name", GCC, r'_POOL = r"://iam\.googleapis\.com/',
+     '_POOL = r"://iam.googleapis.com/', MFT(MF_OFF)),
+    ("a pool's ID takes any character but a slash", GCC, MF_PATH, '/locations/global/workloadIdentityPools/[^/]{1,63}/"',
+     MFT(MF_OFF)),
+    ("an attribute's name takes any character but a slash", GCC, r"attribute\.[A-Za-z0-9_]{{1,64}}",
+     r"attribute\.[^/]{{1,64}}", MFT(MF_OFF)),
+    ("a pool member's value takes any character but a newline and ESC", GCC, MF_PART, r'_VALUE = r"/[^\n\x1b]{1,200}"',
+     MFT(MF_OFF)),
+    ("a deleted workforce identity's subject takes any character but a newline and ESC", GCC, MF_SUBJECT,
+     r'                     r"[^\n\x1b]{1,200})")', MFT(MF_OFF)),
+    ("a deleted member's unique ID takes letters", GCC, MF_UID, r"\?uid=[0-9A-Za-z]{{1,40}}", MFT(MF_OFF)),
+    ("the note of a form not read gives a bucket or a service account as it is, not quoted or cut", GCC,
+     "    return f\"the project {eid.split(':', 2)[2]}\" if etype == \"gcp_project\" else resource_name(etype, eid)\n",
+     "    return f\"the project {eid.split(':', 2)[2]}\" if etype == \"gcp_project\" else"
+     " f\"{POLICY_TYPES[etype]} {eid.split(':', 2)[2]}\"\n", MFT(MF_NAMES)),
+    ("the note of a form not read loses its last words at the longest name written whole", CLI,
+     '" answer leaves out who holds that role through it; findings names it under POST-GCP-006")',
+     '" answer leaves out who holds that role through the member; findings names it under POST-GCP-006")', MFT(MF_NAMES)),
+    ("ask gives the note of a policy not read before the note of a form not read", CLI,
+     "".join("    " + line for line in MF_TWO.splitlines(True)),
+     "".join("    " + line for line in MF_SWAP.splitlines(True)), MFT(MF_ORDER)),
+    ("the console gives the note of a policy not read before the note of a form not read", COA, MF_TWO, MF_SWAP,
+     MFT(MF_ORDER)),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

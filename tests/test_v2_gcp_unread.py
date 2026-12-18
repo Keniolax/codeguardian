@@ -657,7 +657,7 @@ def test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_fo
     code, lines, rows = ask_gcp(tmp_path, capsys, marked, holders("example-scratch"))
     assert rows == NO_ROWS and code == 2 and lines == [
         "note: the allow policy of bucket example-scratch binds a role to a member of a form the collector does not"
-        " read, so the answer leaves out who holds that role through the member; findings names it under POST-GCP-006",
+        " read, so the answer leaves out who holds that role through it; findings names it under POST-GCP-006",
         COUNTS]
     # Controls: the fixture alone gives seven rows on the project and opens no such finding;
     # and once the bucket's own policy could not be read, ask says so and exits 2.

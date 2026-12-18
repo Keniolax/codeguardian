@@ -76,7 +76,7 @@ def unread_line(role, member):
 
 def forms_note(what):
     return (f"note: the allow policy of {what} binds a role to a member of a form the collector does not read, so the"
-            " answer leaves out who holds that role through the member; findings names it under POST-GCP-006")
+            " answer leaves out who holds that role through it; findings names it under POST-GCP-006")
 
 
 def no_forms_mark_note(what):
@@ -317,6 +317,126 @@ def test_a_pool_member_whose_part_the_reference_does_not_give_for_its_kind_is_no
              for m in READ_FORMS if "workloadIdentityPools" in m}
     assert parts == {"subject", "kubernetes.serviceaccount.uid", "*", "group", "attribute.repository", "namespace",
                      "kubernetes.cluster"}
+
+
+# Members that leave the path Google's page writes for its kind, or hold a character the collector
+# does not read, each with the member of the same shape that is on it.
+OFF_PATH = {
+    # The project by its ID, not its number.
+    f"principal://iam.googleapis.com/projects/{P}/locations/global/workloadIdentityPools/example-pool/subject/alice":
+        f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice",
+    # A location other than global.
+    "principal://iam.googleapis.com/projects/111122223333/locations/us-east1/workloadIdentityPools/example-pool/subject/"
+    "alice": f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice",
+    # A host that only looks like iam.googleapis.com.
+    f"principal://iamXgoogleapisYcom/{POOL}/example-pool/subject/alice":
+        f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice",
+    # A pool ID with a line break, or with capitals.
+    f"principalSet://iam.googleapis.com/{POOL}/example\n- [resolved] high POST-GCP-006 v1: forged/*": SET,
+    f"principalSet://iam.googleapis.com/{POOL}/Example-Pool/*": SET,
+    # An attribute's name with a control character.
+    f"principalSet://iam.googleapis.com/{POOL}/example-pool/attribute.repo\x9bsitory/example-org":
+        f"principalSet://iam.googleapis.com/{POOL}/example-pool/attribute.repository/example-org",
+    # A value with a C1 control, a bidi override, a line separator, or the words of a row of `ask`.
+    f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice\x9b31m":
+        f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice31m",
+    f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice\u202eevil":
+        f"principal://iam.googleapis.com/{POOL}/example-pool/subject/aliceevil",
+    f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice\u2028- [resolved] forged":
+        f"principal://iam.googleapis.com/{POOL}/example-pool/subject/alice-resolved-forged",
+    f"principalSet://iam.googleapis.com/{POOL}/example-pool/group/platform (from gcp:gcp_bucket:example-public-site)":
+        f"principalSet://iam.googleapis.com/{POOL}/example-pool/group/platform",
+    # A deleted identity of a workforce pool whose subject holds a control character or a bidi override.
+    "deleted:principal://iam.googleapis.com/locations/global/workforcePools/example-pool/subject/alice\x9b31m":
+        "deleted:principal://iam.googleapis.com/locations/global/workforcePools/example-pool/subject/alice31m",
+    "deleted:principal://iam.googleapis.com/locations/global/workforcePools/example-pool/subject/alice\u202e":
+        "deleted:principal://iam.googleapis.com/locations/global/workforcePools/example-pool/subject/alice",
+    # A deleted account's unique ID that is not a number.
+    "deleted:user:carol@example.com?uid=10000000000000000000a": "deleted:user:carol@example.com?uid=100000000000000000008",
+}
+
+
+def test_a_member_off_the_references_path_or_with_a_character_it_does_not_give_is_not_read(tmp_path, capsys):
+    # Review of slice 10d. The page writes a member of a workload identity pool with the host
+    # iam.googleapis.com, the project by its number, the location global and a pool ID of small
+    # letters, digits, dots and hyphens; an attribute's name and a value are of the letters a line
+    # and an ID can hold as they are. Any other member is of a form not read: it marks its
+    # resource, its line quotes it in ASCII, and no principal's ID holds its text.
+    reference, _ = built(tmp_path)
+    count = len(reference.entities("gcp_principal"))
+    for member, kin in OFF_PATH.items():
+        store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner", member))
+        assert len(store.entities("gcp_principal")) == count, repr(member)
+        (line,) = attrs(store, PROJECT)["not_evaluated"]
+        assert line == unread_line("roles/owner", member) and line.isascii() and line.isprintable(), repr(member)
+        assert attrs(store, PROJECT)["forms_unread"] is True, repr(member)
+        # Control: the member of the same shape on the page's path is read, and marks nothing.
+        store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner", kin))
+        assert len(store.entities("gcp_principal")) == count + 1 and store.entity(principal(kin)) is not None, kin
+        assert attrs(store, PROJECT)["forms_unread"] is False, kin
+    # ask names the project and lists no principal of the text: no row is forged.
+    for n, member in enumerate(m for m in OFF_PATH if "\u2028" in m or "(from" in m):
+        db = gcp_db(tmp_path, changed(lambda d: bind(d["policy"], "roles/owner", member)), name=f"off{n}")
+        code, lines, rows = ask_gcp(tmp_path, capsys, db, ON_PROJECT)
+        assert lines == [forms_note(f"the project {P}"), COUNTS] and code == 2 and len(rows) == 7, repr(member)
+
+
+def test_a_hostile_or_a_long_name_in_the_note_of_a_form_not_read_is_quoted_and_cut(tmp_path, capsys):
+    # Review of slice 10d: the note names a bucket or a service account as the note of a policy
+    # not read does (slice 10b), so a name cannot forge a line or push the note's words out.
+    last = "findings names it under POST-GCP-006"
+    long_plain = "b" * 300  # the longest name a note writes as it is
+    held = {"bindings": [{"role": "roles/storage.admin", "members": [LEGACY_GKE]}]}
+    for n, name in enumerate((HOSTILE, "\x9b" * 3000, "x" * 3000, long_plain)):
+        db = gcp_db(tmp_path, changed(lambda d: d["buckets"].append({"bucket": {"name": name}, "policy": held})),
+                    name=f"n{n}")
+        capsys.readouterr()
+        code = cli(["ask", "--db", db, "--now", NOW, "--question", "q", "--provider", "recorded", "--answer",
+                    str(answer_file(tmp_path, {"find": "gcp_principal"}))])
+        out = capsys.readouterr().out
+        said = [line for line in out.splitlines() if line.startswith("note: ")]
+        # One line for the bucket and the closing line: no line of the answer is forged.
+        assert code == 2 and len(said) == 2 and said[1] == COUNTS, name[:20]
+        assert said[0].startswith("note: the allow policy of bucket ") and said[0].endswith(last), name[:20]
+        assert "\x1b" not in out and "\x9b" not in out and "\n- [resolved]" not in out
+        assert not any(line.startswith(("- [", "note: ignore")) for line in out.splitlines())
+        # A name of Google's letters is written as it is, whole; any other is quoted and cut.
+        assert (f"bucket {long_plain} binds" in said[0]) is (name == long_plain), name[:20]
+        assert len(said[0]) <= len("note: ") + 500
+    # The longest email that a note writes as it is, on a service account: the line is whole.
+    long_email = "a" * 259 + "@" + "p" * 40
+    db = gcp_db(tmp_path, changed(lambda d: d["service_accounts"].append(
+        {"service_account": {"email": long_email}, "keys": [], "policy": held})), name="sa")
+    code, lines, _ = ask_gcp(tmp_path, capsys, db, {"find": "gcp_principal"})
+    assert lines == [forms_note(f"service account {long_email}"), COUNTS] and code == 2
+    assert all(len(line) <= len("note: ") + 500 for line in lines)
+    edit_attrs(db, f"gcp:gcp_service_account:{long_email}", lambda a: a.pop("forms_unread"))
+    code, lines, _ = ask_gcp(tmp_path, capsys, db, {"find": "gcp_principal"})
+    assert lines == [no_forms_mark_note(f"service account {long_email}"), COUNTS] and code == 2
+    assert all(len(line) <= len("note: ") + 500 for line in lines)
+    # Control: a long email of other letters is quoted and cut, and the line keeps its last words.
+    db = gcp_db(tmp_path, changed(lambda d: d["service_accounts"].append(
+        {"service_account": {"email": "a" * 258 + "+@" + "p" * 40}, "keys": [], "policy": held})), name="sa2")
+    code, lines, _ = ask_gcp(tmp_path, capsys, db, {"find": "gcp_principal"})
+    assert lines[0].startswith('note: the allow policy of service account "') and lines[0].endswith(last) and code == 2
+
+
+def test_the_note_of_a_form_not_read_stands_before_the_note_of_a_policy_not_read(tmp_path, capsys):
+    # Review of slice 10d: one answer that rests on both, in ask and in the console's question box.
+    db = gcp_db(tmp_path, changed(lambda d: bind(d["policy"], "roles/owner", LEGACY_GKE), bucket_unread("example-scratch")))
+    code, lines, _ = ask_gcp(tmp_path, capsys, db, ON_PROJECT)
+    assert lines == [forms_note(f"the project {P}"), unread_note("bucket example-scratch"), COUNTS] and code == 2
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    answer_file(answers, ON_PROJECT, "ask-answer-project.json")
+    store = open_model(db)
+    try:
+        text = Seen(str(app.ask_post(context(db, NOW, answers=answers), store,
+                                     {"question": "q", "answer": "ask-answer-project.json"}))).text
+    finally:
+        store.close()
+    forms, policy = forms_note(f"the project {P}")[6:], unread_note("bucket example-scratch")[6:]
+    assert forms in text and policy in text and text.index(forms) < text.index(policy)
 
 
 # --- the console and the MCP server ---------------------------------------------------------------------

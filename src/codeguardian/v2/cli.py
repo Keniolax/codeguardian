@@ -513,12 +513,14 @@ def _forms_line(u):
     """The note for a Google Cloud project, bucket or service account whose allow policy binds a
     member of a form the collector does not read (ask.unread_forms, slice 10d). The name is cut
     as _policy_line's is; the caller escapes it. A resource with no mark (written before the
-    slice) is not said to bind one."""
+    slice) is not said to bind one. Each line, with the longest name written whole (a service
+    account's email of 300 characters), stays within the 500 characters that the terminal's
+    escape keeps, so it keeps its last words (review of slice 10d)."""
     if u["forms_unread"] is None:
         return (f"whether the allow policy of {u['name']} binds a member of a form the collector does not read is not"
                 " known (the model holds no mark for it), so the answer may leave out who holds a role on it")
     return (f"the allow policy of {u['name']} binds a role to a member of a form the collector does not read, so the"
-            " answer leaves out who holds that role through the member; findings names it under POST-GCP-006")
+            " answer leaves out who holds that role through it; findings names it under POST-GCP-006")
 
 
 def _estate_named(m, kind):
