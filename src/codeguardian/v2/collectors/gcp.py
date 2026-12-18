@@ -120,10 +120,16 @@ MEMBER = re.compile(rf"(?:user|group|serviceAccount):{_EMAIL}|domain:[A-Za-z0-9.
 OUTSIDE = ("serviceAccount", "domain")
 # Slice 10d. A member of a workload identity pool, as Google's page of principal identifiers
 # writes one: principal:// for one identity, principalSet:// for a set of them, then the pool of
-# a project (by its number) and the part that names the identity or the set, of letters that can
-# stand in a line and an ID as they are. A GKE pod's own form names the pool PROJECT_ID.svc.id.goog.
-WORKLOAD = re.compile(r"(principal|principalSet)://iam\.googleapis\.com/projects/[0-9]{1,20}/locations/global/"
-                      r"workloadIdentityPools/[a-z0-9.-]{1,63}/(?:\*|[A-Za-z0-9._]{1,64}/[A-Za-z0-9._~%:/@+=-]{1,200})")
+# a project (by its number), then the part the page gives for that kind and a value of letters
+# that can stand in a line and an ID as they are. One identity is a subject, or a GKE pod's
+# service account by its ID; a set is a group, the identities with one attribute value, a GKE
+# namespace or cluster, or every identity of the pool (*). A GKE pod's own form names the pool
+# PROJECT_ID.svc.id.goog. A part the page does not give for the kind is a form not read.
+_POOL = r"://iam\.googleapis\.com/projects/[0-9]{1,20}/locations/global/workloadIdentityPools/[a-z0-9.-]{1,63}/"
+_VALUE = r"/[A-Za-z0-9._~%:/@+=-]{1,200}"
+WORKLOAD = re.compile(rf"(principal){_POOL}(?:subject|kubernetes\.serviceaccount\.uid){_VALUE}"
+                      rf"|(principalSet){_POOL}(?:\*|(?:group|attribute\.[A-Za-z0-9_]{{1,64}}|namespace|kubernetes\.cluster)"
+                      rf"{_VALUE})")
 # A deleted principal: a Google Account, a service account or a group with its unique ID, or one
 # identity of a workforce identity pool.
 DELETED = re.compile(rf"deleted:(?:(user|group|serviceAccount):({_EMAIL})\?uid=[0-9]{{1,40}}"
@@ -408,7 +414,7 @@ def apply(store, data, at):
             native = f"{kind}:{rest.lower()}"
         elif pool:
             # The part after the pool is the provider's text, which may tell letter cases apart.
-            kind, native = pool.group(1), member
+            kind, native = pool.group(1) or pool.group(2), member
         elif gone:
             kind = "deleted"
             # An email address reads the same in either letter case; the pool's subject may not.

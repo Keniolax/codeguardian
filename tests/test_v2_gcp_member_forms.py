@@ -296,6 +296,29 @@ def test_a_hostile_member_text_cannot_forge_a_line_or_an_id(tmp_path, capsys):
     assert len(principal(at_limit)) <= 300 and attrs(Store(db), principal(at_limit))["kind"] == "principalSet"
 
 
+def test_a_pool_member_whose_part_the_reference_does_not_give_for_its_kind_is_not_read(tmp_path):
+    # One identity is never every identity, a group or an attribute; a set is never a subject.
+    odd = (f"principal://iam.googleapis.com/{POOL}/example-pool/*",
+           f"principal://iam.googleapis.com/{POOL}/example-pool/group/platform",
+           f"principal://iam.googleapis.com/{POOL}/example-pool/attribute.repository/example-org/payments-api",
+           f"principalSet://iam.googleapis.com/{POOL}/example-pool/subject/alice",
+           f"principalSet://iam.googleapis.com/{POOL}/example-pool/kubernetes.serviceaccount.uid/100000000000000000005",
+           f"principalSet://iam.googleapis.com/{POOL}/example-pool/other/x",
+           f"principal://iam.googleapis.com/{POOL}/example-pool/subject",
+           f"principalSet://iam.googleapis.com/{POOL}/example-pool/*/x")
+    reference, _ = built(tmp_path)
+    for member in odd:
+        store, _ = built(tmp_path, lambda d: bind(d["policy"], "roles/owner", member))
+        assert len(store.entities("gcp_principal")) == len(reference.entities("gcp_principal")), member
+        assert attrs(store, PROJECT)["not_evaluated"] == [unread_line("roles/owner", member)]
+        assert attrs(store, PROJECT)["forms_unread"] is True
+    # Control: each part the reference gives for the kind is read (READ_FORMS holds one of each).
+    parts = {m.split("/example-pool/")[-1].split("/")[0] if "/example-pool/" in m else m.split(".svc.id.goog/")[-1].split("/")[0]
+             for m in READ_FORMS if "workloadIdentityPools" in m}
+    assert parts == {"subject", "kubernetes.serviceaccount.uid", "*", "group", "attribute.repository", "namespace",
+                     "kubernetes.cluster"}
+
+
 # --- the console and the MCP server ---------------------------------------------------------------------
 
 def test_the_console_and_the_mcp_server_give_the_note_and_the_status_that_ask_gives(tmp_path, capsys):

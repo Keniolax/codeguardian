@@ -10729,12 +10729,13 @@ MF_CONSOLE = "test_the_console_and_the_mcp_server_give_the_note_and_the_status_t
 MF_DOCS = "test_the_guide_and_the_changelog_say_what_the_slice_does"
 MF_POOL = "        elif pool:\n"
 MF_GONE = "        elif gone:\n"
-MF_POOL_KIND = "            kind, native = pool.group(1), member\n"
+MF_POOL_KIND = "            kind, native = pool.group(1) or pool.group(2), member\n"
+MF_PARTS = "test_a_pool_member_whose_part_the_reference_does_not_give_for_its_kind_is_not_read"
 MF_GONE_NATIVE = ("            native = member if gone.group(2) is None else \\\n"
                   '                f"deleted:{gone.group(1)}:{gone.group(2).lower()}{member[gone.end(2):]}"\n')
 MF_POOL_LIMIT = "        pool = WORKLOAD.fullmatch(member) if len(member) <= HELD_LIMIT else None\n"
 MF_GONE_LIMIT = "        gone = DELETED.fullmatch(member) if len(member) <= HELD_LIMIT else None\n"
-MF_PART = "[A-Za-z0-9._]{1,64}/[A-Za-z0-9._~%:/@+=-]{1,200})\")"
+MF_PART = '_VALUE = r"/[A-Za-z0-9._~%:/@+=-]{1,200}"'
 MF_UID = r"\?uid=[0-9]{{1,40}}"
 MF_WORKFORCE = (' r"|principal://iam\\.googleapis\\.com/locations/global/workforcePools/[a-z0-9.-]{1,63}/subject/"\n')
 MF_BEHIND = "            attrs[eid][\"not_evaluated\"] = [behind[eid]] if eid in behind else []\n"
@@ -10767,17 +10768,23 @@ MUTANTS += [
     ("every member of a pool is of the kind principal", GCC, MF_POOL_KIND,
      '            kind, native = "principal", member\n', MFT(MF_KIND, MF_HOSTILE)),
     ("a pool's subject read without regard to letter case", GCC, MF_POOL_KIND,
-     "            kind, native = pool.group(1), member.lower()\n", MFT(MF_CASE)),
+     "            kind, native = pool.group(1) or pool.group(2), member.lower()\n", MFT(MF_CASE)),
     ("a deleted member's email read in the letter case it is written in", GCC, MF_GONE_NATIVE,
      "            native = member\n", MFT(MF_CASE)),
     ("a member of a pool longer than the limit is read", GCC, MF_POOL_LIMIT,
      "        pool = WORKLOAD.fullmatch(member)\n", MFT(MF_HOSTILE)),
     ("a deleted member longer than the limit is read", GCC, MF_GONE_LIMIT,
      "        gone = DELETED.fullmatch(member)\n", MFT(MF_HOSTILE)),
-    ("a pool member's part takes any character", GCC, MF_PART, "[A-Za-z0-9._]{1,64}/[^\\x00]{1,200})\")",
-     MFT(MF_HOSTILE)),
-    ("a pool's set of every identity is not read", GCC, r"(?:\*|", "(?:", MFT(MF_KIND, MF_PROBES, MF_KEPT, MF_SAME)
+    ("a pool member's value takes any character", GCC, MF_PART, '_VALUE = r"/[^\\x00]{1,200}"', MFT(MF_HOSTILE)),
+    ("a pool's set of every identity is not read", GCC, r"(?:\*|(?:group", "(?:(?:group",
+     MFT(MF_KIND, MF_PROBES, MF_KEPT, MF_SAME)
      + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("one identity of a pool may be any part", GCC, r'rf"(principal){_POOL}(?:subject|kubernetes\.serviceaccount\.uid){_VALUE}"',
+     r'rf"(principal){_POOL}(?:\*|[A-Za-z0-9._]{{1,64}}{_VALUE})"', MFT(MF_PARTS)),
+    ("a set of a pool may be any part", GCC, r"(?:group|attribute\.[A-Za-z0-9_]{{1,64}}|namespace|kubernetes\.cluster)",
+     r"[A-Za-z0-9._]{{1,64}}", MFT(MF_PARTS)),
+    ("one identity of a pool is never a GKE pod by its ID", GCC, r"(?:subject|kubernetes\.serviceaccount\.uid)",
+     "(?:subject)", MFT(MF_KIND)),
     ("a deleted member needs no unique ID", GCC, MF_UID, r"(?:\?uid=[0-9]{{1,40}})?",
      [GCT("test_a_member_of_a_form_not_read_is_named_with_its_role_and_opens_post_gcp_006")]),
     ("a deleted identity of a workforce pool is not read", GCC, MF_WORKFORCE,

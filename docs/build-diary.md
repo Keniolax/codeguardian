@@ -5561,7 +5561,10 @@ the resource and no grant, so a walk over `has_role` left the member out, and `a
   (docs.cloud.google.com/iam/docs/principal-identifiers, read 2026-12-18). A member of a workload
   identity pool starts with `principal://` for one identity or `principalSet://` for a set of
   them, then `iam.googleapis.com/projects/NUMBER/locations/global/workloadIdentityPools/POOL/`.
-  The page gives a GKE pod's own form as one of these, with the pool `PROJECT_ID.svc.id.goog`. A
+  One identity is then a `subject/`, or a GKE pod's service account by its ID. A set is a
+  `group/`, an `attribute.NAME/` value, a GKE `namespace/` or `kubernetes.cluster/`, or `*` for
+  every identity of the pool. A part the page does not give for the kind is a form not read. The
+  page gives a GKE pod's own form as one of these, with the pool `PROJECT_ID.svc.id.goog`. A
   deleted principal is `deleted:user:`, `deleted:serviceAccount:` or `deleted:group:` with an
   email and `?uid=`, or `deleted:principal://` with one identity of a workforce identity pool.
 - Each such member is now a `gcp_principal` of the kind `principal`, `principalSet` or
@@ -5628,13 +5631,15 @@ branch's base, with the same commands.
   blocks print the source line of `gcp.state`, which now names what the collector does not read
   in the words above. Nothing else changed. Those parts of the diary are left as their slices
   wrote them.
-- 2318 tests pass and 1 is skipped (107 for v1, 2211 for v2). 12 tests are new, in
+- 2319 tests pass and 1 is skipped (107 for v1, 2212 for v2). 13 tests are new, in
   `tests/test_v2_gcp_member_forms.py`, and 3 cases are new in the test of each value a collector
   could not read. The test that held the known limit of slice 10b now holds what the slice does.
   Six older tests changed with the slice: four that compare a principal's or the project's
   attrs, or the attrs that may be not known; one that reads the source line and the guide's
   words for it; and the test of a member of a form not read, whose list lost the three members
-  now read and gained five still not read. `tests/mutants.py` holds 3313 mutants in 5970 mutant-test pairs;
-  42 mutants are new. Before: 2303 tests, 3271 mutants, 5866 pairs.
+  now read and gained five still not read. `tests/mutants.py` holds 3316 mutants in 5973
+  mutant-test pairs; 45 mutants are new. One older mutant took a new meaning: every principal
+  now carries `not_evaluated`, so it gives a principal of an older kind a line in place of the
+  empty list. Before: 2303 tests, 3271 mutants, 5866 pairs.
 - Not measured: a real export of any source, so how many members of each form a real project's
   policies hold.
