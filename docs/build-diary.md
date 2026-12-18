@@ -5643,3 +5643,47 @@ branch's base, with the same commands.
   empty list. Before: 2303 tests, 3271 mutants, 5866 pairs.
 - Not measured: a real export of any source, so how many members of each form a real project's
   policies hold.
+
+A review on 2026-12-18 found one fault in slice 10d and ten parts of it that no test held. It
+fixed the fault and added a test for each part. The build's choices stand.
+
+- The note of a form not read lost its last words at the longest name that a note writes whole.
+  A service account whose email is 300 characters of Google's letters gave a line of 502
+  characters. The terminal's escape keeps 500, so the line ended `POST-GCP-0`. The note now says
+  "who holds that role through it" in place of "through the member", and the line is 494
+  characters there. A test gives that email, on a policy that was read and on one with no mark.
+- The path of a member of a workload identity pool: the host `iam.googleapis.com`, the project by
+  its number, the location `global`, and a pool ID of small letters, digits, dots and hyphens. No
+  test held any of the four. With each one widened (the project by its ID, any location, a dot of
+  the host as any character, a pool ID of any character but a slash), every test passed. With the
+  last, a pool ID with a line break would have been part of an entity's ID. A test now gives a
+  member off each part of the path, and the member of the same shape on it.
+- The letters of a value, of an attribute's name and of a deleted workforce identity's subject.
+  The tests gave a line break and an escape only. With each pattern widened to any character but
+  those two, every test passed, and a C1 control, a bidi override or a line separator would have
+  been part of an entity's ID. The same test gives each, and a deleted account's unique ID that
+  is not a number.
+- The note of a form not read quotes and cuts the name of a bucket or a service account, as the
+  note of a policy not read does. With the name given as it is, every test passed. A test now
+  gives a hostile name, a long one and the longest one written whole.
+- The note of a form not read stands before the note of a policy not read, in `ask` and in the
+  console's question box. No test held the order. A test now gives both notes in one answer.
+- The review made 13 small changes of its own to the slice's code and ran every test on each.
+  Three made a test fail. Ten left every test green: the parts above.
+- Inputs the fixtures do not hold: a snapshot that binds a pool, then an older one without it:
+  the older one is refused and the pool stays. One pool bound twice in one binding, and once
+  more under a condition whose title holds a line break: one principal, one grant, and the
+  condition quoted on one line. An empty member, `principalSet://` alone, a pool with no part
+  after it, a subject with a space, a letter outside ASCII or a line separator, and a deleted
+  member with no unique ID, an empty one or one with a letter: each is not read, and the project
+  is marked. A subject that ends in a slash is read as written. `Alice` and `alice` as the
+  subject of a deleted workforce identity are two principals, since a subject may tell letter
+  cases apart. A deleted member that names a service account the project lists is a principal of
+  its own, apart from the account. A service account's policy that binds a pool, then answers an
+  error, then is read without it: the grant is kept while the policy is not read, and then goes.
+  A model written before the slice: `ask` names each project, bucket and service account as not
+  known, and exits 2. The console builds every page of a model with each new kind, and the page
+  of such a principal says that who stands behind it is not known.
+- At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2322 tests
+  pass and 1 is skipped (107 for v1, 2215 for v2); 3 tests are new. `tests/mutants.py` holds
+  3328 mutants in 5985 mutant-test pairs; 12 mutants and 12 pairs are new.
