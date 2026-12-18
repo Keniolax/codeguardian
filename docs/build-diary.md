@@ -5551,3 +5551,90 @@ added a test for each. The build's choices stand.
 - At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2303 tests
   pass and 1 is skipped (107 for v1, 2196 for v2); 3 tests with 6 cases are new.
   `tests/mutants.py` holds 3271 mutants in 5866 mutant-test pairs; 6 mutants and 6 pairs are new.
+
+Slice 10d reads two more forms of member in a Google Cloud allow policy. The user chose it on
+2026-12-18, after the review of slice 10b. Before, the collector read a member of a workload
+identity pool, or a deleted principal, as a member of a form it does not read. It wrote a line on
+the resource and no grant, so a walk over `has_role` left the member out, and `ask` exited 0.
+
+- The forms are those of Google's page of principal identifiers
+  (docs.cloud.google.com/iam/docs/principal-identifiers, read 2026-12-18). A member of a workload
+  identity pool starts with `principal://` for one identity or `principalSet://` for a set of
+  them, then `iam.googleapis.com/projects/NUMBER/locations/global/workloadIdentityPools/POOL/`.
+  The page gives a GKE pod's own form as one of these, with the pool `PROJECT_ID.svc.id.goog`. A
+  deleted principal is `deleted:user:`, `deleted:serviceAccount:` or `deleted:group:` with an
+  email and `?uid=`, or `deleted:principal://` with one identity of a workforce identity pool.
+- Each such member is now a `gcp_principal` of the kind `principal`, `principalSet` or
+  `deleted`, with its grants. Its ID is the member's text. The email of a deleted member is read
+  in small letters. The subject of a pool is kept as it is written, since a provider's subject
+  may tell letter cases apart. Who stands behind the member is not known, and the principal's
+  `not_evaluated` says so.
+- The resource still names the member with its role, so `POST-GCP-006` opens on the same members
+  as before. `POST-GCP-005` does not count a principal of these kinds, whatever role it holds.
+  Whether it should is left open.
+- A member of any other form is still not read: a workforce identity pool, a set of a project's
+  service accounts, an agent identity, the older form of a GKE service account
+  (`serviceAccount:PROJECT_ID.svc.id.goog[NAMESPACE/NAME]`), and text of no form. Nor is a member
+  longer than 280 characters, so that its ID fits in what a row of `ask` shows whole. The
+  project, bucket or service account whose policy binds such a member has `forms_unread` true. A
+  resource whose own policy could not be read has it null.
+- For a question that walks `has_role`, or that can reach a `gcp_principal`, `ask` names each
+  project, bucket and service account whose `forms_unread` is not false, and exits 2. A bucket or
+  a service account whose own policy could not be read is named once, by the note of slice 10b. A
+  resource with no mark, written before this slice, is named as not known. The console's
+  question box and the MCP server's `ask` give the same note.
+
+To see it, bind a workload identity pool on the bucket `example-scratch` and a deleted service
+account on the project, and ask who holds a role on the bucket. Then take a second snapshot that
+also binds the older form of a GKE service account on the bucket, and ask again:
+
+```
+G=fixtures/gcp
+.venv/bin/python - <<'PY'
+import json
+data = json.load(open("fixtures/gcp/export.json"))
+pool = "principalSet://iam.googleapis.com/projects/111122223333/locations/global/workloadIdentityPools/example-pool/*"
+gone = "deleted:serviceAccount:old-batch@example-project-1.iam.gserviceaccount.com?uid=100000000000000000001"
+scratch = next(b for b in data["buckets"] if b["bucket"]["name"] == "example-scratch")
+scratch["policy"]["bindings"].append({"role": "roles/storage.admin", "members": [pool]})
+data["policy"]["bindings"].append({"role": "roles/owner", "members": [gone]})
+json.dump(data, open("gcp-forms.json", "w"))
+scratch["policy"]["bindings"].append({"role": "roles/storage.objectViewer", "members": [
+    "serviceAccount:example-project-1.svc.id.goog[agents/sentinel-agent]"]})
+json.dump(data, open("gcp-forms-legacy.json", "w"))
+PY
+.venv/bin/python -m codeguardian ingest --db gcp-forms.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --gcp gcp-forms.json | head -n 1
+.venv/bin/python -m codeguardian ask --db gcp-forms.db --now 2026-11-14T10:30:00Z --provider recorded \
+  --question "who holds a role on example-scratch?" --answer $G/ask-scratch-holders.json; echo "exit $?"
+.venv/bin/python -m codeguardian ingest --db gcp-forms.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:00:00Z \
+  --gcp gcp-forms-legacy.json | head -n 1
+.venv/bin/python -m codeguardian ask --db gcp-forms.db --now 2026-11-14T10:30:00Z --provider recorded \
+  --question "who holds a role on example-scratch?" --answer $G/ask-scratch-holders.json; echo "exit $?"
+```
+
+Measured on 2026-12-18 on the `v2/gcp-member-forms` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `2810f4f`, the
+branch's base, with the same commands.
+
+- The first `ingest` opens 6 findings. `ask` lists the pool as the one principal that holds a
+  role on the bucket, and exits 0. Before, it printed `- no rows` and exited 0.
+- The second `ingest` opens none. `ask` names the bucket in a note, since its policy binds a
+  member of a form the collector does not read, lists the pool, and exits 2. Before, it printed
+  `- no rows`, with no note, and exited 0.
+- The other command blocks of this diary: 42 blocks, run in order in one shell in a copy of the
+  tree at each commit, with the blocks that call a real export, build the wheel, run `bench` or
+  the mutation run, or make a venv left out. Each block exits with the same status as before. Two
+  blocks print the source line of `gcp.state`, which now names what the collector does not read
+  in the words above. Nothing else changed. Those parts of the diary are left as their slices
+  wrote them.
+- 2318 tests pass and 1 is skipped (107 for v1, 2211 for v2). 12 tests are new, in
+  `tests/test_v2_gcp_member_forms.py`, and 3 cases are new in the test of each value a collector
+  could not read. The test that held the known limit of slice 10b now holds what the slice does.
+  Six older tests changed with the slice: four that compare a principal's or the project's
+  attrs, or the attrs that may be not known; one that reads the source line and the guide's
+  words for it; and the test of a member of a form not read, whose list lost the three members
+  now read and gained five still not read. `tests/mutants.py` holds 3313 mutants in 5970 mutant-test pairs;
+  42 mutants are new. Before: 2303 tests, 3271 mutants, 5866 pairs.
+- Not measured: a real export of any source, so how many members of each form a real project's
+  policies hold.

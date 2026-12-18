@@ -33,9 +33,17 @@ UTF-8 can write: a JSON escape can give half a character, and the name is part o
 Each member of a binding holds the binding's role on the resource the policy is of (has_role).
 A member that is a service account of the project, by its email in any letter case, is that
 service account. Any other member of a form in MEMBER, and allUsers and allAuthenticatedUsers,
-is a gcp_principal. A member of any other form (a deleted principal, a workforce or workload
-identity pool, the older form of a GKE service account) is not read: the resource names it,
-with its role, as not evaluated, so POST-GCP-006 opens. Nothing is dropped silently.
+is a gcp_principal. Since slice 10d a member of a workload identity pool (WORKLOAD: one identity,
+principal://, or a set of them, principalSet://) and a deleted principal (DELETED) are each a
+gcp_principal too, of the kind principal, principalSet or deleted, as the member's text names
+it. Who stands behind such a member is not known: the principal says so in its not_evaluated,
+and the resource names the member with its role, so POST-GCP-006 opens as it did before the
+slice. A member of any other form (a workforce identity pool, a set of a project's service
+accounts, an agent identity, the older form of a GKE service account, or text of no form) is
+not read: the resource names it, with its role, as not evaluated, so POST-GCP-006 opens, and
+the resource's forms_unread is True, so `ask` names it (ask.unread_forms). Nothing is dropped
+silently. The forms are those of Google's page of principal identifiers
+(docs.cloud.google.com/iam/docs/principal-identifiers, read 2026-12-18).
 
 A binding's condition is not evaluated. The grant is kept, as the resolver keeps an AWS grant
 under a Condition: the edge names the condition in not_evaluated and holds its text in
@@ -110,6 +118,29 @@ MEMBER = re.compile(rf"(?:user|group|serviceAccount):{_EMAIL}|domain:[A-Za-z0-9.
 # A principal outside the project, for POST-GCP-005: a service account the project does not
 # list, or a whole domain.
 OUTSIDE = ("serviceAccount", "domain")
+# Slice 10d. A member of a workload identity pool, as Google's page of principal identifiers
+# writes one: principal:// for one identity, principalSet:// for a set of them, then the pool of
+# a project (by its number) and the part that names the identity or the set, of letters that can
+# stand in a line and an ID as they are. A GKE pod's own form names the pool PROJECT_ID.svc.id.goog.
+WORKLOAD = re.compile(r"(principal|principalSet)://iam\.googleapis\.com/projects/[0-9]{1,20}/locations/global/"
+                      r"workloadIdentityPools/[a-z0-9.-]{1,63}/(?:\*|[A-Za-z0-9._]{1,64}/[A-Za-z0-9._~%:/@+=-]{1,200})")
+# A deleted principal: a Google Account, a service account or a group with its unique ID, or one
+# identity of a workforce identity pool.
+DELETED = re.compile(rf"deleted:(?:(user|group|serviceAccount):({_EMAIL})\?uid=[0-9]{{1,40}}"
+                     r"|principal://iam\.googleapis\.com/locations/global/workforcePools/[a-z0-9.-]{1,63}/subject/"
+                     r"[A-Za-z0-9._~%:/@+=-]{1,200})")
+# The longest member read as a principal: its entity ID then stays within the 300 characters a
+# row of `ask` shows whole. A longer one is a member of a form not read.
+HELD_LIMIT = 280
+# What a principal of the kinds of slice 10d says of itself, and the words a resource's line
+# gives the member.
+BEHIND = {
+    "principal": ("one identity of a workload identity pool",
+                  "who stands behind it is not known: the collector does not read the pool or its providers"),
+    "principalSet": ("a set of the identities of a workload identity pool",
+                     "who is in the set is not known: the collector does not read the pool or its providers"),
+    "deleted": ("a deleted principal", "it was deleted: who it was is known only by the text of the member"),
+}
 # A role as Google writes one: a predefined role, or a custom role of a project or an
 # organisation. Any other text is quoted and cut where a note or a list names it.
 ROLE = re.compile(r"[A-Za-z0-9_./-]{1,128}")
@@ -131,7 +162,9 @@ NEVER_READ = (
     "deny policies",
     "the condition of a role binding (the grant is kept and its edge names the condition)",
     "bucket and object ACLs (only allow policies are read)",
-    "workforce and workload identity pools (a member of such a form is named as not evaluated)",
+    "workforce identity pools, sets of a project's service accounts, agent identities and the older form of a GKE"
+    " service account (a member of such a form is named as not evaluated and marks its resource), and who stands"
+    " behind a member of a workload identity pool or a deleted principal (each is named as not evaluated)",
     "every service but IAM and Cloud Storage",
 )
 
@@ -240,6 +273,12 @@ def resource_name(etype, eid):
     ID, which is the bucket's name or the service account's email in small letters. It is
     written as it is when it holds only the letters Google allows, else quoted and cut."""
     return f"{POLICY_TYPES[etype]} {_named(eid.split(':', 2)[2])}"
+
+
+def marked_name(etype, eid):
+    """A project, a bucket or a service account for a note (slice 10d): the project by its ID,
+    which load() checked against Google's form, else as resource_name names it."""
+    return f"the project {eid.split(':', 2)[2]}" if etype == "gcp_project" else resource_name(etype, eid)
 
 
 def _time(value):
@@ -352,9 +391,13 @@ def apply(store, data, at):
 
     listed = set(accounts.values())
 
+    behind = {}  # entity ID -> what is not known about the principal (slice 10d)
+
     def holder(member):
         """The entity a member of a binding is: a service account of the project, a principal,
         or None for a member of a form the collector does not read."""
+        pool = WORKLOAD.fullmatch(member) if len(member) <= HELD_LIMIT else None
+        gone = DELETED.fullmatch(member) if len(member) <= HELD_LIMIT else None
         if member in PUBLIC:
             kind, native = member, member
         elif MEMBER.fullmatch(member):
@@ -363,14 +406,27 @@ def apply(store, data, at):
                 return accounts[rest.lower()]
             # An email address, a domain and a project ID read the same in either letter case.
             native = f"{kind}:{rest.lower()}"
+        elif pool:
+            # The part after the pool is the provider's text, which may tell letter cases apart.
+            kind, native = pool.group(1), member
+        elif gone:
+            kind = "deleted"
+            # An email address reads the same in either letter case; the pool's subject may not.
+            native = member if gone.group(2) is None else \
+                f"deleted:{gone.group(1)}:{gone.group(2).lower()}{member[gone.end(2):]}"
         else:
             return None
+        if kind in BEHIND:
+            behind[entity_id("gcp_principal", native)] = BEHIND[kind][1]
         return node(entity_id("gcp_principal", native), "gcp_principal", native, {"name": native, "kind": kind})
+
+    unread_forms = {}  # resource entity ID -> whether its policy binds a member of a form not read
 
     def bind(policy, rid):
         """Read one allow policy onto its resource: each member of each binding holds the role.
         Returns each role it binds to everyone."""
         public = set()
+        unread_forms[rid] = False
         for b in policy["bindings"]:
             # Version 1 of a binding with a condition names ROLE_withcond_HASH: ROLE is granted.
             role, hidden, _ = b["role"].partition(WITHCOND)
@@ -382,7 +438,11 @@ def apply(store, data, at):
                     notes[rid].append(f"its policy binds the role {_role(role)} to a member of a form the collector"
                                       f" does not read, {_shown(member, MEMBER_LIMIT)}: who holds the role through it is not"
                                       " evaluated")
+                    unread_forms[rid] = True
                     continue
+                if src in behind:
+                    notes[rid].append(f"its policy binds the role {_role(role)} to {_shown(member, MEMBER_LIMIT)},"
+                                      f" {BEHIND[attrs[src]['kind']][0]}: who holds the role through it is not evaluated")
                 grant = grants.setdefault((src, rid), {"roles": set(), "conditions": {}, "not_evaluated": set()})
                 grant["roles"].add(role)
                 if "condition" in b or hidden:
@@ -417,6 +477,7 @@ def apply(store, data, at):
     attrs[pid] = {"name": _text(project.get("name")), "project_id": project["projectId"],
                   "project_number": _text(project.get("projectNumber")),
                   "public_roles": bind(data["policy"], pid)}
+    attrs[pid]["forms_unread"] = unread_forms[pid]
     for e in data["service_accounts"]:
         sid = accounts[e["service_account"]["email"].lower()]
         if _error(e["keys"]):
@@ -430,6 +491,7 @@ def apply(store, data, at):
         else:
             bind(e["policy"], sid)
         attrs[sid]["policy_unread"] = _error(e["policy"])
+        attrs[sid]["forms_unread"] = unread_forms.get(sid)
     for e in data["buckets"]:
         name = e["bucket"]["name"]
         bid = node(entity_id("gcp_bucket", name), "gcp_bucket", f"bucket {_named(name)}", {"name": name})
@@ -440,6 +502,7 @@ def apply(store, data, at):
         else:
             attrs[bid]["public_roles"] = bind(e["policy"], bid)
         attrs[bid]["policy_unread"] = _error(e["policy"])
+        attrs[bid]["forms_unread"] = unread_forms.get(bid)
 
     # Write the model. The project names every item that could not be read, under its entity.
     for eid in sorted(attrs, key=lambda i: i == pid):
@@ -451,6 +514,9 @@ def apply(store, data, at):
         attrs[eid]["conditions"] = sorted(conditions[eid])
         if etype != "gcp_principal":
             attrs[eid]["not_evaluated"] = sorted(set(notes[eid]))
+        else:
+            # A principal's own line does not go to the project: the resource's line names it.
+            attrs[eid]["not_evaluated"] = [behind[eid]] if eid in behind else []
     for eid, values in attrs.items():
         store.upsert_entity(eid, types[eid], values, {"labels": labels[eid]} if eid in labels else {}, SOURCE, at)
         seen_e.add(eid)

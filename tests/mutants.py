@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned or estate-file files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file or member-forms files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -94,6 +94,10 @@ EF_FORM = "test_a_manifest_whose_estate_name_is_empty_or_not_text_is_refused_bef
 EF_MISMATCH = "test_an_export_whose_file_is_of_another_estate_than_its_manifest_is_refused_with_exit_4"
 EF_NAMES = ("empty", "half-character", "not-text", "missing")
 ES_NAMED = "    return manifest.named(m, kind)\n"
+# Slice 10d (tests/test_v2_gcp_member_forms.py): its file and the test that mutants of slice 10b
+# name too, here since those mutants come before the slice's own.
+MF = "tests/test_v2_gcp_member_forms.py"
+MF_MARK = "test_a_member_of_a_form_still_not_read_marks_its_resource_and_ask_names_it_and_exits_2"
 GH_USER = "test_user_account_lists_private_repositories_only_with_its_own_token"
 GH_LIST = "test_failed_account_or_repository_list_stops_the_export_and_writes_nothing"
 GH_ONE_REPO = "test_failed_call_on_one_repository_is_not_evaluated_and_the_export_goes_on"
@@ -10050,7 +10054,7 @@ GU_ORDER = "test_the_note_of_a_policy_stands_after_the_sources_and_before_the_gr
 GU_PAGE = "test_the_consoles_entity_page_shows_the_mark_and_says_not_known_of_an_entity_without_one"
 GU_LIVE = "test_live_says_only_that_a_key_is_not_disabled_whatever_its_times_or_its_account_a_known_limit"
 GU_COND = "test_a_filter_on_conditions_reads_a_policy_not_read_as_one_with_no_condition_a_known_limit"
-GU_MEMBER = "test_ask_does_not_say_that_a_policy_binds_a_member_of_a_form_not_read_a_known_limit"
+GU_MEMBER = "test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read"
 GU_SA_MARK = '        attrs[sid]["policy_unread"] = _error(e["policy"])\n'
 GU_BUCKET_MARK = '        attrs[bid]["policy_unread"] = _error(e["policy"])\n'
 GU_WHEN = '    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n'
@@ -10100,12 +10104,15 @@ MUTANTS += [
     ("ask names no policy that could not be read", ASKS, '            "unread_policies": unread_policies(store, q),\n',
      '            "unread_policies": [],\n', GU_ASKED + [GUT(GU_CONSOLE), GUT(GU_MCP)]),
     ("a query that can reach a principal and walks no grant names no policy", ASKS, GU_WHEN,
-     '    if not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n', [GUT(GU_ONLY), GUT(GU_HOSTILE)]),
+     '    if not any(s["edge"] == POLICY_EDGE for s in q["related"]):\n', [GUT(GU_ONLY), GUT(GU_HOSTILE),
+                                                                          f"{MF}::{MF_MARK}"]),
     ("a walk over has_role that reaches no principal names no policy", ASKS, GU_WHEN, "    if BOUND_TYPE not in reach:\n",
-     [GUT(GU_ONLY)]),
+     [GUT(GU_ONLY), f"{MF}::{MF_MARK}"]),
     ("only the find type counts as reaching a principal", ASKS,
-     '    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}\n', '    reach = {q["find"]}\n', [GUT(GU_ONLY)]),
-    ("a query that walks no grant and reaches no principal names a policy", ASKS, GU_WHEN, "    if False:\n", [GUT(GU_ONLY)]),
+     '    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}\n', '    reach = {q["find"]}\n',
+     [GUT(GU_ONLY), f"{MF}::{MF_MARK}"]),
+    ("a query that walks no grant and reaches no principal names a policy", ASKS, GU_WHEN, "    if False:\n",
+     [GUT(GU_ONLY), f"{MF}::{MF_MARK}"]),
     ("a service account's policy is not one that ask names", ASKS, GU_TYPES, 'POLICY_TYPES = ("gcp_bucket",)\n# The edge',
      [GUT(GU_ACCOUNT), GUT(GU_NARROW), GUT(GU_MARK)]),
     ("a bucket's policy is not one that ask names", ASKS, GU_TYPES, 'POLICY_TYPES = ("gcp_service_account",)\n# The edge',
@@ -10229,8 +10236,9 @@ MUTANTS += [
     ("the guide says that ask exits 2 for a filter on conditions of a policy not read", GUIDE,
      "`ask` lists each\n  with exit 0 for a question about entities with no condition.",
      "`ask` lists each\n  with exit 2 for a question about entities with no condition.", [GUT(GU_COND)]),
-    ("the guide says that ask notes a member of a form the collector does not read", GUIDE,
-     "leaves it out, with no\n  note and exit status 0.", "leaves it out, with a\n  note and exit status 2.", [GUT(GU_MEMBER)]),
+    ("the guide says that ask exits 0 for a policy that binds a member of a form the collector does not read", GUIDE,
+     "  member of a form the collector does not read, and exits 2.", "  member of a form the collector does not read, and exits 0.",
+     [GUT(GU_MEMBER)]),
 ]
 
 # Slice 8n: a model that holds an IAM change record dated later than the clock. While it holds an
@@ -10703,6 +10711,155 @@ MUTANTS += [
      EFT(EF_UNWRITABLE)),
 ]
 
+# Slice 10d: a Google Cloud policy member of a workload identity pool or a deleted principal is a
+# principal of its own kind; a member of a form still not read marks its resource, and `ask`
+# names it (tests/test_v2_gcp_member_forms.py; MF and MF_MARK are above).
+MF_KIND = "test_a_member_of_a_workload_identity_pool_or_a_deleted_principal_is_a_principal_of_its_own_kind"
+MF_PROBES = "test_the_entrys_two_probes_now_list_the_pool_and_the_deleted_member"
+MF_CASE = "test_letter_case_reads_as_google_compares_it"
+MF_KEPT = "test_a_grant_of_a_principal_of_the_new_kinds_is_kept_while_its_policy_cannot_be_read"
+MF_SAME = "test_post_gcp_005_and_006_open_on_the_same_members_as_before"
+MF_LEGACY = "test_the_older_form_of_a_gke_service_account_marks_only_the_resource_whose_policy_binds_it"
+MF_ONCE = "test_a_policy_not_read_is_named_once_and_its_mark_of_forms_is_not_known"
+MF_NO_MARK = "test_a_resource_with_no_mark_of_forms_is_named_as_not_known_and_never_reads_as_whole"
+MF_HOSTILE = "test_a_hostile_member_text_cannot_forge_a_line_or_an_id"
+MF_CONSOLE = "test_the_console_and_the_mcp_server_give_the_note_and_the_status_that_ask_gives"
+MF_DOCS = "test_the_guide_and_the_changelog_say_what_the_slice_does"
+MF_POOL = "        elif pool:\n"
+MF_GONE = "        elif gone:\n"
+MF_POOL_KIND = "            kind, native = pool.group(1), member\n"
+MF_GONE_NATIVE = ("            native = member if gone.group(2) is None else \\\n"
+                  '                f"deleted:{gone.group(1)}:{gone.group(2).lower()}{member[gone.end(2):]}"\n')
+MF_POOL_LIMIT = "        pool = WORKLOAD.fullmatch(member) if len(member) <= HELD_LIMIT else None\n"
+MF_GONE_LIMIT = "        gone = DELETED.fullmatch(member) if len(member) <= HELD_LIMIT else None\n"
+MF_PART = "[A-Za-z0-9._]{1,64}/[A-Za-z0-9._~%:/@+=-]{1,200})\")"
+MF_UID = r"\?uid=[0-9]{{1,40}}"
+MF_WORKFORCE = (' r"|principal://iam\\.googleapis\\.com/locations/global/workforcePools/[a-z0-9.-]{1,63}/subject/"\n')
+MF_BEHIND = "            attrs[eid][\"not_evaluated\"] = [behind[eid]] if eid in behind else []\n"
+MF_READ_NOTE = ('                    notes[rid].append(f"its policy binds the role {_role(role)} to {_shown(member, MEMBER_LIMIT)},"\n'
+                '                                      f" {BEHIND[attrs[src][\'kind\']][0]}: who holds the role through it is not'
+                ' evaluated")\n')
+MF_MARKED = "                    unread_forms[rid] = True\n"
+MF_PROJECT = '    attrs[pid]["forms_unread"] = unread_forms[pid]\n'
+MF_BUCKET = '        attrs[bid]["forms_unread"] = unread_forms.get(bid)\n'
+MF_ACCOUNT = '        attrs[sid]["forms_unread"] = unread_forms.get(sid)\n'
+MF_WHEN = "    if not _asks_grants(q):\n        return []\n    out = []\n    for etype in FORM_TYPES:\n"
+MF_SKIP = ('            if mark is False or (etype in POLICY_TYPES and e["attrs"].get("policy_unread") is not False):\n')
+MF_LINE = '        held += [_forms_line(u) for u in result["unread_forms"]]\n'
+MF_BOX = '    held += [_forms_line(u) for u in result["unread_forms"]]\n'
+MF_ASKED = [f"{MF}::{n}" for n in (MF_MARK, MF_LEGACY, MF_NO_MARK, MF_HOSTILE, MF_CONSOLE)]
+
+
+def MFT(*names):
+    return [f"{MF}::{n}" for n in names]
+
+
+MUTANTS += [
+    # The collector: the forms it reads now.
+    ("a member of a workload identity pool is not read", GCC, MF_POOL, "        elif False:\n",
+     MFT(MF_KIND, MF_PROBES, MF_CASE, MF_KEPT, MF_SAME, MF_CONSOLE)
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("a deleted principal is not read", GCC, MF_GONE, "        elif False:\n",
+     MFT(MF_KIND, MF_PROBES, MF_CASE, MF_KEPT, MF_SAME)
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("every member of a pool is of the kind principal", GCC, MF_POOL_KIND,
+     '            kind, native = "principal", member\n', MFT(MF_KIND, MF_HOSTILE)),
+    ("a pool's subject read without regard to letter case", GCC, MF_POOL_KIND,
+     "            kind, native = pool.group(1), member.lower()\n", MFT(MF_CASE)),
+    ("a deleted member's email read in the letter case it is written in", GCC, MF_GONE_NATIVE,
+     "            native = member\n", MFT(MF_CASE)),
+    ("a member of a pool longer than the limit is read", GCC, MF_POOL_LIMIT,
+     "        pool = WORKLOAD.fullmatch(member)\n", MFT(MF_HOSTILE)),
+    ("a deleted member longer than the limit is read", GCC, MF_GONE_LIMIT,
+     "        gone = DELETED.fullmatch(member)\n", MFT(MF_HOSTILE)),
+    ("a pool member's part takes any character", GCC, MF_PART, "[A-Za-z0-9._]{1,64}/[^\\x00]{1,200})\")",
+     MFT(MF_HOSTILE)),
+    ("a pool's set of every identity is not read", GCC, r"(?:\*|", "(?:", MFT(MF_KIND, MF_PROBES, MF_KEPT, MF_SAME)
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("a deleted member needs no unique ID", GCC, MF_UID, r"(?:\?uid=[0-9]{{1,40}})?",
+     [GCT("test_a_member_of_a_form_not_read_is_named_with_its_role_and_opens_post_gcp_006")]),
+    ("a deleted identity of a workforce pool is not read", GCC, MF_WORKFORCE,
+     ' r"|principal://iam\\.googleapis\\.com/locations/global/workforcePoolz/[a-z0-9.-]{1,63}/subject/"\n',
+     MFT(MF_KIND)),
+    ("a principal of the new kinds does not say who stands behind it is not known", GCC, MF_BEHIND,
+     '            attrs[eid]["not_evaluated"] = []\n', MFT(MF_KIND, MF_KEPT)),
+    ("a member of the new kinds is not named on its resource", GCC, MF_READ_NOTE, "                    pass\n",
+     MFT(MF_KIND, MF_SAME) + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("a member of the new kinds is named on its resource as it is", GCC, MF_READ_NOTE,
+     MF_READ_NOTE.replace("{_shown(member, MEMBER_LIMIT)}", "{member}"), MFT(MF_KIND)),
+    ("a member of the new kinds is named on its resource with the words of another kind", GCC, MF_READ_NOTE,
+     MF_READ_NOTE.replace("[attrs[src]['kind']][0]", "['principal'][0]"), MFT(MF_KIND)),
+    # The mark of a form still not read.
+    ("a member of a form not read does not mark its resource", GCC, MF_MARKED, "",
+     MFT(MF_MARK, MF_LEGACY, MF_HOSTILE, MF_CONSOLE)
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("a member of a form read marks its resource", GCC, "        unread_forms[rid] = False\n",
+     "        unread_forms[rid] = True\n", MFT(MF_KIND, MF_PROBES, MF_SAME, MF_MARK, MF_LEGACY, MF_NO_MARK, MF_CONSOLE)),
+    ("the project is never marked", GCC, MF_PROJECT, '    attrs[pid]["forms_unread"] = False\n',
+     MFT(MF_MARK, MF_HOSTILE, MF_CONSOLE)),
+    ("a bucket is never marked", GCC, MF_BUCKET, '        attrs[bid]["forms_unread"] = False\n',
+     MFT(MF_MARK, MF_LEGACY, MF_ONCE, MF_KEPT)),
+    ("a bucket whose policy could not be read is marked as read whole", GCC, MF_BUCKET,
+     '        attrs[bid]["forms_unread"] = unread_forms.get(bid, False)\n', MFT(MF_ONCE, MF_KEPT)
+     + [f"{GC_UNKNOWN}[gcp_bucket.forms_unread]"]),
+    ("a service account is never marked", GCC, MF_ACCOUNT, '        attrs[sid]["forms_unread"] = False\n',
+     MFT(MF_MARK)),
+    ("a service account whose policy could not be read is marked as read whole", GCC, MF_ACCOUNT,
+     '        attrs[sid]["forms_unread"] = unread_forms.get(sid, False)\n', [f"{GC_UNKNOWN}[gcp_service_account.forms_unread]"]),
+    # ask names each resource marked.
+    ("ask names no resource whose policy binds a form not read", ASKS,
+     '            "unread_forms": unread_forms(store, q),\n', '            "unread_forms": [],\n', MF_ASKED
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("ask names a resource marked for every query", ASKS, MF_WHEN, "    out = []\n    for etype in FORM_TYPES:\n",
+     MFT(MF_MARK)),
+    ("ask names a policy that could not be read twice", ASKS, MF_SKIP, "            if mark is False:\n", MFT(MF_ONCE)),
+    ("ask does not name a resource with no mark", ASKS, MF_SKIP,
+     MF_SKIP.replace("if mark is False or", "if mark is not True or"), MFT(MF_NO_MARK)),
+    ("a resource with no mark is said to bind a form not read", ASKS,
+     '                        "forms_unread": True if mark is True else None})\n',
+     '                        "forms_unread": True})\n', MFT(MF_NO_MARK)),
+    ("ask does not name the project", ASKS, 'FORM_TYPES = ("gcp_project",) + POLICY_TYPES\n',
+     "FORM_TYPES = POLICY_TYPES\n", MFT(MF_MARK, MF_NO_MARK, MF_CONSOLE, MF_HOSTILE)),
+    ("ask names the project by its entity ID", GCC,
+     "    return f\"the project {eid.split(':', 2)[2]}\" if etype == \"gcp_project\" else resource_name(etype, eid)\n",
+     "    return f\"the project {eid}\" if etype == \"gcp_project\" else resource_name(etype, eid)\n",
+     MFT(MF_MARK, MF_NO_MARK)),
+    # The command, the console and the MCP server.
+    ("ask gives no note of a policy that binds a form not read", CLI, MF_LINE, "",
+     MF_ASKED + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("a resource with no mark gets the line of one that binds a form not read", CLI,
+     '    if u["forms_unread"] is None:\n', "    if False:\n", MFT(MF_NO_MARK)),
+    ("the console's question box gives no note of a policy that binds a form not read", COA, MF_BOX, "",
+     MFT(MF_CONSOLE)),
+    # The rule of an outside principal does not count the new kinds.
+    ("POST-GCP-005 counts a deleted principal", POSTURE_TOML, GC_OUTSIDE,
+     GC_OUTSIDE.replace('"domain"]', '"domain", "deleted"]'), MFT(MF_SAME)),
+    ("POST-GCP-005 counts a member of a pool", POSTURE_TOML, GC_OUTSIDE,
+     GC_OUTSIDE.replace('"domain"]', '"domain", "principal", "principalSet"]'), MFT(MF_SAME)),
+    # The schema.
+    ("forms_unread is not an attr a query can name on a project", SCHEMA,
+     '"public_roles", "forms_unread",\n', '"public_roles",\n',
+     [GCT("test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs"), T(UNK_TABLE, UNK)]),
+    ("a principal's not_evaluated is not an attr a query can name", SCHEMA,
+     '"privileged_project_roles", "conditions", "not_evaluated")),', '"privileged_project_roles", "conditions")),',
+     [GCT("test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs")]),
+] + [
+    (f"a {t} with no forms_unread mark is known to a filter", SCHEMA, f'    ("{t}", "forms_unread"): None,\n', "",
+     [f"{GC_UNKNOWN}[{t}.forms_unread]", T(UNK_TABLE, UNK),
+      GCT("test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs")])
+    for t in ("gcp_project", "gcp_service_account", "gcp_bucket")
+] + [
+    # The documents.
+    ("the guide does not say that POST-GCP-005 leaves out the new kinds", GUIDE, "`POST-GCP-005` does not count a",
+     "`POST-GCP-005` counts a", MFT(MF_DOCS)),
+    ("the guide does not say that ask names a policy that binds a form not read", GUIDE,
+     "`ask` names each project, bucket and service account whose policy binds a",
+     "`ask` names each bucket and service account whose policy binds a", MFT(MF_DOCS)
+     + [GUT("test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read")]),
+    ("the changelog does not name the mark of a form not read", "CHANGELOG.md", "carries the mark `forms_unread`",
+     "carries a mark", MFT(MF_DOCS)),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10720,7 +10877,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10734,7 +10891,7 @@ def chain_tests():
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
                        (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True),
-                       (SOW, lambda n: True), (EF, lambda n: True)):
+                       (SOW, lambda n: True), (EF, lambda n: True), (MF, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10760,9 +10917,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -10795,7 +10952,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned and estate-file tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

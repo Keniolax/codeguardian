@@ -368,6 +368,7 @@ def run(a):
         # not be read: the model holds none of its entries to mark. Nor is one from a Google Cloud
         # allow policy that could not be read: the model holds none of its grants, or old ones.
         held = [line for name in sources(result["query"]) for line in not_current(store, name, clock.now())]
+        held += [_forms_line(u) for u in result["unread_forms"]]
         held += [_policy_line(u) for u in result["unread_policies"]]
         held += [f"the members of the group {_group_name(u)} could not be read in the last snapshot, and"
                  + (" whether it holds a privileged role is not known, so the answer may leave out who holds a role"
@@ -506,6 +507,18 @@ def _policy_line(u):
                 " holds no mark for it), so the answer may leave out who holds a role on it")
     return (f"the allow policy of {u['name']} could not be read in the last snapshot, so the answer may leave out"
             " who holds a role on it, and may list a grant kept from an earlier read")
+
+
+def _forms_line(u):
+    """The note for a Google Cloud project, bucket or service account whose allow policy binds a
+    member of a form the collector does not read (ask.unread_forms, slice 10d). The name is cut
+    as _policy_line's is; the caller escapes it. A resource with no mark (written before the
+    slice) is not said to bind one."""
+    if u["forms_unread"] is None:
+        return (f"whether the allow policy of {u['name']} binds a member of a form the collector does not read is not"
+                " known (the model holds no mark for it), so the answer may leave out who holds a role on it")
+    return (f"the allow policy of {u['name']} binds a role to a member of a form the collector does not read, so the"
+            " answer leaves out who holds that role through the member; findings names it under POST-GCP-006")
 
 
 def _estate_named(m, kind):

@@ -630,39 +630,48 @@ def test_a_filter_on_conditions_reads_a_policy_not_read_as_one_with_no_condition
                 " to find the resources that were not read." in limits)
 
 
-def test_ask_does_not_say_that_a_policy_binds_a_member_of_a_form_not_read_a_known_limit(tmp_path, capsys):
-    # A workload identity pool holds a role on a bucket, and a deleted principal holds Owner on
-    # the project. Each policy was read, so its mark says nothing; the collector writes no grant
-    # for a member of a form it does not read, and no row of a walk says so.
+def test_ask_lists_a_pool_or_a_deleted_member_and_names_a_policy_that_binds_a_form_not_read(tmp_path, capsys):
+    # Until slice 10d this was a known limit: a workload identity pool that holds a role on a
+    # bucket, and a deleted principal that holds Owner on the project, were members of a form the
+    # collector did not read, and a walk left each out with exit 0. Each is a principal now.
     pool = "principalSet://iam.googleapis.com/projects/111122223333/locations/global/workloadIdentityPools/example-pool/*"
     gone = f"deleted:serviceAccount:{email('old-batch')}?uid=100000000000000000001"
     db = gcp_db(tmp_path, changed(lambda d: bind(bucket(d, "example-scratch")["policy"], "roles/storage.admin", pool),
                                   lambda d: bind(d["policy"], "roles/owner", gone)))
     code, lines, rows = ask_gcp(tmp_path, capsys, db, holders("example-scratch"))
-    assert rows == NO_ROWS and lines == [] and code == 0
+    assert rows == [row(principal(pool), SCRATCH)] and lines == [] and code == 0
     on_project = {"find": "gcp_project", "related": [{"edge": "has_role", "dir": "in"}]}
     code, lines, rows = ask_gcp(tmp_path, capsys, db, on_project)
-    assert len(rows) == 7 and not any("old-batch" in r for r in rows) and lines == [] and code == 0
+    assert len(rows) == 8 and row(principal(gone), PROJECT) in rows and lines == [] and code == 0
     store = Store(db)
-    assert attrs(store, SCRATCH)["policy_unread"] is False
-    # What does say so: the coverage finding names each member with its role.
+    assert attrs(store, SCRATCH)["policy_unread"] is False and attrs(store, SCRATCH)["forms_unread"] is False
+    # The coverage finding still names each member with its role: who stands behind it is not known.
     said = notes(store, "POST-GCP-006", PROJECT)
     assert any("roles/storage.admin" in n and "workloadIdentityPools/example-pool" in n for n in said)
     assert any("roles/owner" in n and "old-batch" in n for n in said)
-    # Controls: the fixture alone gives the same rows on the project and opens no such finding;
+    # A member of a form still not read, the older form of a GKE service account, marks the
+    # bucket, and ask names it and exits 2.
+    legacy = f"serviceAccount:{P}.svc.id.goog[agents/sentinel-agent]"
+    marked = gcp_db(tmp_path, changed(lambda d: bind(bucket(d, "example-scratch")["policy"], "roles/storage.admin",
+                                                     legacy)), name="legacy")
+    code, lines, rows = ask_gcp(tmp_path, capsys, marked, holders("example-scratch"))
+    assert rows == NO_ROWS and code == 2 and lines == [
+        "note: the allow policy of bucket example-scratch binds a role to a member of a form the collector does not"
+        " read, so the answer leaves out who holds that role through the member; findings names it under POST-GCP-006",
+        COUNTS]
+    # Controls: the fixture alone gives seven rows on the project and opens no such finding;
     # and once the bucket's own policy could not be read, ask says so and exits 2.
     whole = gcp_db(tmp_path, fx(), name="whole")
     code, lines, again = ask_gcp(tmp_path, capsys, whole, on_project)
-    assert again == rows and code == 0 and opened(Store(whole), "POST-GCP-006") == []
+    assert len(again) == 7 and code == 0 and opened(Store(whole), "POST-GCP-006") == []
     unread = gcp_db(tmp_path, changed(bucket_unread("example-scratch")), name="unread")
     code, lines, rows = ask_gcp(tmp_path, capsys, unread, holders("example-scratch"))
     assert rows == NO_ROWS and lines == [unread_note("bucket example-scratch"), COUNTS] and code == 2
     guide = (GCP.parents[2] / "docs" / "operator-guide.md").read_text(encoding="utf-8")
     limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
-    assert ("`ask` does not say when a policy that was read binds a role to a member of a form the collector does not"
-            " read, such as a workload identity pool or a deleted principal. The model holds no grant for such a member,"
-            " so a walk over `has_role` leaves it out, with no note and exit status 0. The mark `policy_unread` is false"
-            " there: the policy was read. `findings` names the member and its role under `POST-GCP-006`.") in limits
+    assert "leaves it out, with no note and exit status 0" not in limits
+    assert ("For a question that walks `has_role`, or that can reach a `gcp_principal`, `ask` names each project, bucket"
+            " and service account whose policy binds a member of a form the collector does not read, and exits 2.") in limits
 
 
 # --- the documents ---------------------------------------------------------------------------------------

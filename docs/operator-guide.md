@@ -881,10 +881,13 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
 - Google Cloud: the collector reads the allow policy of the project, of each service account and
   of each bucket. It does not read roles granted on a folder or the organisation above the
   project, the members of a group, what a custom role allows, deny policies, bucket and object
-  ACLs, or workforce and workload identity pools. A member of a binding in a form it does not
-  read, such as a pool or a deleted principal, is named with its role and `POST-GCP-006` opens.
-  The condition of a binding is not evaluated: the grant counts, and the finding names the
-  binding. The source line names each.
+  ACLs, or workforce identity pools. It reads a member of a workload identity pool and a deleted
+  principal as a `gcp_principal` of its own kind (`principal`, `principalSet` or `deleted`), but
+  not who stands behind a member of a workload identity pool or a deleted principal: the resource
+  names the member with its role, and `POST-GCP-006` opens. A member of a binding in a form it
+  does not read, such as the older form of a GKE service account, is named with its role too,
+  `POST-GCP-006` opens, and the resource's `forms_unread` is true. The condition of a binding is
+  not evaluated: the grant counts, and the finding names the binding. The source line names each.
 - Google Cloud: `POST-GCP-005` opens on a service agent of Google's own that holds a privileged
   role, since the project does not list it. Google's reference says that the Google APIs
   service agent holds Editor on a project made before April 2026. The text of a real gcloud
@@ -916,12 +919,18 @@ codeguardian prune --db model.db --before 2026-11-01T00:00:00Z --dry-run
   there, and so has a member that only such a policy binds under a condition. `ask` lists each
   with exit 0 for a question about entities with no condition. Filter on `policy_unread` to
   find the resources that were not read.
-- Google Cloud: `ask` does not say when a policy that was read binds a role to a member of a
-  form the collector does not read, such as a workload identity pool or a deleted principal.
-  The model holds no grant for such a member, so a walk over `has_role` leaves it out, with no
-  note and exit status 0. The mark `policy_unread` is false there: the policy was read.
-  `findings` names the member and its role under `POST-GCP-006`. Read `findings` before you
-  rest on what `ask` says about who holds a role.
+- Google Cloud: the collector reads a member of a workload identity pool and a deleted principal
+  as a `gcp_principal` of its own kind, so a walk over `has_role` lists it. Who stands behind it
+  is not known, and the principal's `not_evaluated` says so. `POST-GCP-005` does not count a
+  principal of these kinds as outside the project, whatever role it holds, and `POST-GCP-006`
+  opens on the project and names the member with its role. For any other form the collector
+  does not read, such as a workforce identity pool or the older form of a GKE service account,
+  the model holds no grant. The project, bucket or service account whose policy binds such a
+  member has `forms_unread` true. For a question that walks `has_role`, or that can reach a
+  `gcp_principal`, `ask` names each project, bucket and service account whose policy binds a
+  member of a form the collector does not read, and exits 2. A resource whose own policy could
+  not be read has `forms_unread` null, and `ask` names it once, as a policy that could not be
+  read. A resource written before the mark has none, and `ask` says that this is not known.
 - An IAM change record dated later than the clock that could not be ordered (two different
   changes to one policy at one time, or a record that names no policy) does not make `aws.state`
   not current: the model applied nothing from it. It marks its role as not evaluated, with its

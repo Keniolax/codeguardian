@@ -157,7 +157,7 @@ def test_fixture_opens_each_gcp_rule_on_its_case_and_not_on_its_control(tmp_path
     # and a group with a role that is not on the list, are the controls.
     assert opened(store, "POST-GCP-005") == [CI]
     assert attrs(store, ALICE) == {"name": "user:alice@example.com", "kind": "user", "privileged_project_roles": ["roles/owner"],
-                                   "conditions": []}
+                                   "conditions": [], "not_evaluated": []}
     assert attrs(store, DOMAIN)["kind"] == "domain" and attrs(store, DOMAIN)["privileged_project_roles"] == []
     # Everything was read, so the coverage rule is closed.
     assert opened(store, "POST-GCP-006") == [] and attrs(store, PROJECT)["not_evaluated"] == []
@@ -242,7 +242,7 @@ def test_a_principal_outside_the_project_with_a_privileged_role_opens_post_gcp_0
     for member, kind in (("group:auditors@example.com", "group"), ("user:bob@example.com", "user"),
                          (f"projectEditor:{P}", "projectEditor")):
         assert attrs(store, principal(member)) == {"name": member, "kind": kind, "privileged_project_roles": ["roles/editor"],
-                                                   "conditions": []}
+                                                   "conditions": [], "not_evaluated": []}
     assert gcp_collector.OUTSIDE == ("serviceAccount", "domain")
     # Control: the outside account with a role that is not on the list.
     store, _ = built(tmp_path, lambda d: d["policy"]["bindings"][4].update(role="roles/iam.serviceAccountViewer"))
@@ -451,12 +451,14 @@ def test_a_binding_with_no_members_binds_its_role_to_nobody(tmp_path):
 
 # --- a member of a form the collector does not read ---------------------------------------------
 
+# A member of a workload identity pool and a deleted principal are read since slice 10d
+# (test_v2_gcp_member_forms.py); these are still not read.
 UNREAD_MEMBERS = (
-    "principalSet://iam.googleapis.com/projects/111122223333/locations/global/workloadIdentityPools/example-pool/*",
     "principal://iam.googleapis.com/locations/global/workforcePools/example-pool/subject/alice",
-    "deleted:serviceAccount:old@example-project-1.iam.gserviceaccount.com?uid=100000000000000000009",
-    "deleted:user:carol@example.com?uid=100000000000000000008",
     "serviceAccount:example-project-1.svc.id.goog[agents/sentinel-agent]",
+    "principalSet://cloudresourcemanager.googleapis.com/projects/111122223333/type/ServiceAccount",
+    "principalSet://iam.googleapis.com/locations/global/workforcePools/example-pool/*",
+    "deleted:user:carol@example.com", "deleted:", "principalSet://iam.googleapis.com/projects/111122223333",
     "user:alice@example.com extra", "user:", "team:platform@example.com", "allUsers ", "", "domain:exa mple.org",
     "projectOwner:Example-Project-1", "serviceAccount:reports@example-project-1.iam.gserviceaccount.com\n",
 )
@@ -718,7 +720,7 @@ def test_a_disabled_flag_is_read_and_a_value_of_another_form_is_not_known(tmp_pa
     assert attrs(store, PROJECT)["name"] is None and attrs(store, PROJECT)["project_number"] is None
     assert attrs(built(tmp_path)[0], PROJECT) == {"name": "Example project", "project_id": P, "project_number": "111122223333",
                                                   "public_roles": ["the role roles/browser to allAuthenticatedUsers"],
-                                                  "conditions": [], "not_evaluated": []}
+                                                  "forms_unread": False, "conditions": [], "not_evaluated": []}
 
 
 # --- malformed, repeated and older input -------------------------------------------------------------
@@ -943,7 +945,11 @@ def test_edges_of_the_gcp_model_join_their_declared_pairs_and_each_pair_occurs(t
                                                         ("gcp_bucket", "sensitive"), ("gcp_bucket", "public_roles"),
                                                         # Slice 10b: a mark that an older entity lacks.
                                                         ("gcp_service_account", "policy_unread"),
-                                                        ("gcp_bucket", "policy_unread")}
+                                                        ("gcp_bucket", "policy_unread"),
+                                                        # Slice 10d: the mark of a member of a form not read.
+                                                        ("gcp_project", "forms_unread"),
+                                                        ("gcp_service_account", "forms_unread"),
+                                                        ("gcp_bucket", "forms_unread")}
     # One edge joins a pair, whatever the number of roles and bindings between the two.
     assert edge(store, principal(f"projectOwner:{P}"), SITE)["attrs"]["roles"] == ["roles/storage.legacyBucketOwner"]
     assert len(store.edges(ALICE, "has_role")) == 2
@@ -954,9 +960,10 @@ def test_gcp_source_line_names_what_the_export_does_not_read(tmp_path):
     (line,) = [line for line in render.sources(store, NOW) if "gcp.state" in line]
     never = ("roles granted on a folder or the organisation above the project", "the members of a group",
              "what a custom role allows and what a predefined role allows beyond the privileged list", "deny policies",
-             "the condition of a role binding", "bucket and object ACLs", "workforce and workload identity pools",
+             "the condition of a role binding", "bucket and object ACLs", "workforce identity pools",
+             "the older form of a GKE service account", "who stands behind a member of a workload identity pool",
              "every service but IAM and Cloud Storage")
-    assert len(gcp_collector.NEVER_READ) == len(never) == 8
+    assert len(gcp_collector.NEVER_READ) == len(never) - 2 == 8
     for item in never:
         assert render.safe(item) in line, item
     assert "source gcp.state: ok" in line and "; not evaluated: " in line
@@ -1017,7 +1024,8 @@ def test_the_guide_names_each_privileged_role_with_the_reason_the_code_gives():
     # The guide's known limits name what the source line names.
     limits = " ".join(guide[guide.index("\n## Known limits\n"):].split())
     for said in ("roles granted on a folder or the organisation above the project", "the members of a group",
-                 "deny policies", "bucket and object ACLs", "workforce and workload identity pools",
+                 "deny policies", "bucket and object ACLs", "or workforce identity pools",
+                 "who stands behind a member of a workload identity pool or a deleted principal",
                  "The condition of a binding is not evaluated"):
         assert said in limits, said
 

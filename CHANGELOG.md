@@ -35,6 +35,12 @@ the model records it. It is on `main` since 2026-12-12.
   `roles/iam.workloadIdentityUser`, `roles/resourcemanager.organizationAdmin`,
   `roles/resourcemanager.folderAdmin` and `roles/iam.serviceAccountAdmin`, so `POST-GCP-001` and
   `POST-GCP-005` can open where they did not.
+- Google Cloud: a member of a workload identity pool (`principal://` or `principalSet://`) and a
+  deleted principal are each a `gcp_principal` of its own kind, with its grants, so `ask` lists
+  them. Before, the model held no grant for them. Each project, bucket and service account
+  carries the mark `forms_unread`: true when its policy binds a member of a form the collector
+  still does not read, such as a workforce identity pool. `ask` then names that resource and
+  exits 2. `POST-GCP-005` and `POST-GCP-006` open on the same members as before.
 - Google Cloud: the export keeps each key's `disabled` flag. A disabled user-managed key still
   opens `POST-GCP-004`, and the note says of each key whether it is live or disabled. A file of
   an older export has no flag, and the note then says that it is not known.

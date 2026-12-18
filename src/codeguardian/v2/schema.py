@@ -555,14 +555,20 @@ ESTATE_LIMIT = 100
 # every such item. policy_unread (slice 10b) is True on a bucket or a service account whose own
 # allow policy the last snapshot could not read, and False when it was read: the has_role edges
 # into it are then missing, or kept from an earlier read, and nothing on an edge says so.
+# Slice 10d: a principal may also be of the kind principal or principalSet (a member of a
+# workload identity pool) or deleted, and its not_evaluated says what is not known about who
+# stands behind it (empty for every other kind). forms_unread is True on a project, a bucket or a
+# service account whose own allow policy, as last read, binds a member of a form the collector
+# does not read, False when it binds none, and None when the policy could not be read.
 ENTITY_TYPES.update({
-    "gcp_project": ("gcp", "cloud", ("name", "project_id", "project_number", "public_roles", "conditions",
-                                     "not_evaluated")),
+    "gcp_project": ("gcp", "cloud", ("name", "project_id", "project_number", "public_roles", "forms_unread",
+                                     "conditions", "not_evaluated")),
     "gcp_service_account": ("gcp", "identity", ("name", "email", "unique_id", "disabled", "privileged_project_roles",
+                                                "forms_unread",
                                                 "user_managed_keys", "policy_unread", "conditions", "not_evaluated")),
     "gcp_bucket": ("gcp", "cloud", ("name", "sensitive", "public_roles", "policy_unread", "conditions",
-                                    "not_evaluated")),
-    "gcp_principal": ("gcp", "identity", ("name", "kind", "privileged_project_roles", "conditions")),
+                                    "forms_unread", "not_evaluated")),
+    "gcp_principal": ("gcp", "identity", ("name", "kind", "privileged_project_roles", "conditions", "not_evaluated")),
 })
 GCP_HOLDERS, GCP_RESOURCES = ("gcp_service_account", "gcp_principal"), ("gcp_project", "gcp_bucket", "gcp_service_account")
 EDGE_TYPES += ("has_role",)
@@ -584,6 +590,11 @@ UNKNOWN_ATTRS.update({
     # before the slice has none, and what the mark would say is not known (as for slice 6b's marks).
     ("gcp_service_account", "policy_unread"): None,
     ("gcp_bucket", "policy_unread"): None,
+    # Slice 10d: the same for the mark of a member of a form not read, which a resource whose
+    # policy could not be read holds as None.
+    ("gcp_project", "forms_unread"): None,
+    ("gcp_service_account", "forms_unread"): None,
+    ("gcp_bucket", "forms_unread"): None,
 })
 NOTE_ATTRS.update({
     ("gcp_service_account", "privileged_project_roles"): "holds on the project the privileged role ",

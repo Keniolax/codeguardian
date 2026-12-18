@@ -32,6 +32,7 @@ from test_v2_entra import ref as entra_ref
 from test_v2_entra import snap as entra_snap
 from test_v2_entra import sp as entra_sp
 from test_v2_entra import user as entra_user
+from test_v2_gcp import PROJECT as GCP_PROJECT
 from test_v2_gcp import REPORTS as GCP_REPORTS
 from test_v2_gcp import SCRATCH as GCP_SCRATCH
 from test_v2_gcp import account as gcp_account
@@ -763,6 +764,17 @@ CASES = {
                                                GCP_REPORTS, cond("policy_unread", "ne", True)),
     ("gcp_bucket", "policy_unread"): (_gcp(None), _without(_gcp(None), GCP_SCRATCH, "policy_unread"), GCP_SCRATCH,
                                       cond("policy_unread", "ne", True)),
+    # Slice 10d: the mark that says whether a policy binds a member of a form the collector does
+    # not read. A policy that could not be read leaves it not known; a project's policy is always
+    # read, so only an entity written before the slice lacks it.
+    ("gcp_project", "forms_unread"): (_gcp(None), _without(_gcp(None), GCP_PROJECT, "forms_unread"), GCP_PROJECT,
+                                      cond("forms_unread", "ne", True)),
+    ("gcp_service_account", "forms_unread"): (
+        _gcp(None), _gcp(lambda d: gcp_account(d, "reports").update(policy=gcp_error())), GCP_REPORTS,
+        cond("forms_unread", "ne", True)),
+    ("gcp_bucket", "forms_unread"): (
+        _gcp(None), _gcp(lambda d: gcp_bucket(d, "example-scratch").update(policy=gcp_error())), GCP_SCRATCH,
+        cond("forms_unread", "ne", True)),
 }
 
 

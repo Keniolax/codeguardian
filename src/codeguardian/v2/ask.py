@@ -32,12 +32,15 @@ or an application, which holds the roles of its service principals. A Google Clo
 service account whose own allow policy could not be read in the last snapshot holds no grant
 to mark, or only grants kept from an earlier read, so `unread_policies` names each one for a
 query that walks has_role or can reach a gcp_principal, and the answer counts as not evaluated.
+For the same queries, a Google Cloud project, bucket or service account whose policy was read
+and binds a member of a form the collector does not read holds no grant for that member, so
+`unread_forms` names each one (slice 10d), and the answer counts as not evaluated.
 """
 
 import json
 
 from . import rules as R
-from .collectors.gcp import resource_name
+from .collectors.gcp import marked_name, resource_name
 from .schema import (ATTR_SOURCES, CHILD_PARTS, EDGE_MEANINGS, EDGE_SOURCES, EDGE_TYPES, ENTITY_TYPES,
                      TYPE_SOURCES, UNKNOWN_ATTRS, edge_sources, not_known, undecided)
 
@@ -178,6 +181,7 @@ def run(store, q):
         gap = cannot_match(store, q)
     return {"query": q, "rows": rows, "truncated": truncated, "cannot_match": gap, "not_evaluated": held(q, rows),
             "unread_policies": unread_policies(store, q),
+            "unread_forms": unread_forms(store, q),
             "unread_lists": unread_lists(store, q), "unread_members": unread_members(store, q)}
 
 
@@ -297,6 +301,16 @@ POLICY_TYPES = ("gcp_bucket", "gcp_service_account")
 POLICY_EDGE, BOUND_TYPE = "has_role", "gcp_principal"
 
 
+def _asks_grants(q):
+    """Whether a checked query walks has_role, or can reach a gcp_principal (its "find" type and
+    each type a step can end at, as `unread_lists` works it out): the queries whose answer a
+    policy not read, or a member of a form not read, may leave a grant out of (slices 10b, 10d)."""
+    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}
+    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):
+        return False
+    return True
+
+
 def unread_policies(store, q):
     """The Google Cloud buckets and service accounts whose own allow policy an answer to a
     checked query cannot rest on (slice 10b), as a list of {"resource", "type", "name",
@@ -311,8 +325,7 @@ def unread_policies(store, q):
     for a policy that could not be read, and None for an entity with no such mark (written
     before slice 10b), or with one that is not true or false: whether its policy was read is
     not known. The filter does not narrow this, and nor does the type a step ends at."""
-    reach = {q["find"]} | {t for _, _, far in _steps(q) for t in far}
-    if BOUND_TYPE not in reach and not any(s["edge"] == POLICY_EDGE for s in q["related"]):
+    if not _asks_grants(q):
         return []
     out = []
     for etype in POLICY_TYPES:
@@ -321,6 +334,35 @@ def unread_policies(store, q):
             if mark is not False:
                 out.append({"resource": e["id"], "type": etype, "name": resource_name(etype, e["id"]),
                             "policy_unread": True if mark is True else None})
+    return out
+
+
+# The Google Cloud types whose allow policy may bind a member of a form the collector does not
+# read (slice 10d): the project and the two of POLICY_TYPES.
+FORM_TYPES = ("gcp_project",) + POLICY_TYPES
+
+
+def unread_forms(store, q):
+    """The Google Cloud projects, buckets and service accounts whose allow policy, as last read,
+    binds a member of a form the collector does not read (slice 10d), as a list of {"resource",
+    "type", "name", "forms_unread"}: the project, then the buckets, then the service accounts,
+    each in the order of the entity ID. The model holds no grant for such a member, and no row
+    of a walk says so. The queries are those of `unread_policies`. forms_unread is True for a
+    policy that binds such a member, and None for an entity with no such mark (written before
+    slice 10d), or with one that is not true or false. A bucket or a service account that
+    `unread_policies` names (its policy_unread is not False) is not named again here: that note
+    already says the answer may leave out who holds a role on it. The filter does not narrow
+    this."""
+    if not _asks_grants(q):
+        return []
+    out = []
+    for etype in FORM_TYPES:
+        for e in store.entities(etype):
+            mark = e["attrs"].get("forms_unread")
+            if mark is False or (etype in POLICY_TYPES and e["attrs"].get("policy_unread") is not False):
+                continue
+            out.append({"resource": e["id"], "type": etype, "name": marked_name(etype, e["id"]),
+                        "forms_unread": True if mark is True else None})
     return out
 
 
