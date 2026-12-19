@@ -5792,7 +5792,7 @@ fixed the fault and added a test for each part. The build's choices stand.
   the rulesets of a repository, and its secrets, workflows and environments. The same held for
   the tools of an agent, and for the namespace of a ServiceAccount and of a NetworkPolicy. Seven
   cases now give each of them.
-- The tests cut a long value on 4 of the 17 error lines. With the cut taken out of the line of
+- The tests cut a long value on 4 of the 16 error lines. With the cut taken out of the line of
   an attached policy, a ruleset's source or a tool's name, every test passed. A test now gives a
   long value in each of the 36 cases, and the reason ends each line.
 - A pod whose `serviceAccountName` is not text is read as before, which is the build's choice.
