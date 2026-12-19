@@ -15,7 +15,9 @@ know. A path rule passes the edge unless the answer is denied.
 
 The name and namespace of each object the collector reads, and the service account a pod names,
 go into IDs. A file in which one is not text that UTF-8 can write (half a character, which a
-JSON escape can give) is refused (slice 8o).
+JSON escape can give) is refused (slice 8o). Its error line quotes and cuts the value, and the
+name of the object it belongs to, so that a long name cannot push the value and the reason off
+the line.
 """
 
 from .. import netpol
@@ -49,7 +51,7 @@ def load(path):
                 need(isinstance(md.get(key) or {}, dict), "k8s", f"{item['kind']} {md['name']!r} has bad {key}")
         if item["kind"] in KINDS:
             need(isinstance(md.get("namespace"), str), "k8s", f"{item['kind']} {md['name']!r} lacks a namespace")
-            need(written(md["namespace"]), "k8s", f"{item['kind']} {md['name']!r}: the namespace"
+            need(written(md["namespace"]), "k8s", f"{item['kind']} {_shown(md['name'])}: the namespace"
                                                   f" {_shown(md['namespace'])} is not text that can be written")
             need(isinstance(item.get("spec", {}), dict), "k8s", f"{item['kind']} {md['name']!r} has a bad spec")
             _check_shape(item, f"{item['kind']} {md['name']!r}")
@@ -71,7 +73,8 @@ def _check_shape(item, what):
         # The pod's service account is part of the ID its runs_as edge ends at.
         account = spec.get("serviceAccountName")
         need(not isinstance(account, str) or written(account), "k8s",
-             f"{what}: the serviceAccountName {_shown(account)} is not text that can be written")
+             f"Pod {_shown(item['metadata']['name'])}: the serviceAccountName {_shown(account)} is not text that can"
+             " be written")
     elif item["kind"] == "Service":
         status = item.get("status") or {}
         need(isinstance(status, dict), "k8s", f"{what} has a bad status")

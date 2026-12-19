@@ -11004,6 +11004,94 @@ MUTANTS += [
      ITC(IT_NAMES, "aws", "entra", "github", "k8s")),
 ]
 
+# The review of slice 8o: halves other than U+D800, a later entry of each list, the namespace of a
+# ServiceAccount and of a NetworkPolicy, the cut of each value on its error line, and the cut of the
+# name of the agent, tool, pod or repository that stands before the value.
+IT_HALVES = "test_every_half_of_a_character_fails_the_collector_not_only_the_one_the_tests_give"
+IT_CUT = "test_each_error_line_cuts_a_long_value_so_that_the_reason_ends_the_line"
+IT_CTX = "test_a_long_name_before_the_value_is_cut_so_that_the_value_and_the_reason_stay_on_the_line"
+IT_WRITTEN = '    try:\n        text.encode("utf-8")\n    except UnicodeEncodeError:\n        return False\n    return True\n'
+MUTANTS += [
+    ("only U+D800 is half a character", COLLECTORS, IT_WRITTEN, '    return "\\ud800" not in text\n',
+     ITC(IT_HALVES, "a-low-half", "a-high-half-before-a-letter")),
+    ("only a high half is half a character", COLLECTORS, IT_WRITTEN,
+     "    return not any(0xD800 <= ord(c) <= 0xDBFF for c in text)\n", ITC(IT_HALVES, "a-low-half")),
+    ("only the first policy an entry attaches is checked", AWS,
+     '    for p in e.get("AttachedManagedPolicies") or []:\n        need(written(p["PolicyArn"])',
+     '    for p in (e.get("AttachedManagedPolicies") or [])[:1]:\n        need(written(p["PolicyArn"])',
+     ITC(IT_HALF, "a-second-policy-arn-a-role-attaches")),
+    ("only the first group of a user is checked", AWS, '            for g in e.get("GroupList", []):\n',
+     '            for g in e.get("GroupList", [])[:1]:\n', ITC(IT_HALF, "a-second-group-a-user-is-in")),
+    ("only the first ruleset of a repository is checked", GHC,
+     '            for r in value:\n                need(written(r["source"])',
+     '            for r in value[:1]:\n                need(written(r["source"])', ITC(IT_HALF, "a-second-ruleset-source")),
+    ("only the first secret, workflow or environment of a repository is checked", GHC,
+     '            for i in value[key]:\n                need(written(i[field])',
+     '            for i in value[key][:1]:\n                need(written(i[field])', ITC(IT_HALF, "a-second-secret-name")),
+    ("the namespace of a ServiceAccount or a NetworkPolicy is not checked", K8S,
+     '            need(written(md["namespace"]), "k8s",',
+     '            need(written(md["namespace"]) or item["kind"] in ("ServiceAccount", "NetworkPolicy"), "k8s",',
+     ITC(IT_HALF, "a-service-account-namespace", "a-network-policy-namespace")),
+    ("the service account a pod names is checked when it is not text", K8S, IT_POD_ACCOUNT,
+     '        need(not account or written(account), "k8s",',
+     ITC("test_a_pod_whose_service_account_is_not_text_is_read_as_before_with_no_traceback")),
+    ("the first tool's name is checked for every tool", AIC, '            need(written(t["name"]), "ai inventory",',
+     '            need(written(a["tools"][0]["name"]), "ai inventory",', ITC(IT_HALF, "a-second-tool-name")),
+]
+# The cut of each value: the same JSON, with no cut.
+MUTANTS += [
+    (f"the value is not cut on the line: {what}", file, old, old.replace(")}", ", 10**6)}", 1), ITC(IT_CUT, *cases))
+    for what, file, old, cases in (
+        ("an ARN of a role, user or group", AWS, "the Arn {_shown(arn)} is not",
+         ("a-role-arn", "a-user-arn", "a-group-arn")),
+        ("a policy ARN an entry attaches", AWS, "the PolicyArn {_shown(p['PolicyArn'])} in",
+         ("a-policy-arn-a-role-attaches", "a-policy-arn-a-user-attaches", "a-policy-arn-a-group-attaches",
+          "a-second-policy-arn-a-role-attaches")),
+        ("a customer managed policy's ARN", AWS, "Policies: the Arn {_shown(p['Arn'])} is not", ("a-policy-arn",)),
+        ("a group of a user", AWS, "the group {_shown(g)} in GroupList",
+         ("a-group-a-user-is-in", "a-second-group-a-user-is-in")),
+        ("a bucket name", AWS, "the bucket name {_shown(b['Name'])} is not", ("a-bucket-name",)),
+        ("a repository name", GHC, "the repository name in {_shown(full)} is not", ("a-repository-name",)),
+        ("a ruleset's source", GHC, " {_shown(r['source'])} of a ruleset",
+         ("a-ruleset-source", "a-second-ruleset-source")),
+        ("a secret's name, a workflow's path or an environment's name", GHC, "the {field} {_shown(i[field])} is not",
+         ("a-secret-name", "a-second-secret-name", "a-workflow-path", "an-environment-name")),
+        ("a Kubernetes object's name", K8S, "the name {_shown(md['name'])} is not",
+         ("a-pod-name", "a-namespace-name", "a-service-name", "a-service-account-name", "a-network-policy-name")),
+        ("a Kubernetes object's namespace", K8S, " {_shown(md['namespace'])} is not",
+         ("a-pod-namespace", "a-service-namespace", "a-service-account-namespace", "a-network-policy-namespace")),
+        ("the service account a pod names", K8S, "the serviceAccountName {_shown(account)} is not",
+         ("the-service-account-a-pod-runs-as",)),
+        ("an agent's name", AIC, "the agent name {_shown(a['name'])} is not", ("an-agent-name",)),
+        ("the pod an agent runs in", AIC, "the {k} {_shown(run[k])} in runs_in",
+         ("the-cluster-an-agent-runs-in", "the-namespace-an-agent-runs-in", "the-pod-an-agent-runs-in")),
+        ("a model endpoint", AIC, "the model endpoint {_shown(a['model']['endpoint'])} is not", ("a-model-endpoint",)),
+        ("a tool's name", AIC, "the tool name {_shown(t['name'])} is not", ("a-tool-name", "a-second-tool-name")),
+        ("a data source's name", AIC, "the data source name {_shown(r['name'])} is not", ("a-data-source-name",)),
+    )
+]
+# The cut of the name before the value: the same JSON, with no cut.
+MUTANTS += [
+    (f"the name before the value is not cut: {what}", file, old, old.replace(")}", ", 10**6)}", 1), ITC(IT_CTX, case))
+    for what, file, old, case in (
+        ("an agent's, before the pod it runs in", AIC, "f\"agent {_shown(a['name'])}: the {k}",
+         "an-agent-before-the-pod-it-runs-in"),
+        ("an agent's, before its model endpoint", AIC, "f\"agent {_shown(a['name'])}: the model endpoint",
+         "an-agent-before-its-model-endpoint"),
+        ("an agent's, before a tool", AIC, "f\"agent {_shown(a['name'])}: the tool name", "an-agent-before-a-tool"),
+        ("a tool's, before a data source", AIC, "f\"tool {_shown(t['name'])}: the data source name",
+         "a-tool-before-a-data-source"),
+        ("a pod's, before its namespace", K8S, "f\"{item['kind']} {_shown(md['name'])}: the namespace\"",
+         "a-pod-before-its-namespace"),
+        ("a pod's, before its service account", K8S, "f\"Pod {_shown(item['metadata']['name'])}: the serviceAccountName",
+         "a-pod-before-its-service-account"),
+        ("a repository's, before a ruleset", GHC, "f\"{_shown(full)}: {part}: the source\"",
+         "a-repository-before-a-ruleset"),
+        ("a repository's, before a secret, a workflow or an environment", GHC, "f\"{_shown(full)}: {part}: the {field}",
+         "a-repository-before-a-secret"),
+    )
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 

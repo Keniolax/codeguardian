@@ -140,6 +140,12 @@ def _append(obj, key, text):
     return obj[key]
 
 
+def _attach(entry, arn):
+    """A second customer managed policy attached to the entry, after its first."""
+    entry["AttachedManagedPolicies"].append({"PolicyName": "finance-export-extra", "PolicyArn": arn})
+    return arn
+
+
 def _bucket(data, text):
     """The first bucket renamed in the bucket list and in the tags file, which is keyed by it."""
     entry = data["buckets"]["Buckets"][0]
@@ -151,7 +157,7 @@ def _bucket(data, text):
 
 ROLE_ARN, FINANCE_ROLE, USER_ARN, GROUP_ARN = (f'"{ACCOUNT}:role/sentinel-agent"', f'"{ACCOUNT}:role/finance-reports"',
                                                f'"{ACCOUNT}:user/alice"', f'"{ACCOUNT}:group/ops"')
-REPO = "'example-org/payments-api'"
+REPO = '"example-org/payments-api"'
 WRITTEN = "is not text that can be written"
 # Each value that goes into an ID, or that the model is read by: the kind, the change that puts
 # the given text at its end and returns the whole value, the error line with {} where the value
@@ -177,11 +183,21 @@ CASES = {
     "a-group-a-user-is-in": (
         "aws", lambda d, t: d["iam"]["UserDetailList"][0].update(GroupList=["ops" + t]) or "ops" + t,
         f"aws iam: UserDetailList: {USER_ARN}: the group {{}} in GroupList {WRITTEN}", False),
+    "a-second-policy-arn-a-role-attaches": (
+        "aws", lambda d, t: _attach(role(d, "finance-reports"), FINANCE_POLICY + "-extra" + t),
+        f"aws iam: RoleDetailList: {FINANCE_ROLE}: the PolicyArn {{}} in AttachedManagedPolicies {WRITTEN}", False),
+    "a-second-group-a-user-is-in": (
+        "aws", lambda d, t: d["iam"]["UserDetailList"][0].update(GroupList=["ops", "audit" + t]) or "audit" + t,
+        f"aws iam: UserDetailList: {USER_ARN}: the group {{}} in GroupList {WRITTEN}", False),
     "a-bucket-name": ("aws", _bucket, f"aws s3: the bucket name {{}} {WRITTEN}", True),
     "a-repository-name": ("github", lambda d, t: _append(repo(d)["repository"], "full_name", t),
                           f"github: the repository name in {{}} {WRITTEN}", True),
     "a-ruleset-source": ("github", lambda d, t: _append(repo(d)["rulesets"][0], "source", t),
                          f"github: {REPO}: rulesets: the source {{}} of a ruleset {WRITTEN}", True),
+    "a-second-ruleset-source": ("github", lambda d, t: _append(repo(d)["rulesets"][1], "source", t),
+                                f"github: {REPO}: rulesets: the source {{}} of a ruleset {WRITTEN}", True),
+    "a-second-secret-name": ("github", lambda d, t: _append(repo(d)["secrets"]["secrets"][1], "name", t),
+                             f"github: {REPO}: secrets: the name {{}} {WRITTEN}", True),
     "a-secret-name": ("github", lambda d, t: _append(repo(d)["secrets"]["secrets"][0], "name", t),
                       f"github: {REPO}: secrets: the name {{}} {WRITTEN}", True),
     "a-workflow-path": ("github", lambda d, t: _append(repo(d)["workflows"]["workflows"][0], "path", t),
@@ -191,13 +207,19 @@ CASES = {
     "a-pod-name": ("k8s", lambda d, t: _append(item(d, "Pod", "frontend-6f8c")["metadata"], "name", t),
                    f"k8s: Pod: the name {{}} {WRITTEN}", True),
     "a-pod-namespace": ("k8s", lambda d, t: _append(item(d, "Pod", "frontend-6f8c")["metadata"], "namespace", t),
-                        f"k8s: Pod 'frontend-6f8c': the namespace {{}} {WRITTEN}", True),
+                        f'k8s: Pod "frontend-6f8c": the namespace {{}} {WRITTEN}', True),
     "a-namespace-name": ("k8s", lambda d, t: _append(item(d, "Namespace", "web")["metadata"], "name", t),
                          f"k8s: Namespace: the name {{}} {WRITTEN}", True),
     "a-service-name": ("k8s", lambda d, t: _append(item(d, "Service", "frontend")["metadata"], "name", t),
                        f"k8s: Service: the name {{}} {WRITTEN}", True),
     "a-service-namespace": ("k8s", lambda d, t: _append(item(d, "Service", "frontend")["metadata"], "namespace", t),
-                            f"k8s: Service 'frontend': the namespace {{}} {WRITTEN}", True),
+                            f'k8s: Service "frontend": the namespace {{}} {WRITTEN}', True),
+    "a-service-account-namespace": (
+        "k8s", lambda d, t: _append(item(d, "ServiceAccount", "node-exporter")["metadata"], "namespace", t),
+        f'k8s: ServiceAccount "node-exporter": the namespace {{}} {WRITTEN}', True),
+    "a-network-policy-namespace": (
+        "k8s", lambda d, t: _append(item(d, "NetworkPolicy", "deny-ingress")["metadata"], "namespace", t),
+        f'k8s: NetworkPolicy "deny-ingress": the namespace {{}} {WRITTEN}', True),
     "a-service-account-name": ("k8s", lambda d, t: _append(item(d, "ServiceAccount", "node-exporter")["metadata"],
                                                            "name", t), f"k8s: ServiceAccount: the name {{}} {WRITTEN}",
                                True),
@@ -205,22 +227,24 @@ CASES = {
                               f"k8s: NetworkPolicy: the name {{}} {WRITTEN}", True),
     "the-service-account-a-pod-runs-as": (
         "k8s", lambda d, t: _append(item(d, "Pod", "frontend-6f8c")["spec"], "serviceAccountName", t),
-        f"k8s: Pod 'frontend-6f8c': the serviceAccountName {{}} {WRITTEN}", True),
+        f'k8s: Pod "frontend-6f8c": the serviceAccountName {{}} {WRITTEN}', True),
     "an-agent-name": ("ai", lambda d, t: _append(agent(d), "name", t), f"ai inventory: the agent name {{}} {WRITTEN}",
                       True),
     "the-cluster-an-agent-runs-in": ("ai", lambda d, t: _append(agent(d)["runs_in"], "cluster", t),
-                                     f"ai inventory: agent 'sentinel-agent': the cluster {{}} in runs_in {WRITTEN}", True),
+                                     f'ai inventory: agent "sentinel-agent": the cluster {{}} in runs_in {WRITTEN}', True),
     "the-namespace-an-agent-runs-in": ("ai", lambda d, t: _append(agent(d)["runs_in"], "namespace", t),
-                                       f"ai inventory: agent 'sentinel-agent': the namespace {{}} in runs_in {WRITTEN}",
+                                       f'ai inventory: agent "sentinel-agent": the namespace {{}} in runs_in {WRITTEN}',
                                        True),
     "the-pod-an-agent-runs-in": ("ai", lambda d, t: _append(agent(d)["runs_in"], "name", t),
-                                 f"ai inventory: agent 'sentinel-agent': the name {{}} in runs_in {WRITTEN}", True),
+                                 f'ai inventory: agent "sentinel-agent": the name {{}} in runs_in {WRITTEN}', True),
     "a-model-endpoint": ("ai", lambda d, t: _append(agent(d)["model"], "endpoint", t),
-                         f"ai inventory: agent 'sentinel-agent': the model endpoint {{}} {WRITTEN}", True),
+                         f'ai inventory: agent "sentinel-agent": the model endpoint {{}} {WRITTEN}', True),
     "a-tool-name": ("ai", lambda d, t: _append(agent(d)["tools"][0], "name", t),
-                    f"ai inventory: agent 'sentinel-agent': the tool name {{}} {WRITTEN}", True),
+                    f'ai inventory: agent "sentinel-agent": the tool name {{}} {WRITTEN}', True),
+    "a-second-tool-name": ("ai", lambda d, t: _append(agent(d)["tools"][1], "name", t),
+                           f'ai inventory: agent "sentinel-agent": the tool name {{}} {WRITTEN}', True),
     "a-data-source-name": ("ai", lambda d, t: _append(agent(d)["tools"][0]["reads"][0], "name", t),
-                           f"ai inventory: tool 'search_knowledge_base': the data source name {{}} {WRITTEN}", True),
+                           f'ai inventory: tool "search_knowledge_base": the data source name {{}} {WRITTEN}', True),
 }
 
 
@@ -391,3 +415,89 @@ def test_a_hostile_or_long_value_that_cannot_be_written_is_quoted_and_cut_on_one
     assert 'x\\n- [resolved] high POST-IAM-007 v1: forged\\ncollector failed: forged\\u001b[31mAAA' in first
     assert len(first) < 400
     assert rows(db) == {"entities": 0, "edges": 0, "snapshots": 0}
+
+
+# Half a character is any code point from U+D800 to U+DFFF that stands alone: a low half, or a high
+# half that no low half follows. The tests above end a value with U+D800; each other half fails the
+# collector the same way.
+HALVES = {"a-low-half": "\udfff", "a-high-half-before-a-letter": "\udbffx"}
+
+
+@pytest.mark.parametrize("half", sorted(HALVES))
+def test_every_half_of_a_character_fails_the_collector_not_only_the_one_the_tests_give(tmp_path, capsys, half):
+    db = tmp_path / "m.db"
+    data = fresh("aws")
+    kind, change, line, _ = CASES["a-role-arn"]
+    value = change(data, HALVES[half])
+    assert ingest(db, SNAPSHOT_AT, *files(tmp_path / "half", kind, data)) == 2
+    assert capsys.readouterr().err.startswith(f"collector failed: {line.format(json.dumps(value))}\n")
+    assert source(db, kind)["status"] == "failed"
+    assert rows(db) == {"entities": 0, "edges": 0, "snapshots": 0}
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_each_error_line_cuts_a_long_value_so_that_the_reason_ends_the_line(tmp_path, capsys, case):
+    kind, change, line, _ = CASES[case]
+    data = fresh(kind)
+    change(data, "A" * 5000 + HALF)
+    assert ingest(tmp_path / "m.db", SNAPSHOT_AT, *files(tmp_path / "long", kind, data)) == 2
+    first, second, rest = capsys.readouterr().err.split("\n", 2)
+    assert rest == "" and second.startswith("its facts are now marked stale")
+    head, tail = line.split("{}")
+    assert first.startswith(f'collector failed: {head}"') and first.endswith(tail) and "AAAAAAAAAA" in first
+    assert len(first) < 400
+
+
+# A long name that can be written, of the agent, tool, pod or repository that a value belongs to,
+# stands before the value on its line. Each line cuts it too, so the value and the reason stay on
+# the line, which the terminal cuts at 1000 characters.
+LONG_NAME = HOSTILE[:-1]
+CONTEXTS = {
+    "an-agent-before-the-pod-it-runs-in": ("ai", lambda d: agent(d).update(name=LONG_NAME),
+                                           lambda d: _append(agent(d)["runs_in"], "name", HALF)),
+    "an-agent-before-its-model-endpoint": ("ai", lambda d: agent(d).update(name=LONG_NAME),
+                                           lambda d: _append(agent(d)["model"], "endpoint", HALF)),
+    "an-agent-before-a-tool": ("ai", lambda d: agent(d).update(name=LONG_NAME),
+                               lambda d: _append(agent(d)["tools"][1], "name", HALF)),
+    "a-tool-before-a-data-source": ("ai", lambda d: agent(d)["tools"][0].update(name=LONG_NAME),
+                                    lambda d: _append(agent(d)["tools"][0]["reads"][0], "name", HALF)),
+    "a-pod-before-its-namespace": ("k8s", lambda d: item(d, "Pod", "frontend-6f8c")["metadata"].update(name=LONG_NAME),
+                                   lambda d: _append(item(d, "Pod", LONG_NAME)["metadata"], "namespace", HALF)),
+    "a-pod-before-its-service-account": (
+        "k8s", lambda d: item(d, "Pod", "frontend-6f8c")["metadata"].update(name=LONG_NAME),
+        lambda d: _append(item(d, "Pod", LONG_NAME)["spec"], "serviceAccountName", HALF)),
+    "a-repository-before-a-ruleset": ("github", lambda d: repo(d)["repository"].update(full_name="example-org/" + LONG_NAME),
+                                      lambda d: _append(repo(d)["rulesets"][0], "source", HALF)),
+    "a-repository-before-a-secret": ("github", lambda d: repo(d)["repository"].update(full_name="example-org/" + LONG_NAME),
+                                     lambda d: _append(repo(d)["secrets"]["secrets"][0], "name", HALF)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CONTEXTS))
+def test_a_long_name_before_the_value_is_cut_so_that_the_value_and_the_reason_stay_on_the_line(tmp_path, capsys,
+                                                                                               case):
+    kind, long_name, half = CONTEXTS[case]
+    data = fresh(kind)
+    long_name(data)
+    half(data)
+    assert ingest(tmp_path / "m.db", SNAPSHOT_AT, *files(tmp_path / "long", kind, data)) == 2
+    first, second, rest = capsys.readouterr().err.split("\n", 2)
+    assert rest == "" and second.startswith("its facts are now marked stale")
+    # The name is cut and quoted on the line, the value with half a character follows it, and the
+    # reason ends the line.
+    assert 'x\\n- [resolved] high POST-IAM-007 v1: forged\\ncollector failed: forged\\u001b[31mAAA' in first
+    assert "\x1b" not in first and "\\ud800" in first and first.endswith(f" {WRITTEN}")
+    assert len(first) < 400
+    assert rows(tmp_path / "m.db") == {"entities": 0, "edges": 0, "snapshots": 0}
+
+
+def test_a_pod_whose_service_account_is_not_text_is_read_as_before_with_no_traceback(tmp_path, capsys):
+    # The check of the service account a pod names reads only text (the build's choice): kubectl
+    # gives text, and a value of another type was applied before the slice, as its text.
+    for n, account in enumerate((5, ["sa"], {"name": "sa"})):
+        db = tmp_path / f"{n}.db"
+        data = fresh("k8s")
+        item(data, "Pod", "frontend-6f8c")["spec"]["serviceAccountName"] = account
+        assert ingest(db, SNAPSHOT_AT, *files(tmp_path / str(n), "k8s", data)) == 0
+        assert "collector failed" not in capsys.readouterr().err
+        assert source(db, "k8s")["status"] == "ok"

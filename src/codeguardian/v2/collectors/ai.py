@@ -13,7 +13,9 @@ The inventory says what an agent is meant to do. Detection compares what it did 
 this declaration, so the inventory is a claim by its owner, not proof of behaviour.
 
 Every name in it and the endpoint go into IDs. A file in which one is not text that UTF-8 can
-write (half a character, which a JSON escape can give) is refused (slice 8o).
+write (half a character, which a JSON escape can give) is refused (slice 8o). Its error line
+quotes and cuts the value, and the name of the agent or tool it belongs to, so that a long name
+cannot push the value and the reason off the line.
 """
 
 from ..schema import entity_id
@@ -42,22 +44,24 @@ def load(path):
              "ai inventory", f"agent {a['name']!r}: runs_in must name a pod by cluster, namespace and name")
         for k in ("cluster", "namespace", "name"):
             need(written(run[k]), "ai inventory",
-                 f"agent {a['name']!r}: the {k} {_shown(run[k])} in runs_in is not text that can be written")
+                 f"agent {_shown(a['name'])}: the {k} {_shown(run[k])} in runs_in is not text that can be written")
         need(isinstance(a.get("model"), dict) and _str(a["model"].get("endpoint")), "ai inventory",
              f"agent {a['name']!r}: model.endpoint is required")
         need(written(a["model"]["endpoint"]), "ai inventory",
-             f"agent {a['name']!r}: the model endpoint {_shown(a['model']['endpoint'])} is not text that can be written")
+             f"agent {_shown(a['name'])}: the model endpoint {_shown(a['model']['endpoint'])} is not text that can be"
+             " written")
         need(isinstance(a.get("tools"), list), "ai inventory", f"agent {a['name']!r}: tools must be a list")
         for t in a["tools"]:
             need(isinstance(t, dict) and _str(t.get("name")) and isinstance(t.get("reads"), list), "ai inventory",
                  f"agent {a['name']!r}: each tool needs a name and a reads list")
             need(written(t["name"]), "ai inventory",
-                 f"agent {a['name']!r}: the tool name {_shown(t['name'])} is not text that can be written")
+                 f"agent {_shown(a['name'])}: the tool name {_shown(t['name'])} is not text that can be written")
             for r in t["reads"]:
                 need(isinstance(r, dict) and r.get("kind") == "s3_bucket" and _str(r.get("name")), "ai inventory",
                      f"tool {t['name']!r}: each data source must be an s3_bucket with a name")
                 need(written(r["name"]), "ai inventory",
-                     f"tool {t['name']!r}: the data source name {_shown(r['name'])} is not text that can be written")
+                     f"tool {_shown(t['name'])}: the data source name {_shown(r['name'])} is not text that can be"
+                     " written")
     return data
 
 

@@ -44,8 +44,10 @@ types of its protection rules, not who reviews or which branch names a custom po
 
 A repository's full name, a ruleset's source, a secret's name, a workflow's path and an
 environment's name go into IDs. A file in which one is not text that UTF-8 can write (half a
-character, which a JSON escape can give) is refused (slice 8o). The login is checked once the
-file is read, as the estate the file names (slice 10c).
+character, which a JSON escape can give) is refused (slice 8o). Its error line quotes and cuts
+the value, and the repository's full name, so that a long name cannot push the value and the
+reason off the line. The login is checked once the file is read, as the estate the file names
+(slice 10c).
 """
 
 import json
@@ -162,8 +164,8 @@ def _check_repo(entry, login, names):
             # cannot be written fails the collector once load returns, in the words of slice 10c
             # (estate_of_file), so that case is left to it.
             for r in value:
-                need(written(r["source"]) or not written(login), "github",
-                     f"{what}: the source {_shown(r['source'])} of a ruleset is not text that can be written")
+                need(written(r["source"]) or not written(login), "github", f"{_shown(full)}: {part}: the source"
+                     f" {_shown(r['source'])} of a ruleset is not text that can be written")
             _unique(value, "id", what)
         elif part == "branch_rules":
             need(isinstance(value, list) and all(isinstance(r, dict) and isinstance(r.get("type"), str) for r in value),
@@ -188,7 +190,8 @@ def _check_repo(entry, login, names):
             # only in letter case are one environment listed twice.
             _unique(value[key], field, what, fold=part == "environments")
             for i in value[key]:
-                need(written(i[field]), "github", f"{what}: the {field} {_shown(i[field])} is not text that can be written")
+                need(written(i[field]), "github", f"{_shown(full)}: {part}: the {field} {_shown(i[field])} is not text"
+                                                  " that can be written")
 
 
 def load(path):
