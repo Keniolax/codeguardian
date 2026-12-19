@@ -5773,3 +5773,45 @@ branch's base, with the same commands.
   Python reads as half a character, stops with a traceback once the cluster name goes into a
   pod's ID. So does a `--k8s` path that holds such a byte and names no file that can be read,
   since the store writes the error line that names the path. Both are options, not values of a file.
+
+A review on 2026-12-19 found one fault in slice 8o and five parts of it that no test held. It
+fixed the fault and added a test for each part. The build's choices stand.
+
+- The error lines of the AI inventory, Kubernetes and GitHub collectors gave the name of the
+  agent, tool, pod or repository whole, before the value. The terminal keeps 1000 characters of
+  such a line. With a name of 6000 characters that can be written, the line ended inside the
+  name, so the value and the reason were lost. The AWS lines already cut the ARN that stands
+  there. Each of the eight lines now quotes and cuts that name as JSON, as it does the value, so
+  those names show in `"..."` in place of `'...'`. A test gives a long hostile name before the
+  value on each line.
+- The tests gave only U+D800 as half a character. With the check made to refuse that one code
+  point, or only a high half, every test passed. A test now gives a low half (`\udfff`) and a high
+  half before a letter.
+- The tests put half a character in the first entry of each list only. With the check made on
+  the first entry alone, every test passed for the policies a role attaches, the groups of a user,
+  the rulesets of a repository, and its secrets, workflows and environments. The same held for
+  the tools of an agent, and for the namespace of a ServiceAccount and of a NetworkPolicy. Seven
+  cases now give each of them.
+- The tests cut a long value on 4 of the 17 error lines. With the cut taken out of the line of
+  an attached policy, a ruleset's source or a tool's name, every test passed. A test now gives a
+  long value in each of the 36 cases, and the reason ends each line.
+- A pod whose `serviceAccountName` is not text is read as before, which is the build's choice.
+  With the check made on any value, a number there stopped `ingest` with a traceback, and every
+  test passed. A test now gives a number, a list and an object.
+- The review made 13 small changes of its own to the slice's code and ran every test on each.
+  One made a test fail: a check that refuses any text that is not printable. The other twelve
+  left every test green: the parts above.
+- Inputs the fixtures do not hold: half a character at the end of every text and every key of
+  the recorded files, one at a time, each file given alone: the AWS IAM, bucket and tag files,
+  the OIDC IAM file, Kubernetes, the AI inventory, GitHub, Entra ID and Google Cloud, 2106 files
+  in all. Each exits 0 or 2, and none stops with a traceback. A model built from every file with
+  half a character in every value that was applied, and again in every key: `findings` in each
+  form, `incidents`, `plan`, `explain`, `ask` for each kind of entity, `forward` and `reach` end
+  with no traceback, and none prints half a character; the file `forward` writes holds it as
+  `\ud800`. Every text and key of the chain's ten events and of the Falco alerts, one at a time
+  through `watch`, then `findings` and `incidents`: 784 files, and no traceback. A query of
+  `ask` with half a character in a value, an attr or a kind is refused or finds no row.
+- At the review's commit (x86_64 Linux, Python 3.13.18, on the recorded fixtures), 2417 tests
+  pass and 1 is skipped (107 for v1, 2310 for v2). 4 tests are new, with 47 cases, and the
+  slice's first test has 7 new cases. `tests/mutants.py` holds 3390 mutants in 6097 mutant-test
+  pairs; 33 mutants and 55 pairs are new.
