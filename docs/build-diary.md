@@ -5687,3 +5687,89 @@ fixed the fault and added a test for each part. The build's choices stand.
 - At the review's commit (x86_64 Linux, Python 3.12.3, on the recorded fixtures), 2322 tests
   pass and 1 is skipped (107 for v1, 2215 for v2); 3 tests are new. `tests/mutants.py` holds
   3328 mutants in 5985 mutant-test pairs; 12 mutants and 12 pairs are new.
+
+Slice 8o refuses a file in which a value that goes into an ID is not text that can be written.
+The user chose it on 2026-12-18, after the review of slice 10c. JSON can spell half of a
+surrogate pair as an escape, such as `"\ud800"`. That is no character, and UTF-8 cannot write
+it. The store writes an entity's ID, and the two ends of an edge, as text. So half a character
+in such a value stopped `ingest` with a `UnicodeEncodeError`: a traceback and exit status 1,
+which the guide gives as "the options were refused", and the source was not marked failed. The
+Google Cloud collector has refused such a file since the review of slice 10a. The others did not.
+
+- The AWS, GitHub, Kubernetes and AI inventory collectors now refuse such a file when they read
+  it, before anything is written. The collector fails with exit status 2, its source is marked
+  failed, and the other files of the run are still read. The error line names the value, quoted
+  as JSON and cut, so half a character shows as `\ud800` and a line break in it cannot start a
+  new line.
+- The values are those that a collector writes into an ID or reads the model by. AWS: the ARN of
+  each role, user, group and customer managed policy, the ARN of each policy that an entry
+  attaches, each group in a user's `GroupList`, and each bucket name. GitHub: a repository's
+  name, a ruleset's source, a secret's name, a workflow's path and an environment's name.
+  Kubernetes: the name and the namespace of each object the collector reads, and the service
+  account that a pod names. The AI inventory: each name in it, and the model endpoint. A probe
+  put half a character at the end of 50 fields of the AWS, GitHub, Kubernetes and AI inventory
+  files, one at a time. Before the slice, 28 of them stopped `ingest` with a traceback. They are
+  the values above, less a Service's namespace, which only the tests try. A GitHub login that
+  cannot be written already failed its collector, by slice 10c's check.
+- A GitHub login that cannot be written is still refused as slice 10c refuses it, in its words,
+  once the file is read. A repository's full name starts with the login, and so does the source
+  of a ruleset of the repository or of its owner, so those two checks leave that case to it.
+- Half a character in any other value is kept, as before. The store writes it inside JSON, which
+  escapes it. The probe gave it to a role's name, a user's and a group's name, a tag, a policy's
+  name, an inline policy's name, a permissions boundary's ARN, a policy document, a trust
+  policy, the error of a bucket's tags, a repository's description and default branch, a
+  ruleset's name, a workflow's name, a deploy key's title, an OIDC subject prefix, a label, an
+  annotation and a node's name: each file was applied. An Entra ID file with half a character in
+  a user's display name or `userPrincipalName` is applied too, since its IDs are GUIDs that the
+  collector checks.
+- The probe tried the event readers in the same way: a CloudTrail record's ID, bucket, ARN, user
+  agent, a key, and the role and policy of a change record; a Kubernetes audit event's user and
+  object; a Falco alert's pod and rule. None stopped, and `findings` and `incidents` read the
+  model after each. Since the review of slice 7 the readers replace half a character with
+  U+FFFD before anything reads the record. They are not changed.
+
+To see it, take an AWS snapshot, then give `ingest` an AWS IAM file in which one role's ARN ends
+in half a character, with the Kubernetes file of the chain:
+
+```
+A=fixtures/chain/aws
+.venv/bin/python - <<'PY'
+import json
+iam = json.load(open("fixtures/chain/aws/iam.json"))
+iam["RoleDetailList"][0]["Arn"] += "\ud800"
+json.dump(iam, open("iam-half.json", "w"))
+PY
+.venv/bin/python -m codeguardian ingest --db id-text.db --now 2026-11-14T10:30:00Z --at 2026-11-14T09:55:00Z \
+  --aws-iam $A/iam.json --aws-buckets $A/s3-buckets.json --aws-tags $A/s3-tags.json | head -n 1
+.venv/bin/python -m codeguardian ingest --db id-text.db --now 2026-11-14T10:30:00Z --at 2026-11-14T10:05:00Z \
+  --aws-iam iam-half.json --aws-buckets $A/s3-buckets.json --aws-tags $A/s3-tags.json \
+  --k8s fixtures/chain/k8s/state.json > /dev/null; echo "exit $?"
+.venv/bin/python -m codeguardian findings --db id-text.db --now 2026-11-14T10:30:00Z | grep -E '^- source (aws|k8s)\.state'
+```
+
+Measured on 2026-12-19 on the `v2/id-text-refused` branch, in a cloud container (x86_64 Linux,
+Python 3.12.3), on the recorded fixtures. The "before" figures are from commit `0e67edb`, the
+branch's base, with the same commands.
+
+- The first `ingest` opens 1 finding. The second prints that the role's ARN, which it gives
+  with `\ud800` at its end, is not text that can be written, and exits 2. `findings` gives
+  `aws.state` as failed at 10:05 with that line, so its facts are stale, and `k8s.state` as ok
+  at 10:05. Before, the second `ingest` stopped with a `UnicodeEncodeError` and exit status 1.
+  `aws.state` read `ok` at 09:55, and `k8s.state` had never run: the traceback stopped the
+  whole run, so the Kubernetes file of the same run was not applied either.
+- The other command blocks of this diary: 48 blocks, run in order in one shell in a copy of the
+  tree at each commit. The three blocks that call a real export, the block that builds the
+  wheel, and the first block's `bench` and mutation-run lines were left out. Each of the other 44
+  blocks prints the same and exits with the same status as before.
+- 2363 tests pass and 1 is skipped (107 for v1, 2256 for v2). 5 tests are new, in
+  `tests/test_v2_id_text.py`, with 41 cases: one for each of the 29 values, the entry's three
+  probes on a model that holds the fixture, one run of four files with one of them refused, the
+  four controls of values that go into no ID, and a hostile value for each of the four
+  collectors. No older test changed. `tests/mutants.py` holds 3357 mutants in 6042 mutant-test
+  pairs; 29 mutants and 57 pairs are new. Before: 2322 tests, 3328 mutants, 5985 pairs.
+- Not measured: a real export of any source, so whether a real AWS, GitHub or Kubernetes
+  answer can hold half a character.
+- Left open, older than this slice: `ingest --cluster` with a byte that is not UTF-8, which
+  Python reads as half a character, stops with a traceback once the cluster name goes into a
+  pod's ID. So does a `--k8s` path that holds such a byte and names no file that can be read,
+  since the store writes the error line that names the path. Both are options, not values of a file.
