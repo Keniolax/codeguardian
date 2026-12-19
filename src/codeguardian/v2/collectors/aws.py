@@ -21,6 +21,11 @@ the list is not in the export. A list that is there and empty removes them. A us
 is read again against this snapshot's policies and buckets, and a user read against groups that
 were kept still holds what they give; each says so in its not_evaluated, with the time the model
 last read the list, so POST-IAM-006 is open on it until the list is read again.
+
+The ARN of each role, user, group and policy, the ARN of each policy an entry attaches, each
+group a user is in and each bucket name go into an ID, or the model is read by them. A file in
+which one is not text that UTF-8 can write (half a character, which a JSON escape can give) is
+refused (slice 8o).
 """
 
 import json
@@ -29,7 +34,8 @@ from urllib.parse import unquote
 
 from .. import oidc, policy
 from ..schema import entity_id, ts
-from . import CollectorError, Delta, need, read_json
+from . import CollectorError, Delta, need, read_json, written
+from .github import _shown
 
 SOURCE = "aws.state"
 SENSITIVE_VALUES = {"sensitive", "restricted", "confidential"}
@@ -63,6 +69,7 @@ def _check_entry(key, e, pol_key, arns):
     first; a policy entry or boundary that is not an object, or tags that are not a list,
     would stop the collector half-way. Each refuses the snapshot instead."""
     arn = e["Arn"]
+    need(written(arn), "aws iam", f"{key}: the Arn {_shown(arn)} is not text that can be written")
     need(arn not in arns, "aws iam", f"{key} lists {arn!r} twice")
     arns.add(arn)
     names = [p.get("PolicyName") if isinstance(p, dict) else None for p in e.get(pol_key) or []]
@@ -71,6 +78,10 @@ def _check_entry(key, e, pol_key, arns):
     need(len(set(names)) == len(names), "aws iam", f"{arn!r}: two entries of {pol_key} have one PolicyName")
     need(all(isinstance(p, dict) and isinstance(p.get("PolicyArn"), str) for p in e.get("AttachedManagedPolicies") or []),
          "aws iam", f"{arn!r}: an entry of AttachedManagedPolicies is not an object with a PolicyArn")
+    # An attached policy's ARN is the ID the model is read by (recompute_role).
+    for p in e.get("AttachedManagedPolicies") or []:
+        need(written(p["PolicyArn"]), "aws iam", f"{key}: {_shown(arn)}: the PolicyArn {_shown(p['PolicyArn'])} in"
+                                                 " AttachedManagedPolicies is not text that can be written")
     need(isinstance(e.get("PermissionsBoundary") or {}, dict), "aws iam", f"{arn!r}: PermissionsBoundary is not an object")
     need(isinstance(e.get("Tags") or [], list), "aws iam", f"{arn!r}: Tags is not a list")
 
@@ -94,6 +105,7 @@ def load(iam_path, buckets_path, tags_path):
     for p in iam["Policies"]:
         need(isinstance(p, dict) and isinstance(p.get("Arn"), str) and isinstance(p.get("PolicyVersionList"), list),
              "aws iam", "a policy entry lacks Arn or PolicyVersionList")
+        need(written(p["Arn"]), "aws iam", f"Policies: the Arn {_shown(p['Arn'])} is not text that can be written")
         need(p["Arn"] not in policies, "aws iam", f"Policies lists {p['Arn']!r} twice")
         need(all(isinstance(v, dict) for v in p["PolicyVersionList"]), "aws iam",
              f"{p['Arn']!r}: an entry of PolicyVersionList is not an object")
@@ -112,12 +124,17 @@ def load(iam_path, buckets_path, tags_path):
                  and all(isinstance(g, str) for g in e.get("GroupList", [])),
                  "aws iam", f"an entry of {key} lacks {name_key} or Arn, or a policy or group list is not a list")
             _check_entry(key, e, pol_key, arns)
+            # A group the user is in is read from the model by its name (recompute_role).
+            for g in e.get("GroupList", []):
+                need(written(g), "aws iam", f"{key}: {_shown(e['Arn'])}: the group {_shown(g)} in GroupList is not text"
+                                            " that can be written")
     buckets = read_json(buckets_path, "aws s3")
     need(isinstance(buckets, dict) and isinstance(buckets.get("Buckets"), list), "aws s3",
          "expected list-buckets output with Buckets")
     names = []
     for b in buckets["Buckets"]:
         need(isinstance(b, dict) and isinstance(b.get("Name"), str), "aws s3", "a bucket entry lacks Name")
+        need(written(b["Name"]), "aws s3", f"the bucket name {_shown(b['Name'])} is not text that can be written")
         names.append(b["Name"])
     tags = read_json(tags_path, "aws s3 tags")
     need(isinstance(tags, dict), "aws s3 tags", "expected an object of bucket name to get-bucket-tagging output")

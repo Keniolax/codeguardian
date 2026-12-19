@@ -262,6 +262,15 @@ codeguardian ingest --db model.db --aws-export exports/aws --k8s-export exports/
 - An estate's name that is empty, or is not text that can be written (half of a character that
   JSON can spell as an escape), is refused before the model keeps it or a line prints it: the
   collector fails, with exit 2. An AWS manifest may give no account ID (`null`).
+- A value that goes into an entity's ID, or that the model is read by, is refused in the same
+  way when it is not text that can be written: the ARN of an AWS role, user, group or policy,
+  the ARN of a policy an entry attaches, a group a user is in, a bucket name; a GitHub
+  repository's name, a ruleset's source, a secret's name, a workflow's path, an environment's
+  name; the name and namespace of a Kubernetes object, the service account a pod names; and
+  each name and the endpoint of the AI inventory. The collector fails with exit 2 and its source
+  is marked failed. Nothing of that file is written, and the other files of the run are still
+  read. Half a character in any other value, such as a name, a tag, a label or a description,
+  is kept and shown as an escape.
 - Snapshots are applied in the order of their time. A snapshot older than the last one applied
   is refused (exit 3). The same snapshot sent again changes nothing. A snapshot dated more than
   10 minutes later than the clock is refused (exit 2), so a wrong clock cannot pin the model.

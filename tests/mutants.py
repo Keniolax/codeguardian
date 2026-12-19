@@ -8,10 +8,10 @@ pytest exits with code 1 (tests failed). Exit code 2 or more means the mutant br
 collection or imports, which proves nothing, so it is reported as broken. The run fails
 if any mutant survives or breaks, if the tree is not clean afterwards, or if a test whose
 name starts with test_a_ to test_f_, or any test in the export, NetworkPolicy, -NP, order,
-IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file or member-forms files (but the
+IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file, member-forms or id-text files (but the
 packaging test that builds the wheel), has no mutant, or any test in the ask file after the three named in ASK_BEFORE_2C. In the NetworkPolicy,
 -NP, order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size,
-packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms files every parametrized case must also have a mutant of its own.
+packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file, member-forms and id-text files every parametrized case must also have a mutant of its own.
 
 The reviewer's week 17 mutants live in tests/mutants_week17.py, which is frozen with the
 reviewer; this file runs them after its own.
@@ -10911,6 +10911,99 @@ MUTANTS += [
      MFT(MF_ORDER)),
 ]
 
+# Slice 8o (tests/test_v2_id_text.py): half a character in a value that a collector writes into an
+# ID, or reads the model by, fails the AWS, GitHub, Kubernetes and AI inventory collectors in load.
+IT = "tests/test_v2_id_text.py"
+AIC = V2 + "collectors/ai.py"
+IT_HALF = "test_half_a_character_in_a_value_that_goes_into_an_id_fails_its_collector_and_writes_nothing"
+IT_THREE = "test_the_entrys_three_probes_fail_their_collector_and_a_model_that_held_the_fixture_keeps_its_one_snapshot"
+IT_RUN = "test_a_file_with_half_a_character_in_an_id_fails_its_own_collector_and_the_others_of_the_run_still_run"
+IT_NAMES = "test_half_a_character_in_a_value_that_goes_into_no_id_is_kept_and_the_file_applies"
+IT_HOSTILE = "test_a_hostile_or_long_value_that_cannot_be_written_is_quoted_and_cut_on_one_line"
+EF_OTHERS = "test_a_file_whose_name_cannot_be_written_fails_its_own_collector_and_the_others_still_run"
+
+
+def ITC(name, *cases):
+    return [f"{IT}::{name}[{c}]" for c in cases] if cases else [f"{IT}::{name}"]
+
+
+IT_GH_NAME = '    need(written(full.split("/")[1]), "github",'
+IT_K8S_NAME = '            need(written(md["name"]), "k8s",'
+IT_POD_ACCOUNT = '        need(not isinstance(account, str) or written(account), "k8s",'
+MUTANTS += [
+    ("an ARN of a role, user or group that cannot be written is read", AWS,
+     '    need(written(arn), "aws iam", f"{key}: the Arn {_shown(arn)} is not text that can be written")\n', "",
+     ITC(IT_HALF, "a-role-arn", "a-user-arn", "a-group-arn") + ITC(IT_THREE, "aws-a-role-arn") + ITC(IT_RUN)),
+    ("a policy ARN that an entry attaches and that cannot be written is read", AWS,
+     '        need(written(p["PolicyArn"]), "aws iam",', '        need(True, "aws iam",',
+     ITC(IT_HALF, "a-policy-arn-a-role-attaches", "a-policy-arn-a-user-attaches", "a-policy-arn-a-group-attaches")),
+    ("a customer managed policy's ARN that cannot be written is read", AWS,
+     '        need(written(p["Arn"]), "aws iam", f"Policies: ', '        need(True, "aws iam", f"Policies: ',
+     ITC(IT_HALF, "a-policy-arn")),
+    ("a group in a user's GroupList that cannot be written is read", AWS, '                need(written(g), "aws iam",',
+     '                need(True, "aws iam",', ITC(IT_HALF, "a-group-a-user-is-in")),
+    ("a bucket name that cannot be written is read", AWS, '        need(written(b["Name"]), "aws s3",',
+     '        need(True, "aws s3",', ITC(IT_HALF, "a-bucket-name")),
+    ("half a character anywhere in an IAM entry refuses the file", AWS, '    need(written(arn), "aws iam",',
+     '    need(written(json.dumps(e, ensure_ascii=False)), "aws iam",', ITC(IT_NAMES, "aws")),
+    ("an ARN that cannot be written is given whole in the error", AWS, 'f"{key}: the Arn {_shown(arn)} is not text',
+     'f"{key}: the Arn {arn!r} is not text', ITC(IT_HOSTILE, "aws")),
+    ("a repository name that cannot be written is read", GHC, IT_GH_NAME, '    need(True, "github",',
+     ITC(IT_HALF, "a-repository-name") + ITC(IT_THREE, "github-a-repository-name") + ITC(IT_RUN)),
+    ("the owner of a full name is checked in place of the repository's name", GHC, 'written(full.split("/")[1])',
+     'written(full.split("/")[0])', ITC(IT_HALF, "a-repository-name")),
+    ("a full name is checked whole, ahead of the check of the login", GHC, 'written(full.split("/")[1])',
+     "written(full)", [f"{EF}::{EF_HALF}", f"{EF}::{EF_OTHERS}"]),
+    ("a ruleset's source that cannot be written is read", GHC,
+     '                need(written(r["source"]) or not written(login), "github",', '                need(True, "github",',
+     ITC(IT_HALF, "a-ruleset-source")),
+    ("a ruleset's source that holds a login that cannot be written is refused ahead of the check of the login", GHC,
+     'need(written(r["source"]) or not written(login), "github",', 'need(written(r["source"]), "github",',
+     [f"{EF}::{EF_HALF}", f"{EF}::{EF_OTHERS}"]),
+    ("a secret's name, a workflow's path or an environment's name that cannot be written is read", GHC,
+     '                need(written(i[field]), "github",', '                need(True, "github",',
+     ITC(IT_HALF, "a-secret-name", "a-workflow-path", "an-environment-name")),
+    ("half a character anywhere in a repository's entry refuses the file", GHC, IT_GH_NAME,
+     '    need(written(json.dumps(entry, ensure_ascii=False)), "github",', ITC(IT_NAMES, "github")),
+    ("a repository name that cannot be written is given whole in the error", GHC,
+     'f"the repository name in {_shown(full)} is not', 'f"the repository name in {full!r} is not',
+     ITC(IT_HOSTILE, "github")),
+    ("a Kubernetes object's name that cannot be written is read", K8S, IT_K8S_NAME, '            need(True, "k8s",',
+     ITC(IT_HALF, "a-pod-name", "a-namespace-name", "a-service-name", "a-service-account-name", "a-network-policy-name")
+     + ITC(IT_THREE, "k8s-a-pod-name") + ITC(IT_RUN)),
+    ("a Kubernetes object's namespace that cannot be written is read", K8S,
+     '            need(written(md["namespace"]), "k8s",', '            need(True, "k8s",',
+     ITC(IT_HALF, "a-pod-namespace", "a-service-namespace")),
+    ("the service account a pod names that cannot be written is read", K8S, IT_POD_ACCOUNT,
+     '        need(True, "k8s",', ITC(IT_HALF, "the-service-account-a-pod-runs-as")),
+    ("a pod that names no service account is refused", K8S, IT_POD_ACCOUNT, '        need(written(account), "k8s",',
+     ITC(IT_NAMES, "k8s")),
+    ("half a character in a label refuses the file", K8S, IT_K8S_NAME,
+     '            need(written(md["name"] + "".join(map(str, (md.get("labels") or {}).values()))), "k8s",',
+     ITC(IT_NAMES, "k8s")),
+    ("a Kubernetes name that cannot be written is given whole in the error", K8S,
+     "f\"{item['kind']}: the name {_shown(md['name'])} is not text", "f\"{item['kind']}: the name {md['name']!r} is not text",
+     ITC(IT_HOSTILE, "k8s")),
+    ("an agent's name that cannot be written is read", AIC, '        need(written(a["name"]), "ai inventory",',
+     '        need(True, "ai inventory",', ITC(IT_HALF, "an-agent-name") + ITC(IT_RUN)),
+    ("the pod an agent runs in, named with what cannot be written, is read", AIC,
+     '            need(written(run[k]), "ai inventory",', '            need(True, "ai inventory",',
+     ITC(IT_HALF, "the-cluster-an-agent-runs-in", "the-namespace-an-agent-runs-in", "the-pod-an-agent-runs-in")),
+    ("a model endpoint that cannot be written is read", AIC, '        need(written(a["model"]["endpoint"]), "ai inventory",',
+     '        need(True, "ai inventory",', ITC(IT_HALF, "a-model-endpoint")),
+    ("a tool's name that cannot be written is read", AIC, '            need(written(t["name"]), "ai inventory",',
+     '            need(True, "ai inventory",', ITC(IT_HALF, "a-tool-name")),
+    ("a data source's name that cannot be written is read", AIC, '                need(written(r["name"]), "ai inventory",',
+     '                need(True, "ai inventory",', ITC(IT_HALF, "a-data-source-name")),
+    ("an agent's name that cannot be written is given whole in the error", AIC,
+     "f\"the agent name {_shown(a['name'])} is not", "f\"the agent name {a['name']!r} is not", ITC(IT_HOSTILE, "ai")),
+    ("a text outside ASCII is not text that can be written", COLLECTORS, '        text.encode("utf-8")\n',
+     '        text.encode("ascii")\n', ITC(IT_HALF, "a-role-arn", "a-repository-name", "a-pod-name", "an-agent-name")),
+    ("read_json refuses a file with half a character in any value", COLLECTORS, "        return json.loads(text)\n",
+     '        return json.loads(json.dumps(json.loads(text), ensure_ascii=False).encode("utf-8"))\n',
+     ITC(IT_NAMES, "aws", "entra", "github", "k8s")),
+]
+
 MUTANTS += REVIEWER_MUTANTS
 
 
@@ -10928,7 +11021,7 @@ ASK_BEFORE_2C = {"test_ask_runs_a_valid_query_read_only", "test_ask_query_langua
 def chain_tests():
     """Tests that must each have a mutant: A to F in the chain file, every export, NetworkPolicy,
     order, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging
-    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms test,
+    (but the test that builds the wheel), machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file, member-forms and id-text test,
     and every ask test since slice 2c."""
     out = []
     for file, keep in ((CHAIN, lambda n: n[:7] in {f"test_{c}_" for c in "abcdef"}), (EXP, lambda n: True),
@@ -10942,7 +11035,7 @@ def chain_tests():
                        (MC, lambda n: True), (FW, lambda n: True), (AP, lambda n: True),
                        (CO, lambda n: True), (PO, lambda n: True), (PV, lambda n: True),
                        (GC, lambda n: True), (GL, lambda n: True), (GU, lambda n: True), (FC, lambda n: True),
-                       (SOW, lambda n: True), (EF, lambda n: True), (MF, lambda n: True)):
+                       (SOW, lambda n: True), (EF, lambda n: True), (MF, lambda n: True), (IT, lambda n: True)):
         tree = ast.parse((ROOT / file).read_text())
         out += [(file, n.name) for n in tree.body if isinstance(n, ast.FunctionDef)
                 and n.name.startswith("test_") and keep(n.name)]
@@ -10968,9 +11061,9 @@ def main():
     named = {node for *_, tests in MUTANTS for node in tests}
     env = dict(os.environ, PYTHONPATH="src", PYTHONDONTWRITEBYTECODE="1")
     collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", CHAIN,
-                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF], cwd=ROOT, env=env,
+                                NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF, IT], cwd=ROOT, env=env,
                                capture_output=True, text=True).stdout.split()
-    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF)
+    files = (NET, SHADOW, ORDER, USERS, SOURCES, GH, UNK, TR, OD, ENT, FA, HD, TB, EST, XC, EG, SV, AM, JS, PK, MO, SO, DOCS, DK, UG, MC, FW, AP, CO, PO, PV, GC, GL, GU, FC, SOW, EF, MF, IT)
     loose = [n for n in collected if "[" in n and n.startswith((CHAIN,) + files) and n not in named]
     for n in loose:
         print(f"parametrized case with no mutant of its own: {n}")
@@ -11003,7 +11096,7 @@ def main():
     caught = sum(r[2] == "caught" for r in results)
     print(f"\n{len(MUTANTS)} mutants, {len(results)} mutant-test pairs, {caught} caught, "
           f"{len(results) - caught} not caught; {len(chain_tests())} A-F, export, NetworkPolicy, -NP,"
-          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file and member-forms tests,"
+          " order, ask, IAM user, source, GitHub, unknown-attr, trust, OIDC, Entra ID, Falco, hardening, time-bounds, estate, exit-code, egress, schema-version, ARN-field-mark, journal-size, packaging, machine-output, stays-open, docs, dead-trust, unread-group, MCP, forward, API, console, path-open, policy-variable, Google Cloud, grant-lines, unread-policy, future-change, self-owned, estate-file, member-forms and id-text tests,"
           " all covered")
     if tree_state() != start:
         print("THE TREE CHANGED during the run")

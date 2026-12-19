@@ -114,6 +114,12 @@ the model records it. It is on `main` since 2026-12-12.
 - A feed record, a data file or a manifest of an unexpected form could stop `watch` or `ingest`
   with a traceback, and the source was not marked failed. Each is now a skipped record or a
   failed read.
+- Half of a character, which JSON can spell as an escape (`\ud800`), in a value that goes into
+  an entity's ID stopped `ingest` with a traceback, and the source was not marked failed. Such a
+  value in an AWS IAM or S3 file, a GitHub file, a Kubernetes file or the AI inventory, such as
+  a role's ARN, a repository's name or a pod's name, now fails its collector with exit status 2,
+  as in a Google Cloud file. Nothing of the file is written, and the other files of the run are
+  still read. In any other value it is kept, as before.
 - An IAM export without a user list or a group list removed the users or groups, and their
   findings showed as resolved. The model now keeps them, marked.
 - A snapshot or a change record dated far ahead could pin the model. Such input is now refused

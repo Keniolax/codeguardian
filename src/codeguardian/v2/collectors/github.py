@@ -41,13 +41,18 @@ answer.
 
 An environment keeps its deployment branch policy (null lets every branch deploy) and the
 types of its protection rules, not who reviews or which branch names a custom policy allows.
+
+A repository's full name, a ruleset's source, a secret's name, a workflow's path and an
+environment's name go into IDs. A file in which one is not text that UTF-8 can write (half a
+character, which a JSON escape can give) is refused (slice 8o). The login is checked once the
+file is read, as the estate the file names (slice 10c).
 """
 
 import json
 import re
 
 from ..schema import entity_id
-from . import Delta, need, read_json
+from . import Delta, need, read_json, written
 
 SOURCE = "github.state"
 FORMAT = "codeguardian.github-export/v1"
@@ -134,6 +139,10 @@ def _check_repo(entry, login, names):
     need(_str(full) and full.count("/") == 1 and all(full.split("/")), "github",
          "a repository lacks a full_name of the form OWNER/NAME")
     need(full.split("/")[0].lower() == login.lower(), "github", f"{full!r} is not a repository of {login!r}")
+    # Slice 8o: the full name is part of the IDs of the repository and of all it holds. Its owner is
+    # the login, which estate_of_file checks (slice 10c), so the name after it is checked here.
+    need(written(full.split("/")[1]), "github", f"the repository name in {_shown(full)} is not text that can be"
+                                                 " written")
     need(full.lower() not in names, "github", f"the repository list holds {full!r} twice")
     names.add(full.lower())
     need(repo.get("default_branch") is None or isinstance(repo["default_branch"], str), "github",
@@ -149,6 +158,12 @@ def _check_repo(entry, login, names):
             need(isinstance(value, list) and all(isinstance(r, dict) and _int(r.get("id")) and isinstance(r.get("name"), str)
                                                  and isinstance(r.get("source"), str) for r in value),
                  "github", f"{what} must be a list of rulesets with an id, a name and a source")
+            # A ruleset of the repository or of its owner names the login in its source. A login that
+            # cannot be written fails the collector once load returns, in the words of slice 10c
+            # (estate_of_file), so that case is left to it.
+            for r in value:
+                need(written(r["source"]) or not written(login), "github",
+                     f"{what}: the source {_shown(r['source'])} of a ruleset is not text that can be written")
             _unique(value, "id", what)
         elif part == "branch_rules":
             need(isinstance(value, list) and all(isinstance(r, dict) and isinstance(r.get("type"), str) for r in value),
@@ -172,6 +187,8 @@ def _check_repo(entry, login, names):
             # GitHub's docs: "Environment names are not case sensitive", so two names that differ
             # only in letter case are one environment listed twice.
             _unique(value[key], field, what, fold=part == "environments")
+            for i in value[key]:
+                need(written(i[field]), "github", f"{what}: the {field} {_shown(i[field])} is not text that can be written")
 
 
 def load(path):

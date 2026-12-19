@@ -58,3 +58,19 @@ def read_json(path, what):
 def need(cond, what, message):
     if not cond:
         raise CollectorError(f"{what}: {message}")
+
+
+def written(text):
+    """Whether UTF-8 can write the text (slice 8o). A JSON escape can give half of a surrogate
+    pair ("\\ud800"), which is no character. The store writes an entity's ID and the two ends of
+    an edge as text, and SQLite takes text only as UTF-8, so the store can neither write such a
+    value there nor read the model by it: the collector would stop half-way, with a traceback.
+    So each collector's load refuses a file that holds one in a value it writes into an ID or
+    reads the model by, before anything is written, as gcp.load does since the review of slice
+    10a. read_json does not refuse it: any other value (a name, a tag, a description) the store
+    writes as JSON, which escapes it."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
